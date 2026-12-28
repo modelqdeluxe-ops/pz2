@@ -394,9 +394,7 @@ impl ScriptObject for Recipe {
     }
 
     fn load(&mut self, sm: &ScriptManager, name: &str, body: &str) -> ScriptResult {
-        // TODO(Translator): Translator.getRecipeName(name); untranslated
-        // names fall back to the name itself.
-        self.name = name.to_string();
+        self.name = crate::translator::get_recipe_name(name);
         self.originalname = Some(name.to_string());
         self.recipe_file_text = Some(body.to_string());
         let root = sm.parse(body);

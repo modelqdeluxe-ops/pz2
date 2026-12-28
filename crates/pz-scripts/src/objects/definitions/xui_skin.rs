@@ -232,9 +232,10 @@ impl XuiSkinScript {
             } else if java::eq_ignore_case(key, "luaOpenWindow") {
                 entity.lua_open_window = Some(val.to_string());
             } else if java::eq_ignore_case(key, "displayName") {
-                // TODO(Translator): replaced by Translator.getRecipeName(val
-                // without spaces) when that differs ignoring case.
-                entity.display_name = Some(val.to_string());
+                let key = val.replace(' ', "");
+                let translated = crate::translator::get_recipe_name(&key);
+                let same = java::eq_ignore_case(&translated, &key);
+                entity.display_name = Some(if same { val.to_string() } else { translated });
             } else if java::eq_ignore_case(key, "description") {
                 entity.description = Some(val.to_string());
             } else if java::eq_ignore_case(key, "buildDescription") {

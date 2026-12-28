@@ -169,8 +169,7 @@ impl ScriptObject for EnergyDefinitionScript {
                 continue;
             }
             if java::eq_ignore_case(key, "displayName") {
-                // TODO(Translator): Translator.getEntityText(val).
-                self.display_name = Some(val.to_string());
+                self.display_name = Some(crate::translator::get_name(crate::translator::Names::Entity, val));
             } else if java::eq_ignore_case(key, "r") {
                 self.color.r = parse_float(val)?;
             } else if java::eq_ignore_case(key, "g") {

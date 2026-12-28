@@ -92,6 +92,21 @@ fn install_script_get_text() {
             .with(|e| e.borrow().as_ref().map(|t| t.get_text(key, &[])))
             .unwrap_or_else(|| key.to_string())
     })));
+    pz_scripts::translator::install_get_name(Some(Box::new(|table, name| {
+        use pz_scripts::translator::Names;
+        let mut get = |t: &mut pz_text::translator::Translator| match table {
+            Names::Recipe => t.get_recipe_name(name),
+            Names::RecipeGroup => t.get_recipe_group_name(name),
+            Names::Fluid => t.get_fluid_text(name),
+            Names::Entity => t.get_entity_text(name),
+            Names::EvolvedRecipe(item) => {
+                t.set_default_item_evolved_recipe_name(item, name);
+                t.get_item_evolved_recipe_name(item, |_| Some(name.to_string()))
+            }
+        };
+        if let Some(n) = with_translator_mut(&mut get) { return n; }
+        EARLY_TRANSLATOR.with(|e| e.borrow_mut().as_mut().map(&mut get)).unwrap_or_else(|| name.to_string())
+    })));
     pz_scripts::translator::install_get_item_name(Some(Box::new(|full_type, script_name| {
         if let Some(n) =
             with_translator_mut(|t| t.get_item_name_from_full_type(full_type, script_name))

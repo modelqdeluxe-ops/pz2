@@ -480,8 +480,7 @@ impl ScriptObject for FluidDefinitionScript {
                 continue;
             }
             if java::eq_ignore_case(key, "displayName") {
-                // TODO(Translator): Translator.getFluidText(val).
-                self.display_name = val.to_string();
+                self.display_name = crate::translator::get_name(crate::translator::Names::Fluid, val);
             } else if java::eq_ignore_case(key, "colorReference") {
                 self.color_reference = Some(val.to_string());
             } else if java::eq_ignore_case("r", key) {

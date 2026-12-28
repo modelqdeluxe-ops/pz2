@@ -108,7 +108,12 @@ impl CraftRecipeGroup {
         [CraftRecipeGroup::OPEN_BOX].into_iter().find(|g| g.id() == id)
     }
 
-    /// `getTranslationName`'s key. TODO(Translator): `getRecipeGroupName`.
+    /// `getTranslationName`.
+    pub fn translation_name(self) -> String {
+        crate::translator::get_name(crate::translator::Names::RecipeGroup, &self.translation_key())
+    }
+
+    /// `getTranslationName`'s key.
     pub fn translation_key(self) -> String {
         format!("RecipeGroup_{}", self.id())
     }

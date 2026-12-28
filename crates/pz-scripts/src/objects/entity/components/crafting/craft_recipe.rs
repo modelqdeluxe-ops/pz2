@@ -648,9 +648,7 @@ impl CraftRecipe {
     /// `Load(String, Block)`.
     pub fn load_block(&mut self, sm: &ScriptManager, name: &str, block: &Block) -> ScriptResult {
         self.name = Some(name.to_string());
-        // TODO(Translator): `Translator.getRecipeName(name)`, which falls
-        // back to the name when there is no translation.
-        self.translation_name = Some(name.to_string());
+        self.translation_name = Some(crate::translator::get_recipe_name(name));
         self.base.load_common_block(block);
         let recipe = self.name.clone().unwrap_or_default();
         for value in &block.values {

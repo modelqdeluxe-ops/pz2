@@ -2408,12 +2408,13 @@ impl Item {
     /// is kept. TODO(Translator): other languages.
     fn translator_evolved_recipe_name(&self, sm: &ScriptManager, english: &str) -> String {
         let full = self.full_name();
+        let translated = crate::translator::get_name(crate::translator::Names::EvolvedRecipe(&full), english);
         sm.statics
             .items
             .borrow_mut()
             .item_evolved_recipe_name
             .entry(full)
-            .or_insert_with(|| english.to_string())
+            .or_insert(translated)
             .clone()
     }
 

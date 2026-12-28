@@ -152,8 +152,7 @@ impl NodeCollection {
         let existing = self.group_nodes.borrow().iter().find(|(g, _)| *g == group).map(|(_, n)| n.clone());
         let parent = existing.unwrap_or_else(|| {
             // `group.getTranslationName()`.
-            let key = group.translation_key();
-            let title = crate::bind_text::with_translator_mut(|t| t.get_recipe_group_name(&key)).unwrap_or(key);
+            let title = group.translation_name();
             let node = Rc::new(Node {
                 recipe: None,
                 group: Some(group),

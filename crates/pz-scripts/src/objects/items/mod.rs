@@ -81,7 +81,7 @@ pub struct Statics {
     /// `ScriptManager.tagToItemMap`, keyed by the tag's location id.
     pub tag_to_item_map: HashMap<Option<String>, Vec<Rc<RefCell<Item>>>>,
     /// `Translator.itemEvolvedRecipeName`, the part an item's
-    /// `EvolvedRecipeName` writes. TODO(Translator): translated names.
+    /// `EvolvedRecipeName` writes, translated.
     pub item_evolved_recipe_name: HashMap<String, String>,
     /// `CharacterTraitDefinition.characterTraitDefinitions` (a
     /// `LinkedHashMap` keyed by trait).

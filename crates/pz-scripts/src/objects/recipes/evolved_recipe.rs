@@ -57,9 +57,7 @@ impl EvolvedRecipe {
 
     /// `Load(String, String[])`: `key = value` entries.
     fn load_values(&mut self, name: &str, values: &[&str]) -> ScriptResult {
-        // TODO(Translator): displayName = Translator.getRecipeName(...);
-        // untranslated names fall back to the name itself.
-        self.display_name = Some(name.to_string());
+        self.display_name = Some(crate::translator::get_recipe_name(name));
         self.originalname = Some(name.to_string());
         for s in values {
             if java::trim(s).is_empty() || !s.contains('=') {
@@ -71,7 +69,7 @@ impl EvolvedRecipe {
             match key {
                 "BaseItem" => self.base_item = Some(value.to_string()),
                 "Name" => {
-                    self.display_name = Some(value.to_string());
+                    self.display_name = Some(crate::translator::get_recipe_name(value));
                     self.originalname = Some(value.to_string());
                 }
                 "ResultItem" => self.result_item = Some(value.to_string()),
