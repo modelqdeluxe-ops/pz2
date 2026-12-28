@@ -253,3 +253,23 @@ fn it_does_not_start_without_room_nor_with_what_it_does_not_take() {
     assert_eq!(m.free_outputs(), 0);
     assert!(m.is_mixed());
 }
+
+/// What a corpse or a mannequin carried as an item has with it.
+#[test]
+fn what_is_saved_inside_an_item_comes_back() {
+    use pz_inventory::shared::SharedContainer;
+    let _rack = rack();
+    let inside = SharedContainer::new(7, "mannequin").into_ref();
+    let herb = crate::bind_items::try_create_item("Base.Herb", 1.0).unwrap().unwrap();
+    inside.borrow_mut().items.push(herb);
+    let mut w = pz_inventory::io::Writer::new();
+    let back = SharedContainer::new(8, "mannequin").into_ref();
+    crate::bind_items::with_factory_env(|env, _| {
+        assert_eq!(env.registry_id("Base.Herb"), 1);
+        pz_inventory::shared_save::save_container_ref(&inside, &mut w, env).unwrap();
+        let mut r = pz_inventory::io::Reader::new(&w.buf);
+        pz_inventory::shared_load::load_container_ref(&back, &mut r, pz_world::save::WORLD_VERSION, env).unwrap();
+    });
+    let names: Vec<String> = back.borrow().items.iter().map(|i| i.borrow().get_full_type()).collect();
+    assert_eq!(names, ["Base.Herb"]);
+}

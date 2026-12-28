@@ -261,11 +261,12 @@ impl ItemContext for CharacterItemContext<'_> {
         ItemTemplate::from_script(self.sm, &s)
     }
     /// `InventoryItemFactory.CreateItem(fullType)`: the id is
-    /// `Rand.Next(2146250223) + 1233423`. STUB: the registry id is 0 (no
-    /// `WorldDictionary`), and creation draws nothing else (no visuals).
+    /// `Rand.Next(2146250223) + 1233423`. Creation draws nothing else (no
+    /// visuals).
     fn create_item(&self, full_type: &str) -> Option<InventoryItem> {
         let t = self.script(full_type)?;
-        let mut item = pz_inventory::env::create_from_template(&ScriptWeights(self.sm), t, 0);
+        let number = find_item(self.sm, full_type)?.borrow().entity.registry_id().max(0);
+        let mut item = pz_inventory::env::create_from_template(&ScriptWeights(self.sm), t, number);
         item.id = self.ctx.rand_next(2146250223) + 1233423;
         Some(item)
     }

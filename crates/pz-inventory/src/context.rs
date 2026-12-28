@@ -7,11 +7,23 @@
 //! `ScriptManager`; a [`crate::ItemContainer`] here has no parent, so the
 //! caller describes the holder instead.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::assets::ItemAssets;
 use crate::item::InventoryItem;
 use crate::template::ItemTemplate;
+
+thread_local! {
+    /// `WorldDictionary`: the items of the world being played by number.
+    static ITEM_NAMES: RefCell<HashMap<i16, String>> = RefCell::default();
+}
+
+/// The world being played has these items, by their number.
+pub fn set_item_names(names: HashMap<i16, String>) {
+    ITEM_NAMES.with(|n| *n.borrow_mut() = names);
+}
 
 /// Game state the item methods read.
 pub trait ItemContext {
@@ -55,8 +67,8 @@ pub trait ItemContext {
         })
     }
     /// `WorldDictionary.getItemTypeFromID(id)` (for `extraItems`).
-    fn item_type_from_id(&self, _id: i16) -> Option<String> {
-        None
+    fn item_type_from_id(&self, id: i16) -> Option<String> {
+        ITEM_NAMES.with(|n| n.borrow().get(&id).cloned())
     }
     /// `getFluidContainer().getAmount()` of the item, `None` without a
     /// fluid container. The default decodes the item's `FluidContainer`

@@ -59,8 +59,14 @@ pub fn install_items(env: Option<Rc<dyn ItemEnv>>) {
     ITEMS.with(|i| *i.borrow_mut() = env);
 }
 
+/// The items of the world being played by their number, as its chunks are
+/// read with.
+pub(crate) fn world_items() -> Option<Rc<dyn ItemEnv>> {
+    ITEMS.with(|i| i.borrow().clone())
+}
+
 fn items_env() -> LuaResult<Rc<dyn ItemEnv>> {
-    ITEMS.with(|i| i.borrow().clone()).ok_or_else(|| LuaError::runtime("machine: no save registries"))
+    world_items().ok_or_else(|| LuaError::runtime("machine: no save registries"))
 }
 
 /// Leaves the game: nothing of this world is kept.

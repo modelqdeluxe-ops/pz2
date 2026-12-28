@@ -376,6 +376,8 @@ pub struct RegistryInputs<'a> {
 pub fn script_items(dictionary: WorldDictionary, inputs: RegistryInputs<'_>) -> ScriptItems {
     let sm = pz_lua_api::bind_registry::shared_script_manager();
     let names = item_names(&sm);
+    let numbered = dictionary.items.iter().map(|(&id, i)| (id, i.full_type.clone())).collect();
+    pz_inventory::context::set_item_names(numbered);
     let mut items = ScriptItems::new(&sm, dictionary, &names);
     items.world_age_hours.set(inputs.world_age_hours);
     items.blood_body_parts = inputs.save_tables.blood_body_parts;

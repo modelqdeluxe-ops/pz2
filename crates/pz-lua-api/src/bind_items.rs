@@ -269,6 +269,29 @@ struct CreateEnv<'a> {
 }
 
 impl ItemEnv for CreateEnv<'_> {
+    // What a thing saved inside an item (a corpse, a mannequin) has with
+    // it is found by its number, like in a chunk.
+    fn template(&self, registry_id: i16) -> Option<Rc<pz_inventory::ItemTemplate>> {
+        crate::machines::world_items()?.template(registry_id)
+    }
+    fn exists(&self, registry_id: i16) -> bool {
+        crate::machines::world_items().map_or(true, |w| w.exists(registry_id))
+    }
+    fn full_type(&self, registry_id: i16) -> Option<String> {
+        crate::machines::world_items()?.full_type(registry_id)
+    }
+    fn registry_id(&self, full_type: &str) -> i16 {
+        crate::machines::world_items().map_or(-1, |w| w.registry_id(full_type))
+    }
+    fn obsolete(&self, full_type: &str) -> bool {
+        crate::machines::world_items().is_some_and(|w| w.obsolete(full_type))
+    }
+    fn script_dictionary_name(&self, register: &str, id: i16) -> Option<Option<String>> {
+        crate::machines::world_items()?.script_dictionary_name(register, id)
+    }
+    fn recorded_media_name(&self, index: i16) -> Option<Option<String>> {
+        crate::machines::world_items().map_or(Some(None), |w| w.recorded_media_name(index))
+    }
     fn components(&self) -> &dyn pz_inventory::component::ComponentCodec {
         match &self.codec {
             Some(c) => c,

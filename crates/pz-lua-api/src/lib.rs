@@ -83,6 +83,7 @@ pub mod new_chunk;
 /// The furniture that makes things by itself: the drying racks.
 pub mod machines {
     pub use crate::bind_craft_recipe_manager::machine::{install_items, reset, step};
+    pub(crate) use crate::bind_craft_recipe_manager::machine::world_items;
 }
 pub mod bind_iso_enums;
 pub mod bind_java_util;
