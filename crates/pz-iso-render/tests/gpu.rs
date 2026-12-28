@@ -217,7 +217,7 @@ fn cube(id: u64, h: f32) -> pz_render::model::MeshData {
 fn model_lands_on_its_square_and_depth_tests_against_tiles() {
     let _gpu_test_guard = serialized_gpu_test("model_lands_on_its_square_and_depth_tests_against_tiles");
     use pz_iso_render::models::{fill_lights, ModelBasis, ModelCamera};
-    use pz_render::model::{ModelDraw, ModelPass};
+    use pz_render::model::{ModelDraw, ModelPlace, ModelPass};
     let Ok(mut gpu) = pz_gpu::Gpu::new_headless(256, 128) else {
         gpu_test_stage("model_lands_on_its_square_and_depth_tests_against_tiles", "headless GPU unavailable; test skipped");
         return;
@@ -234,18 +234,13 @@ fn model_lands_on_its_square_and_depth_tests_against_tiles() {
         let (lights, ambient) = fill_lights(pz_iso_render::color::ColorInfo::WHITE, [x, y, 0.0], 0.0);
         DrawCmd::Model(Box::new(ModelDraw {
             mesh: Rc::new(cube(1, 0.4)),
-            texture: Some(white.clone()),
-            mvp: mvp.0,
+            texture: white.id,
             transform: identity,
+            place: Rc::new(ModelPlace { mvp: mvp.0, target_depth: mc.target_depth(&mvp, x, y, 0.0, 1e-4), final_scale: 1.0, lights, ambient, alpha: 1.0 }),
             palette: Rc::new(Vec::new()),
-            target_depth: mc.target_depth(&mvp, x, y, 0.0, 1e-4),
-            final_scale: 1.0,
             uv_scale: [1.0, 1.0],
-            lights,
-            ambient,
             tint: [1.0, 0.0, 0.0],
             hue: 0.0,
-            alpha: 1.0,
             pass: ModelPass::Character { cull: true },
         }))
     };
@@ -384,18 +379,13 @@ fn body_atlas_keeps_coverage_alpha() {
         mvp[3][2] = z;
         DrawCmd::Model(Box::new(ModelDraw {
             mesh: Rc::new(cube(id, h)),
-            texture: Some(white.clone()),
-            mvp,
+            texture: white.id,
             transform: pz_iso_render::trees::Mat4::identity().0,
+            place: Rc::new(ModelPlace { mvp, target_depth: 0.5, final_scale: 1.0, lights: [none; 5], ambient: [1.0; 3], alpha }),
             palette: Rc::new(Vec::new()),
-            target_depth: 0.5,
-            final_scale: 1.0,
             uv_scale: [1.0, 1.0],
-            lights: [none; 5],
-            ambient: [1.0; 3],
             tint,
             hue: 0.0,
-            alpha,
             pass: ModelPass::AnimatedModel { cull: false },
         }))
     };

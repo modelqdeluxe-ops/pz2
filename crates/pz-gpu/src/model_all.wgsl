@@ -2,6 +2,7 @@ enable wgpu_binding_array;
 
 @group(0) @binding(0) var<storage, read> model_blocks: array<Model>;
 @group(0) @binding(1) var<storage, read> bones_blocks: array<Bones>;
+@group(0) @binding(3) var<storage, read> place_blocks: array<Place>;
 @group(0) @binding(2) var samplers: binding_array<sampler, 16>;
 @group(1) @binding(0) var textures: binding_array<texture_2d<f32>, TEXTURES>;
 

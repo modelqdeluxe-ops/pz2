@@ -443,9 +443,9 @@ fn draws_follow_tree_order_with_lights() {
     };
     let draws: Vec<_> = render_character(&slot, &frame, &mc, &Res)
         .into_iter()
-        .map(|d| match d {
-            pz_render::DrawCmd::Model(d) => d,
-            other => panic!("not a model: {other:?}"),
+        .flat_map(|d| match d {
+            pz_render::DrawCmd::Models(all) => all.to_vec(),
+            other => panic!("not models: {other:?}"),
         })
         .collect();
     // body, shirt, beard, hair

@@ -10,9 +10,13 @@
 //! A horde of thousands does not fit in a frame even so. The world gives
 //! the zombies a time ([`HordeTime`]) and, when they need more, they wait
 //! longer: first the ones out of sight, the most those that only stand
-//! there, then the ones on the screen that the player has behind (with the
-//! full view), and if that is not enough the ones in sight. The ones at
+//! there, then the ones around that the player has behind, and if that is not enough the ones in sight. The ones at
 //! arm's length never do.
+//!
+//! Nor does a horde fit in every card. The game draws the 510 zombies that
+//! matter most (`IsoWorld.sceneCullZombies`). Here all of them are drawn
+//! while the computer keeps the pace; when it does not, the farthest are left
+//! out, down to those 510 ([`Reach`]).
 
 use std::time::Duration;
 
@@ -20,6 +24,7 @@ use pz_characters::character::SimContext;
 use pz_characters::character::zombie::ZombieTurn;
 use pz_lua_api::bind_character_sim::LuaGameCharacter;
 
+use crate::eyes::{self, Eyes};
 use crate::iso_world::IsoWorld;
 use crate::sim::FrameSim;
 
@@ -65,7 +70,7 @@ const PACES: [Pace; 14] = [
     // In sight, or close.
     pace(0.0, (1.0 / 20.0, 3.0), IN_SIGHT),
     pace(SEEN_FAR, (1.0 / 12.0, 4.0), IN_SIGHT),
-    // On the screen, where the player is not looking.
+    // Around the player, where they are not looking.
     pace(0.0, (1.0 / 12.0, 4.0), BEHIND),
     pace(SEEN_FAR, (1.0 / 10.0, 5.0), BEHIND),
     // Out of sight, on their way somewhere, by distance. A step has to be
@@ -215,6 +220,7 @@ pub struct HordeTime {
     pub(crate) turns_now: Vec<(i32, f32)>,
     /// How many of each kind.
     counts: [u32; PACES.len()],
+    reach: Reach,
 }
 
 /// One of the horde, when the turns were given out.
@@ -227,6 +233,10 @@ struct Told {
     near: bool,
     /// A player sees or could see where it is, or it is next to one.
     seen: bool,
+    /// If it is on a screen, how far for [`Reach`]; if not, infinity.
+    far: f32,
+    /// A player begins to see it.
+    appearing: bool,
     /// Where it was then.
     x: f32,
     y: f32,
@@ -238,9 +248,54 @@ const ALLOWED: f32 = 4.0;
 /// However dear they are, this many turns a frame.
 const AT_LEAST: f32 = 60.0;
 
+/// The zombies the game draws at most (`sceneCullZombies`), and where to
+/// begin leaving some out.
+const FEWEST: f32 = 510.0;
+const MANY: f32 = 2000.0;
+/// One the player has behind counts as if it were this much farther.
+const BEHIND_BY: f32 = 8.0;
+/// Over how many squares they fade away.
+const FADE: f32 = 2.0;
+
+/// How far the zombies on the screen are drawn, in squares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reach(f32);
+
+impl Reach {
+    const ALL: Reach = Reach(f32::INFINITY);
+
+    /// How many of them, `short` of time or not ([`crate::effort`]).
+    fn most(short: f32) -> usize {
+        if short <= 0.0 { usize::MAX } else { (FEWEST + (MANY - FEWEST) * (1.0 - short)) as usize }
+    }
+
+    /// Of one at `distance`, how much is drawn.
+    fn drawn(self, distance: f32) -> f32 {
+        ((self.0 - distance) / FADE).clamp(0.0, 1.0)
+    }
+
+    /// A little closer to where only `most` of those at `distances` are
+    /// drawn: the edge moves, nobody disappears at once.
+    fn towards(self, distances: &mut [f32], most: usize) -> Reach {
+        let farthest = distances.iter().copied().fold(0.0, f32::max) + FADE;
+        let to = if distances.len() <= most {
+            f32::INFINITY
+        } else {
+            distances.select_nth_unstable_by(most, f32::total_cmp).1.max(TOUCHING + FADE)
+        };
+        if to < self.0 {
+            Reach((self.0.min(farthest) - 0.5).max(to))
+        } else if self.0 > farthest {
+            Reach::ALL
+        } else {
+            Reach((self.0 + 0.1).min(to))
+        }
+    }
+}
+
 impl Default for HordeTime {
     fn default() -> Self {
-        HordeTime { allowed: None, turn: 0.01, spent: 0.0, turns: 0, stretch: Stretch::default(), told: Vec::new(), places: Vec::new(), fresh: false, turns_now: Vec::new(), counts: [0; PACES.len()] }
+        HordeTime { allowed: None, turn: 0.01, spent: 0.0, turns: 0, stretch: Stretch::default(), told: Vec::new(), places: Vec::new(), fresh: false, turns_now: Vec::new(), counts: [0; PACES.len()], reach: Reach::ALL }
     }
 }
 
@@ -421,12 +476,18 @@ impl IsoWorld {
         // the squares are asked for one by one: only here, by this thread.
         let sights: Option<Vec<_>> = players.iter().map(|p| pz_lua_api::bind_world::square_queries::sight(p.0)).collect();
         let sights: Option<Vec<&pz_world::sight::Sight>> = sights.as_ref().map(|s| s.iter().map(|s| &**s).collect());
+        let eyes = Eyes::of_the_players(sim.multiplier);
+        // Those the player has behind are on the screen too.
+        let full = pz_world_render::lighting::full_view();
         if sights.is_none() {
             for z in self.zombies.iter_mut() {
                 let at = (z.vars.x.floor() as i32, z.vars.y.floor() as i32, z.vars.z.floor() as i32);
-                z.turn.seen = players
-                    .iter()
-                    .any(|(n, ..)| pz_lua_api::bind_world::square_queries::square_vis(*n, at.0, at.1, at.2) & 6 != 0);
+                let sees = |i: usize| {
+                    let vis = pz_lua_api::bind_world::square_queries::square_vis(eyes[i].player as i32, at.0, at.1, at.2);
+                    (vis & 2 != 0, vis & 4 != 0)
+                };
+                // SAFETY: nobody else has it.
+                unsafe { eyes::look(&mut **z, &eyes, full, sees) };
             }
         }
         // How long each waits depends on how many of each kind there are:
@@ -452,32 +513,38 @@ impl IsoWorld {
             // Nor so: four frames for those on the screen instead of three.
             waits[1..HIDDEN].iter_mut().for_each(|w| *w *= 1.0 + 0.34 * crate::effort::short_of_time());
         }
-        // The ones out of sight are on the screen too.
-        let full = pz_world_render::lighting::full_view();
+        let reach = self.horde.reach;
         let mut told = std::mem::take(&mut self.horde.told);
         // SAFETY: of each it reads plain values and changes only its turn.
         unsafe {
             pz_jobs::change(&mut self.zombies, LuaGameCharacter::WAITS, &mut told, |_, z: *mut LuaGameCharacter| {
+                let appearing = sights.as_ref().is_some_and(|sights| {
+                    let at = ((*z).vars.x.floor() as i32, (*z).vars.y.floor() as i32, (*z).vars.z.floor() as i32);
+                    eyes::look(z, &eyes, full, |i| sights[i].sees(at))
+                });
                 let turn = &mut (*z).turn;
                 // A square more: they move a little until it is used.
                 let near = players
                     .iter()
                     .any(|(_, px, py, _)| ((*z).vars.x - px).abs() < NEAR + 1.0 && ((*z).vars.y - py).abs() < NEAR + 1.0);
                 let mut k = ALWAYS;
-                (turn.resting, turn.strides) = (false, 0.0);
+                let mut far = f32::INFINITY;
+                (turn.resting, turn.strides, turn.drawn) = (false, 0.0, 1.0);
                 // One that burns or falls as a ragdoll is never left waiting.
                 if tiered && !players.is_empty() && !(*z).vars.on_fire && !(*z).vars.ragdoll_fall {
                     let (x, y) = ((*z).vars.x, (*z).vars.y);
                     let distance = players.iter().map(|(_, px, py, _)| (x - px).hypot(y - py)).fold(f32::INFINITY, f32::min);
                     if distance >= touching {
-                        if let Some(sights) = &sights {
-                            let at = (x.floor() as i32, y.floor() as i32, (*z).vars.z.floor() as i32);
-                            turn.seen = sights.iter().map(|s| s.sees(at)).any(|(can, could)| can || could);
+                        let visible = turn.alpha.iter().any(|a| *a > 0.0);
+                        let mut shown = (turn.seen || visible) && shows.as_ref().is_none_or(|s| s.iter().any(|f| f.sees(x, y, (*z).vars.z, OUT_OF_SCREEN)));
+                        if shown && visible {
+                            far = distance + if turn.seen { 0.0 } else { BEHIND_BY };
+                            turn.drawn = reach.drawn(far);
+                            shown = distance >= CLOSE && turn.drawn > 0.0;
                         }
-                        let shown = distance >= CLOSE
-                            && (turn.seen || full)
-                            && shows.as_ref().is_none_or(|s| s.iter().any(|f| f.sees(x, y, (*z).vars.z, OUT_OF_SCREEN)));
-                        let shown = match (shown, turn.seen) {
+                        // With the full view the ones behind are drawn; without
+                        // it nobody sees them until the player turns round.
+                        let shown = match (shown, turn.seen && visible) {
                             (false, _) => UNSHOWN,
                             (true, false) => BEHIND,
                             (true, true) => IN_SIGHT,
@@ -490,13 +557,15 @@ impl IsoWorld {
                     }
                 }
                 advance(turn, (*z).id, step, waits[k]);
-                Told { id: (*z).id, share: turn.share, kind: k as u8, near, seen: k == ALWAYS || turn.seen, x: (*z).vars.x, y: (*z).vars.y, z: (*z).vars.z }
+                Told { id: (*z).id, share: turn.share, kind: k as u8, near, seen: k == ALWAYS || turn.seen, far, appearing, x: (*z).vars.x, y: (*z).vars.y, z: (*z).vars.z }
             });
         }
         let mut counts = [0u32; PACES.len()];
         for t in &told {
             counts[usize::from(t.kind)] += 1;
         }
+        let mut distances: Vec<f32> = told.iter().map(|t| t.far).filter(|d| d.is_finite()).collect();
+        self.horde.reach = reach.towards(&mut distances, Reach::most(crate::effort::short_of_time()));
         self.horde.turns_now.clear();
         self.horde.turns_now.extend(told.iter().filter(|t| t.share > 0.0).map(|t| (t.id, t.share)));
         self.horde.turns += self.horde.turns_now.len() as u32;
@@ -508,6 +577,7 @@ impl IsoWorld {
             sounds.longest_wait = (longest.ceil() as i32 + 2).max(sounds.longest_wait - 1);
         }
         *sim.in_sight.borrow_mut() = Some(std::rc::Rc::new(told.iter().filter(|t| t.seen).map(|t| t.id).collect()));
+        self.appear_indoors(told.iter().enumerate().filter(|(_, t)| t.appearing).map(|(i, _)| i), &eyes);
         self.horde.told = told;
         self.horde.fresh = true;
         self.horde.counts = counts;
@@ -684,7 +754,7 @@ mod tests {
             })
             .collect();
         let told = |z: &LuaGameCharacter| Told {
-            id: z.id, share: z.turn.share, kind: 0, near: true, seen: true, x: z.vars.x, y: z.vars.y, z: 0.0,
+            id: z.id, share: z.turn.share, kind: 0, near: true, seen: true, appearing: false, far: 0.0, x: z.vars.x, y: z.vars.y, z: 0.0,
         };
         let horde = HordeTime {
             told: zombies.iter().map(|z| told(z)).collect(),
@@ -705,6 +775,34 @@ mod tests {
         }
         // Another list than the one that was told: all of them.
         assert_eq!(horde.may_touch(&zombies[1..], std::iter::empty()).len(), zombies.len() - 1);
+    }
+
+    /// A computer with time to spare draws the whole horde; one without it,
+    /// no fewer than the game, and it gets there little by little.
+    #[test]
+    fn the_farthest_of_a_horde_are_left_out() {
+        assert_eq!(Reach::most(0.0), usize::MAX);
+        assert_eq!(Reach::most(1.0), 510);
+        // One in each square's hundredth, up to 30 squares.
+        let crowd: Vec<f32> = (0..3000).map(|i| i as f32 / 100.0).collect();
+        let settled = |mut r: Reach, short: f32| {
+            for _ in 0..600 {
+                let before = r.0;
+                r = r.towards(&mut crowd.clone(), Reach::most(short));
+                assert!(before > 32.0 || (before - r.0).abs() <= 0.5 + 1e-3 || r == Reach::ALL, "{before} {r:?}");
+            }
+            r
+        };
+        let all = settled(Reach::ALL, 0.0);
+        assert_eq!(all, Reach::ALL);
+        assert_eq!(all.drawn(29.0), 1.0);
+        let some = settled(all, 0.5);
+        assert!((12.0..13.0).contains(&some.0), "{some:?}");
+        // Never those at arm's length.
+        let few = settled(some, 1.0);
+        assert_eq!(few, Reach(TOUCHING + FADE));
+        assert_eq!((few.drawn(TOUCHING), few.drawn(TOUCHING + FADE)), (1.0, 0.0));
+        assert_eq!(settled(few, 0.0), Reach::ALL);
     }
 
     #[test]

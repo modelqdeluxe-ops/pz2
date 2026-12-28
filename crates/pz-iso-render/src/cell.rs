@@ -177,6 +177,10 @@ impl<'a> ChunkRenderer<'a> {
         self.surfaces.as_ref().filter(|s| s.settings.blood_decals != 0).map(|s| s.world_age_hours)
     }
 
+    pub(crate) fn ambient(&self) -> f32 {
+        self.surfaces.as_ref().map_or(1.0, |s| s.ambient)
+    }
+
     fn recording(&self) -> Option<Recording<'a>> {
         self.render_infos.map(|(infos, player)| Recording { infos, player, current: None })
     }
@@ -231,7 +235,7 @@ impl ChunkRenderer<'_> {
                 minus_floor.push(*sq);
             }
         }
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: Some(tex), depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: Some(tex), depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient() };
         for sq in &solid_floor {
             for (i, obj) in sq.objects.iter().enumerate() {
                 if alpha::render_layer(cv, sq, obj) == Layer::Floor {
@@ -273,7 +277,7 @@ impl ChunkRenderer<'_> {
 
     /// `renderTranslucentFloorObjects` for level `z`.
     pub fn render_translucent_floors(&self, squares: &[&RenderSquare], z: i32, out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient() };
         let cv = self.cutaways.as_ref();
         let at_level: Vec<&RenderSquare> = squares.iter().copied().filter(|s| s.z == z && cv.is_none_or(|cv| cv.is_visible(s))).collect();
         let has = |sq: &RenderSquare, l: &[Layer]| sq.objects.iter().any(|o| l.contains(&alpha::render_layer(cv, sq, o)));
@@ -291,7 +295,7 @@ impl ChunkRenderer<'_> {
 
     /// `renderTranslucentObjects` for level `z`.
     pub fn render_translucent_objects(&self, squares: &[&RenderSquare], z: i32, out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient() };
         let cv = self.cutaways.as_ref();
         let at_level: Vec<&RenderSquare> = squares.iter().copied().filter(|s| s.z == z && cv.is_none_or(|cv| cv.is_visible(s))).collect();
         let has = |sq: &RenderSquare, l: &[Layer]| sq.objects.iter().any(|o| l.contains(&alpha::render_layer(cv, sq, o)));
@@ -329,7 +333,7 @@ impl ChunkRenderer<'_> {
     /// squares, levels ascending) whose objects are not drawn in the
     /// translucent pass (those draw theirs there).
     pub fn render_animated_attachments(&self, squares: &[&RenderSquare], out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: None, wall_blood: None };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: None, wall_blood: None, ambient: self.ambient() };
         let cv = self.cutaways.as_ref();
         ctx.out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
         ctx.out.push(DrawCmd::DepthFunc(gl::LEQUAL));
@@ -1148,10 +1152,7 @@ fn render_not_door_or_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &Ren
     let mut col = prepare_color(ctx, obj, sq.light_info);
     let highlighted = highlight(ctx, obj).is_some();
     if sprite.force_ambient && !highlighted {
-        // RenderSettings ambient for the player; noon is full ambient.
-        col.r = obj.tint[0];
-        col.g = obj.tint[1];
-        col.b = obj.tint[2];
+        [col.r, col.g, col.b] = obj.tint.map(|t| ctx.ambient * t);
     }
     let offset_y = obj.offset_y + obj.render_y_offset * pz_render::iso::TILE_SCALE as f32;
     sprite::render(

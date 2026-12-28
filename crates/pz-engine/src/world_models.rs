@@ -837,11 +837,10 @@ impl WorldModels {
         // The flash gives light, it takes none.
         if let Some(texture) = fires.and_then(|f| f.1) {
             for d in &mut drawn.draws {
-                if let pz_render::DrawCmd::Model(m) = d {
-                    if m.texture.as_ref().is_some_and(|t| t.name == texture.name) {
-                        m.ambient = [1.0; 3];
-                        m.lights = Default::default();
-                    }
+                let pz_render::DrawCmd::Models(all) = d else { continue };
+                for m in Rc::make_mut(all).iter_mut().filter(|m| m.texture.is_some() && m.texture == texture.id) {
+                    m.ambient = [1.0; 3];
+                    m.lights = Default::default();
                 }
             }
         }

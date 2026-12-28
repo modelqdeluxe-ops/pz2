@@ -11,19 +11,25 @@
 override MIP_BIAS: f32 = 0.0;
 
 struct Model {
-    mvp: mat4x4<f32>,
     transform: mat4x4<f32>,
-    light_dir: array<vec4<f32>, 5>,
-    light_col: array<vec4<f32>, 5>,
-    ambient: vec4<f32>,
+    // Tint, HueChange.
     tint: vec4<f32>,
-    // targetDepth, FinalScale, HueChange, Alpha.
-    params: vec4<f32>,
-    // UVScale, target y flip (-1 when drawing into a texture), unused.
-    extra: vec4<f32>,
-    // For `model_all.wgsl`: texture, sampler, palette, unused.
+    // UVScale, unused.
+    uv_scale: vec4<f32>,
+    // For `model_all.wgsl`: texture, sampler, palette, place.
     ids: vec4<u32>,
     pad: array<vec4<f32>, 9>,
+};
+
+// What the draws of a character share.
+struct Place {
+    mvp: mat4x4<f32>,
+    light_dir: array<vec4<f32>, 5>,
+    light_col: array<vec4<f32>, 5>,
+    // Ambient, target y flip (-1 when drawing into a texture).
+    ambient: vec4<f32>,
+    // targetDepth, FinalScale, unused, Alpha.
+    params: vec4<f32>,
 };
 
 // The bones, shared by the draws of a character.
@@ -40,18 +46,19 @@ struct VsOut {
 
 fn finish(draw: u32, local: vec4<f32>, normal: vec3<f32>, uv: vec2<f32>) -> VsOut {
     let m = &MODEL(draw);
+    let at = &PLACE(draw);
     var p = local;
-    p = vec4<f32>(p.xyz * m.params.y, p.w);
-    var o = m.mvp * p;
+    p = vec4<f32>(p.xyz * at.params.y, p.w);
+    var o = at.mvp * p;
     // HighResDepthMultiplier is 0 outside high-res chunk textures, so the
     // origin term drops out.
     var clip = (o.z / o.w + 1.0) / 2.0;
-    clip = clip + m.params.x - 0.5;
+    clip = clip + at.params.x - 0.5;
     var out: VsOut;
     // GL window depth `clip`; wgpu takes clip-space z in 0..w.
-    out.pos = vec4<f32>(o.x, o.y * m.extra.z, clip * o.w, o.w);
+    out.pos = vec4<f32>(o.x, o.y * at.ambient.w, clip * o.w, o.w);
     out.normal = normal;
-    out.uv = uv * m.extra.xy;
+    out.uv = uv * m.uv_scale.xy;
     out.draw = draw;
     return out;
 }
@@ -99,23 +106,24 @@ fn hue_shift(col: vec3<f32>, amount: f32) -> vec3<f32> {
 @fragment
 fn fs_model(in: VsOut) -> @location(0) vec4<f32> {
     let m = &MODEL(in.draw);
+    let at = &PLACE(in.draw);
     let n = normalize(in.normal);
     let t = TEXEL(in.draw, in.uv);
     if (t.a < 0.01) {
         discard;
     }
     var col = t.rgb;
-    if (m.params.z != 0.0) {
-        col = hue_shift(col, m.params.z);
+    if (m.tint.w != 0.0) {
+        col = hue_shift(col, m.tint.w);
     }
     var lighting = vec3<f32>(0.0);
     for (var i = 0; i < 5; i = i + 1) {
-        let d = max(dot(n, normalize(m.light_dir[i].xyz)), 0.0);
-        lighting = lighting + m.light_col[i].xyz * d;
+        let d = max(dot(n, normalize(at.light_dir[i].xyz)), 0.0);
+        lighting = lighting + at.light_col[i].xyz * d;
     }
-    lighting = min(lighting + m.ambient.xyz, vec3<f32>(1.0));
+    lighting = min(lighting + at.ambient.xyz, vec3<f32>(1.0));
     col = col * m.tint.xyz * lighting;
-    let a = m.params.w;
+    let a = at.params.w;
     // GL alpha test GREATER 0.01 on top of the shader's own discard.
     if (!(a * t.a > 0.01)) {
         discard;

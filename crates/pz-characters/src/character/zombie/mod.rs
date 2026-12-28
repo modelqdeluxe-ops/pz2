@@ -184,7 +184,7 @@ pub struct ZombieTurn {
     pub still: bool,
     /// And it was one of those that run.
     pub runs: bool,
-    /// The last time somebody looked, a player could see its square.
+    /// A player sees its square, or could if they turned round.
     pub seen: bool,
     /// This turn is that of one that stands there and nobody looks at.
     pub resting: bool,
@@ -193,11 +193,17 @@ pub struct ZombieTurn {
     /// While it only walks on, for how many seconds at most it does without
     /// going through its animation; 0 where a player may see it.
     pub strides: f32,
+    /// How much of it is drawn, from 0 to 1: a computer that cannot draw all
+    /// of a horde leaves out the farthest.
+    pub drawn: f32,
+    /// How much of it each local player sees (`IsoObject.alpha`), whoever it
+    /// is but a player.
+    pub alpha: [f32; 4],
 }
 
 impl Default for ZombieTurn {
     fn default() -> Self {
-        ZombieTurn { share: 1.0, owed: 0.0, left: 0.0, still: false, runs: false, seen: false, resting: false, thought: 0, strides: 0.0 }
+        ZombieTurn { share: 1.0, owed: 0.0, left: 0.0, still: false, runs: false, seen: false, resting: false, thought: 0, strides: 0.0, drawn: 1.0, alpha: [0.0; 4] }
     }
 }
 

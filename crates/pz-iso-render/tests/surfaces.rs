@@ -80,7 +80,7 @@ fn ground(name: &str, tex: Texture) -> Rc<SpriteInfo> {
 }
 
 fn surfaces<'a>(world: &'a GridWorld, textures: &'a Textures, settings: SurfaceSettings, climate: ClimateInputs, puddles: PuddlesState) -> Surfaces<'a> {
-    Surfaces { settings, climate, water: WaterState::default(), puddles, sky: SkyReflection::default(), world_age_hours: 0.0, meta_grid_min_x: 0, world, textures, frame: Default::default(), rain: None, fish: None }
+    Surfaces { settings, climate, water: WaterState::default(), puddles, sky: SkyReflection::default(), world_age_hours: 0.0, ambient: 1.0, meta_grid_min_x: 0, world, textures, frame: Default::default(), rain: None, fish: None }
 }
 
 /// Chunk (0, 0) level 0 recorded and composited into the main target,

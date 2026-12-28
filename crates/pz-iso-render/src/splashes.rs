@@ -370,7 +370,7 @@ mod tests {
             water: Default::default(),
             puddles: Default::default(),
             sky: Default::default(),
-            world_age_hours: 0.0,
+            world_age_hours: 0.0, ambient: 1.0,
             meta_grid_min_x: 0,
             world: &W,
             textures: &W,

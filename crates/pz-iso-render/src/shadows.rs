@@ -95,18 +95,9 @@ impl Shadow {
     /// The model-view `render` draws this shadow with: the model camera at
     /// the shadow's origin, x and z mirrored, lowered to the feet
     /// (`-0.72`), then tilted to the slope.
-    // The original writes the angles as float literals.
-    #[allow(clippy::approx_constant)]
     pub fn model_view(&self, cam: &ModelCamera) -> Mat4 {
-        let ts = iso::TILE_SCALE as f32 / 2.0;
-        let dif_x = self.ox - cam.cx;
-        let dif_y = self.oy - cam.cy;
-        let dif_z = (self.oz - cam.cz) * LEVEL_HEIGHT;
-        let mut mv = Mat4::scaling(crate::models::core_scale())
-            .scale(ts, ts, ts)
-            .rotate_x(0.523_598_8)
-            .rotate_y(2.356_194_5)
-            .translate(-dif_x, dif_z, -dif_y)
+        let mut mv = cam
+            .iso_model_view(self.ox, self.oy, self.oz)
             .scale(-1.0, 1.0, -1.0)
             .translate(0.0, -0.719_999_97, 0.0);
         if self.slope_angle_x != 0.0 {
@@ -120,7 +111,7 @@ impl Shadow {
 
     /// The shadow's quad (`addQuadDepth`): corners projected to normalised
     /// device coordinates, each with its square depth.
-    pub fn quad(&self, cam: &ModelCamera) -> DrawCmd {
+    pub fn quad(self, cam: &ModelCamera) -> DrawCmd {
         let mvp = cam.mvp(&self.model_view(cam));
         let pos: [[f32; 3]; 4] = std::array::from_fn(|i| {
             let [x, y] = self.corners[i];
@@ -129,7 +120,7 @@ impl Shadow {
         });
         let [r, g, b, a] = self.rgba;
         DrawCmd::ProjectedDepthQuad {
-            texture: self.texture.clone(),
+            texture: self.texture,
             pos,
             uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             color: crate::color::to_abgr(r, g, b, a),
@@ -276,18 +267,12 @@ impl Shadows {
     /// `renderMain(z)`: draws (and removes) the shadows whose origin is on
     /// level `z`.
     pub fn render_main(&mut self, z: i32, cam: &ModelCamera, out: &mut Vec<DrawCmd>) {
-        let mut level = Vec::new();
-        self.shadows.retain(|s| {
-            if fastfloor(s.oz) == z {
-                level.push(s.clone());
-                false
-            } else {
-                true
-            }
-        });
-        if level.is_empty() {
+        let here = |s: &Shadow| fastfloor(s.oz) == z;
+        if !self.shadows.iter().any(here) {
             return;
         }
+        let (level, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.shadows).into_iter().partition(here);
+        self.shadows = others;
         out.extend([
             DrawCmd::GlEnable(gl::DEPTH_TEST),
             DrawCmd::DepthFunc(gl::LEQUAL),
@@ -295,7 +280,7 @@ impl Shadows {
             // IndieGL.glDefaultBlendFuncA.
             DrawCmd::BlendFunc(gl::ONE, gl::ONE_MINUS_SRC_ALPHA),
         ]);
-        out.extend(level.iter().map(|s| s.quad(cam)));
+        out.extend(level.into_iter().map(|s| s.quad(cam)));
         // GLStateRenderThread.restore: the sprite renderer's default blend.
         out.push(DrawCmd::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA));
     }

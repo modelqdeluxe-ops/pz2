@@ -316,6 +316,8 @@ pub enum DrawCmd {
     AtlasQuad { id: u64, pos: [[f32; 2]; 4], uv: [[f32; 2]; 4], color: u32, depth: [f32; 2] },
     /// A 3D model draw (`basicEffect`), depth-tested against the world.
     Model(Box<model::ModelDraw>),
+    /// The models of a character, one after another.
+    Models(std::rc::Rc<Vec<model::ModelDraw>>),
     /// A vehicle mesh (`Model.DrawVehicle` with a vehicle shader).
     VehicleModel(Box<model::VehicleDraw>),
     /// `ModelOutlines.fboA.startDrawing(clear, true)` (after

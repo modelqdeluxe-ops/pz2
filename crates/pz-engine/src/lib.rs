@@ -18,6 +18,7 @@ pub mod game_window;
 #[cfg(test)]
 mod horde_tests;
 mod effort;
+mod eyes;
 pub mod guard;
 pub mod ingame;
 pub mod iso_world;

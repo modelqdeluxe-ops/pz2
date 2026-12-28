@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use pz_render::model::{
-    MeshData, MeshKind, ModelDraw, ModelLight, ModelPass, VehicleDraw, VehicleShader,
+    MeshData, MeshKind, ModelDraw, ModelPlace, ModelLight, ModelPass, VehicleDraw, VehicleShader,
     VehicleUniforms,
 };
 use pz_render::{DrawCmd, Texture, TextureManager};
@@ -38,20 +38,12 @@ fn draw(shader: VehicleShader, textures: [Option<Texture>; 10], u: VehicleUnifor
         base: ModelDraw {
             mesh: quad(),
             texture: None,
-            mvp: identity,
             transform: identity,
+            place: Rc::new(ModelPlace { mvp: identity, target_depth: 0.5, final_scale: 1.0, lights: [ModelLight { direction: [0.0, 1.0, 0.0], colour: [0.0; 3], }; 5], ambient: [1.0; 3], alpha: 1.0 }),
             palette: Rc::new(Vec::new()),
-            target_depth: 0.5,
-            final_scale: 1.0,
             uv_scale: [1.0, 1.0],
-            lights: [ModelLight {
-                direction: [0.0, 1.0, 0.0],
-                colour: [0.0; 3],
-            }; 5],
-            ambient: [1.0; 3],
             tint: [1.0; 3],
             hue: 0.0,
-            alpha: 1.0,
             pass: ModelPass::Character { cull: true },
         },
         shader,

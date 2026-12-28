@@ -13,6 +13,7 @@ use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 /// A frame with everything recorded.
 pub(crate) struct Frame {
@@ -26,8 +27,10 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    fn send(self, queue: &wgpu::Queue) {
+    fn send(self, queue: &wgpu::Queue, took: &AtomicU64) {
+        let start = Instant::now();
         queue.submit(self.before.into_iter().chain([self.encoder.finish()]));
+        took.store(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         if let Some(times) = self.times {
             times.sent();
         }
@@ -42,6 +45,8 @@ impl Frame {
 struct Progress {
     given: AtomicU64,
     sent: AtomicU64,
+    /// What the last one took to be told to the driver, in nanoseconds.
+    took: AtomicU64,
     sleeping: Mutex<()>,
     more: Condvar,
 }
@@ -100,7 +105,7 @@ impl Queue {
         let handle = std::thread::Builder::new().name("frame sender".into()).spawn(move || {
             while let Ok(frame) = todo.recv() {
                 let _sent = Sent(&done);
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame.send(&cards)));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame.send(&cards, &done.took)));
             }
         });
         let thread = Thread { frames: handle.is_ok().then_some(frames), handle: handle.ok() };
@@ -109,17 +114,22 @@ impl Queue {
 
     /// Sends a frame, after those given before.
     pub fn send(&self, frame: Frame) {
-        let Some(frames) = &self.thread.frames else { return frame.send(self) };
+        let Some(frames) = &self.thread.frames else { return frame.send(self, &self.progress.took) };
         self.progress.given.fetch_add(1, Ordering::Relaxed);
         if let Err(back) = frames.send(frame) {
             let _sent = Sent(&self.progress);
-            back.0.send(&self.queue);
+            back.0.send(&self.queue, &self.progress.took);
         }
     }
 
     /// Which frame was given last: see [`Queue::wait_for`].
     pub fn given(&self) -> u64 {
         self.progress.given.load(Ordering::Relaxed)
+    }
+
+    /// The processor's time to tell the driver the last frame that was sent.
+    pub fn took(&self) -> Duration {
+        Duration::from_nanos(self.progress.took.load(Ordering::Relaxed))
     }
 
     /// Until the frames up to this one are sent.

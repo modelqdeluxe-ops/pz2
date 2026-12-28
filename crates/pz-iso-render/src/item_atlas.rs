@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use pz_render::iso::{self, x_to_screen, y_to_screen, TILE_SCALE};
-use pz_render::model::{MeshData, ModelDraw, ModelLight, ModelPass};
+use pz_render::model::{MeshData, ModelDraw, ModelPlace, ModelLight, ModelPass};
 use pz_render::{gl, DrawCmd, Texture};
 
 use crate::atlas::{item_depth_draw, AtlasEntry, Atlases, Checksummer};
@@ -269,22 +269,17 @@ fn model_draw(
     );
     ModelDraw {
         mesh: model.mesh.clone(),
-        texture: smart.or_else(|| model.texture.clone()),
-        mvp: mvp.m,
+        texture: smart.as_ref().or(model.texture.as_ref()).and_then(|t| t.id),
         transform: transform.m,
+        place: Rc::new(ModelPlace { mvp: mvp.m, target_depth: 0.5, final_scale: 1.0, lights, ambient: [a[0] * 0.4, a[1] * 0.4, a[2] * 0.4], alpha: 1.0 }),
         palette: Rc::new(Vec::new()),
-        target_depth: 0.5,
-        final_scale: 1.0,
         uv_scale: [1.0, 1.0],
-        lights,
-        ambient: [a[0] * 0.4, a[1] * 0.4, a[2] * 0.4],
         tint: if params.tint_mask.is_some() {
             [1.0; 3]
         } else {
             params.tint
         },
         hue: params.hue,
-        alpha: 1.0,
         // glBlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA), GL_LESS; culling is
         // left off by the model passes before it.
         pass: ModelPass::Character { cull: false },

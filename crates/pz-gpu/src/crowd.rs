@@ -10,7 +10,7 @@
 use pz_render::model::{MeshData, MeshKind, ModelPass};
 use rustc_hash::FxHashMap;
 
-use crate::model::{self, ModelUniforms, Palette, SKINNED_VERTEX};
+use crate::model::{self, ModelUniforms, Palette, PlaceUniforms, SKINNED_VERTEX};
 use crate::state::TargetKind;
 use crate::Filter;
 
@@ -37,7 +37,7 @@ pub fn textures(features: wgpu::Features, limits: &wgpu::Limits) -> Option<u32> 
     (features.contains(self::features())
         && n >= 1024
         && limits.max_binding_array_sampler_elements_per_shader_stage >= SAMPLERS
-        && limits.max_storage_buffers_per_shader_stage >= 2)
+        && limits.max_storage_buffers_per_shader_stage >= 3)
         .then_some(n)
 }
 
@@ -50,14 +50,14 @@ pub struct Span {
 }
 
 /// A buffer that only grows, filled from the start.
-struct Arena {
-    buffer: wgpu::Buffer,
-    used: u64,
+pub struct Arena {
+    pub buffer: wgpu::Buffer,
+    pub used: u64,
     usage: wgpu::BufferUsages,
 }
 
 impl Arena {
-    fn new(device: &wgpu::Device, usage: wgpu::BufferUsages, size: u64) -> Self {
+    pub fn new(device: &wgpu::Device, usage: wgpu::BufferUsages, size: u64) -> Self {
         let usage = usage | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("crowd meshes"), size, usage, mapped_at_creation: false });
         Arena { buffer, used: 0, usage }
@@ -65,7 +65,7 @@ impl Arena {
 
     /// Puts `data` after what there is and returns where, or `None` if the
     /// device allows no buffer that large.
-    fn push(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, data: &[u8]) -> Option<u64> {
+    pub fn push(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, data: &[u8]) -> Option<u64> {
         let (at, end) = (self.used, self.used + data.len() as u64);
         if end > self.buffer.size() {
             let size = end.next_power_of_two().min(device.limits().max_buffer_size);
@@ -129,6 +129,7 @@ impl Crowd {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: std::num::NonZeroU32::new(SAMPLERS),
                 },
+                storage(3, wgpu::ShaderStages::VERTEX_FRAGMENT, std::mem::size_of::<PlaceUniforms>()),
             ],
         });
         let textures_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -146,7 +147,7 @@ impl Crowd {
             immediate_size: 0,
         });
         let preamble = include_str!("model_all.wgsl").replace("TEXTURES", &capacity.to_string());
-        let module = model::shader(device, "crowd", &preamble, "model_blocks[draw]", "bones_blocks[model_blocks[draw].ids.z]");
+        let module = model::shader(device, "crowd", &preamble, "model_blocks[draw]", "bones_blocks[model_blocks[draw].ids.z]", "place_blocks[model_blocks[draw].ids.w]");
         Crowd {
             blocks_layout,
             textures_layout,
@@ -201,30 +202,35 @@ impl Crowd {
         (self.vertices.used, self.indices.used) = (0, 0);
     }
 
-    /// The number of texture `id`, which `view` shows now, or `None` if the
-    /// array is full.
-    pub fn texture(&mut self, id: u32, view: &wgpu::TextureView) -> Option<u32> {
+    /// Whether texture `id` has a number, or can be given one now.
+    pub fn has_room_for(&mut self, id: u32) -> bool {
+        self.slot(id).is_some()
+    }
+
+    /// The number of texture `id`, or `None` if the array is full.
+    pub fn slot(&mut self, id: u32) -> Option<u32> {
         if let Some(&slot) = self.slots.get(&id) {
-            if self.views[slot as usize] != *view {
-                self.views[slot as usize] = view.clone();
-                self.textures = None;
-            }
             return Some(slot);
         }
         let slot = match self.free.pop() {
-            Some(slot) => {
-                self.views[slot as usize] = view.clone();
-                slot
-            }
+            Some(slot) => slot,
             None if (self.views.len() as u32) < self.capacity => {
-                self.views.push(view.clone());
+                self.views.push(self.views[0].clone());
                 self.views.len() as u32 - 1
             }
             None => return None,
         };
         self.slots.insert(id, slot);
-        self.textures = None;
         Some(slot)
+    }
+
+    /// Number `slot` shows `view` now.
+    pub fn show(&mut self, slot: u32, view: &wgpu::TextureView) {
+        let shown = &mut self.views[slot as usize];
+        if shown != view {
+            *shown = view.clone();
+            self.textures = None;
+        }
     }
 
     /// Texture `id` is gone.
@@ -252,7 +258,7 @@ impl Crowd {
     }
 
     /// The frame's blocks, as the draws read them.
-    pub fn bind_blocks(&self, device: &wgpu::Device, models: &wgpu::Buffer, palettes: &wgpu::Buffer) -> wgpu::BindGroup {
+    pub fn bind_blocks(&self, device: &wgpu::Device, models: &wgpu::Buffer, palettes: &wgpu::Buffer, places: &wgpu::Buffer) -> wgpu::BindGroup {
         let samplers: Vec<_> = self.samplers.iter().collect();
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("crowd"),
@@ -261,6 +267,7 @@ impl Crowd {
                 wgpu::BindGroupEntry { binding: 0, resource: models.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: palettes.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::SamplerArray(&samplers) },
+                wgpu::BindGroupEntry { binding: 3, resource: places.as_entire_binding() },
             ],
         })
     }

@@ -293,10 +293,10 @@ fn peeked_into(view: &WorldView<'_>, world: &RenderWorld, v: &RenderView) -> Opt
     peeked_in_room(world, square, look, |dx, dy| line_clear(&env, x, y, z, x + dx, y + dy, z, false) != TestResults::Blocked)
 }
 
-/// Whether a player is shown who stands on a square: those the character
-/// sees, or all but the ones on a floor that is not drawn.
+/// Whether those the player sees are drawn who stand on a square: all but the
+/// ones on a floor that is not, unless the player looks at them.
 fn shows_who_is_on(light: Option<&pz_lighting::jni::SquareLight>, drawn: &pz_iso_render::cutaways::Drawn, (x, y, z): (i32, i32, i32)) -> bool {
-    light.is_none_or(|l| l.vis & 2 != 0) || pz_world_render::lighting::full_view() && drawn.shows(x, y, z)
+    light.is_none_or(|l| l.vis & 2 != 0) || drawn.shows(x, y, z)
 }
 
 impl WorldRender {
@@ -1177,6 +1177,7 @@ impl WorldRender {
                     shows_who_is_on(self.lighting.square_light(p as i32, square.0, square.1, square.2), &self.drawn[p], *square) && view.cell.get_grid_square(square.0, square.1, square.2).is_some()
                 })
                 .map(|(i, _)| i)
+                .filter(|&i| zombies[i].turn.drawn * zombies[i].turn.alpha[p] > 0.0)
                 .collect();
             // The animals too, but for the ones inside a vehicle.
             let animals: Vec<LuaGameCharacterRef> = pz_lua_api::live_animals::current().map_or_else(Vec::new, |live| {
@@ -1212,7 +1213,7 @@ impl WorldRender {
                 let hidden = own_head
                     || covered
                     || (chr.is_player() && !display_player)
-                    || (!chr.is_player() && !shows_who_is_on(light, &self.drawn[p], (x, y, z)));
+                    || (!chr.is_player() && (chr.turn.alpha[p] == 0.0 || !shows_who_is_on(light, &self.drawn[p], (x, y, z))));
                 if hidden {
                     return None;
                 }
@@ -1245,7 +1246,7 @@ impl WorldRender {
                     camera: &camera,
                     camera_index: p,
                     lighting: &lighting,
-                    alpha: 1.0,
+                    alpha: if chr.is_player() { 1.0 } else { chr.turn.drawn * chr.turn.alpha[p] },
                     hidden,
                     height_above_floor: chr.vars.z - z as f32,
                     tick: v.tick,
@@ -1432,6 +1433,7 @@ impl WorldRender {
             puddles,
             sky,
             world_age_hours,
+            ambient: pz_world_render::lighting::ambient_for_player(p as i32),
             meta_grid_min_x: view.meta.min_x,
             world: &self.world,
             textures: &self.surface_textures,

@@ -5,27 +5,37 @@ use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
-use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelPass, MAX_BONES};
+use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelPass, ModelPlace, MAX_BONES};
 
+use crate::crowd::{Arena, Span};
 use crate::state::{self, TargetKind};
 
-/// The `Model` uniform block of model.wgsl, padded to the 256-byte
-/// alignment uniform blocks are bound at.
+/// The `Model` uniform block of model.wgsl, what each draw has of its own,
+/// padded to the 256-byte alignment uniform blocks are bound at.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ModelUniforms {
-    pub mvp: [[f32; 4]; 4],
     pub transform: [[f32; 4]; 4],
-    pub light_dir: [[f32; 4]; 5],
-    pub light_col: [[f32; 4]; 5],
-    pub ambient: [f32; 4],
+    /// Tint, `HueChange`.
     pub tint: [f32; 4],
-    pub params: [f32; 4],
-    pub extra: [f32; 4],
-    /// For the draws that find their textures and bones by number
-    /// ([`crate::crowd`]): texture, sampler, palette.
+    /// `UVScale`.
+    pub uv_scale: [f32; 4],
+    /// For the draws that find everything by number ([`crate::crowd`]):
+    /// texture, sampler, palette, place.
     pub ids: [u32; 4],
     pad: [[f32; 4]; 9],
+}
+
+/// The `Place` uniform block, what the draws of a character share.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct PlaceUniforms {
+    mvp: [[f32; 4]; 4],
+    light_dir: [[f32; 4]; 5],
+    light_col: [[f32; 4]; 5],
+    /// The ambient light and the target's y flip.
+    ambient: [f32; 4],
+    params: [f32; 4],
 }
 
 /// The `Palette` uniform block. It has a block of its own because the body
@@ -35,32 +45,34 @@ pub type Palette = [[[f32; 4]; 4]; MAX_BONES];
 
 pub const MODEL_STRIDE: u64 = std::mem::size_of::<ModelUniforms>() as u64;
 pub const PALETTE_STRIDE: u64 = std::mem::size_of::<Palette>() as u64;
-const _: () = assert!(MODEL_STRIDE % 256 == 0 && PALETTE_STRIDE % 256 == 0);
+pub const PLACE_STRIDE: u64 = std::mem::size_of::<PlaceUniforms>() as u64;
+const _: () = assert!(MODEL_STRIDE % 256 == 0 && PALETTE_STRIDE % 256 == 0 && PLACE_STRIDE % 256 == 0);
 
-impl ModelUniforms {
-    fn write(&mut self, d: &ModelDraw, flip_y: bool) {
-        self.mvp = d.mvp;
-        self.transform = d.transform;
-        for ((dir, col), l) in self.light_dir.iter_mut().zip(&mut self.light_col).zip(&d.lights) {
-            *dir = [l.direction[0], l.direction[1], l.direction[2], 0.0];
-            *col = [l.colour[0], l.colour[1], l.colour[2], 0.0];
+impl PlaceUniforms {
+    fn new(p: &ModelPlace, flip_y: bool) -> Self {
+        let light = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
+        PlaceUniforms {
+            mvp: p.mvp,
+            light_dir: p.lights.map(|l| light(l.direction)),
+            light_col: p.lights.map(|l| light(l.colour)),
+            ambient: [p.ambient[0], p.ambient[1], p.ambient[2], if flip_y { -1.0 } else { 1.0 }],
+            params: [p.target_depth, p.final_scale, 0.0, p.alpha],
         }
-        self.ambient = [d.ambient[0], d.ambient[1], d.ambient[2], 0.0];
-        self.tint = [d.tint[0], d.tint[1], d.tint[2], 0.0];
-        self.params = [d.target_depth, d.final_scale, d.hue, d.alpha];
-        self.extra = [d.uv_scale[0], d.uv_scale[1], if flip_y { -1.0 } else { 1.0 }, 0.0];
     }
 }
 
-/// The frame's model blocks and palettes.
+/// The frame's model blocks, places and palettes.
 #[derive(Default)]
 pub struct ModelBlocks {
     pub uniforms: Vec<ModelUniforms>,
+    pub places: Vec<PlaceUniforms>,
     /// A [`Palette`] after another.
     pub palettes: Vec<[[f32; 4]; 4]>,
     /// The palette of the last skinned draw and where it is: a character's
     /// draws come one after another and share it.
     last: Option<(Rc<Vec<[[f32; 4]; 4]>>, u32)>,
+    /// The same of the place, and whether it was flipped.
+    last_place: Option<(Rc<ModelPlace>, bool, u32)>,
 }
 
 /// Where a draw's blocks are.
@@ -68,12 +80,19 @@ pub struct ModelBlocks {
 pub struct ModelBlock {
     pub uniform: u32,
     pub palette: u32,
+    pub place: u32,
 }
 
 impl ModelBlock {
-    /// The dynamic offsets of the `Model` and `Palette` bindings.
-    pub fn offsets(self) -> [u32; 2] {
-        [self.uniform * MODEL_STRIDE as u32, self.palette * PALETTE_STRIDE as u32]
+    /// The dynamic offset of the `Model` binding.
+    pub fn own(self) -> [u32; 1] {
+        [self.uniform * MODEL_STRIDE as u32]
+    }
+
+    /// Those of the `Palette` and `Place` ones, the same for all the draws of
+    /// a character.
+    pub fn shared(self) -> [u32; 2] {
+        [self.palette * PALETTE_STRIDE as u32, self.place * PLACE_STRIDE as u32]
     }
 }
 
@@ -81,16 +100,25 @@ impl ModelBlocks {
     /// Forgets the frame's blocks, not their memory.
     pub fn clear(&mut self) {
         self.uniforms.clear();
+        self.places.clear();
         self.palettes.clear();
-        self.last = None;
+        (self.last, self.last_place) = (None, None);
+    }
+
+    /// Nothing can be bound to an empty buffer.
+    pub fn fill(&mut self) {
+        if self.uniforms.is_empty() {
+            self.uniforms.push(ModelUniforms::zeroed());
+        }
+        if self.places.is_empty() {
+            self.places.push(PlaceUniforms::zeroed());
+        }
+        if self.palettes.is_empty() {
+            self.palettes.resize(MAX_BONES, [[0.0; 4]; 4]);
+        }
     }
 
     pub fn push(&mut self, d: &ModelDraw, flip_y: bool) -> ModelBlock {
-        let uniform = self.uniforms.len();
-        // Written where they stay: a horde has megabytes of these.
-        self.uniforms.push(ModelUniforms::zeroed());
-        self.uniforms[uniform].write(d, flip_y);
-        let uniform = uniform as u32;
         let palette = match (&self.last, d.mesh.kind) {
             // Nothing reads it.
             (_, MeshKind::Static | MeshKind::StaticUv2) => 0,
@@ -104,7 +132,24 @@ impl ModelBlocks {
                 at
             }
         };
-        ModelBlock { uniform, palette }
+        let place = match &self.last_place {
+            Some((p, flipped, at)) if Rc::ptr_eq(p, &d.place) && *flipped == flip_y => *at,
+            _ => {
+                let at = self.places.len() as u32;
+                self.places.push(PlaceUniforms::new(&d.place, flip_y));
+                self.last_place = Some((d.place.clone(), flip_y, at));
+                at
+            }
+        };
+        let uniform = self.uniforms.len() as u32;
+        self.uniforms.push(ModelUniforms {
+            transform: d.transform,
+            tint: [d.tint[0], d.tint[1], d.tint[2], d.hue],
+            uv_scale: [d.uv_scale[0], d.uv_scale[1], 0.0, 0.0],
+            ids: [0, 0, palette, place],
+            pad: [[0.0; 4]; 9],
+        });
+        ModelBlock { uniform, palette, place }
     }
 }
 
@@ -118,7 +163,7 @@ pub struct ModelKey {
     pub mark: bool,
 }
 
-/// An uploaded mesh.
+/// An uploaded mesh, in buffers of its own.
 pub struct GpuMesh {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
@@ -141,46 +186,95 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &MeshData) -> Gp
     }
 }
 
-/// `model.wgsl` after `preamble`, where a draw's blocks are `model` and
-/// `bones`.
-pub fn shader(device: &wgpu::Device, label: &str, preamble: &str, model: &str, bones: &str) -> wgpu::ShaderModule {
+/// `model.wgsl` after `preamble`, where a draw's blocks are `model`, `bones`
+/// and `place`.
+pub fn shader(device: &wgpu::Device, label: &str, preamble: &str, model: &str, bones: &str, place: &str) -> wgpu::ShaderModule {
     let source = format!("{preamble}{}", include_str!("model.wgsl"))
         .replace("MODEL(draw)", model)
         .replace("MODEL(in.draw)", &model.replace("[draw]", "[in.draw]"))
+        .replace("PLACE(draw)", place)
+        .replace("PLACE(in.draw)", &place.replace("[draw]", "[in.draw]"))
         .replace("BONES(draw)", bones)
         .replace("TEXEL(", "texel(");
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
 }
 
-/// Model pipelines by key.
+/// Every kind of mesh.
+const KINDS: usize = 4;
+
+/// Model pipelines by key, and the meshes: those of a kind one after another
+/// in one buffer, so that between a draw and the next there is less to bind.
 pub struct ModelPipelines {
     pub module: wgpu::ShaderModule,
     pub uniform_layout: wgpu::BindGroupLayout,
+    /// Of what a character's draws share.
+    pub shared_layout: wgpu::BindGroupLayout,
     pub layout: wgpu::PipelineLayout,
     pub pipelines: FxHashMap<ModelKey, wgpu::RenderPipeline>,
-    pub meshes: FxHashMap<u64, GpuMesh>,
+    /// Where each mesh is; `None` for one that does not fit.
+    pub meshes: FxHashMap<u64, Option<Span>>,
+    vertices: [Option<Arena>; KINDS],
+    indices: Option<Arena>,
 }
 
 impl ModelPipelines {
     pub fn new(device: &wgpu::Device, texture_layout: &wgpu::BindGroupLayout) -> Self {
-        let module = shader(device, "basicEffect", include_str!("model_one.wgsl"), "model_block", "bones_block");
+        let module = shader(device, "basicEffect", include_str!("model_one.wgsl"), "model_block", "bones_block", "place_block");
+        let block = |(binding, visibility, size)| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: wgpu::BufferSize::new(size),
+            },
+            count: None,
+        };
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("model"),
-            entries: &[(0, wgpu::ShaderStages::VERTEX_FRAGMENT, MODEL_STRIDE), (1, wgpu::ShaderStages::VERTEX, PALETTE_STRIDE)].map(|(binding, visibility, size)| {
-                wgpu::BindGroupLayoutEntry {
-                    binding,
-                    visibility,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: true,
-                        min_binding_size: wgpu::BufferSize::new(size),
-                    },
-                    count: None,
-                }
-            }),
+            entries: &[block((0, wgpu::ShaderStages::VERTEX_FRAGMENT, MODEL_STRIDE))],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("model"), bind_group_layouts: &[Some(&uniform_layout), Some(texture_layout)], immediate_size: 0 });
-        ModelPipelines { module, uniform_layout, layout, pipelines: Default::default(), meshes: Default::default() }
+        let shared_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("character"),
+            entries: &[(0, wgpu::ShaderStages::VERTEX, PALETTE_STRIDE), (1, wgpu::ShaderStages::VERTEX_FRAGMENT, PLACE_STRIDE)].map(block),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("model"),
+            bind_group_layouts: &[Some(&uniform_layout), Some(texture_layout), Some(&shared_layout)],
+            immediate_size: 0,
+        });
+        ModelPipelines { module, uniform_layout, shared_layout, layout, pipelines: Default::default(), meshes: Default::default(), vertices: Default::default(), indices: None }
+    }
+
+    /// Where `mesh` is, putting it in the buffers the first time.
+    pub fn mesh(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &MeshData) -> Option<Span> {
+        if let Some(span) = self.meshes.get(&mesh.id) {
+            return *span;
+        }
+        let arena = |usage, size| Arena::new(device, usage, size);
+        let vertices = self.vertices[mesh.kind as usize].get_or_insert_with(|| arena(wgpu::BufferUsages::VERTEX, 4 << 20));
+        let indices = self.indices.get_or_insert_with(|| arena(wgpu::BufferUsages::INDEX, 2 << 20));
+        let span = (|| {
+            let base = vertices.push(device, queue, bytemuck::cast_slice(&mesh.vertices))? / (mesh.kind.stride() as u64 * 4);
+            let first = indices.push(device, queue, bytemuck::cast_slice(&mesh.indices))? / 4;
+            Some(Span { first: first as u32, count: mesh.indices.len() as u32, base: i32::try_from(base).ok()? })
+        })();
+        self.meshes.insert(mesh.id, span);
+        span
+    }
+
+    /// Forgets the meshes (`Gpu::clear_character_mesh_cache`).
+    pub fn clear_meshes(&mut self) {
+        self.meshes.clear();
+        self.vertices.iter_mut().chain([&mut self.indices]).flatten().for_each(|a| a.used = 0);
+    }
+
+    /// Sets the buffers with the meshes of a kind.
+    pub fn bind_meshes(&self, pass: &mut wgpu::RenderPass<'_>, kind: MeshKind) {
+        if let (Some(vertices), Some(indices)) = (&self.vertices[kind as usize], &self.indices) {
+            pass.set_vertex_buffer(0, vertices.buffer.slice(..));
+            pass.set_index_buffer(indices.buffer.slice(..), wgpu::IndexFormat::Uint32);
+        }
     }
 
     /// Builds the pipeline of `key` if there is none; whether it did.

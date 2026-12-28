@@ -37,13 +37,9 @@ impl Mat4 {
     }
 
     fn mul(&self, o: &Mat4) -> Mat4 {
-        let mut r = [[0.0f32; 4]; 4];
-        for (c, col) in r.iter_mut().enumerate() {
-            for (row, v) in col.iter_mut().enumerate() {
-                *v = (0..4).map(|k| self.0[k][row] * o.0[c][k]).sum();
-            }
-        }
-        Mat4(r)
+        // By columns, four numbers at a time.
+        let a = &self.0;
+        Mat4(o.0.map(|b| std::array::from_fn(|r| a[0][r] * b[0] + a[1][r] * b[1] + a[2][r] * b[2] + a[3][r] * b[3])))
     }
 
     /// `scaling(s)`.

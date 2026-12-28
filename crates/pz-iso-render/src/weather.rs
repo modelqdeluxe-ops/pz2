@@ -285,6 +285,8 @@ pub struct Surfaces<'a> {
     pub sky: SkyReflection,
     /// `GameTime.getWorldAgeHours()` (blood ageing).
     pub world_age_hours: f32,
+    /// `RenderSettings.getAmbientForPlayer(playerIndex)`.
+    pub ambient: f32,
     /// `IsoWorld.metaGrid.getMinX()` (snow tile variation).
     pub meta_grid_min_x: i32,
     pub world: &'a dyn SurfaceWorld,
@@ -434,7 +436,7 @@ mod tests {
             water: WaterState::default(),
             puddles: PuddlesState::default(),
             sky: SkyReflection::default(),
-            world_age_hours: 0.0,
+            world_age_hours: 0.0, ambient: 1.0,
             meta_grid_min_x: 0,
             world: &W,
             textures: &W,

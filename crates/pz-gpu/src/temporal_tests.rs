@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelLight, ModelPass};
+use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelPlace, ModelLight, ModelPass};
 use pz_render::{Rgba, ScreenParams};
 
 use super::*;
@@ -88,17 +88,12 @@ fn frame(w: &World, body: &[Rc<MeshData>; 2]) -> DrawList {
             dl.cmds.push(DrawCmd::Model(Box::new(ModelDraw {
                 mesh: mesh.clone(),
                 texture: None,
-                mvp: [[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [on(0, W), -on(1, H), 0.0, 1.0]],
                 transform: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+                place: Rc::new(ModelPlace { mvp: [[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [on(0, W), -on(1, H), 0.0, 1.0]], target_depth, final_scale: 1.0, lights: [ModelLight::default(); 5], ambient: [1.0; 3], alpha: 1.0 }),
                 palette: Rc::new(Vec::new()),
-                target_depth,
-                final_scale: 1.0,
                 uv_scale: [1.0, 1.0],
-                lights: [ModelLight::default(); 5],
-                ambient: [1.0; 3],
                 tint,
                 hue: 0.0,
-                alpha: 1.0,
                 pass: ModelPass::Character { cull: false },
             })));
         }

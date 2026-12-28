@@ -1672,6 +1672,7 @@ impl IsoWorld {
         let player_sim = sim.player_context();
         if self.sprites.is_some() {
             self.share_out_turns(sim);
+            self.look_around(sim.multiplier);
         }
         for (i, p) in local_players().into_iter().enumerate() {
             let Some(p) = p else { continue };

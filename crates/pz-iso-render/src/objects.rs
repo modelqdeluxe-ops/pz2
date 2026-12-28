@@ -6,7 +6,7 @@
 //!
 //! The objects come in as what each one's `render` queues: a character's
 //! draws are its `ModelSlotRenderData` (a [`pz_render::model::ModelDraw`]
-//! per mesh, as `DrawCmd::Model`) and its shadow request
+//! per mesh, as `DrawCmd::Models`) and its shadow request
 //! (`renderShadow` → `FBORenderShadows.addShadow`); corpses and placed
 //! items are whatever their atlases draw.
 
@@ -87,7 +87,7 @@ pub struct ObjectRender {
     pub shadow: Option<ShadowRequest>,
     pub draws: Vec<DrawCmd>,
     /// `ModelSlotRenderData.characterOutline`: the character's meshes (its
-    /// [`DrawCmd::Model`] draws) go into the outline mask first.
+    /// [`DrawCmd::Models`]) go into the outline mask first.
     pub outline: Option<OutlineRequest>,
     /// The player whose view this is (`IsoPlayer.players[playerIndex]`):
     /// drawn without an outline, it masks outlines behind it
@@ -109,10 +109,12 @@ impl ObjectRender {
     fn meshes(&self) -> Vec<pz_render::model::ModelDraw> {
         self.draws
             .iter()
-            .filter_map(|c| match c {
-                DrawCmd::Model(d) => Some((**d).clone()),
-                _ => None,
+            .flat_map(|c| match c {
+                DrawCmd::Model(d) => std::slice::from_ref(&**d),
+                DrawCmd::Models(all) => all,
+                _ => &[],
             })
+            .cloned()
             .collect()
     }
 
@@ -308,23 +310,18 @@ mod tests {
     #[test]
     fn vehicles_take_no_outline() {
         use crate::outlines::{ModelOutlines, OutlineRequest};
-        use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelLight, ModelPass, VehicleDraw, VehicleShader, VehicleUniforms};
+        use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelPlace, ModelLight, ModelPass, VehicleDraw, VehicleShader, VehicleUniforms};
         use std::rc::Rc;
         let ident = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         let base = ModelDraw {
             mesh: Rc::new(MeshData { id: 1, kind: MeshKind::Static, vertices: vec![], indices: vec![] }),
             texture: None,
-            mvp: ident,
             transform: ident,
+            place: Rc::new(ModelPlace { mvp: ident, target_depth: 0.5, final_scale: 1.0, lights: [ModelLight::default(); 5], ambient: [1.0; 3], alpha: 1.0 }),
             palette: Rc::new(Vec::new()),
-            target_depth: 0.5,
-            final_scale: 1.0,
             uv_scale: [1.0; 2],
-            lights: [ModelLight::default(); 5],
-            ambient: [1.0; 3],
             tint: [1.0; 3],
             hue: 0.0,
-            alpha: 1.0,
             pass: ModelPass::Character { cull: true },
         };
         let draw = VehicleDraw { base, shader: VehicleShader::Vehicle, noreflect: false, invert_x: false, textures: Default::default(), uniforms: VehicleUniforms::default() };

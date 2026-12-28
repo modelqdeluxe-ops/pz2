@@ -21,7 +21,7 @@ pub struct Scene<'a> {
     /// The camera position in model space, for sorting translucent faces.
     pub eye: [f32; 3],
     pub faces: &'a [Face],
-    /// Character and vehicle draws (only [`DrawCmd::Model`] and
+    /// Character and vehicle draws (only [`DrawCmd::Model`], [`DrawCmd::Models`] and
     /// [`DrawCmd::VehicleModel`] are kept) made with a perspective
     /// `ModelCamera`.
     pub models: &'a [DrawCmd],
@@ -103,7 +103,7 @@ pub fn scene_frame(s: &Scene<'_>) -> Vec<DrawCmd> {
     out.extend(
         s.models
             .iter()
-            .filter(|c| matches!(c, DrawCmd::Model(_) | DrawCmd::VehicleModel(_)))
+            .filter(|c| matches!(c, DrawCmd::Model(_) | DrawCmd::Models(_) | DrawCmd::VehicleModel(_)))
             .cloned(),
     );
     // Translucent faces last, far to near, so they blend over everything

@@ -94,7 +94,7 @@ fn alpha_blend() -> wgpu::BlendState {
 impl OutlinePipelines {
     pub fn new(
         device: &wgpu::Device,
-        model_uniform_layout: &wgpu::BindGroupLayout,
+        models: &crate::model::ModelPipelines,
         texture_layout: &wgpu::BindGroupLayout,
         globals_layout: &wgpu::BindGroupLayout,
     ) -> Self {
@@ -124,7 +124,7 @@ impl OutlinePipelines {
             });
         let solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("outline solid"),
-            bind_group_layouts: &[Some(model_uniform_layout), Some(texture_layout)],
+            bind_group_layouts: &[Some(&models.uniform_layout), Some(texture_layout), Some(&models.shared_layout)],
             immediate_size: 0,
         });
         let pass_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

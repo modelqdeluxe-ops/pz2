@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelLight, ModelPass};
+use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelPlace, ModelLight, ModelPass};
 use pz_render::{DrawCmd, DrawList, TextureManager};
 
 use crate::{FrameParams, Gpu};
@@ -28,17 +28,12 @@ fn draw(mesh: Rc<MeshData>) -> ModelDraw {
     ModelDraw {
         mesh,
         texture: None,
-        mvp: IDENT,
         transform: IDENT,
+        place: Rc::new(ModelPlace { mvp: IDENT, target_depth: 0.5, final_scale: 1.0, lights: [ModelLight::default(); 5], ambient: [1.0; 3], alpha: 1.0 }),
         palette: Rc::new(Vec::new()),
-        target_depth: 0.5,
-        final_scale: 1.0,
         uv_scale: [1.0, 1.0],
-        lights: [ModelLight::default(); 5],
-        ambient: [1.0; 3],
         tint: [1.0; 3],
         hue: 0.0,
-        alpha: 1.0,
         pass: ModelPass::Character { cull: false },
     }
 }

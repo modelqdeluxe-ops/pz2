@@ -37,7 +37,7 @@ pub struct Ajustes {
     pub limite: u32,
     pub vsync: bool,
     pub ver_fps: bool,
-    /// Ver los 360 grados alrededor del personaje, también lo que tiene detrás. Sin ella, el cono
+    /// Ver los 360 grados alrededor del personaje, también lo que tiene detrás, en lugar del cono
     /// de visión del juego original.
     pub vista: bool,
     pub completa: bool,
@@ -57,7 +57,7 @@ impl Default for Ajustes {
             limite: 60,
             vsync: false,
             ver_fps: false,
-            vista: true,
+            vista: false,
             completa: true,
             tamano: (1600, 900),
             minimizar: true,
@@ -180,12 +180,12 @@ mod tests {
         let mut a = Ajustes::default();
         assert_eq!(
             texto(&a, &Inicio::Menu),
-            "--game-dir /juego --cache-dir /datos --frame-gen auto --world-scale 100 --dynamic-scale on --dlss off --max-fps 60 --vsync off --view all --fullscreen"
+            "--game-dir /juego --cache-dir /datos --frame-gen auto --world-scale 100 --dynamic-scale on --dlss off --max-fps 60 --vsync off --view cone --fullscreen"
         );
-        a = Ajustes { completa: false, ver_fps: true, vsync: true, vista: false, limite: 0, imagenes: 1, resolucion: 67, dinamica: false, dlss: "quality".into(), ..a };
+        a = Ajustes { completa: false, ver_fps: true, vsync: true, vista: true, limite: 0, imagenes: 1, resolucion: 67, dinamica: false, dlss: "quality".into(), ..a };
         assert_eq!(
             texto(&a, &Inicio::Cargar("Sandbox/Casa".into())),
-            "--game-dir /juego --cache-dir /datos --frame-gen 1 --world-scale 67 --dynamic-scale off --dlss quality --max-fps 0 --vsync on --view cone --size 1600x900 --load-game Sandbox/Casa --show-fps"
+            "--game-dir /juego --cache-dir /datos --frame-gen 1 --world-scale 67 --dynamic-scale off --dlss quality --max-fps 0 --vsync on --view all --size 1600x900 --load-game Sandbox/Casa --show-fps"
         );
         let nueva = Inicio::Nueva { nombre: "Uno".into(), mapa: "Riverside, KY".into(), semilla: String::new() };
         assert!(texto(&a, &nueva).contains("--new-game Uno --map Riverside, KY --show-fps"));
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!((bien.imagenes, bien.resolucion, bien.limite, bien.tamano), (4, 100, 60, (1600, 900)));
         assert_eq!(bien.dlss, "off");
         // De una versión sin resolución dinámica ni vista completa.
-        assert!(bien.dinamica && bien.vista);
+        assert!(bien.dinamica && !bien.vista);
         assert_eq!(bien.en_pantalla(), Some(240));
         assert_eq!(Ajustes { limite: 0, ..bien }.en_pantalla(), None);
     }

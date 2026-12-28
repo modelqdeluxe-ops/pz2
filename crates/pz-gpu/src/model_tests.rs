@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelLight, ModelPass};
+use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelPlace, ModelLight, ModelPass};
 use pz_render::{DrawCmd, DrawList, Rgba, TextureManager};
 
 use crate::{FrameParams, Gpu};
@@ -24,17 +24,12 @@ fn model(mesh: &Rc<MeshData>, mvp: [[f32; 4]; 4], palette: &Rc<Vec<[[f32; 4]; 4]
     DrawCmd::Model(Box::new(ModelDraw {
         mesh: mesh.clone(),
         texture: None,
-        mvp,
         transform: at(0.0, 0.0, 1.0),
+        place: Rc::new(ModelPlace { mvp, target_depth: 0.5, final_scale: 1.0, lights: [ModelLight::default(); 5], ambient: [1.0; 3], alpha: 1.0 }),
         palette: palette.clone(),
-        target_depth: 0.5,
-        final_scale: 1.0,
         uv_scale: [1.0, 1.0],
-        lights: [ModelLight::default(); 5],
-        ambient: [1.0; 3],
         tint,
         hue: 0.0,
-        alpha: 1.0,
         pass: ModelPass::Character { cull: false },
     }))
 }
@@ -273,20 +268,43 @@ fn a_crowd_draws_what_its_models_draw_one_by_one() {
             let ambient = [f(0.1, 0.6); 3];
             let mesh = &meshes[random(12) as usize];
             let DrawCmd::Model(mut m) = model(mesh, mvp, &bones[random(4) as usize], tint) else { unreachable!() };
-            m.texture = (random(6) > 0).then(|| textures[random(textures.len() as u32) as usize].clone());
+            m.texture = (random(6) > 0).then(|| textures[random(textures.len() as u32) as usize].id.unwrap());
             (m.target_depth, m.hue, m.alpha, m.final_scale, m.lights, m.ambient) = (target_depth, hue, alpha, scale, lights, ambient);
             m.pass = match random(5) {
                 0 => ModelPass::Item { cull: false },
                 1 => ModelPass::Character { cull: true },
                 _ => ModelPass::Character { cull: false },
             };
-            dl.cmds.push(DrawCmd::Model(m));
+            // Some are people: a few models that share where they are.
+            if random(3) == 0 {
+                let dressed = (0..3).map(|n| {
+                    let mut d = (*m).clone();
+                    d.mesh = meshes[(random(12)) as usize].clone();
+                    d.texture = Some(textures[(n + random(3)) as usize].id.unwrap());
+                    d
+                });
+                let all: Vec<_> = std::iter::once((*m).clone()).chain(dressed).collect();
+                dl.cmds.push(DrawCmd::Models(Rc::new(all)));
+            } else {
+                dl.cmds.push(DrawCmd::Model(m));
+            }
             if i % 40 == 7 {
                 dl.render_rect(random(80) as i32, random(80) as i32, 9, 9, Rgba(0.4, 0.8, 0.1, 0.5));
             }
         }
-        let [a, b] = [(&mut crowd, 0), (&mut single, 1)].map(|(g, m)| {
-            g.render_frame(&[(FrameParams::ui(SIDE, SIDE), &dl)], &mut managers[m]);
+        // One by one, and nothing shared.
+        let mut apart = DrawList::default();
+        for c in &dl.cmds {
+            match c {
+                DrawCmd::Models(all) => apart.cmds.extend(all.iter().map(|d| {
+                    let own = ModelDraw { place: Rc::new((*d.place).clone()), palette: Rc::new((*d.palette).clone()), ..d.clone() };
+                    DrawCmd::Model(Box::new(own))
+                })),
+                other => apart.cmds.push(other.clone()),
+            }
+        }
+        let [a, b] = [(&mut crowd, 0, &dl), (&mut single, 1, &apart)].map(|(g, m, dl)| {
+            g.render_frame(&[(FrameParams::ui(SIDE, SIDE), dl)], &mut managers[m]);
             g.read_pixels()
         });
         lit += a.chunks_exact(4).filter(|p| p[..3] != [0; 3]).count();

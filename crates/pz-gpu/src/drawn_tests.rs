@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelLight, ModelPass};
+use pz_render::model::{MeshData, MeshKind, ModelDraw, ModelPlace, ModelLight, ModelPass};
 use pz_render::{gl, DrawCmd, DrawList, Rgba, ScreenParams, Texture, TextureManager, WorldShader};
 
 use crate::{FrameParams, Gpu};
@@ -31,17 +31,12 @@ fn body(id: u64, x: f32, y: f32) -> DrawCmd {
     DrawCmd::Model(Box::new(ModelDraw {
         mesh,
         texture: None,
-        mvp: at(x, y, 1.0),
         transform: at(0.0, 0.0, 1.0),
+        place: Rc::new(ModelPlace { mvp: at(x, y, 1.0), target_depth: 0.5, final_scale: 1.0, lights: [ModelLight::default(); 5], ambient: [1.0; 3], alpha: 1.0 }),
         palette: Rc::new(vec![at(0.0, 0.0, 1.0), at(0.1, 0.0, 1.0), at(0.0, 0.05, 1.5)]),
-        target_depth: 0.5,
-        final_scale: 1.0,
         uv_scale: [1.0, 1.0],
-        lights: [ModelLight::default(); 5],
-        ambient: [1.0; 3],
         tint: [0.9, 0.2, 0.7],
         hue: 0.0,
-        alpha: 1.0,
         pass: ModelPass::Character { cull: false },
     }))
 }

@@ -97,7 +97,7 @@ Una partida nueva sin ventana. Todo lo demás se apoya en este.
 # uno.sh <name> <ms> <frames> <input file> [extra args]: one Apocalypse game in its own cache
 S=@T@; J=@PZ@/local/juego; N=$1; MS=$2; FR=$3; IN=$4; shift 4
 mkdir -p $S/c_$N; [ -d $S/c_$N/mods ] || cp -r $S/ca/. $S/c_$N/; rm -rf $S/c_$N/Saves
-PZ_HEADLESS_VIEW=${VI:-all} PZ_HEADLESS_TIMES=${TI:-} PZ_HEADLESS_MS=$MS PZ_HEADLESS_TRACE=${TR:-10} PZ_HEADLESS_LUA=${LUA:-$S/v21/casa.lua} PZ_HEADLESS_INPUT=$IN timeout ${TO:-100} env LD_PRELOAD=${PRE:-} PROF_OUT=@T@/prof_$N.txt ${BIN:-$S/pz21g} --game-dir $J --cache-dir $S/c_$N --headless-frames $FR --new-game a1 --game-mode Apocalypse --map 'Muldraugh, KY' --spawn ${SP:-10615,9400,0} "$@" --png $S/$N.png > $S/run_$N.log 2>&1; echo "exit $?" >> $S/run_$N.log
+PZ_HEADLESS_VIEW=${VI:-cone} PZ_HEADLESS_TIMES=${TI:-} PZ_HEADLESS_MS=$MS PZ_HEADLESS_TRACE=${TR:-10} PZ_HEADLESS_LUA=${LUA:-$S/v21/casa.lua} PZ_HEADLESS_INPUT=$IN timeout ${TO:-100} env LD_PRELOAD=${PRE:-} PROF_OUT=@T@/prof_$N.txt ${BIN:-$S/pz21g} --game-dir $J --cache-dir $S/c_$N --headless-frames $FR --new-game a1 --game-mode Apocalypse --map 'Muldraugh, KY' --spawn ${SP:-10615,9400,0} "$@" --png $S/$N.png > $S/run_$N.log 2>&1; echo "exit $?" >> $S/run_$N.log
 ~~~
 
 ## `v18/caza.sh`

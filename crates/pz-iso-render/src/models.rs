@@ -72,7 +72,7 @@ impl ModelCamera {
         }
     }
 
-    fn iso_model_view(&self, ox: f32, oy: f32, oz: f32) -> Mat4 {
+    pub(crate) fn iso_model_view(&self, ox: f32, oy: f32, oz: f32) -> Mat4 {
         // The same for every model of every frame. The original writes the
         // angles as float literals.
         #[allow(clippy::approx_constant)]

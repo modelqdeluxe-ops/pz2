@@ -11,7 +11,7 @@ use pz_iso_render::models::{encode_light, ModelBasis, ModelCamera, LEVEL_HEIGHT}
 use pz_iso_render::objects::{ObjectRender, ShadowRequest};
 use pz_iso_render::shadows::SlopedSurface;
 use pz_render::iso::{self, fastfloor};
-use pz_render::model::{ModelDraw, ModelLight, ModelPass, VehicleDraw, VehicleShader};
+use pz_render::model::{ModelDraw, ModelPlace, ModelLight, ModelPass, VehicleDraw, VehicleShader};
 use pz_render::{DrawCmd, Texture};
 use pz_vehicles::BaseVehicle;
 
@@ -72,7 +72,7 @@ pub struct VehicleFrame {
     /// reflective shaders.
     pub sky_textures: [Option<Texture>; 2],
     /// The current square's `lighting[playerIndex].lightInfo()` colour
-    /// (the shadow's alpha), and whether the square is seen.
+    /// (the shadow's alpha), and whether the square was ever seen.
     pub square_light: [f32; 3],
     pub seen: bool,
     /// The sloped surface under the vehicle, if any.
@@ -220,18 +220,13 @@ pub fn vehicle_draws(
         let identity = Matrix4f::identity().m;
         let base = ModelDraw {
             mesh: inst.model.mesh.clone(),
-            texture: inst.tex.clone(),
-            mvp: mvp.m,
+            texture: inst.tex.as_ref().and_then(|t| t.id),
             transform: identity,
+            place: Rc::new(ModelPlace { mvp: mvp.m, target_depth: slot.target_depth, final_scale: 1.0, lights, ambient: frame.ambient, alpha: frame.alpha }),
             palette: Rc::new(inst.palette.unwrap_or_default()),
-            target_depth: slot.target_depth,
-            final_scale: 1.0,
             uv_scale: [1.0, 1.0],
-            lights,
-            ambient: frame.ambient,
             tint: [1.0; 3],
             hue: 0.0,
-            alpha: frame.alpha,
             pass: ModelPass::Character { cull: true },
         };
         match inst.model.shader {

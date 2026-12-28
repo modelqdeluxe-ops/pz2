@@ -73,6 +73,10 @@ pub struct SpriteCtx<'a> {
     /// The world's age in hours when blood on walls is drawn (`None` with
     /// the blood decals option at 0).
     pub wall_blood: Option<f32>,
+    /// The light outside for the player
+    /// (`RenderSettings.getAmbientForPlayer`), which some things show
+    /// wherever they are.
+    pub ambient: f32,
 }
 
 impl SpriteCtx<'_> {

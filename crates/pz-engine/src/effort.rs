@@ -1,6 +1,6 @@
 //! Whether the processor keeps up with the frames. What nobody would miss
 //! (how often the menus are drawn again, the steps of the zombies out of
-//! sight) takes less while it does not.
+//! sight, the farthest of a horde) takes less while it does not.
 use std::cell::Cell;
 use std::time::Duration;
 

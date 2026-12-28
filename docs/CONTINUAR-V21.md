@@ -23,7 +23,8 @@ Lo que falló al jugar la 19, que la 21 tiene que arreglar:
 2. El personaje y los zombis no van a la velocidad normal del juego.
 3. Desaparece el HUD y, desde ahí, no se puede hacer clic en nada.
 4. Las casas no se cargan bien.
-5. Quiere ver a todos los zombis y los 360 grados, también lo que tiene detrás; fuera el efecto de ceguera.
+5. Quería ver los 360 grados, también lo que tiene detrás. **Ya no** (28 de diciembre): «no quiero la vista 360 grados, pon la
+   original», la del ángulo de visión, sin ver lo que tiene a la espalda. Queda como ajuste, apagado.
 6. Al hacer clic derecho en un objeto del inventario se mueve la cámara.
 7. Que el motor salga sin que le falte nada: «lo mejor de lo mejor».
 
@@ -69,7 +70,7 @@ probado aún en Windows**.
 | Qué | Dónde | Comprobado |
 |---|---|---|
 | Sonido: automatización, moduladores, transiciones, reverberación, eco, compresor, limitador, 5.1 a estéreo | `crates/pz-audio` | Contra el original y con sus pruebas (66 pasan) |
-| Ver los 360 grados; ajuste «Ver todo alrededor» en el launcher (`--view all\|cone`) | `pz-lighting`, `pz-world-render/src/lighting.rs`, `game_window.rs`, `launcher/` | En el juego, con capturas. Falta mirar pisos altos |
+| La vista del juego original (el cono de visión). Los 360 grados quedan como ajuste apagado, «Ver todo alrededor» en el launcher (`--view cone\|all`) | `pz-lighting`, `pz-world-render/src/lighting.rs`, `game_window.rs`, `launcher/` | En el juego, con capturas. Falta mirar pisos altos |
 | Velocidad real: escalas de `AnimSets/Defaults.xml` | `pz-anim/src/player.rs`, `pz-engine/src/ui_models.rs` | En el juego, el jugador: 2,18 / 4,2 / 5,2 casillas/s. **Zombis sin medir** |
 | El HUD no muere: una llamada fallida de Lua ya no deja su marco puesto | `pz-kahlua/src/exec.rs`, `vm.rs` | Compila. Falta su prueba |
 | Clic derecho sobre una ventana no mueve la cámara | `pz-engine/src/ingame.rs` | Compila. **Falta verlo** |

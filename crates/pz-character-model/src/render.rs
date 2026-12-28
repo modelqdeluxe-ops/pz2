@@ -11,7 +11,7 @@ use pz_anim::skeleton::Skeleton;
 use pz_anim::AnimationPlayer;
 use pz_iso_render::models::{ModelBasis, ModelCamera};
 use pz_model::Mat4;
-use pz_render::model::{MeshData, ModelDraw, ModelLight, ModelPass};
+use pz_render::model::{MeshData, ModelDraw, ModelPlace, ModelLight, ModelPass};
 use pz_render::{DrawCmd, Texture};
 
 use crate::data::ModelAttachment;
@@ -293,8 +293,8 @@ pub fn render_character(
         final_scale: frame.final_scale,
     };
     let mut draws = Vec::with_capacity(slot.instances.len());
-    each_draw(slot, frame.player, &u, res, |d| draws.push(DrawCmd::Model(Box::new(d))));
-    draws
+    each_draw(slot, frame.player, &u, res, |d| draws.push(d));
+    vec![DrawCmd::Models(Rc::new(draws))]
 }
 
 /// The per-character uniforms of a slot's draws.
@@ -334,16 +334,19 @@ fn each_draw(
     res: &dyn ModelResources,
     mut draw: impl FnMut(ModelDraw),
 ) {
-    let body = Drawn { slot, player, u, res }.instance(slot.model, None, &mut draw);
+    let place = Rc::new(ModelPlace { mvp: u.mvp, target_depth: u.target_depth, final_scale: u.final_scale, lights: u.lights, ambient: u.ambient, alpha: u.alpha });
+    let drawn = Drawn { slot, player, tint: u.tint, place, res };
+    let body = drawn.instance(slot.model, None, &mut draw);
     let parent = body.map(|x| (slot.model, x));
-    Drawn { slot, player, u, res }.list(&slot.sub, parent.as_ref(), &mut draw);
+    drawn.list(&slot.sub, parent.as_ref(), &mut draw);
 }
 
 /// What the draws of a slot have in common.
 struct Drawn<'a> {
     slot: &'a ModelSlot,
     player: &'a AnimationPlayer,
-    u: &'a SlotUniforms,
+    tint: [f32; 3],
+    place: Rc<ModelPlace>,
     res: &'a dyn ModelResources,
 }
 
@@ -351,7 +354,7 @@ impl Drawn<'_> {
     /// Draws instance `i`; its transform, for those on it, if its mesh is
     /// loaded.
     fn instance(&self, i: usize, parent: Option<&(usize, Xfrm)>, draw: &mut dyn FnMut(ModelDraw)) -> Option<Xfrm> {
-        let (slot, u) = (self.slot, self.u);
+        let (slot, tint) = (self.slot, self.tint);
         let inst = slot.instance(i);
         let shown = inst.tex != TextureSource::None || inst.model_texture.is_some();
         let mut found = None;
@@ -379,18 +382,13 @@ impl Drawn<'_> {
             .is_none_or(|s| s.borrow().cull_face != 0);
         draw(ModelDraw {
             mesh,
-            texture,
-            mvp: u.mvp,
+            texture: texture.and_then(|t| t.id),
             transform: if inst.is_static { x } else { IDENT },
+            place: self.place.clone(),
             palette: palette.unwrap_or_default(),
-            target_depth: u.target_depth,
-            final_scale: u.final_scale,
             uv_scale: [1.0, 1.0],
-            lights: u.lights,
-            ambient: u.ambient,
-            tint: [inst.tint[0] * u.tint[0], inst.tint[1] * u.tint[1], inst.tint[2] * u.tint[2]],
+            tint: std::array::from_fn(|i| inst.tint[i] * tint[i]),
             hue: inst.hue,
-            alpha: u.alpha,
             pass: ModelPass::Character { cull },
         });
         Some(x)

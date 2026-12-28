@@ -2,10 +2,10 @@
 use super::Display;
 use pz_core::core::Core;
 
-/// The full view is one for the whole program: the other tests go without it.
 fn choices() -> Display {
-    assert!(Display::default().full_view, "a game shows everything around unless told otherwise");
-    Display { full_view: false, ..Default::default() }
+    let choices = Display::default();
+    assert!(!choices.full_view, "a game shows what the character sees unless told otherwise");
+    choices
 }
 
 #[test]

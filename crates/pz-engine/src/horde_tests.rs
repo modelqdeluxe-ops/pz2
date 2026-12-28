@@ -487,7 +487,10 @@ impl Horde {
                 tick: 0,
                 thirty_fps_multiplier: 1.0,
             };
-            phases.draws += models.render_character(z, &view).map_or(0, |o| o.draws.len());
+            phases.draws += models.render_character(z, &view).map_or(0, |o| {
+                let models = |d: &pz_render::DrawCmd| if let pz_render::DrawCmd::Models(all) = d { all.len() } else { 1 };
+                o.draws.iter().map(models).sum()
+            });
         }
         phases.draw += t.elapsed();
     }

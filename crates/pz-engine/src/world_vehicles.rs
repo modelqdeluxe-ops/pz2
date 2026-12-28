@@ -1506,6 +1506,11 @@ impl WorldVehicles {
         let item_part_model = |_part: &PartRef, _model_id: &str| -> Option<String> { None };
 
         for v in &vehicles {
+            // Not one that is behind the player and far.
+            let alpha = v.st().alpha.get(player).copied().unwrap_or(1.0);
+            if alpha == 0.0 {
+                continue;
+            }
             let key = Rc::as_ptr(v) as usize;
             let model_count = v.st().models.len();
             let entry = store.models.entry(key).or_insert_with(|| {
@@ -1546,14 +1551,18 @@ impl WorldVehicles {
                 .unwrap_or([default_ambient; 3]);
             let (square_light, seen) = sq_light.map_or(([default_ambient; 3], true), |l| {
                 let c = l.light_info;
-                ([c.r, c.g, c.b], l.vis & 2 != 0 || pz_world_render::lighting::full_view())
+                ([c.r, c.g, c.b], l.vis & 1 != 0 || pz_world_render::lighting::full_view())
             });
+            if !seen && v.st().passengers.iter().all(|p| p.character.is_none()) {
+                // Nobody has been there yet.
+                continue;
+            }
             let lights = SquareLight::from_result_lights(
                 lighting.result_lights(player as i32, sx, sy, sz),
             );
             let _ = view;
             let frame = VehicleFrame {
-                alpha: 1.0,
+                alpha,
                 ambient,
                 lights,
                 sky_texture_shift: 0.0,

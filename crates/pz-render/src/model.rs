@@ -79,29 +79,51 @@ pub enum ModelPass {
     Item { cull: bool },
 }
 
-/// One mesh draw with its uniforms.
-#[derive(Clone, Debug)]
-pub struct ModelDraw {
-    pub mesh: Rc<MeshData>,
-    pub texture: Option<Texture>,
+/// Where a model stands and the light it gets: the uniforms that the draws of
+/// a character have in common.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelPlace {
     /// `ModelViewProjection`, column-major, GL clip space.
     pub mvp: [[f32; 4]; 4],
-    /// `transform` for static meshes (column-major).
-    pub transform: [[f32; 4]; 4],
-    /// `MatrixPalette` for skinned meshes (column-major, `global * invBind`).
-    pub palette: Rc<Vec<[[f32; 4]; 4]>>,
     /// `targetDepth`: shifts the projected depth so the model's origin
     /// lands on its square's depth.
     pub target_depth: f32,
     pub final_scale: f32,
-    pub uv_scale: [f32; 2],
     pub lights: [ModelLight; 5],
     pub ambient: [f32; 3],
+    pub alpha: f32,
+}
+
+/// One mesh draw with its uniforms.
+#[derive(Clone, Debug)]
+pub struct ModelDraw {
+    pub mesh: Rc<MeshData>,
+    /// The image it wears ([`Texture::id`]); white if none.
+    pub texture: Option<u32>,
+    pub place: Rc<ModelPlace>,
+    /// `transform` for static meshes (column-major).
+    pub transform: [[f32; 4]; 4],
+    /// `MatrixPalette` for skinned meshes (column-major, `global * invBind`).
+    pub palette: Rc<Vec<[[f32; 4]; 4]>>,
+    pub uv_scale: [f32; 2],
     pub tint: [f32; 3],
     /// `HueChange` (0 = none).
     pub hue: f32,
-    pub alpha: f32,
     pub pass: ModelPass,
+}
+
+impl std::ops::Deref for ModelDraw {
+    type Target = ModelPlace;
+    fn deref(&self) -> &ModelPlace {
+        &self.place
+    }
+}
+
+/// Changes this draw's place only, not that of those it shares it with.
+impl std::ops::DerefMut for ModelDraw {
+    fn deref_mut(&mut self) -> &mut ModelPlace {
+        Rc::make_mut(&mut self.place)
+    }
 }
 
 /// The vehicle shader a vehicle mesh draws with (the model script's

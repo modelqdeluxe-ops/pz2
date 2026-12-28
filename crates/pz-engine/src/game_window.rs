@@ -65,14 +65,14 @@ pub struct Display {
     /// Frames of the world per second at most (0: no limit), instead of the
     /// game's options.
     pub max_fps: Option<u32>,
-    /// Show everything around ([`pz_world_render::lighting::set_full_view`]),
-    /// not only what the character sees.
+    /// Show everything around ([`pz_world_render::lighting::set_full_view`])
+    /// instead of what the character sees, as the game does.
     pub full_view: bool,
 }
 
 impl Default for Display {
     fn default() -> Self {
-        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, dlss: None, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, full_view: true }
+        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, dlss: None, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, full_view: false }
     }
 }
 
@@ -702,7 +702,11 @@ impl App {
             return;
         }
         if self.states.current_name() == Some("zombie.gameStates.IngameState") {
-            crate::effort::frame(now.elapsed(), frame_budget(&self.core.borrow().performance));
+            // The commands of the last frame are told to the driver
+            // meanwhile: the slower of the two is what a frame takes.
+            let sending = self.gpu.as_ref().map_or(Duration::ZERO, |g| g.sending());
+            crate::guard::times::count("us de envio", sending.as_micros() as usize);
+            crate::effort::frame(now.elapsed().max(sending), frame_budget(&self.core.borrow().performance));
         }
         let vsync_changes = self.core.borrow_mut().take_vsync_requests();
         if let Some(gpu) = self.gpu.as_mut() {

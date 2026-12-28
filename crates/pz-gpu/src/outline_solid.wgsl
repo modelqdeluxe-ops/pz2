@@ -4,20 +4,24 @@
 // for the thickening and `aim_outline_blit` for the final draw. This
 // module has the mask draw; outline_pass.wgsl the full-viewport passes.
 
-// The `Model` block of model.wgsl (same buffer layout).
+// The blocks of model.wgsl (same buffer layouts).
 struct Model {
-    mvp: mat4x4<f32>,
     transform: mat4x4<f32>,
-    light_dir: array<vec4<f32>, 5>,
-    light_col: array<vec4<f32>, 5>,
-    ambient: vec4<f32>,
     // u_color.
     tint: vec4<f32>,
-    // targetDepth, FinalScale, HueChange, Alpha.
-    params: vec4<f32>,
-    // UVScale, target y flip (-1 when drawing into a texture), unused.
-    extra: vec4<f32>,
+    // UVScale, unused.
+    uv_scale: vec4<f32>,
     pad: array<vec4<f32>, 10>,
+};
+
+struct Place {
+    mvp: mat4x4<f32>,
+    light_dir: array<vec4<f32>, 5>,
+    light_col: array<vec4<f32>, 5>,
+    // Ambient, target y flip (-1 when drawing into a texture).
+    ambient: vec4<f32>,
+    // targetDepth, FinalScale, unused, Alpha.
+    params: vec4<f32>,
 };
 
 // The bones, shared by the draws of a character.
@@ -26,7 +30,8 @@ struct Bones {
 };
 
 @group(0) @binding(0) var<uniform> m: Model;
-@group(0) @binding(1) var<uniform> bones: Bones;
+@group(2) @binding(0) var<uniform> bones: Bones;
+@group(2) @binding(1) var<uniform> at: Place;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var tex_sampler: sampler;
 
@@ -38,7 +43,7 @@ struct SolidOut {
 fn solid_finish(o: vec4<f32>, uv: vec2<f32>) -> SolidOut {
     var out: SolidOut;
     // GL clip z (-w..w) to wgpu's (0..w); nothing is depth tested.
-    out.pos = vec4<f32>(o.x, o.y * m.extra.z, (o.z + o.w) * 0.5, o.w);
+    out.pos = vec4<f32>(o.x, o.y * at.ambient.w, (o.z + o.w) * 0.5, o.w);
     out.uv = uv;
     return out;
 }
@@ -46,7 +51,7 @@ fn solid_finish(o: vec4<f32>, uv: vec2<f32>) -> SolidOut {
 // aim_outline_solid_static.vert: ModelViewProjection * transform * position.
 @vertex
 fn vs_solid_static(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>) -> SolidOut {
-    return solid_finish(m.mvp * (m.transform * vec4<f32>(pos, 1.0)), uv);
+    return solid_finish(at.mvp * (m.transform * vec4<f32>(pos, 1.0)), uv);
 }
 
 // aim_outline_solid.vert: the skinned position times FinalScale.
@@ -58,8 +63,8 @@ fn vs_solid_skinned(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>,
     if (w.z > 0.0) { bone = bone + bones.palette[i32(idx.z)] * w.z; }
     if (w.w > 0.0) { bone = bone + bones.palette[i32(idx.w)] * w.w; }
     var p = bone * vec4<f32>(pos, 1.0);
-    p = vec4<f32>(p.xyz * m.params.y, p.w);
-    return solid_finish(m.mvp * p, uv);
+    p = vec4<f32>(p.xyz * at.params.y, p.w);
+    return solid_finish(at.mvp * p, uv);
 }
 
 // aim_outline_solid.frag, with the alpha test (GREATER 0) the draw

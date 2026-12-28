@@ -344,10 +344,12 @@ struct Batch {
     tex2: Tex2,
     /// The seam mask (group 3).
     tex3: Option<u32>,
-    /// A model draw: its pipeline, mesh and uniform block.
-    model: Option<(model::ModelKey, u64, model::ModelBlock)>,
-    /// Where the model's mesh is, if it is drawn with the crowd's.
-    crowd: Option<crowd::Span>,
+    /// Model draws: the pipeline of the first.
+    model: Option<model::ModelKey>,
+    /// A run of models that share this state, in [`FrameBuilder::run`]:
+    /// drawn with the crowd's meshes, or else one by one.
+    run: std::ops::Range<u32>,
+    crowded: bool,
     /// A vehicle draw: its pipeline, mesh, uniform block and textures.
     vehicle: Option<(vehicle::VehicleKey, u64, u32, [u32; 10])>,
     /// An outline draw (`ModelOutlines`).
@@ -378,6 +380,14 @@ impl Batch {
                 _ => true,
             }
     }
+}
+
+/// A model of a run of them.
+struct RunModel {
+    span: crowd::Span,
+    kind: pz_render::model::MeshKind,
+    block: model::ModelBlock,
+    texture: Option<u32>,
 }
 
 /// A chunk's colour and depth textures (`FBORenderChunk.tex`/`depth`).
@@ -513,7 +523,7 @@ pub struct Gpu {
     frame_buffers: [Option<wgpu::Buffer>; FrameBuffer::Globals as usize + 1],
     /// What the draws read each of them with, and the buffers it is for:
     /// they are the last frame's nearly always.
-    frame_binds: [Option<([wgpu::Buffer; 2], wgpu::BindGroup)>; FrameBuffer::Globals as usize + 1],
+    frame_binds: [Option<(Vec<wgpu::Buffer>, wgpu::BindGroup)>; FrameBuffer::Globals as usize + 1],
     /// The last frame's vertex, index and batch storage.
     scratch: Scratch,
 }
@@ -527,6 +537,7 @@ enum FrameBuffer {
     Vehicles,
     Models,
     Palettes,
+    Places,
     World3d,
     World3dVertices,
     Vertices,
@@ -540,6 +551,7 @@ struct Scratch {
     indices: Vec<u32>,
     batches: Vec<Batch>,
     model_blocks: model::ModelBlocks,
+    run: Vec<RunModel>,
 }
 
 impl Gpu {
@@ -547,7 +559,7 @@ impl Gpu {
     /// Live UI meshes are uploaded again on their next draw. Pipelines and
     /// textures remain available across the transition.
     pub fn clear_character_mesh_cache(&mut self) {
-        self.models.meshes.clear();
+        self.models.clear_meshes();
         if let Some(c) = &mut self.crowd {
             c.clear_meshes();
         }
@@ -558,7 +570,7 @@ impl Gpu {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
     {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone())));
+        let instance = wgpu::Instance::new(unchecked(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))));
         let (gpu, _) = Self::on_window(&instance, window, width, height, request_device)?;
         Ok(gpu)
     }
@@ -635,7 +647,7 @@ impl Gpu {
     /// Renders into an offscreen RGBA8 texture, read with
     /// [`Gpu::read_pixels`].
     pub fn new_headless(width: u32, height: u32) -> Result<Self, GpuError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = wgpu::Instance::new(unchecked(wgpu::InstanceDescriptor::new_without_display_handle_from_env()));
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
         let (device, queue) = request_device(&adapter)?;
@@ -717,7 +729,7 @@ impl Gpu {
         let depth_stencil = depth_stencil_view(&device, width, height);
         let models = model::ModelPipelines::new(&device, &texture_layout);
         let vehicles = vehicle::VehiclePipelines::new(&device);
-        let outlines = outline::OutlinePipelines::new(&device, &models.uniform_layout, &texture_layout, &globals_layout);
+        let outlines = outline::OutlinePipelines::new(&device, &models, &texture_layout, &globals_layout);
         let vision = vispoly::VisPipelines::new(&device, &texture_layout, &chunk_depth_layout);
         let world3d = world3d::World3dPipelines::new(&device, &texture_layout);
         let mip_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1051,6 +1063,12 @@ impl Gpu {
         format!("{} ({}, driver {} {})", info.name, info.backend, info.driver, info.driver_info)
     }
 
+    /// What a frame's commands take the processor besides drawing the lists:
+    /// a thread of its own does it, one frame while the game does the next.
+    pub fn sending(&self) -> Duration {
+        self.queue.took()
+    }
+
     /// Whether the card is one of its own, not part of the processor.
     pub fn is_discrete(&self) -> bool {
         self.device.adapter_info().device_type == wgpu::DeviceType::DiscreteGpu
@@ -1300,7 +1318,7 @@ impl Gpu {
     /// `window`, the image `view` is of, is shown once the frame is sent.
     fn draw_to(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager, view: &wgpu::TextureView, between: &[wgpu::TextureView], window: Option<wgpu::SurfaceTexture>) -> bool {
         self.send_combined();
-        let Scratch { vertices, indices, batches, model_blocks } = std::mem::take(&mut self.scratch);
+        let Scratch { vertices, indices, batches, model_blocks, run } = std::mem::take(&mut self.scratch);
         let plan = self.plan_world(segments);
         // Menus say nothing of how long the world takes.
         let timed = plan.is_none() && segments.iter().flat_map(|(_, list)| &list.cmds).any(|c| matches!(c, DrawCmd::ScreenPass { .. }));
@@ -1308,7 +1326,7 @@ impl Gpu {
             self.follow_clock();
         }
         let world_scale = plan.map_or(self.world_scale, |p| p.scale()[0]);
-        let mut f = FrameBuilder { viewport: (self.width, self.height), world_scale, plan, vertices, indices, batches, model_blocks, ..Default::default() };
+        let mut f = FrameBuilder { viewport: (self.width, self.height), world_scale, plan, vertices, indices, batches, model_blocks, run, ..Default::default() };
         let mut clear_first: Option<[f64; 4]> = None;
         for (i, (params, list)) in segments.iter().enumerate() {
             f.viewport = (params.width.min(self.width), params.height.min(self.height));
@@ -1394,29 +1412,40 @@ impl Gpu {
                 continue;
             }
             match f.batches[i].model {
-                Some((key, _, block)) => {
-                    if let Some(c) = self.crowd.as_mut().filter(|_| f.batches[i].crowd.is_some()) {
-                        let shown = f.batches[i].texture.and_then(|id| Some((id, self.views.get(&id)?, *self.filters.get(&id)?)));
-                        let slot = match shown {
-                            Some((id, view, _)) => c.texture(id, view),
-                            None => Some(0),
-                        };
-                        if let Some(slot) = slot {
-                            let key = (key.pass, key.target, key.mark);
-                            if !c.pipelines.contains_key(&key) && self.warm.is_patient(&Key::Crowd(key)) {
-                                late.push(Key::Crowd(key));
-                            } else if c.ensure(&self.device, self.format, key, self.mip_bias) {
-                                self.warm.saw(Key::Crowd(key));
+                Some(first) => {
+                    let crowded = f.batches[i].crowded;
+                    if let Some(c) = self.crowd.as_mut().filter(|_| crowded) {
+                        let key = (first.pass, first.target, first.mark);
+                        if !c.pipelines.contains_key(&key) && self.warm.is_patient(&Key::Crowd(key)) {
+                            late.push(Key::Crowd(key));
+                        } else if c.ensure(&self.device, self.format, key, self.mip_bias) {
+                            self.warm.saw(Key::Crowd(key));
+                        }
+                    }
+                    let run = f.batches[i].run.clone();
+                    let mut kind = None;
+                    for d in &f.run[run.start as usize..run.end as usize] {
+                        if let Some(id) = d.texture {
+                            self.ensure_texture(id, textures);
+                        }
+                        if let Some(c) = self.crowd.as_mut().filter(|_| crowded) {
+                            let shown = d.texture.and_then(|id| Some((c.slot(id)?, self.views.get(&id)?, *self.filters.get(&id)?)));
+                            if let Some((slot, view, filter)) = shown {
+                                c.show(slot, view);
+                                let ids = &mut f.model_blocks.uniforms[d.block.uniform as usize].ids;
+                                (ids[0], ids[1]) = (slot, crowd::sampler_number(filter));
                             }
-                            f.model_blocks.uniforms[block.uniform as usize].ids = [slot, shown.map_or(0, |(.., filter)| crowd::sampler_number(filter)), block.palette, 0];
                             continue;
                         }
-                        f.batches[i].crowd = None;
-                    }
-                    if !self.models.pipelines.contains_key(&key) && self.warm.is_patient(&Key::Model(key)) {
-                        late.push(Key::Model(key));
-                    } else if self.models.ensure(&self.device, self.format, key, self.mip_bias) {
-                        self.warm.saw(Key::Model(key));
+                        if kind.replace(d.kind) == Some(d.kind) {
+                            continue;
+                        }
+                        let key = model::ModelKey { kind: d.kind, ..first };
+                        if !self.models.pipelines.contains_key(&key) && self.warm.is_patient(&Key::Model(key)) {
+                            late.push(Key::Model(key));
+                        } else if self.models.ensure(&self.device, self.format, key, self.mip_bias) {
+                            self.warm.saw(Key::Model(key));
+                        }
                     }
                 }
                 None => {
@@ -1432,7 +1461,7 @@ impl Gpu {
         self.hurry(late);
         let world = f.world_end.zip(f.world_view);
         let world_view = f.world_view;
-        let FrameBuilder { mut vertices, mut indices, mut globals, mut batches, passes, freed, mut model_blocks, vehicle_uniforms, outline_uniforms, sky, mut vis_vertices, vis_uniforms, mut w3d_vertices, w3d_uniforms, movers, .. } = f;
+        let FrameBuilder { mut vertices, mut indices, mut globals, mut batches, passes, freed, mut model_blocks, mut run, vehicle_uniforms, outline_uniforms, sky, mut vis_vertices, vis_uniforms, mut w3d_vertices, w3d_uniforms, movers, .. } = f;
         let mut visbytes = vec![0u8; vis_uniforms.len().max(1) * vispoly::STRIDE as usize];
         for (i, u) in vis_uniforms.iter().enumerate() {
             let at = i * vispoly::STRIDE as usize;
@@ -1458,32 +1487,29 @@ impl Gpu {
         }
         let vehbuf = self.frame_buffer(FrameBuffer::Vehicles, &vbytes, wgpu::BufferUsages::UNIFORM);
         let vehbind = self.frame_block(FrameBuffer::Vehicles, "vehicles", &vehbuf, std::mem::size_of::<vehicle::VehicleUniforms>() as u64, |gpu| &gpu.vehicles.uniform_layout);
-        if model_blocks.uniforms.is_empty() {
-            model_blocks.uniforms.push(model::ModelUniforms::zeroed());
-        }
-        if model_blocks.palettes.is_empty() {
-            model_blocks.palettes.resize(pz_render::model::MAX_BONES, [[0.0; 4]; 4]);
-        }
+        model_blocks.fill();
         // Storage buffers are for the crowd's draws, which read them whole.
         let blocks_usage = if self.crowd.is_some() { wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE } else { wgpu::BufferUsages::UNIFORM };
         let mbuf = self.frame_buffer(FrameBuffer::Models, bytemuck::cast_slice(&model_blocks.uniforms), blocks_usage);
         let pbuf = self.frame_buffer(FrameBuffer::Palettes, bytemuck::cast_slice(&model_blocks.palettes), blocks_usage);
-        let mbind = self.frame_bind(FrameBuffer::Models, [&mbuf, &pbuf], |gpu| {
+        let lbuf = self.frame_buffer(FrameBuffer::Places, bytemuck::cast_slice(&model_blocks.places), blocks_usage);
+        let mbind = self.frame_block(FrameBuffer::Models, "models", &mbuf, model::MODEL_STRIDE, |gpu| &gpu.models.uniform_layout);
+        let sbind = self.frame_bind(FrameBuffer::Places, &[&pbuf, &lbuf], |gpu| {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("models"),
-                layout: &gpu.models.uniform_layout,
-                entries: &[(0, &mbuf, model::MODEL_STRIDE), (1, &pbuf, model::PALETTE_STRIDE)].map(|(binding, buffer, size)| wgpu::BindGroupEntry {
+                label: Some("characters"),
+                layout: &gpu.models.shared_layout,
+                entries: &[(0, &pbuf, model::PALETTE_STRIDE), (1, &lbuf, model::PLACE_STRIDE)].map(|(binding, buffer, size)| wgpu::BindGroupEntry {
                     binding,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer, offset: 0, size: wgpu::BufferSize::new(size) }),
                 }),
             })
         });
-        let crowded = self.crowd.is_some() && batches.iter().any(|b| b.crowd.is_some());
+        let crowded = self.crowd.is_some() && batches.iter().any(|b| b.crowded);
         let crowd_blocks = crowded.then(|| {
             if let Some(c) = &mut self.crowd {
                 c.bind_textures(&self.device);
             }
-            self.frame_bind(FrameBuffer::Palettes, [&mbuf, &pbuf], |gpu| gpu.crowd.as_ref().expect("there is one").bind_blocks(&gpu.device, &mbuf, &pbuf))
+            self.frame_bind(FrameBuffer::Palettes, &[&mbuf, &pbuf, &lbuf], |gpu| gpu.crowd.as_ref().expect("there is one").bind_blocks(&gpu.device, &mbuf, &pbuf, &lbuf))
         });
         let mut w3bytes = vec![0u8; w3d_uniforms.len().max(1) * world3d::STRIDE as usize];
         for (i, u) in w3d_uniforms.iter().enumerate() {
@@ -1581,14 +1607,14 @@ impl Gpu {
                     set_viewport(&mut pass, b, t.width, t.height, Pixels::default(), true);
                     match op {
                         outline::Op::Solid { kind, cull, mesh, uniform, texture } => {
-                            let (Some(p), Some(m)) = (self.outlines.solid.get(&(kind, cull)), self.models.meshes.get(&mesh)) else { continue };
+                            let (Some(p), Some(Some(m))) = (self.outlines.solid.get(&(kind, cull)), self.models.meshes.get(&mesh)) else { continue };
                             let tex = texture.and_then(|id| self.textures.get(&id)).unwrap_or(white);
                             pass.set_pipeline(p);
-                            pass.set_bind_group(0, &mbind, &uniform.offsets());
+                            pass.set_bind_group(0, &mbind, &uniform.own());
                             pass.set_bind_group(1, tex, &[]);
-                            pass.set_vertex_buffer(0, m.vertices.slice(..));
-                            pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(0..m.count, 0, 0..1);
+                            pass.set_bind_group(2, &sbind, &uniform.shared());
+                            self.models.bind_meshes(&mut pass, kind);
+                            pass.draw_indexed(m.first..m.first + m.count, m.base, 0..1);
                         }
                         outline::Op::Thicken { vertical, uniform } => {
                             let Some(p) = self.outlines.thicken.as_ref() else { continue };
@@ -1717,8 +1743,9 @@ impl Gpu {
             // The quads or the model drawn last, if nothing else changed the
             // pass since: what the next ones share with them stays set.
             let mut last: Option<(&Batch, &wgpu::BindGroup, [u32; 4])> = None;
-            // The model whose vertices are bound in place of the quads'.
-            let mut bound: Option<u64> = None;
+            // The kind of models whose vertices are bound in place of the
+            // quads'.
+            let mut bound: Option<pz_render::model::MeshKind> = None;
             // The crowd's meshes are, and its blocks and textures.
             let mut crowded = false;
             for b in &batches[pass_desc.batches.clone()] {
@@ -1733,7 +1760,8 @@ impl Gpu {
                 let scissor = [sx, sy, sw, sh];
                 let same_viewport = prev.is_some_and(|(p, _, _)| (p.viewport, p.origin) == (b.viewport, b.origin));
                 let same_scissor = prev.is_some_and(|(_, _, s)| s == scissor);
-                if let (Some((key, _, u)), Some(span), Some(c), Some(blocks)) = (b.model, b.crowd, &self.crowd, &crowd_blocks) {
+                let models = &run[b.run.start as usize..b.run.end as usize];
+                if let (Some(key), true, Some(c), Some(blocks)) = (b.model, b.crowded, &self.crowd, &crowd_blocks) {
                     let Some(p) = c.pipelines.get(&(key.pass, key.target, key.mark)) else { continue };
                     if !same_viewport {
                         set_viewport(&mut pass, b, tw, th, px, pass_desc.target != PassTarget::Main);
@@ -1741,8 +1769,8 @@ impl Gpu {
                     if !same_scissor {
                         set_scissor(&mut pass, scissor, px);
                     }
-                    let before = prev.and_then(|(p, ..)| p.crowd.and(p.model));
-                    if !before.is_some_and(|(k, ..)| (k.pass, k.target, k.mark) == (key.pass, key.target, key.mark)) {
+                    let before = prev.and_then(|(p, ..)| p.model.filter(|_| p.crowded));
+                    if !before.is_some_and(|k| (k.pass, k.target, k.mark) == (key.pass, key.target, key.mark)) {
                         pass.set_pipeline(p);
                     }
                     if let Some(mark) = b.mark.filter(|_| prev.and_then(|(p, ..)| p.mark) != b.mark) {
@@ -1753,39 +1781,49 @@ impl Gpu {
                         bound = None;
                         crowded = true;
                     }
-                    pass.draw_indexed(span.first..span.first + span.count, span.base, u.uniform..u.uniform + 1);
+                    for RunModel { span, block, .. } in models {
+                        pass.draw_indexed(span.first..span.first + span.count, span.base, block.uniform..block.uniform + 1);
+                    }
                     last = Some((b, white, scissor));
                     continue;
                 }
-                let prev = prev.filter(|(p, ..)| p.crowd.is_none());
-                if let Some((key, mesh, u)) = b.model {
+                let prev = prev.filter(|(p, ..)| !p.crowded);
+                if let Some(first) = b.model {
                     crowded = false;
-                    let (Some(p), Some(m)) = (self.models.pipelines.get(&key), self.models.meshes.get(&mesh)) else { continue };
-                    let tex = b.texture.and_then(|id| self.textures.get(&id)).unwrap_or(white);
                     if !same_viewport {
                         set_viewport(&mut pass, b, tw, th, px, pass_desc.target != PassTarget::Main);
                     }
                     if !same_scissor {
                         set_scissor(&mut pass, scissor, px);
                     }
-                    let model = prev.and_then(|(p, t, _)| Some((p.model?.0, t)));
-                    if model.is_none_or(|(k, _)| k != key) {
-                        pass.set_pipeline(p);
-                    }
                     if let Some(mark) = b.mark {
                         pass.set_stencil_reference(mark);
                     }
-                    pass.set_bind_group(0, &mbind, &u.offsets());
-                    if !model.is_some_and(|(_, t)| std::ptr::eq(t, tex)) {
-                        pass.set_bind_group(1, tex, &[]);
+                    let mut set: Option<(pz_render::model::MeshKind, &wgpu::BindGroup, [u32; 2])> = None;
+                    for d in models {
+                        if set.is_none_or(|(k, ..)| k != d.kind) {
+                            let Some(p) = self.models.pipelines.get(&model::ModelKey { kind: d.kind, ..first }) else { continue };
+                            pass.set_pipeline(p);
+                        }
+                        let tex = d.texture.and_then(|id| self.textures.get(&id)).unwrap_or(white);
+                        let shared = d.block.shared();
+                        pass.set_bind_group(0, &mbind, &d.block.own());
+                        if !set.is_some_and(|(_, t, _)| std::ptr::eq(t, tex)) {
+                            pass.set_bind_group(1, tex, &[]);
+                        }
+                        if set.is_none_or(|(.., s)| s != shared) {
+                            pass.set_bind_group(2, &sbind, &shared);
+                        }
+                        if bound != Some(d.kind) {
+                            self.models.bind_meshes(&mut pass, d.kind);
+                            bound = Some(d.kind);
+                        }
+                        let span = d.span;
+                        pass.draw_indexed(span.first..span.first + span.count, span.base, 0..1);
+                        set = Some((d.kind, tex, shared));
                     }
-                    if bound != Some(mesh) {
-                        pass.set_vertex_buffer(0, m.vertices.slice(..));
-                        pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        bound = Some(mesh);
-                    }
-                    pass.draw_indexed(0..m.count, 0, 0..1);
-                    last = Some((b, tex, scissor));
+                    // Its groups are not those of the quads.
+                    last = None;
                     continue;
                 }
                 if bound.take().is_some() | std::mem::take(&mut crowded) {
@@ -1984,7 +2022,8 @@ impl Gpu {
         indices.clear();
         batches.clear();
         model_blocks.clear();
-        self.scratch = Scratch { vertices, indices, batches, model_blocks };
+        run.clear();
+        self.scratch = Scratch { vertices, indices, batches, model_blocks, run };
         generated
     }
 
@@ -2232,26 +2271,9 @@ impl Gpu {
                 self.state = saved;
             }
             DrawCmd::Model(d) => {
-                if d.alpha < 0.01 {
-                    return;
-                }
-                let span = self.crowd.as_mut().and_then(|c| c.mesh(&self.device, &self.queue, &d.mesh));
-                if span.is_none() && !self.models.meshes.contains_key(&d.mesh.id) {
-                    let m = model::upload(&self.device, &self.queue, &d.mesh);
-                    self.models.meshes.insert(d.mesh.id, m);
-                }
-                let flip = f.target != PassTarget::Main;
-                let u = f.model_blocks.push(d, flip);
-                if f.drawing_chunk() {
-                    let corners = *self.boxes.entry(d.mesh.id).or_insert_with(|| drawn::corners(&d.mesh.vertices, d.mesh.kind.stride()));
-                    f.drew(drawn::around(d, corners, flip));
-                }
-                let mark = f.mark(&d.mvp, None);
-                let key = model::ModelKey { kind: d.mesh.kind, pass: d.pass, target: f.target.kind(), mark: mark.is_some() };
-                f.push_model(key, d.mesh.id, u, d.texture.as_ref().and_then(|t| t.id), &self.state);
-                let b = f.batches.last_mut().expect("batch");
-                (b.crowd, b.mark) = (span, mark);
+                self.record_model(f, d);
             }
+            DrawCmd::Models(all) => all.iter().for_each(|d| self.record_model(f, d)),
             DrawCmd::VisibilityPolygon(d) => {
                 if d.blur_size[0] == 0 || d.blur_size[1] == 0 {
                     return;
@@ -2405,10 +2427,7 @@ impl Gpu {
                 if f.target != PassTarget::Outline(outline::MASK) {
                     return;
                 }
-                if !self.models.meshes.contains_key(&draw.mesh.id) {
-                    let m = model::upload(&self.device, &self.queue, &draw.mesh);
-                    self.models.meshes.insert(draw.mesh.id, m);
-                }
+                self.models.mesh(&self.device, &self.queue, &draw.mesh);
                 let uniform = f.model_blocks.push(draw, true);
                 f.model_blocks.uniforms[uniform.uniform as usize].tint = [color[0], color[1], color[2], 1.0];
                 let cull = match draw.pass {
@@ -2416,7 +2435,7 @@ impl Gpu {
                     // The mask pipeline culls GL_FRONT only.
                     pz_render::model::ModelPass::AnimatedModelCullBack => false,
                 };
-                let op = outline::Op::Solid { kind: draw.mesh.kind, cull, mesh: draw.mesh.id, uniform, texture: draw.texture.as_ref().and_then(|t| t.id) };
+                let op = outline::Op::Solid { kind: draw.mesh.kind, cull, mesh: draw.mesh.id, uniform, texture: draw.texture };
                 f.push_outline(op, &self.state);
             }
             DrawCmd::OutlineSprite { texture, atlas, pos, uv, color } => {
@@ -2599,6 +2618,27 @@ impl Gpu {
             }
             other => self.state.apply(other),
         }
+    }
+
+    fn record_model(&mut self, f: &mut FrameBuilder, d: &pz_render::model::ModelDraw) {
+        if d.alpha < 0.01 {
+            return;
+        }
+        let span = self.crowd.as_mut().and_then(|c| {
+            let fits = d.texture.is_none_or(|id| c.has_room_for(id));
+            fits.then(|| c.mesh(&self.device, &self.queue, &d.mesh))?
+        });
+        let crowded = span.is_some();
+        let Some(span) = span.or_else(|| self.models.mesh(&self.device, &self.queue, &d.mesh)) else { return };
+        let flip = f.target != PassTarget::Main;
+        let block = f.model_blocks.push(d, flip);
+        if f.drawing_chunk() {
+            let corners = *self.boxes.entry(d.mesh.id).or_insert_with(|| drawn::corners(&d.mesh.vertices, d.mesh.kind.stride()));
+            f.drew(drawn::around(d, corners, flip));
+        }
+        let mark = f.mark(&d.mvp, None);
+        let key = model::ModelKey { kind: d.mesh.kind, pass: d.pass, target: f.target.kind(), mark: mark.is_some() };
+        f.push_model(key, RunModel { span, kind: d.mesh.kind, block, texture: d.texture }, crowded, mark, &self.state);
     }
 
     /// `VBORenderer.flush` for one run: the run's own model-view-projection
@@ -2926,12 +2966,12 @@ impl Gpu {
 
     /// What reads `buffers`, the last ones of `slot`: made again only when
     /// they are others.
-    fn frame_bind(&mut self, slot: FrameBuffer, buffers: [&wgpu::Buffer; 2], make: impl FnOnce(&Self) -> wgpu::BindGroup) -> wgpu::BindGroup {
+    fn frame_bind(&mut self, slot: FrameBuffer, buffers: &[&wgpu::Buffer], make: impl FnOnce(&Self) -> wgpu::BindGroup) -> wgpu::BindGroup {
         match &self.frame_binds[slot as usize] {
-            Some((of, bind)) if [&of[0], &of[1]] == buffers => bind.clone(),
+            Some((of, bind)) if of.iter().eq(buffers.iter().copied()) => bind.clone(),
             _ => {
                 let bind = make(self);
-                self.frame_binds[slot as usize] = Some((buffers.map(Clone::clone), bind.clone()));
+                self.frame_binds[slot as usize] = Some((buffers.iter().copied().cloned().collect(), bind.clone()));
                 bind
             }
         }
@@ -2939,7 +2979,7 @@ impl Gpu {
 
     /// [`Self::frame_bind`] for one that reads blocks of `size` bytes.
     fn frame_block(&mut self, slot: FrameBuffer, label: &str, buffer: &wgpu::Buffer, size: u64, layout: impl FnOnce(&Self) -> &wgpu::BindGroupLayout) -> wgpu::BindGroup {
-        self.frame_bind(slot, [buffer, buffer], |gpu| {
+        self.frame_bind(slot, &[buffer], |gpu| {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: layout(gpu),
@@ -3359,6 +3399,7 @@ struct FrameBuilder {
     /// The seam mask of the quad being pushed.
     tex3: Option<u32>,
     model_blocks: model::ModelBlocks,
+    run: Vec<RunModel>,
     /// The frame's sky renders' uniforms.
     sky: Vec<SkyUniforms>,
     vehicle_uniforms: Vec<vehicle::VehicleUniforms>,
@@ -3407,6 +3448,7 @@ impl Default for FrameBuilder {
             world_view: None,
             tex3: None,
             model_blocks: Default::default(),
+            run: Vec::new(),
             sky: Vec::new(),
             vehicle_uniforms: Vec::new(),
             mvp: IDENTITY,
@@ -3515,7 +3557,8 @@ impl FrameBuilder {
             tex2: Tex2::None,
             tex3: None,
             model: None,
-            crowd: None,
+            run: 0..0,
+                    crowded: false,
             vehicle: Some((key, mesh, uniform, textures)),
             outline: None,
             vision: None,
@@ -3556,7 +3599,8 @@ impl FrameBuilder {
             tex2: Tex2::None,
             tex3: None,
             model: None,
-            crowd: None,
+            run: 0..0,
+                    crowded: false,
             vehicle: None,
             outline: Some(op),
             vision: None,
@@ -3586,7 +3630,8 @@ impl FrameBuilder {
             tex2: Tex2::None,
             tex3: None,
             model: None,
-            crowd: None,
+            run: 0..0,
+                    crowded: false,
             vehicle: None,
             outline: None,
             vision: Some(op),
@@ -3624,7 +3669,8 @@ impl FrameBuilder {
                     tex2: Tex2::None,
                     tex3: None,
                     model: None,
-                    crowd: None,
+                    run: 0..0,
+                    crowded: false,
                     vehicle: None,
                     outline: None,
                     vision: None,
@@ -3643,7 +3689,20 @@ impl FrameBuilder {
     }
 
     /// A model draw as its own batch.
-    fn push_model(&mut self, key: model::ModelKey, mesh: u64, uniform: model::ModelBlock, texture: Option<u32>, st: &GlState) {
+    /// Adds `draw` to the run of the last batch, if everything else is as
+    /// there, or to one of its own.
+    fn push_model(&mut self, key: model::ModelKey, draw: RunModel, crowded: bool, mark: Option<u32>, st: &GlState) {
+        let n = self.run.len() as u32;
+        self.run.push(draw);
+        let scissor = st.scissor_box();
+        let goes_on = self.world_end != Some(self.batches.len()) && self.passes.last().is_some_and(|p| p.target == self.target && !p.batches.is_empty());
+        if let Some(b) = self.batches.last_mut().filter(|_| goes_on) {
+            let same = b.model.is_some_and(|k| model::ModelKey { kind: k.kind, ..key } == k);
+            if same && b.crowded == crowded && b.mark == mark && b.scissor == scissor && (b.viewport, b.origin) == (self.viewport, self.origin) && b.run.end == n {
+                b.run.end = n + 1;
+                return;
+            }
+        }
         if self.passes.last().is_none_or(|p| p.target != self.target) {
             let at = self.batches.len();
             self.passes.push(PassDesc { target: self.target, clear: false, mips: Vec::new(), scene: None, wipe: Wipe::default(), batches: at..at });
@@ -3651,18 +3710,19 @@ impl FrameBuilder {
         let at = self.indices.len() as u32;
         self.batches.push(Batch {
             key: st.pipe_key(),
-            texture,
+            texture: None,
             tex2: Tex2::None,
             tex3: None,
-            model: Some((key, mesh, uniform)),
-            crowd: None,
+            model: Some(key),
+            run: n..n + 1,
+            crowded,
             vehicle: None,
             outline: None,
             vision: None,
             world3d: None,
-            mark: None,
+            mark,
             stencil_ref: st.stencil_ref,
-            scissor: st.scissor_box(),
+            scissor,
             globals: 0,
             viewport: self.viewport,
             origin: self.origin,
@@ -3732,7 +3792,7 @@ impl FrameBuilder {
                 b.indices.end = end
             }
             _ => {
-                self.batches.push(Batch { model: None, crowd: None, vehicle: None, outline: None, vision: None, world3d: None, mark: None, key, texture, tex2, tex3, stencil_ref, scissor, globals, viewport, origin, indices: start..end });
+                self.batches.push(Batch { model: None, run: 0..0, crowded: false, vehicle: None, outline: None, vision: None, world3d: None, mark: None, key, texture, tex2, tex3, stencil_ref, scissor, globals, viewport, origin, indices: start..end });
                 pass.batches.end = self.batches.len();
             }
         }
@@ -3840,6 +3900,14 @@ fn split_passes(mut passes: Vec<PassDesc>, at: usize) -> (Vec<PassDesc>, Vec<Pas
 /// A texture of one pixel.
 fn one_pixel(rgba: [u8; 4]) -> Upload {
     Upload { width: 1, height: 1, layout: Layout::Rgba, levels: vec![rgba.to_vec()] }
+}
+
+/// `asked` without the shaders wgpu checks indirect draws with: there are no
+/// such draws, and an old card that says it has compute shaders and has no
+/// GLSL for them would be of no use because of them.
+fn unchecked(mut asked: wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor {
+    asked.flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    asked
 }
 
 /// What the renderer asks of a card.
