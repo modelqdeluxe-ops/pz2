@@ -63,6 +63,9 @@ pub struct CharacterVars {
     pub bump_fall: bool,
     pub bump_staggered: bool,
     pub bump_fall_type: String,
+    /// `lungeFallTimer`: until when no other zombie coming through a window
+    /// makes them stagger.
+    pub lunge_fall_timer: f32,
     pub on_bed: bool,
     pub near_wall_crouching: bool,
     /// `canClimbDownSheetRopeInCurrentSquare()` (from the square).
@@ -342,6 +345,7 @@ impl Default for CharacterVars {
             bump_fall: false,
             bump_staggered: false,
             bump_fall_type: String::new(),
+            lunge_fall_timer: 0.0,
             on_bed: false,
             near_wall_crouching: false,
             can_climb_down_rope: false,

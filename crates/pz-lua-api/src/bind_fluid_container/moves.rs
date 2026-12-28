@@ -48,6 +48,11 @@ pub(crate) fn change<R>(
     Ok(out)
 }
 
+/// `Empty()`.
+pub fn pour_out(component: &ComponentRef) -> LuaResult<()> {
+    change(component, |f, _| f.fluids.clear())
+}
+
 /// `Transfer(source, target, amount, keepSource)`.
 pub(crate) fn pour(from: &ComponentRef, to: &ComponentRef, litres: Option<f32>, keep: bool) -> LuaResult<f32> {
     if Rc::ptr_eq(from, to) {

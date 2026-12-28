@@ -45,7 +45,7 @@ pub mod vars;
 
 pub use cx::{
     BehaviorResult, CorpseInfo, EatTarget, FenceClimb, FenceInfo, FootFloor, Forceable, GroundInfo, Ladder, NullWorld, SheetRopeExit, SheetRopeSquare, SquareInfo,
-    StairsPieces, StateCx, StateFailure, StateResult, StateWorld, TestResults, ThumpInfo, ThumpKind, ThumpTarget, VehicleAttackView, WindowClimb, WindowInfo,
+    StairsPieces, StateCx, StateFailure, StateResult, StateWorld, TestResults, ThumpInfo, ThumpKind, ThumpTarget, VehicleAttackView, WindowAhead, WindowClimb, WindowInfo,
 };
 pub use action::ActionGroups;
 pub use machine::{StateMachine, StateMachineComponent, SubstateSlot};

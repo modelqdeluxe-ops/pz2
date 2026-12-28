@@ -48,6 +48,41 @@ impl StatesWorldAdapter<'_> {
         a.is_wall_to(Some(&b), self.sprites, self.cell)
     }
 
+    pub(crate) fn door_shut_between(&self, a: Pos, b: Pos) -> bool {
+        let (Some(a), Some(b)) = (self.at(a), self.at(b)) else { return false };
+        let (a, b) = (a.borrow(), b.borrow());
+        let env = self.env();
+        a.is_door_blocked_to(Some(&b), &env, &env.hooks())
+    }
+
+    /// `a.getTransparentWallTo(b) != null`: between two corners, through
+    /// one of the squares that touch both.
+    pub(crate) fn spear_wall_between(&self, a: Pos, b: Pos) -> bool {
+        if a == b || !self.wall_between(a, b) {
+            return false;
+        }
+        let tables = &self.sprites.tables;
+        let flags = &tables.flag;
+        let Some(spear_only) = tables.flag_from_string("SpearOnlyAttackThrough") else { return false };
+        // The wall between them belongs to the one further on.
+        let through = |sq: Pos, window| {
+            self.at(sq).is_some_and(|s| {
+                let s = s.borrow();
+                s.has(spear_only) && !s.has(window)
+            })
+        };
+        if a.0 != b.0 && through(if b.0 > a.0 { b } else { a }, flags.WindowW)
+            || a.1 != b.1 && through(if b.1 > a.1 { b } else { a }, flags.WindowN)
+        {
+            return true;
+        }
+        a.0 != b.0
+            && a.1 != b.1
+            && [a, b].iter().any(|&from| {
+                [(b.0, a.1, a.2), (a.0, b.1, a.2)].iter().any(|&corner| self.spear_wall_between(from, corner))
+            })
+    }
+
     pub(crate) fn has_roof(&self, sq: Pos) -> bool {
         self.at(sq).is_some_and(|s| s.borrow().have_roof)
     }

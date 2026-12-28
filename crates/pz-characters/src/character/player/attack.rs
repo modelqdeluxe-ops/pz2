@@ -58,6 +58,14 @@ fn calc_fracture_injury_speed(p: &BodyPart) -> f32 {
     r.max(0.0)
 }
 
+/// `getClosestTo(target)` is within 1.7 squares of it: another zombie
+/// stands beside, and the spear does not come down from above.
+fn another_zombie_beside<I: 'static>(target: &GameCharacter<I>, cx: &mut StateCx<'_, I>) -> bool {
+    let (x, y, z) = (target.vars.x, target.vars.y, target.vars.z);
+    let near = cx.world.characters_near(x, y, z, 1.7);
+    near.into_iter().any(|id| id != target.id && cx.world.character_mut(id).is_some_and(|c| c.is_zombie()))
+}
+
 impl<I: 'static> GameCharacter<I> {
     /// `calculateInjurySpeed(bodyPart, doPain)`.
     pub fn calculate_injury_speed(&self, p: &BodyPart, index: usize, do_pain: bool, ctx: &dyn crate::character::SimContext) -> f32 {
@@ -347,15 +355,19 @@ impl<I: 'static> GameCharacter<I> {
     /// `attackFromBehind` and the critical hit roll.
     fn pressed_attack_on(&mut self, t: &GameCharacter<I>, wt: WeaponType, cx: &mut StateCx<'_, I>) -> ScriptResult<f32> {
         let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
-        // TODO(world objects): SPEAR_STAB through a transparent wall.
+        let spear = wt == WeaponType::Spear;
+        if let (true, Some(theirs), Some(mine)) = (spear, t.current_square_xyz(), self.current_square_xyz()) {
+            if cx.world.has_spear_wall_to(theirs, mine) {
+                self.vars.attack_type = "spearstab".into();
+            }
+        }
         let fwd = (self.vars.forward_x, self.vars.forward_y);
         self.vars.attack_from_behind = self.is_behind(t.vars.x, t.vars.y, fwd);
         let dist = crate::character::zombie::math::distance_to(t.vars.x, t.vars.y, self.vars.x, self.vars.y);
         self.set_var_float("TargetDist", dist);
         let mut crit = self.calculate_crit_chance_in(sm, chars, ctx, Some(&*cx.world), t) as f32;
         let fake_spear = |c: &Self| c.items.primary_hand_item().is_none_or(|i| crate::character::items::has_tag(sm, &i.borrow(), "FAKE_SPEAR"));
-        if !self.attack_vars.aim_at_floor && dist > 1.25 && wt == WeaponType::Spear {
-            // TODO(world): getClosestTo(target) (no other character is closer).
+        if spear && !self.attack_vars.aim_at_floor && dist > 1.25 && !another_zombie_beside(t, cx) {
             self.vars.attack_type = "overhead".into();
             if fake_spear(self) {
                 crit += 30.0;

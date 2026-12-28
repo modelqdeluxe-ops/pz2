@@ -135,6 +135,15 @@ fn nutrition_burns_and_gains_weight() {
     c.nutrition_update(&sm, &chars, &ctx).unwrap();
     assert!(c.nutrition.as_ref().unwrap().is_dec_weight());
     assert!(c.nutrition.as_ref().unwrap().weight() < w);
+    // Down to the least weight, which hurts.
+    let health = |c: &GameCharacter<()>| c.body_damage.parts.iter().map(|b| b.health).sum::<f32>();
+    let before = health(&c);
+    let told = || ctx.rec.events.borrow().iter().any(|e| e.contains("LOWWEIGHT"));
+    assert!(!told());
+    c.nutrition.as_mut().unwrap().set_weight(35.0);
+    c.nutrition_update(&sm, &chars, &ctx).unwrap();
+    assert_eq!(c.nutrition.as_ref().unwrap().weight(), 35.0);
+    assert!(health(&c) < before && told());
     // Clamps.
     let n = c.nutrition.as_mut().unwrap();
     n.set_proteins(-900.0);

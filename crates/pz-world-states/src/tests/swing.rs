@@ -77,3 +77,23 @@ fn a_felled_tree_leaves_its_logs() {
     assert_eq!(w.engine.items.iter().filter(|i| *i == "Base.Log").count(), 2);
     assert!(w.engine.played.iter().any(|s| s == "ChopTree"));
 }
+
+/// The glass on the straight way is found from either side; boards stop
+/// what does not fit between them, and a sheet of metal stops all.
+#[test]
+fn the_window_in_the_way_of_a_blow() {
+    use pz_characters::character::state::cx::WindowAhead;
+    let mut w = World::new();
+    let kind = window(&w, 50);
+    let win = w.add(12, 12, "window_w", kind, true);
+    let (inside, outside) = ((12, 12, 0), (11, 12, 0));
+    let ahead = |w: &mut World, a, b, pierces| w.adapter().window_in_the_way(a, b, pierces);
+    assert_eq!(ahead(&mut w, inside, outside, false), WindowAhead::Shut(win));
+    assert_eq!(ahead(&mut w, (10, 12, 0), (13, 12, 0), false), WindowAhead::Shut(win));
+    assert_eq!(ahead(&mut w, inside, (13, 12, 0), false), WindowAhead::Nothing);
+    w.barricade(12, 12, IsoDirections::W, &[150]);
+    assert_eq!(ahead(&mut w, inside, outside, false), WindowAhead::Boarded);
+    assert_eq!(ahead(&mut w, outside, inside, true), WindowAhead::Shut(win));
+    w.barricade(11, 12, IsoDirections::E, &[150, 150, 150]);
+    assert_eq!(ahead(&mut w, inside, outside, true), WindowAhead::Boarded);
+}

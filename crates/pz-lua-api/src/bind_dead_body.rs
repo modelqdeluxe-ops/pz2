@@ -15,8 +15,14 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use pz_kahlua::{LuaError, LuaObject, LuaResult, NativeCall, Thread, Value};
+use pz_characters::worn_items::WornItems;
+use pz_inventory::shared::ItemRef;
+use pz_scripts::ScriptResult;
+use pz_world::dead_body::inventory::CorpseInventory;
 use pz_world::save::visual::DeadBodyRef;
 
+use crate::bind_characters::{shared_characters, LuaItem};
+use crate::bind_registry::{java_error, shared_script_manager};
 use crate::expose::{expose_class, int_arg, num_arg, ClassBuilder};
 
 pub const ISO_DEAD_BODY: &str = "zombie.iso.objects.IsoDeadBody";
@@ -135,6 +141,32 @@ fn static_moving_index(body: &DeadBodyRef) -> LuaResult<i32> {
         sq.static_moving.iter().position(|b| Rc::ptr_eq(b, body))
     });
     Ok(index.flatten().map_or(-1, |i| i as i32))
+}
+
+/// What `read` takes of the things the corpse has on, whose container is
+/// made first.
+fn held(
+    body: &DeadBodyRef,
+    read: impl Fn(&CorpseInventory) -> Vec<(String, Option<ItemRef>)>,
+) -> LuaResult<Vec<(String, Option<ItemRef>)>> {
+    let mut body = body.try_borrow_mut().map_err(|_| borrowed())?;
+    body.runtime_container();
+    Ok(body.runtime.as_ref().map(read).unwrap_or_default())
+}
+
+/// The clothes as a `WornItems`; places the game does not know are left out.
+fn worn_list(worn: Vec<(String, Option<ItemRef>)>) -> ScriptResult<WornItems<ItemRef>> {
+    let scripts = shared_script_manager();
+    let places = scripts.registries.get("item_body_location");
+    let group = shared_characters().borrow_mut().body_locations.get_group("Human")?;
+    let mut list = WornItems::new(group.clone());
+    for (location, item) in worn {
+        let Some(place) = places.as_ref().map(|r| r.borrow().get_id(&location)).transpose()?.flatten() else { continue };
+        if item.is_some() && group.borrow().location(Some(&place))?.is_some() {
+            list.set_item(Some(place), item)?;
+        }
+    }
+    Ok(list)
 }
 
 /// `getContainer()`: the live container. As `IsoDeadBody.setContainer`
@@ -294,6 +326,25 @@ pub(crate) fn register(thread: &mut Thread) {
             }
         }
         Ok(Value::Num(f64::from(total)))
+    });
+    // `getWornItems()` and `getAttachedItems()`: what it has on, as lists of
+    // their own (nothing in the game changes them).
+    get(&b, "getWornItems", |c| {
+        let worn = held(&this(c)?, |r| r.worn.clone())?;
+        let list = worn_list(worn).map_err(java_error)?;
+        Ok(crate::bind_characters::held_worn_items(Rc::new(RefCell::new(list))))
+    });
+    get(&b, "getAttachedItems", |c| {
+        let attached = held(&this(c)?, |r| r.attached.clone())?;
+        let group = shared_characters().borrow_mut().attached_locations.get_group(Some("Human")).map_err(java_error)?;
+        let mut list = pz_characters::attached_items::AttachedItems::new(group);
+        for (location, item) in attached {
+            let Some(item) = item else { continue };
+            let item = LuaItem(crate::bind_items::item_value(&item));
+            list.set_item(Some(&location), Some(item)).map_err(java_error)?;
+        }
+        let list = crate::bind_attached_items::AttachedItemsObject::Own(RefCell::new(list));
+        Ok(Value::Object(Rc::new(list)))
     });
     // `checkClothing(item)`: worn and attached items no longer in the
     // container leave `wornItems`/`attachedItems` (the body texture follows

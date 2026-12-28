@@ -37,6 +37,8 @@ enum Needs {
     Power,
     /// Power, and the switch on; a street light, only at night.
     Light { street: bool },
+    /// Somebody indoors.
+    Indoors,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +78,32 @@ fn pick(at: Pos, n: u32) -> u32 {
 /// What needs no power among the sounds the tiles name.
 fn unpowered(sound: &str) -> bool {
     ["Clock", "Fountain", "Tent", "WaterTower", "Radiator", "Tree"].iter().any(|n| sound.contains(n))
+}
+
+/// The outside through a gap: an edge between the inside and the outside
+/// with no wall, door nor window on it (`FMODAmbientWalls.OpenWallLogic`).
+fn gaps(at: Pos, sq: &IsoGridSquare, m: &IsoSpriteManager, outside: &dyn Fn(Pos) -> Option<bool>, out: &mut Vec<Source>) {
+    let flags = &m.tables.flag;
+    let here = sq.is_exterior(m);
+    let [Some(wall_n), Some(wall_w), Some(wall_nw)] = m.tables.walls else { return };
+    let corner = sq.has(wall_nw);
+    let sides = [
+        ((at.0, at.1 - 1, at.2), wall_n, flags.HoppableN, [0.5, 0.0], true),
+        ((at.0 - 1, at.1, at.2), wall_w, flags.HoppableW, [0.0, 0.5], false),
+    ];
+    for (there, wall, low, offset, north) in sides {
+        if corner || sq.has(wall) && !sq.has(low) || outside(there).is_none_or(|o| o == here) {
+            continue;
+        }
+        let closed_by_something = sq.objects.iter().any(|o| o.try_borrow().is_ok_and(|o| match &o.kind {
+            ObjectKind::Window(w) => w.north == north,
+            ObjectKind::Door(d) => d.north == north,
+            _ => false,
+        }));
+        if !closed_by_something {
+            out.push(Source { at, offset, sound: "OpenWallAmbience".into(), needs: Needs::Indoors, open: Some(true) });
+        }
+    }
 }
 
 /// The sounds of one thing.
@@ -163,11 +191,20 @@ impl ObjectSounds {
         if self.chosen.is_some_and(|t| t.elapsed() < CHOICE) { return; }
         self.chosen = Some(Instant::now());
         let playing = &self.playing;
+        let indoors = players.iter().any(|p| {
+            let at = (p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32);
+            pz_lua_api::bind_world::look_at_world(|w| {
+                let sq = w.cell.as_ref()?.get_grid_square(at.0, at.1, at.2)?;
+                let inside = !sq.try_borrow().ok()?.is_exterior(&sprites.borrow());
+                Some(inside)
+            }).unwrap_or(false)
+        });
         let mut power: HashMap<Pos, bool> = HashMap::new();
         let chosen = choose(self.chunks.values().flatten(), if crate::zombie_sounds::few_threads() { FEW_PLACES } else { PLACES }, &players,
             |s| playing.iter().any(|p| p.at == s.at && p.sound == s.sound),
             |s| match s.needs {
                 Needs::Nothing => true,
+                Needs::Indoors => indoors,
                 Needs::Light { street: true } if !night => false,
                 _ => *power.entry(s.at).or_insert_with(|| powered(s.at)),
             });
@@ -230,6 +267,7 @@ impl ObjectSounds {
                     let (x, y) = (i % 8, i / 8);
                     let Some(sq) = chunk.get_grid_square(x, y, z) else { continue };
                     let Ok(sq) = sq.try_borrow() else { continue };
+                    gaps((at.0 * 8 + x, at.1 * 8 + y, z), &sq, m, &outside, &mut out);
                     for o in &sq.objects {
                         if let Ok(o) = o.try_borrow() {
                             sources((at.0 * 8 + x, at.1 * 8 + y, z), &sq, &o, m, &outside, &mut out);

@@ -257,6 +257,36 @@ pub fn walk_toward_target_location<I: 'static>(zomb: &GameCharacter<I>, cx: &Sta
     (tx, ty)
 }
 
+/// The part of `WalkTowardState.execute` for a target sitting in a car
+/// less than 4 squares away: the zombie wants a place of its own beside
+/// it. False when it stops walking straight at them: it waits when all the
+/// places are taken, or looks for a way to its own.
+fn takes_place_by_the_car<I: 'static>(
+    owner: &mut GameCharacter<I>,
+    target: i32,
+    vehicle: Option<i16>,
+    cx: &mut StateCx<'_, I>,
+) -> bool {
+    let Some(vehicle) = vehicle else { return true };
+    let Some((at, seat)) = cx.world.character_mut(target).map(|c| ((c.vars.x, c.vars.y), c.path.vehicle_seat)) else {
+        return true;
+    };
+    if distance_to(owner.vars.x, owner.vars.y, at.0, at.1) >= 4.0 {
+        return true;
+    }
+    if cx.world.vehicle_attack_position(vehicle, seat, at, owner).is_none() {
+        owner.set_var_bool("bMoving", false);
+        return false;
+    }
+    let (x, y, _) = owner.path_target_f(cx);
+    if (owner.vars.x - x).abs() > 0.1 || (owner.vars.y - y).abs() > 0.1 {
+        owner.set_var_bool("bPathfind", true);
+        owner.set_var_bool("bMoving", false);
+        return false;
+    }
+    true
+}
+
 impl<I: 'static> State<I> for WalkTowardState {
     fn id(&self) -> StateId {
         Self::ID
@@ -290,8 +320,9 @@ impl<I: 'static> State<I> for WalkTowardState {
             if owner.is_target_location_known() {
                 if let Some(mid) = cx.world.character_mut(t).map(|c| c.mover_id_of()) {
                     cx.world.path_to_character(owner, mid);
-                    // TODO(vehicles): `chooseBestAttackPosition` for a target
-                    // in a vehicle.
+                    if !takes_place_by_the_car(owner, t, target_vehicle, cx) {
+                        return;
+                    }
                 }
             } else if owner.zombie.last_target_seen_x != -1 {
                 let z = &owner.zombie;

@@ -79,7 +79,7 @@ pub use animals::AnimalSurroundings;
 
 use std::collections::HashMap;
 
-use pz_characters::character::state::cx::{BlowLanded, ObjectBlow};
+use pz_characters::character::state::cx::{BlowLanded, ObjectBlow, WindowAhead};
 use pz_characters::character::state::{
     CorpseInfo, EatTarget, Forceable, Ladder, SheetRopeExit, SheetRopeSquare, SquareInfo, StateWorld, ThumpInfo,
     ThumpTarget, VehicleAttackView, WindowInfo,
@@ -1560,6 +1560,18 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
     }
     fn is_window_to(&self, a: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
         self.has_window_to(a, b)
+    }
+    fn window_ahead(&self, from: (i32, i32, i32), to: (i32, i32, i32), pierces: bool) -> WindowAhead {
+        self.window_in_the_way(from, to, pierces)
+    }
+    fn smash_window_ahead(&mut self, window: ObjectRef) {
+        self.smash_window(window, true);
+    }
+    fn is_door_blocked_to(&self, a: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
+        self.door_shut_between(a, b)
+    }
+    fn has_spear_wall_to(&self, a: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
+        self.spear_wall_between(a, b)
     }
     fn is_wall_to(&self, a: (i32, i32, i32), b: (i32, i32, i32)) -> bool {
         self.wall_between(a, b)

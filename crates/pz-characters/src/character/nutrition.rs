@@ -6,10 +6,7 @@
 //! [`GameCharacter`] methods (`nutrition_update`, `apply_trait_from_weight`)
 //! or take the owner's state as arguments.
 //!
-//! TODO(BodyDamage): `setWeight` below 35 also reduces the general health by
-//! `getHealthReductionFromSevereBadMoodles() * multiplier` and fires
-//! `OnPlayerGetDamage(player, "LOWWEIGHT", damage)`; the weight is clamped
-//! but the damage is not applied yet.
+//! What a weight below 35 does to the owner is in [`super::scrapes`].
 
 use pz_inventory::io::{Reader, SaveResult, Writer};
 use pz_scripts::objects::items::CharacterTrait;
@@ -34,6 +31,8 @@ pub struct Nutrition {
     inc_weight: bool,
     inc_weight_lot: bool,
     dec_weight: bool,
+    /// The last weight told was below the least one.
+    starved: bool,
 }
 
 impl Default for Nutrition {
@@ -51,6 +50,7 @@ impl Default for Nutrition {
             inc_weight: false,
             inc_weight_lot: false,
             dec_weight: false,
+            starved: false,
         };
         n.set_weight(80.0);
         n.set_calories(800.0);
@@ -106,7 +106,7 @@ impl Nutrition {
     }
 
     /// `load` through the setters. Returns [`Nutrition::set_weight`]'s
-    /// result (the owner's low-weight damage, see the module TODO).
+    /// result (whether it was below the least).
     pub fn load(&mut self, r: &mut Reader<'_>) -> SaveResult<bool> {
         self.set_calories(r.f32()?);
         self.set_proteins(r.f32()?);
@@ -120,7 +120,7 @@ impl Nutrition {
         self.weight
     }
     /// `setWeight`: at least 35. Returns true when it was clamped (the
-    /// original then damages the owner; see the module TODO).
+    /// owner is then hurt, once per update).
     pub fn set_weight(&mut self, mut weight: f64) -> bool {
         let clamped = weight < 35.0;
         if clamped {
@@ -287,7 +287,7 @@ impl Nutrition {
             self.weight()
         };
         if !ctx.is_client() {
-            self.set_weight(weight);
+            self.starved |= self.set_weight(weight);
             self.updated_weight += 1;
             if self.updated_weight >= 2000 {
                 return Ok(true);
@@ -311,7 +311,7 @@ struct CaloriesInputs {
 
 impl<I: 'static> GameCharacter<I> {
     /// `Nutrition.update` (players only; nothing without a `Nutrition`).
-    pub fn nutrition_update(&mut self, sm: &ScriptManager, _chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
+    pub fn nutrition_update(&mut self, sm: &ScriptManager, chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
         if !ctx.nutrition_enabled() {
             return Ok(());
         }
@@ -341,7 +341,11 @@ impl<I: 'static> GameCharacter<I> {
             n.update_calories(&inputs, ctx);
         }
         let due = n.update_weight(&|f| self.has_trait(sm, f), ctx);
+        let starved = std::mem::take(&mut n.starved);
         self.nutrition = Some(n);
+        if starved {
+            self.hurt_by_low_weight(chars, ctx);
+        }
         if due? {
             self.apply_trait_from_weight(sm)?;
             if let Some(n) = &mut self.nutrition {

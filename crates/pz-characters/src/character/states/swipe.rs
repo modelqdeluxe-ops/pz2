@@ -1,15 +1,7 @@
-//! `SwipeStatePlayer` with `CombatManager.calculateAttackVars` and the
-//! melee part of `CombatManager.attackCollisionCheck` / `calculateHitInfoList`.
-//!
-//! Targets come from [`StateWorld::characters_near`]; their nearest point
-//! is the character's position (the original also tries the head and
-//! pelvis bones of the animation player, TODO(anim bones)), and line of
-//! sight is [`StateWorld::line_clear`] (windows, barricades and transparent
-//! walls between are TODO(world objects)). Ranged attacks are
-//! TODO(ballistics); grappling is not ported.
-//!
-//! [`StateWorld::characters_near`]: crate::character::state::StateWorld::characters_near
-//! [`StateWorld::line_clear`]: crate::character::state::StateWorld::line_clear
+//! `SwipeStatePlayer` and the melee part of
+//! `CombatManager.attackCollisionCheck`. Who is hit is chosen in
+//! [`crate::character::player::targets`]; shots are in
+//! [`crate::character::firearm`].
 
 use pz_anim::{AnimEventKind, AnimEventRecord, AnimationVariableSource};
 use pz_inventory::InventoryItem;
@@ -49,6 +41,8 @@ pub struct HitInfo {
     pub z: f32,
     /// `chance` (melee: 100).
     pub chance: i32,
+    /// The shut window the blow breaks on its way.
+    pub window: Option<pz_pathfind::mover::ObjectRef>,
 }
 
 /// `AttackVars` (melee part).
@@ -144,227 +138,6 @@ impl<I: 'static> GameCharacter<I> {
         vx * fx + vy * fy
     }
 
-    /// `calcValidTarget` / `getNearestMeleeTargetPosAndDot` on the target's
-    /// position.
-    fn valid_melee_target(&self, t: &GameCharacter<I>, w: &WeaponStats, range: f32, ctx_line_clear: bool) -> Option<HitInfo> {
-        if t.is_dead() || !t.vars.shootable || t.vars.hit_reaction.contains("Death") {
-            return None;
-        }
-        let dx = t.vars.x - self.vars.x;
-        let dy = t.vars.y - self.vars.y;
-        if !w.ranged && dx * dx + dy * dy > 9.0 {
-            return None;
-        }
-        let dz = (t.vars.z - self.vars.z).abs();
-        if !w.ranged && dz >= 0.5 {
-            return None;
-        }
-        let dot = self.dot_with_forward_direction(t.vars.x, t.vars.y).clamp(-1.0, 1.0);
-        let oz = (self.vars.z.floor()) * 3.0;
-        let tz = (t.vars.z.floor()) * 3.0;
-        let dist_sq = dx * dx + dy * dy + (tz - oz) * (tz - oz);
-        if dot < 0.0 || dist_sq > range * range || !ctx_line_clear {
-            return None;
-        }
-        Some(HitInfo { target: t.id, dot, dist_sq, x: t.vars.x, y: t.vars.y, z: t.vars.z, chance: 100 })
-    }
-
-    /// `CombatManager.calculateAttackVars(owner)` (melee).
-    pub fn calculate_attack_vars(&mut self, cx: &mut StateCx<'_, I>) {
-        let sm = cx.sm;
-        let primary = self.items.primary_hand_item().filter(|i| crate::character::items::is_hand_weapon(&i.borrow())).map(|i| i.borrow().id);
-        let attacking = self.is_performing_hostile_animation();
-        let mut v = AttackVars {
-            weapon: primary,
-            do_shove: self.vars.do_shove,
-            use_charge_delta: self.vars.use_charge_delta,
-            ..AttackVars::default()
-        };
-        if v.weapon.is_none() || v.do_shove {
-            v.do_shove = true;
-            v.aim_at_floor = false;
-            v.weapon = None;
-        }
-        self.attack_vars.weapon = v.weapon;
-        let (w, w_item) = self.attack_weapon(sm);
-        let firearm = w_item.as_ref().and_then(|i| FirearmStats::of(sm, i));
-        // `calcValidTargets`: an aimed firearm picks its standing targets by
-        // the muzzle ray (`useBallistics`).
-        let use_ballistics = self.ballistics_controller.is_some() && w.aimed_firearm;
-        let weapon_range = w.max_range * self.weapon_range_mod(sm, cx.chars, &w);
-        let range = cx.ctx.ignore_prone_zombie_range().max(weapon_range + if use_ballistics { 0.0 } else { 1.0 });
-        let threshold = crate::character::combat::config::BALLISTICS_CONTROLLER_DISTANCE_THRESHOLD;
-        if use_ballistics {
-            let muzzle = cx.world.muzzle_attachment(self.id);
-            let mut st = cx.chars.combat.borrow_mut();
-            self.calculate_ballistics(&mut st, muzzle.as_ref(), range);
-        }
-        let (start, end) = {
-            let st = cx.chars.combat.borrow();
-            (st.ballistics_start_position, st.ballistics_end_position)
-        };
-        let ballistic_hit = |h: &HitInfo| crate::character::firearm::ranged::is_point_within_distance(start, end, [h.x, h.y, h.z], threshold);
-        let (bare, _) = self.bare_hands_weapon(sm);
-        let mut too_close: Option<HitInfo> = None;
-        let ids = cx.world.characters_near(self.vars.x, self.vars.y, self.vars.z, range);
-        let from = self.square_xyz();
-        for id in ids {
-            if id == self.id {
-                continue;
-            }
-            let to = {
-                let Some(t) = cx.world.character_mut(id) else { continue };
-                t.square_xyz()
-            };
-            let line = los_allows_melee(cx.world.los_line_clear(from, to, false));
-            let Some(t) = cx.world.character_mut(id) else { continue };
-            let Some(h) = self.valid_melee_target(t, &w, range, line) else { continue };
-            {
-                let mut st = cx.chars.combat.borrow_mut();
-                st.temp_vector4f = [h.x, h.y, h.z, h.dot];
-            }
-            if t.is_standing() && use_ballistics {
-                // `isMeleeTargetTooCloseToShoot` (with the bare hands' reach).
-                let in_angle = !(h.dot < w.min_angle || h.dot > w.max_angle);
-                let dx = h.x - self.vars.x;
-                let dy = h.y - self.vars.y;
-                let reach = bare.max_range;
-                let in_reach = (t.vars.z - self.vars.z).abs() < 0.5 && dx * dx + dy * dy < reach * reach;
-                if in_angle && in_reach && !ballistic_hit(&h) && too_close.as_ref().is_none_or(|c| h.dist_sq < c.dist_sq) {
-                    too_close = Some(h.clone());
-                }
-                if !ballistic_hit(&h) {
-                    continue;
-                }
-                v.targets_standing.push(h);
-                continue;
-            }
-            if !t.is_standing() && w.ranged && self.ballistics_controller.is_some() {
-                if !ballistic_hit(&h) {
-                    continue;
-                }
-                v.targets_prone.push(h);
-                continue;
-            }
-            let (min, max) = if t.is_standing() { (w.min_angle, w.max_angle) } else { (w.min_angle / 1.5, w.max_angle) };
-            if h.dot < min || h.dot > max {
-                continue;
-            }
-            if t.is_standing() {
-                v.targets_standing.push(h);
-            } else {
-                v.targets_prone.push(h);
-            }
-        }
-        if let Some(c) = too_close {
-            v.targets_standing = vec![c];
-        }
-        let by_dist = |a: &HitInfo, b: &HitInfo| a.dist_sq.partial_cmp(&b.dist_sq).unwrap_or(std::cmp::Ordering::Equal);
-        v.targets_standing.sort_by(by_dist);
-        v.targets_prone.sort_by(by_dist);
-        if !attacking {
-            self.vars.aim_at_floor = false;
-        }
-        let mut lowest = f32::MAX;
-        if let Some(best) = v.targets_standing.first() {
-            v.target_standing = Some(best.target);
-            v.target_distance = (best.dist_sq as f64).sqrt() as f32;
-            lowest = best.dist_sq;
-        } else if let Some(best) = v.targets_prone.first() {
-            if cx.ctx.option_auto_prone_attack() || self.vars.do_shove {
-                let d = (best.dist_sq as f64).sqrt() as f32;
-                if !attacking {
-                    self.vars.aim_at_floor = true;
-                }
-                v.aim_at_floor = !self.vars.do_shove || d < 0.6;
-                v.target_on_ground = Some(best.target);
-                v.target_distance = d;
-            }
-        }
-        if lowest < w.min_range * w.min_range {
-            if self.stats.num_chasing_zombies() <= 1 && self.weapon_type_of(sm) == WeaponType::Knife {
-                v.close_kill = true;
-                self.attack_vars = v;
-                return;
-            }
-            v.do_shove = true;
-            v.aim_at_floor = false;
-            v.use_charge_delta = 3.0;
-        }
-        if let Some(f) = firearm.filter(|f| f.ranged) {
-            if !f.fire_mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("Auto")) {
-                v.recoil_delay = self.firearm_recoil_delay(cx.chars, &f);
-            }
-        }
-        self.attack_vars = v;
-    }
-
-    /// `calculateHitInfoList` (melee): the shove or weapon hit list,
-    /// nearest first, cut to the weapon's hit count.
-    pub(crate) fn melee_hit_list(&mut self, cx: &mut StateCx<'_, I>) -> Vec<HitInfo> {
-        let sm = cx.sm;
-        let (w, _) = self.attack_weapon(sm);
-        let mut max_hit = w.max_hit_count;
-        if self.attack_vars.do_shove {
-            max_hit = if self.weapon_type_of(sm) != WeaponType::Unarmed { 3 } else { 1 };
-        }
-        if !w.ranged && !cx.ctx.multi_hit_zombies() {
-            max_hit = 1;
-        }
-        if w.bare_hands && (self.items.primary_hand_item().is_none() || self.attack_vars.target_on_ground.is_some()) {
-            max_hit = 1;
-        }
-        if max_hit <= 0 {
-            return Vec::new();
-        }
-        let range = w.max_range * self.weapon_range_mod(sm, cx.chars, &w);
-        let aim_floor = self.attack_vars.aim_at_floor;
-        let on_ground = self.attack_vars.target_on_ground;
-        let mut list: Vec<HitInfo> = Vec::new();
-        let ids = cx.world.characters_near(self.vars.x, self.vars.y, self.vars.z, 3.0);
-        let from = self.square_xyz();
-        for id in ids {
-            if id == self.id {
-                continue;
-            }
-            let to = match cx.world.character_mut(id) {
-                Some(t) => t.square_xyz(),
-                None => continue,
-            };
-            let line = los_allows_melee(cx.world.los_line_clear(from, to, false));
-            let Some(t) = cx.world.character_mut(id) else { continue };
-            let prone = t.is_prone();
-            if prone && !aim_floor && !self.attack_vars.do_shove {
-                continue;
-            }
-            let hittable = Some(id) == on_ground || (t.vars.shootable && !prone && !aim_floor) || (t.vars.shootable && prone && aim_floor);
-            if !hittable {
-                continue;
-            }
-            let Some(mut h) = self.valid_melee_target(t, &w, 3.0, line) else { continue };
-            let (min, max) = if prone { (w.min_angle / 1.5, w.max_angle) } else { (w.min_angle, w.max_angle) };
-            if h.dot < min || h.dot > max {
-                continue;
-            }
-            // isMeleeAttackRange.
-            let r = range;
-            if h.dist_sq >= r * r {
-                continue;
-            }
-            h.chance = 100;
-            if self.attack_vars.do_shove && Some(id) == on_ground {
-                list.clear();
-                list.push(h);
-                break;
-            }
-            list.push(h);
-        }
-        // MeleeTargetComparator: nearest first.
-        list.sort_by(|a, b| a.dist_sq.partial_cmp(&b.dist_sq).unwrap_or(std::cmp::Ordering::Equal));
-        list.truncate(max_hit as usize);
-        list
-    }
-
     /// `CombatManager.attackCollisionCheck(owner, weapon, swipeState,
     /// NONE)` for melee weapons and shoves.
     pub fn attack_collision_check(&mut self, cx: &mut StateCx<'_, I>) -> ScriptResult {
@@ -399,6 +172,9 @@ impl<I: 'static> GameCharacter<I> {
         let mut process_condition_loss = false;
         let types = &chars.sim.body_part_types;
         for h in &hits {
+            if let Some(window) = h.window {
+                cx.world.smash_window_ahead(window);
+            }
             let hit = cx.ctx.rand_next(100) <= h.chance;
             if !hit {
                 continue;
@@ -747,10 +523,7 @@ impl<I: 'static> State<I> for SwipeStatePlayer {
             owner.clear_variable("PlayedSwingSound");
         } else if owner.vars.do_shove || was_shove {
             stomp = owner.vars.target_on_ground.is_some() && owner.attack_vars.target_distance < 0.6;
-            if stomp && !cx.ctx.option_auto_prone_attack() {
-                // isStompingDisabled: no manual floor or melee button held.
-                stomp = owner.vars.melee_button_down || owner.vars.manual_floor_attack_button_down;
-            }
+            stomp = stomp && !owner.is_stomping_disabled(true, cx);
             cx.ctx.event(SimEvent::PlaySound(if stomp { "AttackStomp" } else { "AttackShove" }.into()));
         }
         owner.clear_variable("PistolWhipAnim");
@@ -902,12 +675,6 @@ impl<I: 'static> State<I> for SwipeStatePlayer {
     }
 }
 
-/// `CombatManager`'s line-of-sight test for a melee target: not
-/// `Blocked` and not `ClearThroughClosedDoor`.
-fn los_allows_melee(r: crate::character::state::TestResults) -> bool {
-    use crate::character::state::TestResults;
-    r != TestResults::Blocked && r != TestResults::ClearThroughClosedDoor
-}
 
 impl<I: 'static> GameCharacter<I> {
     /// `(fastfloor(x), fastfloor(y), fastfloor(z))`.

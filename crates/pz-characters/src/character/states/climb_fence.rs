@@ -2,9 +2,7 @@
 //! the fence damage when two zombies climb it at once (`OnFloor`) and the
 //! fence and trip sounds (`PlayFenceSound`, `PlayTripSound`).
 //!
-//! Not here: `CheckAttack` (`attackFromWindowsLunge` needs the animation
-//! player's bones), a player's music intensity event and the multiplayer
-//! paths.
+//! Not here: a player's music intensity event and the multiplayer paths.
 
 use pz_world::square::IsoDirections;
 
@@ -335,6 +333,8 @@ impl<I: 'static> State<I> for ClimbOverFenceState {
                 owner.set_var_bool("BumpDone", true);
                 owner.environment.fall_on_front = true;
             }
+        } else if name.eq_ignore_ascii_case("CheckAttack") {
+            owner.lunge_at_target(cx);
         } else if name.eq_ignore_ascii_case("SetCollidable") {
             COLLIDABLE.set(&mut owner.state.params, param.eq_ignore_ascii_case("true"));
         } else if name.eq_ignore_ascii_case("OnFloor") {

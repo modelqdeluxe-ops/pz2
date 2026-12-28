@@ -63,6 +63,7 @@ pub mod player;
 pub mod reading;
 pub mod rules;
 pub mod safety;
+mod scrapes;
 pub mod save;
 pub mod sleeping_event;
 pub mod spot;

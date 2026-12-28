@@ -744,6 +744,21 @@ pub trait StateWorld<I> {
     fn is_blocked_to(&self, _a: (i32, i32, i32), _b: (i32, i32, i32)) -> bool {
         false
     }
+    /// The window between two squares; `pierces`: the weapon goes between
+    /// the planks.
+    fn window_ahead(&self, _from: (i32, i32, i32), _to: (i32, i32, i32), _pierces: bool) -> WindowAhead {
+        WindowAhead::Nothing
+    }
+    /// `smashWindow()` of the one found by [`StateWorld::window_ahead`].
+    fn smash_window_ahead(&mut self, _window: pz_pathfind::mover::ObjectRef) {}
+    /// `a.isDoorBlockedTo(b)`.
+    fn is_door_blocked_to(&self, _a: (i32, i32, i32), _b: (i32, i32, i32)) -> bool {
+        false
+    }
+    /// `a.getTransparentWallTo(b) != null`: a wall only spears go through.
+    fn has_spear_wall_to(&self, _a: (i32, i32, i32), _b: (i32, i32, i32)) -> bool {
+        false
+    }
     /// `a.isWindowTo(b)`.
     fn is_window_to(&self, _a: (i32, i32, i32), _b: (i32, i32, i32)) -> bool {
         false
@@ -1047,6 +1062,18 @@ impl ObjectBlow {
             ObjectBlow { door_damage: edged(s.door_damage), tree_damage: edged(s.tree_damage), door_sound: s.door_hit_sound.clone() }
         })
     }
+}
+
+/// The window between who strikes and who is struck
+/// (`CombatManager.getWindowBetween`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowAhead {
+    /// None, or one that lets the blow through.
+    Nothing,
+    /// Glass, which breaks.
+    Shut(pz_pathfind::mover::ObjectRef),
+    /// Barricaded against that weapon.
+    Boarded,
 }
 
 /// What a swing found in the way.

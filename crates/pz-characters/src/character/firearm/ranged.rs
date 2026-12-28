@@ -247,7 +247,7 @@ impl<I: 'static> GameCharacter<I> {
                 (self.vars.x, self.vars.y, fastfloor(self.vars.z) as f32 * 3.0),
                 (pos[0], pos[1], fastfloor(t.vars.z) as f32 * 3.0),
             );
-            list.push(HitInfo { target: id, dot: temp[3], dist_sq, x: pos[0], y: pos[1], z: pos[2], chance: 0 });
+            list.push(HitInfo { window: None, target: id, dot: temp[3], dist_sq, x: pos[0], y: pos[1], z: pos[2], chance: 0 });
         }
         chars.combat.borrow_mut().temp_vector4f = temp;
         if !list.is_empty() && w.ranged {

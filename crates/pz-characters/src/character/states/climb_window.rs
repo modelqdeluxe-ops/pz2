@@ -513,8 +513,9 @@ impl<I: 'static> State<I> for ClimbThroughWindowState {
         let name = e.event.event_name.as_str();
         let param = e.event.parameter_value.as_deref().unwrap_or("");
         let zombie = owner.is_zombie();
-        // CheckAttack: attackFromWindowsLunge (TODO(anim bones)).
-        if name.eq_ignore_ascii_case("OnFloor") && zombie {
+        if name.eq_ignore_ascii_case("CheckAttack") {
+            owner.lunge_at_target(cx);
+        } else if name.eq_ignore_ascii_case("OnFloor") && zombie {
             let down = param.eq_ignore_ascii_case("true");
             ZOMBIE_ON_FLOOR.set(&mut owner.state.params, down);
             if down {

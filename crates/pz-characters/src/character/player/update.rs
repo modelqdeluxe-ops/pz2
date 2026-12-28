@@ -174,6 +174,7 @@ impl<I: 'static> GameCharacter<I> {
                 let owner = self.input_owner();
                 self.vars.melee_button_down = self.player.input.is_melee_button_down(input, owner);
                 self.vars.manual_floor_attack_button_down = self.player.input.is_manual_floor_atk_button_down(input, owner);
+                self.player.floor_key_sprints = input.which_key_down("ManualFloorAtk") == input.which_key_down("Sprint");
                 self.update_internal2(input, registry, groups, out, cx)?
             }
             PlayerUpdatePhase::AfterAiming(locals) => {
@@ -711,24 +712,6 @@ impl<I: 'static> GameCharacter<I> {
         }
     }
 
-    /// `updateAimingStance()` (the targets come from the melee hit list
-    /// code; `LeftHandMask`/`aimAtFloor`).
-    fn update_aiming_stance(&mut self, cx: &mut StateCx<'_, I>) {
-        if self.get_variable_string("LeftHandMask") == "RaiseHand" {
-            self.clear_variable("LeftHandMask");
-        }
-        if !self.is_player_aiming() || self.is_current_state_id(ids::SWIPE_STATE_PLAYER) {
-            return;
-        }
-        // TODO(combat): calcValidTargets / isProneTargetBetter for the
-        // aiming stance (the target lists are the attack code's).
-        let attacking = self.is_performing_hostile_animation();
-        if !attacking {
-            self.vars.aim_at_floor = false;
-        }
-        let _ = cx;
-    }
-
     /// `updateWhileDead()`.
     fn update_while_dead(&mut self) -> bool {
         if !self.is_dead() {
@@ -789,7 +772,7 @@ impl<I: 'static> GameCharacter<I> {
         0.0
     }
 
-    /// `updateExt()` (the fidget choice is TODO(anim): `onIdlePerformFidgets`).
+    /// `updateExt()`.
     fn update_ext(&mut self, sm: &ScriptManager, ctx: &dyn SimContext, cx_idle_nodes: bool) {
         if self.environment.sneaking {
             return;
@@ -813,7 +796,7 @@ impl<I: 'static> GameCharacter<I> {
         if !idle && !self.sit_on_ground {
             return;
         }
-        let _ = sm;
+        self.perform_fidget(sm, ctx);
         self.report_event("EventDoExt");
     }
 
@@ -855,19 +838,23 @@ impl<I: 'static> GameCharacter<I> {
 
     /// `checkReloading()`.
     fn check_reloading(&mut self, input: &dyn PlayerInput, out: &mut PlayerUpdate, cx: &StateCx<'_, I>) {
-        let Some(item) = self.items.primary_hand_item() else { return };
-        let item = &*item.borrow();
-        if !crate::character::items::is_hand_weapon(item) || !item.is_ranged() {
-            return;
-        }
-        // TODO(items): isReloadable, getWeaponReloadType.
-        let _ = cx;
-        if self.player.input.is_reload_weapon_button_pressed() {
-            out.events.push(PlayerEvent::PressReload { rack: false, shift: false });
+        let reload = {
+            let Some(item) = self.items.primary_hand_item() else { return };
+            let item = &*item.borrow();
+            if !crate::character::items::is_hand_weapon(item) || !item.is_ranged() {
+                return;
+            }
+            crate::character::items::script_item(cx.sm, item).and_then(|s| s.borrow().weapon_reload_type.clone())
+        };
+        let (rack, shift) = if self.player.input.is_reload_weapon_button_pressed() {
+            (false, false)
         } else if self.player.input.is_rack_firearm_button_pressed() {
-            let shift = self.player.input.is_shift_key_down(input);
-            out.events.push(PlayerEvent::PressReload { rack: true, shift });
-        }
+            (true, self.player.input.is_shift_key_down(input))
+        } else {
+            return;
+        };
+        self.set_var_str("WeaponReloadType", reload.as_deref().unwrap_or("handgun"));
+        out.events.push(PlayerEvent::PressReload { rack, shift });
     }
 
     /// `checkWalkTo()`.
@@ -1440,6 +1427,7 @@ impl<I: 'static> GameCharacter<I> {
             self.process_waking_up(chars, ctx)?;
         }
         self.update_idle_square_time(ctx);
+        self.vars.lunge_fall_timer = (self.vars.lunge_fall_timer - fps).max(0.0);
         if !self.asleep {
             self.vars.last_x = self.vars.x;
             self.vars.last_y = self.vars.y;

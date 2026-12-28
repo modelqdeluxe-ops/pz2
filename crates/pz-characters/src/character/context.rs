@@ -266,6 +266,9 @@ pub enum SimEvent {
     ForceStopAction,
     /// `LuaEventManager.triggerEvent("OnWeaponSwing", chr, weapon)`.
     WeaponSwing,
+    /// Who aims with something that has rain water in it throws it away:
+    /// `getPrimaryHandItem().getFluidContainer().Empty()`.
+    WeaponSpillsItsWater,
     /// `LuaEventManager.triggerEvent("OnWeaponSwingHitPoint", chr, weapon)`.
     WeaponSwingHitPoint,
     /// `LuaEventManager.triggerEvent("OnWeaponHitXp", chr, weapon, target,

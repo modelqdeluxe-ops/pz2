@@ -17,7 +17,9 @@ mod footsteps;
 pub mod input;
 pub mod los;
 pub mod music;
+mod fidgets;
 pub mod reticle;
+pub mod targets;
 pub mod update;
 mod upkeep;
 pub mod vision;
@@ -146,6 +148,8 @@ pub struct PlayerControl {
     /// (`isAuthorizedHandToHandAction` / `isAuthorizedHandToHand`).
     pub authorize_hand_to_hand_action: bool,
     pub authorize_hand_to_hand: bool,
+    /// The key that strikes at the floor is also the one for sprinting.
+    pub floor_key_sprints: bool,
     /// `deathFinished`.
     pub death_finished: bool,
     /// `collidable` (`setCollidable`).
@@ -256,6 +260,7 @@ impl Default for PlayerControl {
             full_speed_mod: 1.0,
             authorize_hand_to_hand_action: true,
             authorize_hand_to_hand: true,
+            floor_key_sprints: false,
             death_finished: false,
             collidable: true,
             seen_this_frame: false,

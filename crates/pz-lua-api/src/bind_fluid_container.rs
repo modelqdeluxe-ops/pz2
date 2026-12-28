@@ -3,6 +3,7 @@
 //! actual final Color allocation and deliberately does not retain the component.
 
 pub(crate) mod moves;
+pub use moves::pour_out;
 
 use std::any::Any;
 use std::cell::RefCell;

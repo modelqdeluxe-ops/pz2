@@ -5,7 +5,7 @@
 //! weapon's `DoorDamage` and `TreeDamage`; what a felled tree leaves is its
 //! `logYield` in logs, with a branch or twigs now and then.
 
-use pz_characters::character::state::cx::{BlowLanded, ObjectBlow};
+use pz_characters::character::state::cx::{BlowLanded, ObjectBlow, WindowAhead};
 use pz_pathfind::mover::ObjectRef;
 use pz_world::objects::ObjectKind;
 use pz_world::IsoObject;
@@ -57,6 +57,54 @@ impl StatesWorldAdapter<'_> {
             }
         }
         BlowLanded::Nothing
+    }
+
+    /// `getWindowBetween(owner, weapon, from, to)` and whether the weapon
+    /// gets past its barricades: the first one met on the straight way.
+    pub fn window_in_the_way(&self, from: (i32, i32, i32), to: (i32, i32, i32), pierces: bool) -> WindowAhead {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let steps = dx.abs().max(dy.abs());
+        let along = |from: i32, d: i32, i: i32| ((from as f32 + 0.5) + d as f32 * i as f32 / steps as f32).floor() as i32;
+        let mut last = from;
+        for i in 1..=steps {
+            let next = (along(from.0, dx, i), along(from.1, dy, i), from.2);
+            let found = self.window_edge(last, next);
+            if let Some(r) = found {
+                match self.window_against(r, pierces) {
+                    WindowAhead::Nothing => {}
+                    met => return met,
+                }
+            }
+            last = next;
+        }
+        WindowAhead::Nothing
+    }
+
+    /// The window on an edge between two squares side by side.
+    fn window_edge(&self, a: (i32, i32, i32), b: (i32, i32, i32)) -> Option<ObjectRef> {
+        let mut edges = Vec::new();
+        if a.0 != b.0 {
+            edges.extend([((a.0.max(b.0), a.1, a.2), false), ((a.0.max(b.0), b.1, a.2), false)]);
+        }
+        if a.1 != b.1 {
+            edges.extend([((a.0, a.1.max(b.1), a.2), true), ((b.0, a.1.max(b.1), a.2), true)]);
+        }
+        let on = |(sq, north)| self.objects_where(sq, |o| matches!(&o.kind, ObjectKind::Window(w) if w.north == north)).first().copied();
+        edges.into_iter().find_map(on)
+    }
+
+    fn window_against(&self, r: ObjectRef, pierces: bool) -> WindowAhead {
+        let boards = [false, true].into_iter().filter_map(|side| self.barricade_of(r, side));
+        for board in boards {
+            let Some(o) = self.object_ref(board) else { continue };
+            let stops = matches!(&o.borrow().kind, ObjectKind::Barricade(b) if !b.is_destroyed() && (b.is_block_vision() || !pierces));
+            if stops {
+                return WindowAhead::Boarded;
+            }
+        }
+        let Some(o) = self.object_ref(r) else { return WindowAhead::Nothing };
+        let shut = matches!(&o.borrow().kind, ObjectKind::Window(w) if !w.destroyed && !w.open);
+        if shut { WindowAhead::Shut(r) } else { WindowAhead::Nothing }
     }
 
     /// The last placed first.

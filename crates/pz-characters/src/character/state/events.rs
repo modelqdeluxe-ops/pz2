@@ -69,7 +69,9 @@ impl<I: 'static> GameCharacter<I> {
                 cx.ctx.event(SimEvent::Footstep(gait.to_string()));
             }
         } else if is("DamageWhileInTrees") {
-            // TODO(world): damageWhileInTrees needs the clothing and holes.
+            if let Err(error) = self.damage_while_in_trees(cx.sm, cx.chars, cx.ctx) {
+                cx.record_state_error(error.into());
+            }
         } else if is("TurnAround") || is("TurnAround_FlipSkeleton") {
             // TODO(anim): the flip also adjusts the track's bone pose.
             let (x, y) = (-self.vars.forward_x, -self.vars.forward_y);

@@ -340,3 +340,193 @@ fn a_step_told_twice_is_heard_once() {
     p.player.step_rest = 0.0;
     assert_eq!(step(&mut p, "walk"), 3);
 }
+
+/// `CheckAttack` of a zombie coming through a window: who it goes for
+/// staggers once, and not again until some time has passed.
+#[test]
+fn a_zombie_coming_through_a_window_grabs_its_target() {
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    p.id = 1;
+    (p.vars.x, p.vars.y) = (0.8, 0.5);
+    (p.vars.forward_x, p.vars.forward_y) = (0.0, 1.0);
+    p.path.current_square = Some((0, 0, 0));
+    let mut z = zombie_ahead(&sm);
+    (z.vars.x, z.vars.y) = (0.5, 0.2);
+    z.path.current_square = Some((0, 0, 0));
+    z.vars.target = Some(1);
+    let mut world = World(vec![p]);
+    let ctx = Fixed::default();
+    let mut cx = StateCx::new(&sm, &chars, &ctx, &mut world);
+    z.lunge_at_target(&mut cx);
+    let p = cx.world.character_mut(1).unwrap();
+    assert_eq!(p.vars.bump_type, "stagger");
+    assert_eq!(p.vars.bump_fall_type, "pushedBehind");
+    assert!(!p.vars.bump_done && p.vars.lunge_fall_timer > 0.0);
+    p.set_bump_type("");
+    z.lunge_at_target(&mut cx);
+    let p = cx.world.character_mut(1).unwrap();
+    assert_eq!(p.vars.bump_type, "", "not so soon again");
+    // Out of its hand's reach.
+    p.vars.lunge_fall_timer = 0.0;
+    p.vars.x = 3.0;
+    z.lunge_at_target(&mut cx);
+    assert_eq!(cx.world.character_mut(1).unwrap().vars.bump_type, "");
+}
+
+/// Branches scratch when the draw says so.
+#[test]
+fn branches_scratch_who_walks_among_trees() {
+    struct Unlucky(Recorder);
+    impl SimContext for Unlucky {
+        fn rand_next(&self, _max: i32) -> i32 {
+            0
+        }
+        fn event(&self, e: SimEvent) {
+            self.0.event(e)
+        }
+    }
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    let ctx = Unlucky(Recorder::default());
+    p.damage_while_in_trees(&sm, &chars, &ctx).unwrap();
+    assert_eq!(p.body_damage.parts.iter().filter(|b| b.scratched).count(), 1);
+    let told = ctx.0.events.borrow();
+    assert!(told.iter().any(|e| e.contains("AddHole")) && told.iter().any(|e| e.contains("PainFromScratch")));
+}
+
+/// Two or three characters and what stands between them.
+#[derive(Default)]
+struct Street {
+    people: Vec<GameCharacter<()>>,
+    /// Nobody walks past this `x`.
+    wall: Option<f32>,
+    window: Option<crate::character::state::WindowAhead>,
+    smashed: Vec<pz_pathfind::mover::ObjectRef>,
+}
+
+impl StateWorld<()> for Street {
+    fn character_mut(&mut self, id: i32) -> Option<&mut GameCharacter<()>> {
+        self.people.iter_mut().find(|c| c.id == id)
+    }
+    fn take_character(&mut self, id: i32) -> Option<Box<GameCharacter<()>>> {
+        let i = self.people.iter().position(|c| c.id == id)?;
+        Some(Box::new(self.people.remove(i)))
+    }
+    fn put_character(&mut self, chr: Box<GameCharacter<()>>) {
+        self.people.push(*chr);
+    }
+    fn characters_near(&self, _x: f32, _y: f32, _z: f32, _r: f32) -> Vec<i32> {
+        self.people.iter().map(|c| c.id).collect()
+    }
+    fn line_clear_collide(&self, x0: f32, _y0: f32, x1: f32, _y1: f32, _z: i32, _ignore: Option<i32>, _flags: i32) -> bool {
+        self.wall.is_some_and(|w| (x0 < w) != (x1 < w))
+    }
+    fn los_line_clear(&self, _from: (i32, i32, i32), _to: (i32, i32, i32), _doors: bool) -> crate::character::state::TestResults {
+        use crate::character::state::TestResults::*;
+        if self.window.is_some() { ClearThroughWindow } else { Clear }
+    }
+    fn window_ahead(&self, _from: (i32, i32, i32), _to: (i32, i32, i32), _pierces: bool) -> crate::character::state::WindowAhead {
+        self.window.unwrap_or(crate::character::state::WindowAhead::Nothing)
+    }
+    fn smash_window_ahead(&mut self, window: pz_pathfind::mover::ObjectRef) {
+        self.smashed.push(window);
+        self.window = None;
+    }
+}
+
+fn someone_at(sm: &pz_scripts::ScriptManager, id: i32, x: f32, lying: bool) -> GameCharacter<()> {
+    let mut z = zombie_ahead(sm);
+    z.id = id;
+    z.vars.x = x;
+    z.vars.on_floor = lying;
+    z.vars.target = Some(1);
+    z
+}
+
+/// Who comes for one goes before who lies on the floor, unless a wall is
+/// between them.
+#[test]
+fn who_stands_goes_before_who_lies_down() {
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    p.id = 1;
+    bat(&sm, &mut p, 5);
+    p.set_forward_direction(1.0, 0.0);
+    let mut street = Street { people: vec![someone_at(&sm, 2, 0.6, true), someone_at(&sm, 3, 1.2, false)], ..Default::default() };
+    let ctx = Fixed::default();
+    let mut cx = StateCx::new(&sm, &chars, &ctx, &mut street);
+    p.calculate_attack_vars(&mut cx);
+    assert_eq!((p.attack_vars.target_standing, p.attack_vars.target_on_ground), (Some(3), None));
+    assert!(p.attack_vars.targets_prone.is_empty(), "nobody looks at the floor with one coming");
+    street.wall = Some(0.9);
+    let mut cx = StateCx::new(&sm, &chars, &ctx, &mut street);
+    p.calculate_attack_vars(&mut cx);
+    assert_eq!((p.attack_vars.target_standing, p.attack_vars.target_on_ground), (None, Some(2)));
+    assert!(p.attack_vars.aim_at_floor && p.vars.aim_at_floor);
+}
+
+/// A zombie that gets up is hit before those that lie there, and who crawls
+/// before who does not move.
+#[test]
+fn on_the_floor_the_dangerous_ones_go_first() {
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    p.id = 1;
+    bat(&sm, &mut p, 5);
+    p.set_forward_direction(1.0, 0.0);
+    let mut crawler = someone_at(&sm, 3, 1.0, true);
+    crawler.vars.crawling = true;
+    let mut street = Street { people: vec![someone_at(&sm, 2, 0.6, true), crawler], ..Default::default() };
+    let ctx = Fixed::default();
+    let mut cx = StateCx::new(&sm, &chars, &ctx, &mut street);
+    p.calculate_attack_vars(&mut cx);
+    let order: Vec<i32> = p.attack_vars.targets_prone.iter().map(|h| h.target).collect();
+    assert_eq!(order, [3, 2]);
+}
+
+/// A bat breaks the glass on its way, a shove does not go through it and
+/// nothing gets past the boards.
+#[test]
+fn a_window_between_breaks_or_stops_the_blow() {
+    use crate::character::state::WindowAhead;
+    let glass = pz_pathfind::mover::ObjectRef { x: 1, y: 0, z: 0, id: 9 };
+    let ctx = Fixed::default();
+    let hits = |window, shove: bool| {
+        let (sm, mut chars) = body_fixture();
+        let mut p = player(&sm, &mut chars);
+        p.id = 1;
+        p.in_players = true;
+        bat(&sm, &mut p, 5);
+        p.set_forward_direction(1.0, 0.0);
+        p.vars.do_shove = shove;
+        let mut street = Street { people: vec![someone_at(&sm, 2, 0.7, false)], window: Some(window), ..Default::default() };
+        let mut cx = StateCx::new(&sm, &chars, &ctx, &mut street);
+        p.change_state(Some(swipe::instance()), &mut cx);
+        p.vars.do_shove = shove;
+        p.on_anim_event(&collision_check(), &mut cx);
+        (p.vars.last_hit_count, street.smashed.len())
+    };
+    assert_eq!(hits(WindowAhead::Shut(glass), false), (1, 1));
+    assert_eq!(hits(WindowAhead::Shut(glass), true), (0, 0));
+    assert_eq!(hits(WindowAhead::Boarded, false), (0, 0));
+    assert_eq!(hits(WindowAhead::Nothing, false), (1, 0));
+}
+
+/// Aiming with only somebody on the floor points the weapon down.
+#[test]
+fn the_weapon_points_at_the_floor_when_nobody_stands() {
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    p.id = 1;
+    bat(&sm, &mut p, 5);
+    p.set_forward_direction(1.0, 0.0);
+    p.vars.is_aiming = true;
+    let mut street = Street { people: vec![someone_at(&sm, 2, 0.9, true)], ..Default::default() };
+    let ctx = Fixed::default();
+    p.update_aiming_stance(&mut StateCx::new(&sm, &chars, &ctx, &mut street));
+    assert!(p.vars.aim_at_floor);
+    street.people.push(someone_at(&sm, 3, 1.1, false));
+    p.update_aiming_stance(&mut StateCx::new(&sm, &chars, &ctx, &mut street));
+    assert!(!p.vars.aim_at_floor);
+}

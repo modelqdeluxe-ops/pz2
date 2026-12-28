@@ -2700,6 +2700,13 @@ impl IsoWorld {
                     let wv = weapon_in_hands(chr.unwrap());
                     lua.trigger_event("OnWeaponSwing", &[cv.clone(), wv]);
                 }
+                SimEvent::WeaponSpillsItsWater if chr.is_some() => {
+                    let held = chr.unwrap().borrow().items.primary_hand_item();
+                    let water = held.and_then(|i| i.borrow().get_fluid_ref().ok().flatten());
+                    if let Some(Err(e)) = water.map(|w| pz_lua_api::bind_fluid_container::pour_out(&w)) {
+                        self.log_update_error(format!("IsoPlayer.updateAimingStance: {e}"));
+                    }
+                }
                 SimEvent::WeaponSwingHitPoint if chr.is_some() => {
                     let wv = weapon_in_hands(chr.unwrap());
                     lua.trigger_event("OnWeaponSwingHitPoint", &[cv.clone(), wv.clone()]);
