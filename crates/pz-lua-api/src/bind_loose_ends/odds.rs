@@ -44,6 +44,17 @@ impl LuaObject for Point {
     }
 }
 
+/// A `Position3D`: the one given, moved there, or a new one.
+pub(crate) fn point(out: &Value, at: [f32; 3]) -> Value {
+    if let Value::Object(o) = out {
+        if let Some(p) = o.as_any().downcast_ref::<Point>() {
+            p.0.set(at);
+            return out.clone();
+        }
+    }
+    Value::Object(Rc::new(Point(Cell::new(at))))
+}
+
 fn points(t: &mut Thread) {
     let b = &expose_class(t, POSITION, None);
     let three = |c: &NativeCall<'_>, first: usize| [0, 1, 2].map(|i| num_arg(c, first + i) as f32);

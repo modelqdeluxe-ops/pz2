@@ -162,6 +162,9 @@ pub struct AnimalFields {
     /// (`pz-animals`, which has no state machine): done after its call
     /// returns ([`GameCharacter::animal_env`]).
     pub pending_stop_all_movement: bool,
+    /// Where the named points of its model are from where it stands (its
+    /// head, where it is milked or sheared), while somebody is near.
+    pub points: Vec<(String, [f32; 3])>,
 }
 
 impl AnimalFields {
@@ -179,6 +182,7 @@ impl AnimalFields {
             online_id: -1,
             vehicle_for_collision_test: None,
             spotted: Vec::new(),
+            points: Vec::new(),
             spotted_chr: None,
             alerted_chr: None,
             atk_target: None,

@@ -22,7 +22,9 @@ use std::rc::Rc;
 
 mod benches;
 mod map_things;
+mod latecomers;
 mod odds;
+pub(crate) use odds::point;
 pub(crate) use benches::{bench_makes, part_value};
 
 const OBJECT: &str = "zombie.iso.IsoObject";
@@ -618,5 +620,6 @@ pub(crate) fn register(t: &mut Thread) {
     benches::register(t);
     map_things::register(t);
     odds::register(t);
+    latecomers::register(t);
     others(t);
 }

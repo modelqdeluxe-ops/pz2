@@ -142,6 +142,15 @@ pub(super) fn register(animal: &ClassBuilder) {
             Ok(call.push(value))
         });
     }
+    // Whether a corner of it is loaded.
+    animal.method("isStillStreamed", |call| {
+        nargs(call, 1)?;
+        let zone = zone_argument(&call.arg(0))?;
+        let zone = zone.borrow();
+        let there = |x, y| crate::bind_world::with_cell_square(x, y, zone.z, |_| ()).is_some();
+        let v = there(zone.x, zone.y) || there(zone.x + zone.w - 1, zone.y + zone.h - 1);
+        Ok(call.push(v))
+    });
     animal.method("getFullZoneSize", |call| {
         nargs(call, 1)?;
         let zone = zone_argument(&call.arg(0))?;

@@ -127,6 +127,9 @@ impl WorldModels {
         let mut animator = AdvancedAnimator::new();
         animator.set_anim_set(Some(set));
         let skin = skin_path(&skin);
+        let mut slot = ModelSlot::single_body(&body.mesh, &skin, Some(&body.shader));
+        // It says where its head is, and where it is milked and sheared.
+        slot.instances[slot.model].model_script = sm.get(pz_scripts::ScriptType::Model, &body.name);
         let model = CharacterModel {
             female: chr.is_female(),
             zombie: false,
@@ -139,7 +142,7 @@ impl WorldModels {
             animator,
             appearance: None,
             equipped_textures: EquippedTextures::default(),
-            slot: Some(ModelSlot::single_body(&body.mesh, &skin, Some(&body.shader))),
+            slot: Some(slot),
             wardrobe: Default::default(),
             lights: Default::default(),
             shadow: Default::default(),

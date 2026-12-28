@@ -18,7 +18,7 @@ mod handcraft;
 pub mod item_status;
 mod logic;
 pub(crate) mod machine;
-pub(crate) use logic::data_mapper_output_item;
+pub(crate) use logic::{add_to_craft_history, data_mapper_output_item};
 mod recipe_code;
 
 use crate::bind_character_sim::CharacterObject;

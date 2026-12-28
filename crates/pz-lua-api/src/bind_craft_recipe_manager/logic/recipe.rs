@@ -682,7 +682,7 @@ fn add_craft_history_crafted_event(o: &Rc<dyn LuaObject>, name: &str) -> LuaResu
 }
 
 /// The same, for a player of Lua.
-pub(in super::super) fn add_to_craft_history(player: &Value, name: &str) -> LuaResult<()> {
+pub(crate) fn add_to_craft_history(player: &Value, name: &str) -> LuaResult<()> {
     crafted(&character_object(player)?.0, name)
 }
 

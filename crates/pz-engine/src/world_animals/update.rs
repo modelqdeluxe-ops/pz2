@@ -252,6 +252,16 @@ impl IsoWorld {
         let sm = pz_lua_api::bind_registry::shared_script_manager();
         let chars = shared_characters();
         let mut happened = Vec::new();
+        /// Nobody asks for an animal's head from farther than this.
+        const NEAR: f32 = 15.0;
+        let players: Vec<(f32, f32)> = crate::world_update::local_players()
+            .iter()
+            .flatten()
+            .map(|p| {
+                let p = p.borrow();
+                (p.vars.x, p.vars.y)
+            })
+            .collect();
         let mut errors = Vec::new();
         for animal in live.list() {
             let mut a = animal.borrow_mut();
@@ -260,6 +270,13 @@ impl IsoWorld {
                 Ok(events) if events.is_empty() => (),
                 Ok(events) => happened.push((a.id, events)),
                 Err(e) => errors.push(format!("ModelManager.update: {e}")),
+            }
+            let near = |(x, y): &(f32, f32)| (a.vars.x - x).abs() < NEAR && (a.vars.y - y).abs() < NEAR;
+            if players.iter().any(near) {
+                let id = a.id;
+                if let Some(f) = a.animal_fields_mut() {
+                    f.points = models.animal_points(id, f.animal.data.size);
+                }
             }
         }
         errors.into_iter().for_each(|e| self.log_update_error(e));

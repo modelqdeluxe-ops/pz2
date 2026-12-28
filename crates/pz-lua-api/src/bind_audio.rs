@@ -96,6 +96,17 @@ pub enum SoundEmitterObject {
     Ui,
     /// `BaseVehicle.getEmitter()`.
     Vehicle(pz_vehicles::VehicleRef),
+    /// `IsoWorld.getFreeEmitter()`.
+    World(pz_sound::world_emitters::EmitterRef),
+}
+
+/// `IsoWorld.getFreeEmitter([x, y, z])`.
+pub(crate) fn world_emitter_value(at: Option<[f32; 3]>) -> Value {
+    let emitter = sound_system().borrow_mut().with_world_emitters(|pool, _| pool.get_free());
+    if let Some([x, y, z]) = at {
+        emitter.borrow_mut().set_pos(x, y, z);
+    }
+    Value::Object(Rc::new(SoundEmitterObject::World(emitter)))
 }
 
 /// `vehicle:getEmitter()`.
@@ -570,6 +581,11 @@ fn with_emitter<R>(
     let o = obj::<SoundEmitterObject>(c, 0)?;
     match down::<SoundEmitterObject>(&o) {
         SoundEmitterObject::Ui => Ok(sound_system().borrow_mut().with(|m, ctx| f(m.ui_emitter(), ctx))),
+        SoundEmitterObject::World(emitter) => {
+            let sound = sound_system();
+            let mut sound = sound.borrow_mut();
+            Ok(sound.with_world_emitters(|_, ctx| f(&mut emitter.borrow_mut(), ctx)))
+        }
         SoundEmitterObject::Vehicle(v) => {
             let emitter = crate::bind_vehicles::workshop::emitter(v);
             let sound = sound_system();

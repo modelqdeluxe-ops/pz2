@@ -581,6 +581,26 @@ fn register_iso_animal(thread: &mut Thread) {
     a_get!("getAge", |_c, f| Value::Num(f.animal.age() as f64));
     a_set!("setAgeDebug", |c, _chr, f| f.animal.data.age = int_arg(c, 1));
     a_get!("getAnimalSize", |_c, f| Value::Num(f.animal.data.size as f64));
+    // `getAttachmentWorldPos(name[, out])`: its head, or where it is milked
+    // or sheared; nothing if its model has no such point.
+    b.method("getAttachmentWorldPos", |c| {
+        let name = crate::expose::str_arg(c, 1).unwrap_or_default();
+        let chr_ref = animal_char(c)?;
+        let chr = chr_ref.borrow();
+        let at = [chr.vars.x, chr.vars.y, chr.vars.z];
+        let points = chr.animal_fields().map_or(&[][..], |f| &f.points[..]);
+        let point = match points.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            Some((_, p)) => {
+                let up = at[2] + p[2];
+                [at[0] + p[0], at[1] + p[1], up.floor() + (up + 32.0).fract() / 2.44949]
+            }
+            // Too far for it to have been looked at.
+            None if points.is_empty() => at,
+            None => return Ok(c.push(Value::Nil)),
+        };
+        let v = crate::bind_loose_ends::point(&c.arg(2), point);
+        Ok(c.push(v))
+    });
     a_get!("getAnimalOriginalSize", |_c, f| Value::Num(f.animal.data.original_size as f64));
     a_get!("getStress", |_c, f| Value::Num(f.animal.stress_level as f64));
     a_set!("changeStress", |c, _chr, f| {

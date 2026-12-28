@@ -487,6 +487,28 @@ impl WorldModels {
         Some([at.x, at.y, at.z])
     }
 
+    /// Where the attachments of an animal's model are from where it stands
+    /// (`IsoAnimal.getAttachmentWorldPos`): east, south and up.
+    pub fn animal_points(&mut self, id: i32, size: f32) -> Vec<(String, [f32; 3])> {
+        let Some(model) = self.characters.get_mut(&id) else { return Vec::new() };
+        model.player.ensure_pose();
+        let Some(slot) = model.slot.as_ref() else { return Vec::new() };
+        let Some(script) = slot.instance(slot.model).model_script.clone() else { return Vec::new() };
+        let script = script.borrow();
+        let (sin, cos) = (-model.player.rendered_angle()).sin_cos();
+        let scale = 1.5 * size;
+        let all = (0..script.attachment_count()).filter_map(|i| script.attachment(i));
+        all.map(|a| {
+            let a = a.borrow();
+            let bone = pz_character_model::render::bone_transform(&model.player, a.bone().unwrap_or_default());
+            let o = a.offset();
+            let [x, y, z] = [0, 1, 2].map(|r| bone[0][r] * o.x + bone[1][r] * o.y + bone[2][r] * o.z + bone[3][r]);
+            let (x, y, z) = (-scale * x, scale * y, scale * z);
+            (a.id().to_string(), [cos * x + sin * z, cos * z - sin * x, y])
+        })
+        .collect()
+    }
+
     /// Primary hand model's `MUZZLE` attachment world position/direction for
     /// `StateWorld::muzzle_attachment`.
     pub fn muzzle_attachment(
