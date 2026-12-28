@@ -105,6 +105,10 @@ impl IsoWorld {
     /// The bodies thrown into a container that have got there.
     pub(crate) fn store_thrown_bodies(&mut self, lua: &mut LuaManager) {
         self.stand_what_fell(lua);
+        // Nobody has thrown anything: there is no need to look at each.
+        if !pz_characters::character::zombie::DEPOSITED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         let there: Vec<i32> = self.zombies.iter().filter(|z| z.zombie.deposited).map(|z| z.id).collect();
         for id in there {
             let Some(at) = self.zombies.iter().position(|z| z.id == id) else { continue };

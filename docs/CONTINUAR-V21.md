@@ -182,8 +182,14 @@ Cada paso termina cuando se cumple lo que pone en **Listo**.
 15. **Todas las pruebas:** `cargo test --workspace` (o `correr.py`), `cargo test` en `launcher/` y `win.sh`.
 16. **Publicar** (apartado 6).
 
-Para después de la 21: secaderos y preparación de cuero, los maniquíes, las transmisiones de FMOD, `teleportTo` de una punta
-a otra, los zooms 2,5 y 0,25, `GAME_VERSION` (dice 42.21), historias al azar, animales y multijugador.
+Esto estaba apuntado «para después de la 21». **El dueño lo cambió el 28 de diciembre: entra todo en la 21**, y no se publica
+hasta que esté. En este orden:
+
+1. Las historias al azar del mapa (`zombie/randomizedWorld`: casas, mesas, supervivientes muertos, ranchos, coches y zonas).
+2. Los maniquíes.
+3. Las transmisiones de FMOD, `teleportTo` de una punta a otra, los zooms 2,5 y 0,25 y `GAME_VERSION` (dice 42.21).
+4. Secaderos, preparación de cuero y animales: lo que quede por comprobar en el juego.
+5. El multijugador, que es lo más grande: va el último.
 
 ## 6. Publicar
 

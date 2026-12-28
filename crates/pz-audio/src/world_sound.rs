@@ -216,6 +216,10 @@ pub struct WorldSoundManager {
     pub sound_list: Vec<SoundId>,
     /// `IsoChunk.soundList` of each loaded chunk the manager has touched.
     chunk_lists: HashMap<(i32, i32), Vec<SoundId>>,
+    /// The ones of `chunk_lists` that no zombie made, in the same order.
+    /// Zombies heed no others: in a horde that hammers at a house each of
+    /// them went through the noises of all the rest.
+    not_of_zombies: HashMap<(i32, i32), Vec<SoundId>>,
     /// The most frames a [`Listener`] goes without listening: a sound that
     /// is over is kept that long for them. Up to [`LIFE`] changes nothing.
     pub longest_wait: i32,
@@ -245,6 +249,7 @@ impl WorldSoundManager {
     /// `IsoChunk` reset (the chunk was unloaded or reused).
     pub fn clear_chunk(&mut self, cx: i32, cy: i32) {
         self.chunk_lists.remove(&(cx, cy));
+        self.not_of_zombies.remove(&(cx, cy));
     }
 
     /// `getNew()`.
@@ -277,6 +282,7 @@ impl WorldSoundManager {
     pub fn dispose_cell(&mut self) {
         self.kill_cell();
         self.chunk_lists.clear();
+        self.not_of_zombies.clear();
     }
 
     /// `getHearingMultiplier(int)`.
@@ -399,6 +405,7 @@ impl WorldSoundManager {
             };
             let zombie = Self::hearing_multiplier(hearing);
             let mult = if animal > zombie { animal } else { zombie };
+            let of_zombie = s.source_is_zombie;
             let radius_max = pz_ceil(radius as f32 * mult) as i32;
             let cmin_x = (x - radius_max) / 8;
             let cmin_y = (y - radius_max) / 8;
@@ -408,6 +415,9 @@ impl WorldSoundManager {
                 for cy in cmin_y..cmax_y {
                     if world.chunk_loaded(cx, cy) {
                         self.chunk_lists.entry((cx, cy)).or_default().push(id);
+                        if !of_zombie {
+                            self.not_of_zombies.entry((cx, cy)).or_default().push(id);
+                        }
                     }
                 }
             }
@@ -563,6 +573,16 @@ impl WorldSoundManager {
         }
     }
 
+    /// [`Self::list_for`] without the sounds of zombies.
+    fn list_without_zombies(&self, world: &dyn SoundWorld, l: Option<&Listener>) -> &[SoundId] {
+        match l.map(|l| l.square) {
+            Some(ListenerSquare::Chunk(cx, cy)) if !world.is_server() => {
+                self.not_of_zombies.get(&(cx, cy)).map_or(&[], Vec::as_slice)
+            }
+            _ => &self.sound_list,
+        }
+    }
+
     /// Whether `s` still sounds for `l`, or for anybody.
     fn sounds(s: &WorldSound, l: Option<&Listener>) -> bool {
         s.life >= LIFE - l.map_or(LIFE, |l| l.waited.max(LIFE))
@@ -574,10 +594,22 @@ impl WorldSoundManager {
         if zombie.square == ListenerSquare::None {
             return None;
         }
-        self.list_for(world, Some(zombie)).iter().copied().find(|id| {
-            let s = &self.pool[id.0];
-            s.source.map(|src| src.id) == Some(target) && s.stress_zombies && Self::sounds(s, Some(zombie))
-        })
+        self.list_for(world, Some(zombie)).iter().copied().find(|id| self.is_of(*id, target, zombie))
+    }
+
+    /// The same when it is not a zombie's: one of these attracts nobody
+    /// ([`Self::get_sound_attract`]).
+    pub fn get_sound_zomb_that_attracts(&self, world: &dyn SoundWorld, zombie: &Listener) -> Option<SoundId> {
+        let target = zombie.sound_source_target?;
+        if zombie.square == ListenerSquare::None {
+            return None;
+        }
+        self.list_without_zombies(world, Some(zombie)).iter().copied().find(|id| self.is_of(*id, target, zombie))
+    }
+
+    fn is_of(&self, id: SoundId, target: u64, zombie: &Listener) -> bool {
+        let s = &self.pool[id.0];
+        s.source.map(|src| src.id) == Some(target) && s.stress_zombies && Self::sounds(s, Some(zombie))
     }
 
     /// `getSoundAnimal(animal)`.
@@ -652,7 +684,8 @@ impl WorldSoundManager {
         let mut largest_sound = -1_000_000.0f32;
         let mut largest = None;
         let mult = Self::zombie_hearing_multiplier(zombie);
-        for &id in self.list_for(world, zombie) {
+        let list = if ignore_by_same_type { self.list_without_zombies(world, zombie) } else { self.list_for(world, zombie) };
+        for &id in list {
             let s = &self.pool[id.0];
             if !s.stress_zombies || s.radius == 0 || !Self::sounds(s, zombie) {
                 continue;
@@ -790,8 +823,8 @@ impl WorldSoundManager {
         let over = -(self.longest_wait - LIFE).max(0);
         if !world.is_server() {
             for c in active_chunks {
-                if let Some(list) = self.chunk_lists.get_mut(&c) {
-                    let pool = &self.pool;
+                let pool = &self.pool;
+                for list in [self.chunk_lists.get_mut(&c), self.not_of_zombies.get_mut(&c)].into_iter().flatten() {
                     list.retain(|id| pool[id.0].life > over);
                 }
             }
@@ -903,6 +936,32 @@ mod tests {
             (s.life, s.stress_zombies, s.stress_humans),
             (16, true, false)
         );
+    }
+
+    /// In a crowd a zombie hears the same without going through the noises
+    /// of the rest.
+    #[test]
+    fn the_noises_of_zombies_do_not_hide_the_others() {
+        let mut w = TestWorld::default();
+        let mut m = WorldSoundManager::new();
+        let of = |id, is_zombie| Some(SoundSource { id, is_zombie, ..Default::default() });
+        for i in 0..20 {
+            m.add_sound(&mut w, of(100 + i, true), 5, 5, 0, 7, 90).unwrap();
+        }
+        let shot = m.add_sound(&mut w, of(7, false), 5, 5, 0, 7, 10).unwrap();
+        let mut z = zombie(6.0, 5.0);
+        assert_eq!(m.get_biggest_sound_zomb(&w, 6, 5, 0, true, Some(&z)).sound, Some(shot));
+        assert_ne!(m.get_biggest_sound_zomb(&w, 6, 5, 0, false, Some(&z)).sound, Some(shot));
+        z.sound_source_target = Some(7);
+        assert_eq!(m.get_sound_zomb_that_attracts(&w, &z), Some(shot));
+        z.sound_source_target = Some(103);
+        let theirs = m.get_sound_zomb(&w, &z);
+        assert!(theirs.is_some());
+        assert_eq!((m.get_sound_attract(&w, theirs, &z), m.get_sound_zomb_that_attracts(&w, &z)), (0.0, None));
+        for _ in 0..200 {
+            m.update(&w, [(0, 0), (1, 0), (0, 1), (1, 1)]);
+        }
+        assert_eq!(m.get_biggest_sound_zomb(&w, 6, 5, 0, true, Some(&z)).sound, None);
     }
 
     #[test]

@@ -35,6 +35,9 @@ use super::{CharacterKind, GameCharacter, SimContext};
 use crate::survivor::SurvivorDescRef;
 use math::*;
 
+/// Somebody has `deposited` set: until then there is nobody to look for.
+pub static DEPOSITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// `IsoZombie.SPEED_SPRINTER`.
 pub const SPEED_SPRINTER: i32 = 1;
 /// `SPEED_FAST_SHAMBLER`.

@@ -133,6 +133,30 @@ pub fn render_layer(square: &RenderSquare, obj: &RenderObject) -> Layer {
     layer
 }
 
+/// Squares with their translucent objects, whose layers are worked out once.
+#[derive(Default)]
+pub(crate) struct TranslucentObjects<'a> {
+    squares: Vec<(&'a RenderSquare, std::ops::Range<usize>)>,
+    /// The place of each object in its square, and its layer.
+    objects: Vec<(usize, Layer)>,
+}
+
+impl<'a> TranslucentObjects<'a> {
+    /// `sq`'s object at `index` is drawn on `layer`: asked of one square
+    /// after another.
+    pub(crate) fn add(&mut self, sq: &'a RenderSquare, index: usize, layer: Layer) {
+        if !matches!(layer, Layer::Translucent | Layer::TranslucentSE) {
+            return;
+        }
+        self.objects.push((index, layer));
+        let end = self.objects.len();
+        match self.squares.last_mut() {
+            Some((last, of)) if std::ptr::eq(*last, sq) => of.end = end,
+            _ => self.squares.push((sq, end - 1..end)),
+        }
+    }
+}
+
 /// Records chunk textures and composites them.
 pub struct ChunkRenderer<'a> {
     pub cam: Camera,
@@ -295,22 +319,31 @@ impl ChunkRenderer<'_> {
 
     /// `renderTranslucentObjects` for level `z`.
     pub fn render_translucent_objects(&self, squares: &[&RenderSquare], z: i32, out: &mut Vec<DrawCmd>) {
+        let cv = self.cutaways.as_ref();
+        let mut found = TranslucentObjects::default();
+        for &sq in squares.iter().filter(|s| s.z == z && cv.is_none_or(|cv| cv.is_visible(s))) {
+            for (i, o) in sq.objects.iter().enumerate() {
+                found.add(sq, i, alpha::render_layer(cv, sq, o));
+            }
+        }
+        self.render_those_translucent(&mut found, out);
+    }
+
+    /// [`Self::render_translucent_objects`] of the ones found.
+    pub(crate) fn render_those_translucent(&self, found: &mut TranslucentObjects<'_>, out: &mut Vec<DrawCmd>) {
         let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient() };
         let cv = self.cutaways.as_ref();
-        let at_level: Vec<&RenderSquare> = squares.iter().copied().filter(|s| s.z == z && cv.is_none_or(|cv| cv.is_visible(s))).collect();
-        let has = |sq: &RenderSquare, l: &[Layer]| sq.objects.iter().any(|o| l.contains(&alpha::render_layer(cv, sq, o)));
-        let begin = begin_translucent;
         // Translucent objects, sorted by x + y * worldRight. Trees are
         // collected and drawn (FBORenderTrees) before the next other
         // object and at the end.
-        let mut sorted: Vec<&RenderSquare> = at_level.iter().copied().filter(|s| has(s, &[Layer::Translucent, Layer::TranslucentSE])).collect();
-        sorted.sort_by_key(|s| (s.y, s.x));
+        found.squares.sort_by_key(|(s, _)| (s.y, s.x));
         let mut trees = self.trees.borrow_mut();
         let (vw, vh) = (self.view_size.0 as f32 * self.cam.zoom, self.view_size.1 as f32 * self.cam.zoom);
-        for sq in sorted {
-            begin(&mut ctx);
+        for (sq, of) in &found.squares {
+            begin_translucent(&mut ctx);
             for layer in [Layer::Translucent, Layer::TranslucentSE] {
-                for (i, obj) in sq.objects.iter().enumerate().filter(|(_, o)| alpha::render_layer(cv, sq, o) == layer) {
+                for &(i, _) in found.objects[of.clone()].iter().filter(|(_, l)| *l == layer) {
+                    let obj = &sq.objects[i];
                     if obj.kind == ObjectKind::Tree {
                         add_tree(&mut trees, sq, obj);
                         continue;
@@ -340,8 +373,7 @@ impl ChunkRenderer<'_> {
         ctx.out.push(DrawCmd::DepthMask(false));
         for sq in squares.iter().copied().filter(|s| cv.is_none_or(|cv| cv.is_visible(s))) {
             for obj in &sq.objects {
-                let layer = alpha::render_layer(cv, sq, obj);
-                if matches!(layer, Layer::None | Layer::Translucent | Layer::TranslucentSE) || !crate::hearth::has_animated_attachments(obj) {
+                if !crate::hearth::has_animated_attachments(obj) || matches!(alpha::render_layer(cv, sq, obj), Layer::None | Layer::Translucent | Layer::TranslucentSE) {
                     continue;
                 }
                 crate::hearth::render_animated_attachments(&mut ctx, sq, obj);

@@ -271,6 +271,10 @@ pub fn update(t: &mut Thread, object: &IsoObjectRef) -> LuaResult<bool> {
         return Ok(true);
     }
     live(object, |_| ());
+    // A lamp does something once a minute, and a street has many.
+    if matches!(what, What::Lamp) && small::lamp_waits(object)? {
+        return Ok(true);
+    }
     let this = object_value(object)?;
     match what {
         What::Generator => generator::update(t, &this, object)?,

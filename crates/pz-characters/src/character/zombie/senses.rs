@@ -790,7 +790,7 @@ impl<I: 'static> GameCharacter<I> {
         let ear = self.listener(cx);
         let (picked, tmp_attract) = {
             let Some((mgr, sw)) = cx.world.world_sounds() else { return self.react_to_delayed_sound(cx) };
-            let mut sound = mgr.get_sound_zomb(sw, &ear);
+            let mut sound = mgr.get_sound_zomb_that_attracts(sw, &ear);
             let attract = mgr.get_sound_attract(sw, sound, &ear);
             if attract <= 0.0 {
                 sound = None;

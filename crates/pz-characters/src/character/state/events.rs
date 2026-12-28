@@ -90,6 +90,7 @@ impl<I: 'static> GameCharacter<I> {
             self.let_go(param.unwrap_or(""));
         } else if is("DepositInContainer") {
             self.zombie.deposited = true;
+            crate::character::zombie::DEPOSITED.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if is("KilledByAttacker") {
             cx.ctx.event(SimEvent::Kill { attacker: self.vars.attacked_by });
             self.kill(cx);

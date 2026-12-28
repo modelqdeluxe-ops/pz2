@@ -183,6 +183,12 @@ fn set_active(t: &mut Thread, this: &Value, object: &IsoObjectRef, on: bool, ign
     Ok(was)
 }
 
+/// Whether [`lamp`] has nothing to do yet with one that is on.
+pub(super) fn lamp_waits(object: &IsoObjectRef) -> LuaResult<bool> {
+    let now = minutes_stamp();
+    light(object, |l| l.activated && l.last_minute_stamp != -1 && now <= l.last_minute_stamp)
+}
+
 /// A minute of a lamp that is on.
 pub(super) fn lamp(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaResult<()> {
     let now = minutes_stamp();

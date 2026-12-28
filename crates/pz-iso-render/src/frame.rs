@@ -8,7 +8,7 @@
 
 use pz_render::{gl, DrawCmd, ScreenParams, Texture};
 
-use crate::cell::{ChunkRenderer, Layer, LevelSquares};
+use crate::cell::{ChunkRenderer, Layer, LevelSquares, TranslucentObjects};
 use crate::chunk::{pow2, ChunkTexture};
 use crate::models::ModelCamera;
 use crate::objects::FrameObjects;
@@ -318,27 +318,23 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
         // Each level's squares with a translucent floor and with a
         // translucent object: few of those on screen, so the layers of each
         // object are worked out once and not by every pass.
-        let mut of_level = vec![(Vec::new(), Vec::new()); (hi - lo + 1) as usize];
+        let mut of_level: Vec<(Vec<&crate::world::RenderSquare>, TranslucentObjects<'_>)> = Vec::new();
+        of_level.resize_with((hi - lo + 1) as usize, Default::default);
         let cv = r.cutaways.as_ref();
         for &s in squares.iter().filter(|s| cv.is_none_or(|cv| cv.is_visible(s))) {
             let (floors, others) = &mut of_level[(s.z - lo) as usize];
-            let (mut floor, mut other) = (false, false);
-            for o in &s.objects {
-                match crate::alpha::render_layer(cv, s, o) {
-                    Layer::TranslucentFloor => floor = true,
-                    Layer::Translucent | Layer::TranslucentSE => other = true,
-                    _ => {}
-                }
+            let mut floor = false;
+            for (i, o) in s.objects.iter().enumerate() {
+                let layer = crate::alpha::render_layer(cv, s, o);
+                floor |= layer == Layer::TranslucentFloor;
+                others.add(s, i, layer);
             }
             if floor {
                 floors.push(s);
             }
-            if other {
-                others.push(s);
-            }
         }
         for z in lo..=hi {
-            let (floors, others) = &of_level[(z - lo) as usize];
+            let (floors, others) = &mut of_level[(z - lo) as usize];
             r.render_translucent_floors(floors, z, &mut out);
             if let Some(s) = r.surfaces.as_ref() {
                 crate::puddles::render_puddles_translucent_floors(r, s, floors, z, &mut out);
@@ -364,7 +360,7 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
             if let Some(m) = extras.markers.as_mut() {
                 m.render_level(r, &model_cam, z, &mut out);
             }
-            r.render_translucent_objects(others, z, &mut out);
+            r.render_those_translucent(others, &mut out);
         }
     }
     shadows.end_render();
