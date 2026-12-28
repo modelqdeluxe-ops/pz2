@@ -9,7 +9,7 @@ lee de tu instalación de Steam. Proyecto no oficial, sin relación con The Indi
 
 ## Descargar y jugar
 
-1. Baja **[Cuarentena.zip](https://github.com/drazydaniel2002-bit/pz/releases/download/cuarentena/Cuarentena.zip)**. El
+1. Baja **[Cuarentena.zip](https://github.com/modelqdeluxe-ops/pz2/releases/download/cuarentena/Cuarentena.zip)**. El
    enlace es siempre el de la última versión.
 2. Descomprímelo entero (clic derecho, «Extraer todo») y abre `Cuarentena.exe`. Encuentra Project Zomboid en tus
    bibliotecas de Steam; si no, elige la carpeta tú.
