@@ -37,6 +37,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # El contador de GitHub empezó de cero al pasar a este repositorio: el anterior llegó a la 20.
+      - name: Número de la versión
+        run: echo "NUMERO=$((GITHUB_RUN_NUMBER + 20))" >> "$GITHUB_ENV"
+
       - name: Rust estable
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
@@ -78,7 +82,7 @@ jobs:
         working-directory: launcher
         env:
           CUARENTENA_REPO: ${{ github.repository }}
-          CUARENTENA_NUMERO: ${{ github.run_number }}
+          CUARENTENA_NUMERO: ${{ env.NUMERO }}
         run: |
           # Solo apunta su SHA-256: el motor va a su lado, no dentro.
           export CUARENTENA_MOTOR="$GITHUB_WORKSPACE/target/dist/pz-client.exe"
@@ -138,7 +142,7 @@ jobs:
           cp Cuarentena/Cuarentena.exe Cuarentena/LICENCIAS.txt .
           huella() { sha256sum "$1" | cut -d' ' -f1; }
           printf '{"numero": %s, "archivo": "Cuarentena.exe", "sha256": "%s", "paquete": "Cuarentena.zip", "sha256_paquete": "%s"}\n' \
-            "$GITHUB_RUN_NUMBER" "$(huella Cuarentena.exe)" "$(huella Cuarentena.zip)" > version.json
+            "$NUMERO" "$(huella Cuarentena.exe)" "$(huella Cuarentena.zip)" > version.json
           cat version.json
           ls -la
 
@@ -176,7 +180,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           (cd salida && jq -r '"\(.sha256)  \(.archivo)", "\(.sha256_paquete)  \(.paquete)"' version.json | sha256sum -c)
-          notas="Compilación $GITHUB_RUN_NUMBER ($GITHUB_SHA). Descarga Cuarentena.zip, descomprímelo entero y abre Cuarentena.exe. Necesitas tu copia de Project Zomboid (build 42)."
+          notas="Compilación $(jq .numero salida/version.json) ($GITHUB_SHA). Descarga Cuarentena.zip, descomprímelo entero y abre Cuarentena.exe. Necesitas tu copia de Project Zomboid (build 42)."
           if gh release view cuarentena >/dev/null 2>&1; then
             # Primero el programa y al final version.json: quien mire a medias no ve una versión que aún no está.
             gh release upload cuarentena salida/Cuarentena.zip salida/Cuarentena.exe salida/LICENCIAS.txt --clobber
