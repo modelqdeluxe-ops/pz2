@@ -501,6 +501,8 @@ pub struct Gpu {
     /// Where a headless run keeps the generated images, and whether the last
     /// frame made them ([`Gpu::rehearse`]).
     rehearsed: Vec<wgpu::Texture>,
+    /// See [`Gpu::settle`].
+    settles: bool,
     generated: bool,
     presenter: Option<presenter::Presenter>,
     /// Copies the world image into the drawn frame.
@@ -834,6 +836,7 @@ impl Gpu {
             images_per_frame: 1,
             frame_gen: None,
             rehearsed: Vec::new(),
+            settles: false,
             generated: false,
             presenter: None,
             image_blitter,

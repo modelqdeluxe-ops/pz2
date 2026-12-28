@@ -566,7 +566,7 @@ impl City {
             r.fixed_nanos = Some(self.ticks as u64 * 16_666_667);
         }
         let t = Instant::now();
-        world.render(&mut view, &mut fs.borrow_mut(), &textures, &mut self.out).unwrap();
+        world.render(&mut view, &fs, &textures, &mut self.out).unwrap();
         let took = t.elapsed();
         assert!(!world.render.borrow().as_ref().unwrap().lighting_error);
         took
@@ -691,6 +691,26 @@ fn city_shot() {
         let near = |d: f32| city.horde.world.zombies.iter().filter(|z| (z.vars.x - 180.0).hypot(z.vars.y - 130.0) < d).count();
         println!("print {} zombies, {} within 40, {} within 15", city.horde.world.zombies.len(), near(40.0), near(15.0));
     }
+}
+
+/// What is drawn for the first time in the middle of a frame reads its
+/// picture then. The frame held the files for itself, and drops of blood, a
+/// marker or a ghost tile left the player with no world to see.
+#[test]
+fn a_picture_can_be_read_while_the_world_is_drawn() {
+    use pz_lua_api::hud::iso_markers::{with_iso_markers, IsoMarkerState};
+    let mut city = City::new(180.0, 130.0);
+    city.render();
+    let (asked, fs) = (Rc::new(std::cell::Cell::new(0)), city.horde.lua.fs.clone());
+    let count = asked.clone();
+    pz_render::install_shared_texture_loader(move |_| {
+        let _open = fs.borrow();
+        count.set(count.get() + 1);
+        None
+    });
+    with_iso_markers(|m| m.add_marker(IsoMarkerState::new(0, 180.0, 130.0, 0.0, 1.0, 1.0, 1.0, 1.0)));
+    city.render();
+    assert!(asked.get() > 0, "the marker asked for nothing");
 }
 
 /// The whole map around the player, as when a game starts.

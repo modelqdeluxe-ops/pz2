@@ -5,6 +5,7 @@
 //! (`world_frame_full`: the chunk composite, the translucent passes and
 //! the screen shader).
 
+use crate::guard::times::of as timed;
 use crate::iso_world::{IsoWorld, RenderChunkEvents};
 use crate::world_models::{CharacterView, CorpseSquare, WorldModels};
 use pz_character_model::corpse::PointLight;
@@ -1079,14 +1080,8 @@ impl WorldRender {
             let on_screen = |wx: i32, wy: i32, z: i32| {
                 pz_iso_render::cache::level_on_screen(&cam, w, h, wx, wy, z)
             };
-            match self.lighting.frame(
-                view,
-                &input,
-                &mut v.climate,
-                &VehicleTorchesHooks,
-                nanos,
-                &on_screen,
-            ) {
+            let lit = timed("la luz", || self.lighting.frame(view, &input, &mut v.climate, &VehicleTorchesHooks, nanos, &on_screen));
+            match lit {
                 Ok(r) => {
                     if !r.first_seen.is_empty() {
                         self.pending_first_seen.extend(r.first_seen);
@@ -1094,7 +1089,7 @@ impl WorldRender {
                     for (wx, wy, z) in r.dirty_levels {
                         self.caches[p].invalidate(wx, wy, z, dirty::LIGHTING);
                     }
-                    self.lighting.apply(p as i32, &mut self.world);
+                    timed("la luz", || self.lighting.apply(p as i32, &mut self.world));
                 }
                 Err(e) => {
                     eprintln!("ERROR: LightingJNI: {e:?}");
@@ -1195,7 +1190,7 @@ impl WorldRender {
             });
             let mut posed: rustc_hash::FxHashSet<i32> = shown.iter().map(|&i| zombies[i].id).collect();
             posed.extend(animals.iter().map(|a| a.borrow().id));
-            models.pose_characters(&posed);
+            timed("poses", || models.pose_characters(&posed));
             let mut draw = |chr: &LuaGameCharacter| {
                 let (x, y, z) = (
                     chr.vars.x.floor() as i32,
@@ -1284,20 +1279,22 @@ impl WorldRender {
                     }
                 }
             }
-            for i in shown {
-                if let Some(object) = draw(&zombies[i]) {
-                    objects.moving.push(object);
-                    self.drawn_zombies.push(i);
+            timed("dibujar a los zombis", || {
+                for i in shown {
+                    if let Some(object) = draw(&zombies[i]) {
+                        objects.moving.push(object);
+                        self.drawn_zombies.push(i);
+                    }
                 }
-            }
+            });
             objects.moving.extend(animals.iter().filter_map(|a| draw(&a.borrow())));
             crate::gore::draw_bits(&cam, &mut objects.items);
             // Port extension: the 3D view draws no corpses, and its frame
             // does not carry the atlas jobs, so it must not make atlas
             // entries ready.
             if cam3.is_none() {
-                self.render_corpses(view, v, &cam, &things.corpses, models, &mut objects, &mut corpse_jobs);
-                self.render_world_items(view, v, &cam, &things.items, models, &mut objects, &mut corpse_jobs);
+                timed("dibujar los cuerpos", || self.render_corpses(view, v, &cam, &things.corpses, models, &mut objects, &mut corpse_jobs));
+                timed("dibujar los objetos", || self.render_world_items(view, v, &cam, &things.items, models, &mut objects, &mut corpse_jobs));
             }
         }
         if let Some((wv, fs, tm)) = vehicles {
@@ -1402,7 +1399,7 @@ impl WorldRender {
                 v.height as i32,
             )),
         };
-        let mut state = self.cutaways[p].update(&self.world, &player);
+        let mut state = timed("cortar las paredes", || self.cutaways[p].update(&self.world, &player));
         let hiding = self.obscuring[p].update(&self.world, v.x, v.y, v.z);
         state.obscuring = self.obscuring[p].clone();
         let cv = pz_iso_render::alpha::CutawayView {
@@ -1456,7 +1453,7 @@ impl WorldRender {
         for (x, y, z) in hiding {
             self.caches[p].invalidate(x.div_euclid(8), y.div_euclid(8), z, dirty::OBSCURING);
         }
-        let chunks = plan_chunks(&mut self.caches[p], &cam, size, &inputs, &mut cmds);
+        let chunks = timed("elegir los trozos del mapa", || plan_chunks(&mut self.caches[p], &cam, size, &inputs, &mut cmds));
         for c in chunks.iter().filter(|c| c.dirty) {
             for &(z, _) in &c.levels {
                 self.drawn[p].record(&state, (c.texture.wx, c.texture.wy, z));
@@ -1571,26 +1568,10 @@ impl WorldRender {
             render_weather_fx(&mut fx, mask, &fx_chars, &fx_sprites, &fx_view, &fx_frame, out);
         };
         self.extras.drain_vispoly(&mut self.pending);
-        let mut extras = self.extras.build_frame(
-            view,
-            &cam,
-            v,
-            &self.lighting,
-            &order,
-            designation_registry,
-        );
-        let cmds = world_frame_for_player_extras(
-            &r,
-            size,
-            v.split_view,
-            &chunks,
-            &objects,
-            self.drop_shadow.clone(),
-            &mut extras,
-            v.screen,
-            cmds,
-            &mut late,
-        );
+        let mut extras = timed("los extras", || self.extras.build_frame(view, &cam, v, &self.lighting, &order, designation_registry));
+        let cmds = timed("montar el dibujo", || {
+            world_frame_for_player_extras(&r, size, v.split_view, &chunks, &objects, self.drop_shadow.clone(), &mut extras, v.screen, cmds, &mut late)
+        });
         *out = cmds;
         let effects = pz_lua_api::bind_puddles::shared_puddles();
         let draw = effects.borrow_mut().sky.render(now_ms, v.multiplier, settings.use_shaders, perf_skybox);
@@ -1982,10 +1963,13 @@ impl IsoWorld {
 
     /// `IsoWorld.render()` for `view.player` (the camera character is
     /// `IsoPlayer.players[view.player]`), appended to `out`.
+    ///
+    /// The files stay open to everybody meanwhile: whatever is drawn for the
+    /// first time asks for its picture then.
     pub fn render(
         &mut self,
         view: &mut RenderView,
-        fs: &mut GameFs,
+        files: &std::rc::Rc<std::cell::RefCell<GameFs>>,
         tm: &std::rc::Rc<std::cell::RefCell<TextureManager>>,
         out: &mut Vec<DrawCmd>,
     ) -> HostResult<()> {
@@ -2032,8 +2016,11 @@ impl IsoWorld {
             .try_borrow_mut()
             .map_err(|_| RuntimeHostError::Borrowed("actual world renderer"))?;
         if render.is_none() {
-            *render = Some(new_renderer(game_dir, fs, tm)?);
+            let mut fs = files.try_borrow_mut().map_err(|_| RuntimeHostError::Borrowed("world render file system"))?;
+            *render = Some(new_renderer(game_dir, &mut fs, tm)?);
         }
+        let fs = files.try_borrow().map_err(|_| RuntimeHostError::Borrowed("world render file system"))?;
+        let fs = &*fs;
         let r = render.as_mut().ok_or(RuntimeHostError::InvalidHostState(
             "initialized world renderer",
         ))?;
@@ -2103,7 +2090,7 @@ impl IsoWorld {
                 models.as_mut(),
                 zombies,
                 horde,
-                vehicles_runtime.as_ref().map(|v| (v, &*fs, tm)),
+                vehicles_runtime.as_ref().map(|v| (v, fs, tm)),
                 regions,
                 weather_fx.as_deref(),
                 designation_registry.as_ref(),

@@ -517,16 +517,7 @@ impl IngameState {
         // `RenderSettings.legacyPostRender`.
         let fs = cx.lua.fs.clone();
         let tm = pz_lua_api::bind_render::textures();
-        let result = {
-            let fs = fs.try_borrow_mut().map_err(|_| {
-                pz_entity::runtime_load::RuntimeHostError::Borrowed("world render file system")
-            });
-            match fs {
-                Ok(mut fs) => w.render(&mut view, &mut fs, &tm, &mut out.cmds),
-                Err(error) => Err(error),
-            }
-        };
-        if let Err(error) = result {
+        if let Err(error) = w.render(&mut view, &fs, &tm, &mut out.cmds) {
             if cx.error.is_none() {
                 crate::failure::play_on(cx.error, "IsoWorld.render", format!("IsoWorld.render: {error:?}").into());
             }

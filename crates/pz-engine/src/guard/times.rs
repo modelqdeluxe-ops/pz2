@@ -114,6 +114,15 @@ pub fn of<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Runs `f`, whose time counts for nobody.
+pub fn apart<R>(f: impl FnOnce() -> R) -> R {
+    let outer = INSIDE.get();
+    let start = Instant::now();
+    let result = f();
+    INSIDE.set(outer + start.elapsed().as_secs_f64() * 1000.0);
+    result
+}
+
 /// `name mean (worst)` in milliseconds per frame, the dearest first.
 pub fn summary() -> Option<String> {
     SPENT.with(|s| {

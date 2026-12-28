@@ -728,6 +728,7 @@ impl App {
                     Err(error) => eprintln!("ERROR: capturing screenshot: {error}"),
                 }
             } else {
+                crate::guard::times::apart(|| gpu.settle());
                 crate::guard::part("la grafica", || gpu.render_frame(&frame, &mut tm.borrow_mut()));
             }
             if record_gpu_fault(&mut self.error, gpu.error()) {
@@ -959,6 +960,7 @@ pub fn render_headless(launch: Launch, frames: u32) -> crate::failure::EngineRes
     if env("PZ_HEADLESS_TIMES").is_some() {
         // As on a window.
         pz_lua_api::bind_render::textures().borrow_mut().card_compression = gpu.has_compression();
+        gpu.rehearse_times();
     }
     app.gpu = Some(gpu);
     app.boot()?;

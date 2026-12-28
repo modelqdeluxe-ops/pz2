@@ -699,8 +699,9 @@ impl WorldModels {
                     continue;
                 }
             }
-            m.wardrobe
-                .dress(slot, |jobs| run_jobs(jobs, &mut file, combiner, &mut tm));
+            crate::guard::times::of(if m.zombie { "vestir a los zombis" } else { "vestir al jugador" }, || {
+                m.wardrobe.dress(slot, |jobs| run_jobs(jobs, &mut file, combiner, &mut tm));
+            });
         }
         for id in &self.dressing {
             let Some(m) = self.characters.get_mut(id).filter(|m| !m.wardrobe.is_waiting() && (m.wardrobe.is_seen() || !m.zombie)) else { continue };
@@ -734,8 +735,7 @@ impl WorldModels {
                 &mut tm,
             );
         }
-        self.world_items
-            .prepare(&fs, combiner, &mut tm, &mut self.retired_textures);
+        crate::guard::times::of("los objetos del suelo", || self.world_items.prepare(&fs, combiner, &mut tm, &mut self.retired_textures));
     }
 
     /// Poses the characters about to be drawn, on every core.

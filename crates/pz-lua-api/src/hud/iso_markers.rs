@@ -58,7 +58,7 @@ pub struct IsoMarkerState {
 }
 
 impl IsoMarkerState {
-    fn new(id: i32, x: f32, y: f32, z: f32, r: f32, g: f32, b: f32, a: f32) -> Self {
+    pub fn new(id: i32, x: f32, y: f32, z: f32, r: f32, g: f32, b: f32, a: f32) -> Self {
         Self {
             id,
             x,

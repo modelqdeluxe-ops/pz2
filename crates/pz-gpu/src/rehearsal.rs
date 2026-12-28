@@ -167,6 +167,21 @@ impl Gpu {
         self.rehearsed = (1..images).map(|_| headless_texture(&self.device, self.format, self.width, self.height)).collect();
     }
 
+    /// Headless: [`Gpu::settle`] does its work from now on.
+    pub fn rehearse_times(&mut self) {
+        self.settles = matches!(self.target, Target::Headless { .. });
+    }
+
+    /// Sends the clothes put together since the last frame and waits for
+    /// them. A software card draws them holding what the frame needs to make
+    /// a texture, which would count as the game's time; no real card does.
+    pub fn settle(&self) {
+        if self.settles {
+            self.send_combined();
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+    }
+
     /// The images made between the last frame drawn and the one before.
     pub fn read_generated(&self) -> Vec<Vec<u8>> {
         self.rehearsed.iter().filter(|_| self.generated).filter_map(|t| self.read_texture_pixels(t).ok()).collect()
