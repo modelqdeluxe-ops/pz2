@@ -562,12 +562,16 @@ fn register_input(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         list(i.item_tags().iter().map(|k| key_value(ITEM_TAG_CLASS, k.as_ref())).collect())
     });
     get(&b, "getPossibleInputItems", |i: &InputScript| script_list(i.possible_input_items()));
-    // `canUseItem(name)`: the item of that full type is one it takes.
+    // `canUseItem(name)`: the item of that name, full or not, is one it takes.
     method(&b, "canUseItem", |c, h| {
         let name = item_name_arg(c, 1)?;
         h.read(|i: &InputScript| {
             let takes = |s: &pz_scripts::ScriptRef| {
-                s.downcast::<Item>().is_some_and(|i| Some(i.borrow().full_name()) == name)
+                s.downcast::<Item>().is_some_and(|i| {
+                    let i = i.borrow();
+                    let full = i.full_name();
+                    name.as_deref().is_some_and(|n| n == full || full.rsplit('.').next() == Some(n))
+                })
             };
             i.possible_input_items().iter().any(takes).into_lua()
         })

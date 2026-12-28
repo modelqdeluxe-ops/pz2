@@ -164,6 +164,11 @@ pub trait RecipeCharacter {
     fn too_dark_to_read(&self) -> LuaResult<bool> {
         Err(crate::bind_world_object::unsupported("IsoPlayer.tooDarkToRead"))
     }
+    /// `CraftRecipe.hasRecipeAtHand(chr, containers)`: something to read at
+    /// hand teaches one of `names`, the recipe's own and its group's.
+    fn has_at_hand(&self, _names: &[&str]) -> LuaResult<bool> {
+        Ok(false)
+    }
 }
 
 /// `IsoGameCharacter.isRecipeKnown(CraftRecipe, true)` (the
@@ -187,13 +192,12 @@ fn is_recipe_actually_known(recipe: &CraftRecipe, chr: &dyn RecipeCharacter) -> 
 /// false for a recipe that need not be learned or that the character does
 /// not know. `tooDarkToRead` only reads state, so testing those two first
 /// gives the same result.
-///
-/// The magazines at hand are not looked through yet: the recipe one level
-/// above the character waits for that level, and every other one is listed.
-fn validate_benefit_from_recipe_at_hand(_recipe: &CraftRecipe, _chr: &dyn RecipeCharacter) -> bool {
-    // TODO(CraftRecipe.validateBenefitFromRecipeAtHand): `tooDarkToRead`,
-    // the one-level skill gap test and `hasRecipeAtHand`.
-    false
+fn validate_benefit_from_recipe_at_hand(recipe: &CraftRecipe, chr: &dyn RecipeCharacter) -> LuaResult<bool> {
+    if !could_benefit_from_recipe_at_hand(recipe, chr) || chr.too_dark_to_read()? {
+        return Ok(false);
+    }
+    let names: Vec<&str> = [recipe.name(), recipe.meta_recipe()].into_iter().flatten().collect();
+    chr.has_at_hand(&names)
 }
 
 /// `CraftRecipe.couldBenefitFromRecipeAtHand(chr)`: a known recipe that
@@ -239,8 +243,87 @@ fn register_recipe_character_checks(thread: &mut Thread, sm: Rc<ScriptManager>, 
                 _ => return Err(LuaError::runtime("expected IsoGameCharacter")),
             };
             let chr =
-                LuaRecipeCharacter { sm: &sm, chars: &chars, character, value: chr_value.clone(), env: c.thread.globals().clone() };
+                LuaRecipeCharacter { sm: &sm, chars: &chars, character, value: chr_value.clone(), env: c.thread.globals().clone(), containers: Vec::new() };
             Ok(Value::Bool(h.read(|r: &CraftRecipe| check(r, &chr))?))
+        });
+    }
+}
+
+/// What there is to read in those containers (each by itself), or on the
+/// character when there are none said: `CraftRecipe.hasRecipeAtHand`.
+fn read_at_hand(chr: &LuaRecipeCharacter<'_>, names: &[&str]) -> LuaResult<bool> {
+    let illiterate = chr.character.0.borrow().has_trait(chr.sm, "ILLITERATE").unwrap_or(false);
+    let own = chr.character.0.borrow().items.inventory.clone();
+    // The name of its group in the bags too, always.
+    let carried = if chr.containers.is_empty() { names } else { &names[1.min(names.len())..] };
+    if teaches(&own, carried, illiterate, 0)? {
+        return Ok(true);
+    }
+    for container in chr.containers.iter().filter_map(crate::bind_item_container::container_of_value) {
+        if teaches(&container, names, illiterate, i32::MAX)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `ItemContainer.hasRecipe`, sixteen bags deep from `depth`.
+fn teaches(c: &pz_inventory::shared::ContainerRef, names: &[&str], illiterate: bool, depth: i32) -> LuaResult<bool> {
+    use pz_inventory::literature::{get_learned_recipes_ref, LearnedRecipesResult};
+    let items: Vec<ItemRef> = c.borrow().items.iter().cloned().collect();
+    for item in items {
+        let (book, bag) = {
+            let i = item.borrow();
+            let book = matches!(i.kind, pz_inventory::ItemKind::Literature(_)) && (!illiterate || i.has_tag("base:picturebook"));
+            (book, if depth < 16 { pz_inventory::shared::inventory_of(&i) } else { None })
+        };
+        if book {
+            let learned = get_learned_recipes_ref(&item).map_err(crate::bind_world_object::host_error)?;
+            if matches!(learned, LearnedRecipesResult::List(l) if l.iter().any(|r| names.contains(&r.as_str()))) {
+                return Ok(true);
+            }
+        }
+        if let Some(bag) = bag {
+            if teaches(&bag, names, illiterate, depth + 1)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `CraftRecipe.canBenefitFromRecipeAtHand(chr)` and, with containers,
+/// `validateBenefitFromRecipeAtHand(chr, containers)`.
+fn register_recipes_at_hand(thread: &mut Thread, sm: Rc<ScriptManager>, chars: Rc<RefCell<Characters>>) {
+    let b = expose_class(thread, crate::bind_scripts::CRAFT_RECIPE_CLASS, None);
+    for (name, looks) in [("canBenefitFromRecipeAtHand", false), ("validateBenefitFromRecipeAtHand", true)] {
+        let (sm, chars) = (sm.clone(), chars.clone());
+        crate::bind_scripts::method(&b, name, move |c, h| {
+            // It can also be given the logic of the window.
+            let (mut who, mut containers) = (c.arg(1), c.arg(2));
+            if matches!(&who, Value::Object(o) if !o.as_any().is::<CharacterObject>()) {
+                let logic = who;
+                who = crate::item_tooltip::chr::call_or(c.thread, &logic, "getPlayer", &[], Value::Nil)?;
+                containers = crate::item_tooltip::chr::call_or(c.thread, &logic, "getContainers", &[], Value::Nil)?;
+            }
+            let Value::Object(o) = &who else { return Ok(Value::Bool(false)) };
+            let Some(character) = (&**o as &dyn Any).downcast_ref::<CharacterObject>() else {
+                return Ok(Value::Bool(false));
+            };
+            let chr = LuaRecipeCharacter {
+                sm: &sm,
+                chars: &chars,
+                character,
+                value: who.clone(),
+                env: c.thread.globals().clone(),
+                containers: crate::bind_leftovers::elements(&containers),
+            };
+            let v = h.read(|r: &CraftRecipe| {
+                if looks { validate_benefit_from_recipe_at_hand(r, &chr) } else {
+                    Ok(could_benefit_from_recipe_at_hand(r, &chr) && !chr.too_dark_to_read()?)
+                }
+            })??;
+            Ok(Value::Bool(v))
         });
     }
 }
@@ -255,7 +338,7 @@ fn validate_has_required_skill(
         if chr.perk_level(skill.perk()) >= skill.level() {
             continue;
         }
-        if !has_containers || !validate_benefit_from_recipe_at_hand(recipe, chr) {
+        if !has_containers || !validate_benefit_from_recipe_at_hand(recipe, chr)? {
             return Ok(false);
         }
     }
@@ -383,8 +466,7 @@ fn or_left_out<T>(result: LuaResult<T>, recipe: &CraftRecipe, left_out: T) -> Lu
 }
 
 /// `BaseCraftingLogic.createCachedRecipeInfo(recipe, null)` without the
-/// `HandcraftLogic` surface test: `isValid` (`isValidRecipeForCharacter`
-/// with no containers) and `canPerform` (see
+/// `HandcraftLogic` surface test: `isValid` (`isValidRecipeForCharacter`) and `canPerform` (see
 /// `handcraft::can_perform_with_items`) for the logic's player and items.
 pub(crate) fn cached_recipe_info(
     thread: &mut Thread,
@@ -393,6 +475,7 @@ pub(crate) fn cached_recipe_info(
     chr_value: &Value,
     recipe: &CraftRecipe,
     items: &LuaCraftItems,
+    containers: &[Value],
 ) -> LuaResult<(bool, bool)> {
     let character = match chr_value {
         Value::Object(o) => (&**o as &dyn Any)
@@ -400,8 +483,8 @@ pub(crate) fn cached_recipe_info(
             .ok_or_else(|| LuaError::runtime("expected IsoGameCharacter"))?,
         _ => return Err(npe("IsoGameCharacter")),
     };
-    let lua_chr = LuaRecipeCharacter { sm, chars, character, value: chr_value.clone(), env: thread.globals().clone() };
-    if !is_valid_recipe_for_character(recipe, Some(&lua_chr), false)? {
+    let lua_chr = LuaRecipeCharacter { sm, chars, character, value: chr_value.clone(), env: thread.globals().clone(), containers: containers.to_vec() };
+    if !is_valid_recipe_for_character(recipe, Some(&lua_chr), true)? {
         return Ok((false, false));
     }
     let items = &items.0;
@@ -422,6 +505,8 @@ struct LuaRecipeCharacter<'a> {
     value: Value,
     /// `LuaManager.env`.
     env: TableRef,
+    /// Those at hand; none to go by what the character carries.
+    containers: Vec<Value>,
 }
 
 impl LuaRecipeCharacter<'_> {
@@ -454,6 +539,9 @@ impl RecipeCharacter for LuaRecipeCharacter<'_> {
     }
     fn knows(&self, name: &str) -> bool {
         self.character.0.borrow().known_recipes.iter().any(|k| k == name)
+    }
+    fn has_at_hand(&self, names: &[&str]) -> LuaResult<bool> {
+        read_at_hand(self, names)
     }
     /// `ISTimedActionQueue.queues[chr].queue`: 0 without a queue. A queued
     /// `ISHandcraftAction` that has not started counts its `manualInputs`
@@ -792,6 +880,7 @@ pub(crate) fn container_items(containers: &Value) -> LuaResult<Vec<ItemRef>> {
 pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>, chars: Rc<RefCell<Characters>>) {
     logic::register(thread, sm.clone(), chars.clone());
     machine::register(thread);
+    register_recipes_at_hand(thread, sm.clone(), chars.clone());
     register_recipe_character_checks(thread, sm.clone(), chars.clone());
     recipe_code::register(thread, sm.clone());
     let b = expose_class(thread, CRAFT_RECIPE_MANAGER_CLASS, None);
@@ -835,6 +924,7 @@ pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>, chars: Rc<RefCell<Ch
             character,
             value: chr_value.clone(),
             env: c.thread.globals().clone(),
+            containers: crate::bind_leftovers::elements(&c.arg(2)),
         };
         let item = LuaCraftItem::new(&sm, item, &chr_value)?;
         let containers =

@@ -19,6 +19,10 @@ pub(super) fn register(t: &mut Thread) {
     containers(t);
     scripts(t);
     corpses(t);
+    // Nobody else to tell.
+    for class in ["zombie.inventory.InventoryItem", OBJECT] {
+        expose_class(t, class, None).method("sendSyncEntity", |_| Ok(0));
+    }
     let b = &expose_class(t, WORLD, None);
     // `getAllTilesName()` and `getAllTiles(tileset)`, for who picks tiles by
     // hand.

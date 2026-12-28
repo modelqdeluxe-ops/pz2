@@ -10,6 +10,7 @@ use pz_kahlua::{LuaResult, Thread, Value};
 use super::Cx;
 use crate::bind_world_object::{borrowed, object_from_value, LuaWorldObject, ISO_OBJECT};
 use crate::expose::expose_class;
+use pz_world::objects::IsoSpriteInstance;
 
 const SPRITE_INSTANCE: &str = "zombie.iso.sprite.IsoSpriteInstance";
 
@@ -26,6 +27,15 @@ impl LuaObject for SpriteInstance {
     fn as_any(&self) -> &dyn Any {
         self
     }
+}
+
+/// The sprites of a list of instances, whole and in place.
+fn attached(list: &[Value]) -> Vec<IsoSpriteInstance> {
+    let sprite = |v: &Value| match v {
+        Value::Object(o) => o.as_any().downcast_ref::<SpriteInstance>().map(|i| i.sprite),
+        _ => None,
+    };
+    list.iter().filter_map(sprite).map(IsoSpriteInstance::new).collect()
 }
 
 pub(super) fn register(thread: &mut Thread) {
@@ -63,19 +73,50 @@ pub(super) fn register(thread: &mut Thread) {
         };
         Ok(c.push(value))
     });
-    // getAttachedAnimSprite(): `attachedAnimSprite`, as a copy.
+    // setAttachedAnimSprite(list): those of the list, or none.
+    object.method("setAttachedAnimSprite", |c| {
+        let this = c.arg(0);
+        let sprites = match &c.arg(1) {
+            Value::Nil => None,
+            list => Some(attached(&crate::bind_leftovers::elements(list))),
+        };
+        let body = receiver(&this)?.object.clone();
+        body.try_borrow_mut().map_err(|_| borrowed("IsoObject body"))?.attached_anim_sprite = sprites;
+        crate::item_tooltip::chr::call_or(c.thread, &this, "invalidateRenderChunkLevel", &[Value::Num(2048.0)], Value::Nil)?;
+        Ok(0)
+    });
+    // `sprite:newInstance()`: one to hang on an object.
+    expose_class(thread, crate::bind_sprites::SPRITE, None).method("newInstance", |c| {
+        let sprite = crate::bind_sprites::idx_of(&c.arg(0));
+        Ok(c.push(sprite.map_or(Value::Nil, |sprite| Value::Object(Rc::new(SpriteInstance { sprite })))))
+    });
+    // getAttachedAnimSprite(): `attachedAnimSprite`. What is put in the list
+    // is put on the object.
     object.method("getAttachedAnimSprite", |c| {
         let this = c.arg(0);
         let object = receiver(&this)?;
         let body = object.object.try_borrow().map_err(|_| borrowed("IsoObject body"))?;
-        let list = body.attached_anim_sprite.as_ref().map_or(Value::Nil, |list| {
-            let items = list
-                .iter()
-                .map(|instance| Value::Object(Rc::new(SpriteInstance { sprite: instance.sprite })))
-                .collect();
-            crate::bind_java_util::list_value(items)
-        });
-        Ok(c.push(list))
+        if body.attached_anim_sprite.is_none() {
+            return Ok(c.push(Value::Nil));
+        }
+        let (from, to) = (object.object.clone(), object.object.clone());
+        let read = move || {
+            let body = from.borrow();
+            let one = |i: &IsoSpriteInstance| Value::Object(Rc::new(SpriteInstance { sprite: i.sprite }));
+            body.attached_anim_sprite.iter().flatten().map(one).collect()
+        };
+        let write = move |list: Vec<Value>| -> LuaResult<()> {
+            let new = attached(&list);
+            let mut body = to.try_borrow_mut().map_err(|_| borrowed("IsoObject body"))?;
+            let old = body.attached_anim_sprite.get_or_insert_default();
+            // Those that stay keep their colour and place.
+            let keeps = |i: usize, n: &IsoSpriteInstance| old.get(i).filter(|o| o.sprite == n.sprite).cloned();
+            let new = new.into_iter().enumerate().map(|(i, n)| keeps(i, &n).unwrap_or(n)).collect();
+            *old = new;
+            Ok(())
+        };
+        let list = crate::bind_java_util::JavaList::live(read, Some(Box::new(write)));
+        Ok(c.push(Value::Object(Rc::new(list))))
     });
     // getTileName(): with a CustomName property, the moveable display name
     // of `GroupName CustomName` (or of `CustomName`); else getName().

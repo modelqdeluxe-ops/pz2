@@ -646,6 +646,16 @@ pub(super) fn register(thread: &mut Thread, b: &ClassBuilder, data: &ClassBuilde
         // The number of a playing sound: none can be asked about.
         Ok(c.push(0))
     });
+    // `doDeathSplatterAndSounds(weapon, who, gory)`: one that dies in
+    // somebody's hands only cries.
+    b.method("doDeathSplatterAndSounds", |c| {
+        let animal = animal_of(c)?;
+        let cries = std::mem::take(&mut animal.borrow_mut().vars.do_death_sound);
+        if cries {
+            breed_sound(&animal, "death")?;
+        }
+        Ok(0)
+    });
     for (name, id) in [("playDeadSound", "death"), ("playStressedSound", "stressed"), ("playSoundDebug", "idle")] {
         b.method(name, move |c| {
             breed_sound(&animal_of(c)?, id)?;

@@ -368,6 +368,10 @@ fn register_doors(b: &ClassBuilder) {
         let v = ask(c, |a, r| a.object_ref(r).map(|o| a.sound_prefix(&o.borrow())))?.flatten();
         Ok(c.push(Value::str(&v.unwrap_or_else(|| "WoodDoor".into()))))
     });
+    b.method("getBreakSound", |c| {
+        let v = ask(c, |a, r| a.object_ref(r).map(|o| a.sound_prefix(&o.borrow())))?.flatten();
+        Ok(c.push(Value::from(format!("{}Break", v.unwrap_or_else(|| "WoodDoor".into())))))
+    });
     b.method("getThumpSound", |c| {
         let v = ask(c, |a, r| thump_info(a, r).map(|i| i.thump_sound))?.flatten();
         Ok(c.push(Value::str(&v.unwrap_or_else(|| "ZombieThumpGeneric".into()))))

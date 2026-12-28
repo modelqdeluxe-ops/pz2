@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 const MANAGER: &str = "zombie.iso.sprite.IsoSpriteManager";
-const SPRITE: &str = "zombie.iso.sprite.IsoSprite";
+pub(crate) const SPRITE: &str = "zombie.iso.sprite.IsoSprite";
 const PROPS: &str = "zombie.core.properties.PropertyContainer";
 
 thread_local! {

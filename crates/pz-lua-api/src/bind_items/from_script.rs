@@ -169,8 +169,26 @@ pub(super) fn register(t: &mut Thread) {
         _ => Value::Num(0.0),
     });
     register_rest(t);
-    // `getFatigueMod(character)`: swinging tires everybody the same.
-    w.method("getFatigueMod", |c| Ok(c.push(1.0)));
+    // `getFatigueMod(character)`: it tires those who know it well less;
+    // `getKnockbackMod(character)`: and an axe pushes more.
+    for (name, from, kinds, skilled) in [
+        ("getFatigueMod", 8, &["Blunt", "Axe", "Spear"][..], 0.8),
+        ("getKnockbackMod", 6, &["Axe"][..], 2.0),
+    ] {
+        w.method(name, move |c| {
+            let (item, who) = (this(c)?, c.arg(1));
+            for kind in kinds {
+                let one = super::as_loot::script(&item, |s| {
+                    s.weapon_categories.iter().flatten().any(|k| k.path().eq_ignore_ascii_case(kind))
+                })
+                .unwrap_or(false);
+                if one && crate::item_tooltip::chr::perk_level(c.thread, &who, kind)? >= from {
+                    return Ok(c.push(skilled));
+                }
+            }
+            Ok(c.push(1.0))
+        });
+    }
 }
 
 /// Bags, food, clocks: the few that only one kind of item has.

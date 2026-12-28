@@ -134,6 +134,7 @@ pub(super) fn with_data<R>(
         let script = st.recipe.clone().ok_or_else(npe)?;
         (script, st.data.clone(), st.all_items.clone(), st.player.clone())
     };
+    let containers = state(o).borrow().containers.clone();
     let mut refs = known_items(o);
     for i in extra {
         if !refs.iter().any(|r| Rc::ptr_eq(r, i)) {
@@ -148,6 +149,7 @@ pub(super) fn with_data<R>(
         character,
         value: player.clone(),
         env: thread.globals().clone(),
+        containers,
     };
     let items = refs.iter().map(|i| LuaCraftItem::new(&obj.sm, i.clone(), &player)).collect::<LuaResult<Vec<_>>>()?;
     let values: Vec<(usize, Value)> = items.iter().map(|i| (i.key(), i.value.clone())).collect();
@@ -183,6 +185,7 @@ fn with_character<R>(
         character: character_object(&player)?,
         value: player.clone(),
         env: thread.globals().clone(),
+        containers: state(o).borrow().containers.clone(),
     };
     f(&chr)
 }

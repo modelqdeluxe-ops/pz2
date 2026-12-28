@@ -52,6 +52,8 @@ struct Chr {
     /// `itemGetQueuedAmount` for every item.
     queued: f32,
     dark: bool,
+    /// What there is to read at hand teaches these.
+    at_hand: Vec<&'static str>,
 }
 
 impl RecipeCharacter for Chr {
@@ -72,6 +74,9 @@ impl RecipeCharacter for Chr {
     }
     fn too_dark_to_read(&self) -> LuaResult<bool> {
         Ok(self.dark)
+    }
+    fn has_at_hand(&self, names: &[&str]) -> LuaResult<bool> {
+        Ok(self.at_hand.iter().any(|n| names.contains(n)))
     }
 }
 
@@ -432,6 +437,21 @@ fn skill_and_learning_checks_skip_recipes() {
     assert!(!valid(&learned, &expert, true).unwrap());
     let known = Chr { player: true, levels: vec![("Woodwork", 3)], known: vec!["Learned"], ..Chr::default() };
     assert!(valid(&learned, &known, true).unwrap());
+    // One level short: only with the magazine at hand, and light to read it.
+    let nearly = |at_hand: &[&'static str], dark| Chr {
+        player: true,
+        levels: vec![("Woodwork", 2)],
+        known: vec!["Learned"],
+        at_hand: at_hand.to_vec(),
+        dark,
+        ..Chr::default()
+    };
+    assert!(valid(&learned, &nearly(&["Learned"], false), true).unwrap());
+    assert!(!valid(&learned, &nearly(&["Learned"], false), false).unwrap());
+    assert!(!valid(&learned, &nearly(&["Other"], false), true).unwrap());
+    assert!(!valid(&learned, &nearly(&["Learned"], true), true).unwrap());
+    let far = Chr { levels: vec![("Woodwork", 1)], ..nearly(&["Learned"], false) };
+    assert!(!valid(&learned, &far, true).unwrap());
     let all = Chr { player: true, levels: vec![("Woodwork", 3)], know_all: true, ..Chr::default() };
     assert!(valid(&learned, &all, true).unwrap());
     // Known but short of the skill: it waits for the skill.
