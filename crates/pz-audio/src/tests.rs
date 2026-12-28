@@ -57,6 +57,19 @@ fn parses_fsb5_headers() {
     assert_eq!(c.data.end - c.data.start, 32);
 }
 
+/// The ambience is in four channels, written as four times one.
+#[test]
+fn a_sample_in_layers_has_all_their_channels() {
+    let b = synthetic_fsb();
+    let mut b = b[..].to_vec();
+    // The loop chunk of the first becomes one of four layers.
+    let at = 0x3c + 8;
+    b[at..at + 4].copy_from_slice(&((8u32 << 1) | (u32::from(fsb5::chunk::VORBIS_LAYERS) << 25)).to_le_bytes());
+    b[at + 4..at + 8].copy_from_slice(&4u32.to_le_bytes());
+    let f = fsb5::Fsb5::parse(&b).unwrap();
+    assert_eq!((f.samples[0].channels, f.samples[1].channels), (4, 2));
+}
+
 #[test]
 fn splits_vorbis_packets() {
     let d = [2, 0, 1, 2, 1, 0, 9, 0, 0];

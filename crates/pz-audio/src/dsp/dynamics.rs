@@ -184,6 +184,65 @@ impl Dsp for Limiter {
     }
 }
 
+/// Frames the last limiter looks ahead: 5 ms.
+const AHEAD: usize = 240;
+
+/// The limiter of all that is heard. The original leaves what goes over full
+/// scale to that of the sound driver; this one sees a peak coming and is
+/// turned down by when it gets here, a little with every frame, so a blow or
+/// a crash in a loud mix is not heard to break it.
+pub struct Ceiling {
+    /// What waits, and the gain each frame of it wanted, going round.
+    waiting: [[f32; 2]; AHEAD],
+    wanted: [f32; AHEAD],
+    at: usize,
+    /// The gain now wanted, coming back to one with time.
+    held: f32,
+    /// How many frames of those that wait want less than one, and the lowest
+    /// in every stretch of them, for their average.
+    lowest: std::collections::VecDeque<(u64, f32)>,
+    clock: u64,
+    sum: f64,
+}
+
+impl Default for Ceiling {
+    fn default() -> Self {
+        Ceiling { waiting: [[0.0; 2]; AHEAD], wanted: [1.0; AHEAD], at: 0, held: 1.0, lowest: Default::default(), clock: 0, sum: AHEAD as f64 }
+    }
+}
+
+impl Ceiling {
+    /// -0.3 dB.
+    const TOP: f32 = 0.966;
+    /// Seconds in which it comes most of the way back.
+    const BACK: f32 = 0.25;
+
+    /// Stereo frames, in place and 5 ms late.
+    pub fn process(&mut self, buf: &mut [f32]) {
+        let back = 1.0 - (-1.0 / (Self::BACK * RATE)).exp();
+        for frame in buf.as_chunks_mut::<2>().0 {
+            let top = frame[0].abs().max(frame[1].abs());
+            self.held += (1.0 - self.held) * back;
+            if top * self.held > Self::TOP { self.held = Self::TOP / top; }
+            if self.held > 0.999_99 { self.held = 1.0; }
+            // The lowest gain wanted from that frame that comes out now to
+            // the one that comes in.
+            while self.lowest.back().is_some_and(|l| l.1 >= self.held) { self.lowest.pop_back(); }
+            self.lowest.push_back((self.clock, self.held));
+            while self.lowest.front().is_some_and(|l| l.0 + AHEAD as u64 <= self.clock) { self.lowest.pop_front(); }
+            let low = self.lowest.front().map_or(1.0, |l| l.1);
+            self.sum += f64::from(low) - f64::from(std::mem::replace(&mut self.wanted[self.at], low));
+            let gain = ((self.sum / AHEAD as f64) as f32).min(1.0);
+            let out = std::mem::replace(&mut self.waiting[self.at], *frame);
+            *frame = out.map(|s| s * gain);
+            self.at = (self.at + 1) % AHEAD;
+            self.clock += 1;
+            // What adding and taking away leaves behind.
+            if self.at == 0 { self.sum = self.wanted.iter().map(|w| f64::from(*w)).sum(); }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +287,31 @@ mod tests {
         assert!(peak(settled) > 0.8);
         assert!(residue(&cut[48000..], 440.0) > 0.3);
         assert!(residue(settled, 440.0) < 0.02, "{}", residue(settled, 440.0));
+    }
+
+    /// Loud from one frame to the next, as a crash is.
+    #[test]
+    fn a_sudden_blow_goes_under_the_last_ceiling_without_breaking() {
+        let quiet = tone(0.5, 440.0, 9600);
+        let mut mix = quiet.clone();
+        mix.extend(tone(3.0, 440.0, 48000));
+        mix.extend(tone(0.5, 440.0, 48000 * 2));
+        let before = mix.clone();
+        let mut one_by_one = mix.clone();
+        Ceiling::default().process(&mut mix);
+        let mut c = Ceiling::default();
+        one_by_one.chunks_mut(128).for_each(|b| c.process(b));
+        assert_eq!(mix, one_by_one);
+        assert!(mix.iter().all(|s| s.abs() <= 0.9661), "{}", peak(&mix));
+        // Quiet, it is only late.
+        assert!(mix[AHEAD * 2..18000].iter().zip(&before).all(|(a, b)| (a - b).abs() < 1.0e-5));
+        // Loud, it is still a tone, and the turn from one to the other steps
+        // no more than the tone itself does.
+        assert!(residue(&mix[9600 * 2 + 9600..(9600 + 48000) * 2], 440.0) < 0.02);
+        let step = |s: &[f32]| s.chunks_exact(2).zip(s[2..].chunks_exact(2)).fold(0.0f32, |m, (a, b)| m.max((a[0] - b[0]).abs()));
+        assert!(step(&mix[18000..21000]) < step(&before[24000..30000]) * 0.6, "{}", step(&mix[18000..21000]));
+        // And comes back.
+        assert!(peak(&mix[mix.len() - 2000..]) > 0.49);
     }
 
     #[test]

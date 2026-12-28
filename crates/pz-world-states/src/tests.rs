@@ -1720,11 +1720,11 @@ fn actual_sprite_query_values_are_owned_and_host_faults_are_not_absence() {
     let absent = IsoObject::new(100, ObjectKind::Object, None);
     assert_eq!(env.try_sprite_name(&absent).unwrap(), None);
     drop(held);
+    // What is dropped on the ground has none of the game's sprites: it is
+    // one without a sprite, not a fault.
     object.sprite = ObjectSprite::ArchiveUnmanaged(-1);
-    assert!(matches!(
-        env.try_sprite_name(&object),
-        Err(RuntimeHostError::Unsupported { .. })
-    ));
+    assert_eq!(env.try_sprite_name(&object).unwrap(), None);
+    assert!(env.try_props(&object).unwrap().is_none());
     let detached = { sprite.borrow_mut().take_slots_for_gc() };
     drop(detached);
     drop(retired);

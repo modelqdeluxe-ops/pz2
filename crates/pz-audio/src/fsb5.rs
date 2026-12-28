@@ -69,6 +69,9 @@ pub mod chunk {
     pub const FREQUENCY: u8 = 2;
     pub const LOOP: u8 = 3;
     pub const VORBIS_DATA: u8 = 11;
+    /// How many times over the sample has the channels its header gives: the
+    /// sounds with four are one stream of four, none coupled with another.
+    pub const VORBIS_LAYERS: u8 = 14;
 }
 
 #[derive(Debug)]
@@ -186,6 +189,7 @@ impl Fsb5 {
             let frames = ((w >> 34) & 0x3fff_ffff) as u32;
             let mut chunks = Vec::new();
             let mut loop_points = None;
+            let mut layers = 1;
             let mut more = w & 1 != 0;
             while more {
                 let c = u32_at(b, p)?;
@@ -201,6 +205,7 @@ impl Fsb5 {
                     chunk::CHANNELS => channels = b[p] as u32,
                     chunk::FREQUENCY => frequency = u32_at(b, p)?,
                     chunk::LOOP => loop_points = Some((u32_at(b, p)?, u32_at(b, p + 4)?)),
+                    chunk::VORBIS_LAYERS => layers = u32_at(b, p)?.clamp(1, 32),
                     _ => {}
                 }
                 chunks.push((ty, r));
@@ -209,7 +214,7 @@ impl Fsb5 {
             samples.push(Sample {
                 name: None,
                 frequency,
-                channels,
+                channels: channels * layers,
                 frames,
                 data: data_at + offset..data_at + offset,
                 loop_points,

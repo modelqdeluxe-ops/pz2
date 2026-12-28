@@ -5,6 +5,7 @@ use crate::automation::{value_of, way_out, Automation, Input, Life};
 use crate::bank::property;
 use crate::reader::Guid;
 use crate::samples::{Clip, Stream};
+use crate::dsp::Spread;
 use crate::studio::db_to_gain;
 use std::sync::Arc;
 
@@ -105,10 +106,19 @@ impl Voice {
         let held = audio.len() / step;
         let end = held.min(clip.frames);
         let add = |into: &mut Vec<f32>, from: &[i16]| {
-            if ch == step {
-                into.extend(from.iter().map(|&s| f32::from(s) * (1.0 / 32768.0)));
-            } else {
-                into.extend(from.chunks_exact(step).flat_map(|f| [f[0], f[1]]).map(|s| f32::from(s) * (1.0 / 32768.0)));
+            const ONE: f32 = 1.0 / 32768.0;
+            match step {
+                1 | 2 => into.extend(from.iter().map(|&s| f32::from(s) * ONE)),
+                _ => into.extend(from.chunks_exact(step).flat_map(|f| {
+                    let f = |i: usize| f32::from(f[i]) * ONE;
+                    // Two in front and two behind; from six on, one in the
+                    // middle and the low one before those behind.
+                    match step {
+                        3 => [f(0) + f(2) * MIDDLE, f(1) + f(2) * MIDDLE],
+                        4 | 5 => [f(0) + f(2) * MIDDLE, f(1) + f(3) * MIDDLE],
+                        _ => [f(0) + (f(2) + f(4)) * MIDDLE, f(1) + (f(2) + f(5)) * MIDDLE],
+                    }
+                })),
             }
         };
         let mut left = n;
@@ -177,6 +187,12 @@ impl Voice {
     fn age(&mut self, frames: usize) {
         if let Some(l) = &mut self.leaving { l.0 = l.0.saturating_sub(frames); }
         if let Some(d) = &mut self.dies { *d = d.saturating_sub(frames); }
+    }
+
+    /// How one in more than two channels compares in the speakers it is for
+    /// with the two it is played in: each has half of those behind too.
+    pub fn spread(&self) -> Option<Spread> {
+        (self.clip.channels >= 4).then_some(Spread { power: 4.0 / 3.0, peak: 0.82, placed: false })
     }
 
     /// Add the voice's next frames to `out`, of one or two channels, at the

@@ -3,7 +3,7 @@
 //! at 48 kHz. The device asks at moments of its own and cannot wait: mixing
 //! when it does, with the game holding the studio, is heard as crackle.
 
-use crate::dsp::dynamics::Limiter;
+use crate::dsp::dynamics::Ceiling;
 use crate::dsp::Dsp;
 use crate::studio::{hold, Studio, SAMPLE_RATE};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -81,7 +81,7 @@ impl Ring {
 fn mix_ahead(studio: &Mutex<Studio>, ring: &Ring) {
     let mut block = vec![0f32; BLOCK * 2];
     // Sounds of every kind add up: too many at once are turned down, not cut.
-    let mut limiter = Limiter::new(80.0, -0.3, 0.0, true);
+    let mut limiter = Ceiling::default();
     let mut faults = 0;
     while !ring.stop.load(Ordering::Acquire) {
         if ring.ready() + BLOCK > ring.ahead.load(Ordering::Relaxed).max(BLOCK) {
@@ -102,12 +102,12 @@ fn mix_ahead(studio: &Mutex<Studio>, ring: &Ring) {
             // A second fault right after the first would never stop.
             if faults > 200 { return; }
         }
-        limiter.process(&mut block, 2);
+        limiter.process(&mut block);
         ring.busy.fetch_add(begun.elapsed().as_micros() as u32, Ordering::Relaxed);
         // One bad sample would stay in the limiter for good.
         if block.iter().any(|s| !s.is_finite()) {
             block.fill(0.0);
-            limiter = Limiter::new(80.0, -0.3, 0.0, true);
+            limiter = Ceiling::default();
         }
         let peak = block.iter().fold(0f32, |p, s| p.max(s.abs()));
         if peak > f32::from_bits(ring.peak.load(Ordering::Relaxed)) { ring.peak.store(peak.to_bits(), Ordering::Relaxed); }
@@ -116,11 +116,15 @@ fn mix_ahead(studio: &Mutex<Studio>, ring: &Ring) {
 }
 
 /// The mix written in a `.wav` as the game goes on, without a device: what
-/// would be heard, to look at it.
+/// would be heard, to look at it. Next to it, in a `.txt`, what plays every
+/// second and how loud all of it is before the limiter.
 pub struct Recorder {
     studio: Arc<Mutex<Studio>>,
-    limiter: Limiter,
+    limiter: Ceiling,
     file: std::io::BufWriter<std::fs::File>,
+    notes: std::fs::File,
+    /// The loudest sample and the sum of the squares since the last note.
+    loud: (f32, f64),
     /// Seconds asked for and not mixed yet.
     owed: f64,
     frames: u32,
@@ -130,8 +134,10 @@ impl Recorder {
     pub fn start(studio: Arc<Mutex<Studio>>, path: &std::path::Path) -> std::io::Result<Recorder> {
         let mut r = Recorder {
             studio,
-            limiter: Limiter::new(80.0, -0.3, 0.0, true),
+            limiter: Ceiling::default(),
             file: std::io::BufWriter::new(std::fs::File::create(path)?),
+            notes: std::fs::File::create(path.with_extension("txt"))?,
+            loud: (0.0, 0.0),
             owed: 0.0,
             frames: 0,
         };
@@ -170,9 +176,18 @@ impl Recorder {
             self.owed -= block_seconds;
             block.fill(0.0);
             hold(&self.studio).mix(&mut block);
-            self.limiter.process(&mut block, 2);
+            for s in &block { self.loud = (self.loud.0.max(s.abs()), self.loud.1 + f64::from(s * s)); }
+            self.limiter.process(&mut block);
             for s in &block { self.file.write_all(&s.to_le_bytes())?; }
+            let second = self.frames / SAMPLE_RATE;
             self.frames += BLOCK as u32;
+            if self.frames / SAMPLE_RATE != second {
+                let (peak, squares) = std::mem::take(&mut self.loud);
+                let db = |v: f64| 20.0 * v.max(1e-6).log10();
+                let mean = (squares / f64::from(SAMPLE_RATE * 2)).sqrt();
+                writeln!(self.notes, "{} s: peak {:.1} dB, {:.1} dB on average", second + 1, db(f64::from(peak)), db(mean))?;
+                for line in hold(&self.studio).now_playing() { writeln!(self.notes, "  {line}")?; }
+            }
         }
         // The file is good at any moment, however the game ends.
         self.header()

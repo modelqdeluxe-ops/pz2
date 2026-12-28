@@ -70,10 +70,9 @@ impl ObjectSprite {
                 .ok_or(RuntimeHostError::InvalidHostState(
                     "object tile sprite index",
                 )),
-            Self::ArchiveUnmanaged(_) => Err(RuntimeHostError::Unsupported {
-                operation: "encoded unmanaged sprite has no runtime body",
-                kind: None,
-            }),
+            // `IsoSpriteManager.getSprite(id)` of a sprite that is not in the
+            // manager: null, like an object without one.
+            Self::ArchiveUnmanaged(_) => Ok(None),
             Self::Native(sprite) => sprite
                 .try_borrow()
                 .map(|sprite| Some(SpriteRead::Native(sprite)))
@@ -90,9 +89,6 @@ impl ObjectSprite {
     /// Owned data at one geometry/archive read phase, never a persistent
     /// mutable mirror. An archive-only ID carries no property body.
     pub fn metadata_projection(&self, manager: &IsoSpriteManager) -> HostResult<Option<IsoSprite>> {
-        if matches!(self, Self::ArchiveUnmanaged(_)) {
-            return Ok(None);
-        }
         Ok(self.try_read(manager)?.map(|body| (*body).clone()))
     }
     pub fn try_archive_copy(&self) -> HostResult<Self> {

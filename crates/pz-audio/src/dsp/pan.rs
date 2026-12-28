@@ -10,7 +10,9 @@
 //!   sound of radius `r` at a distance `d`; without a size of its own the
 //!   radius is the minimum distance;
 //! * several channels are speakers around the listener too: the whole circle
-//!   shrinks to the arc, and each has what its part of it becomes;
+//!   shrinks to the arc, and each has what its part of it becomes. Where the
+//!   bus already works in 5.1 each channel is only where its speaker is, and
+//!   what came in one or two is in the two in front;
 //! * the attenuation with distance follows the rolloff modes exactly
 //!   (linear-squared, linear, inverse clamped at max, inverse-tapered =
 //!   min(inverse, linear-squared), custom = none);
@@ -78,10 +80,24 @@ impl Rolloff {
 /// the listener, by their angles from the front to the right.
 const PAIRS: [(f32, f32, usize, usize); 5] = [(0.0, 30.0, 2, 1), (30.0, 110.0, 1, 5), (110.0, 250.0, 5, 4), (250.0, 330.0, 4, 0), (330.0, 360.0, 0, 2)];
 
-/// The part of the circle each channel stands for, of one, two and 5.1.
+/// The part of the circle each channel stands for, of one and two.
 const ONE: [(f32, f32); 1] = [(0.0, 360.0)];
 const TWO: [(f32, f32); 2] = [(180.0, 360.0), (0.0, 180.0)];
-const SIX: [(usize, f32, f32); 5] = [(0, 290.0, 345.0), (1, 15.0, 70.0), (2, 345.0, 375.0), (4, 180.0, 290.0), (5, 70.0, 180.0)];
+/// Where each of the five is.
+const SIX: [(usize, f32); 5] = [(0, 330.0), (1, 30.0), (2, 0.0), (4, 250.0), (5, 110.0)];
+
+/// What the speakers play of one that is at `at`, once the circle shrinks to
+/// an arc of `extent` degrees around `angle`.
+fn moved(at: f32, angle: f32, extent: f32) -> [f32; 6] {
+    let away = (at - angle + 180.0).rem_euclid(360.0) - 180.0;
+    let at = (angle + away * extent / 360.0).rem_euclid(360.0);
+    let (a, b, first, second) = *PAIRS.iter().find(|p| at <= p.1).unwrap_or(&PAIRS[4]);
+    let (x, y) = ((b - at).to_radians().sin(), (at - a).to_radians().sin());
+    let mut out = [0.0; 6];
+    out[first] = x / x.hypot(y);
+    out[second] = y / x.hypot(y);
+    out
+}
 
 /// Adds what the speakers play of an arc.
 fn arc(from: f32, to: f32, out: &mut [f32; 6]) {
@@ -130,6 +146,8 @@ pub struct Pan {
     pub extent_mode: i32,
     pub sound_size: f32,
     pub min_extent: f32,
+    /// What comes in is in 5.1.
+    pub surround: bool,
     /// Listener-relative position: x right, y up, z forward.
     pub position: [f32; 3],
     /// What comes in, and the gains the last block of it ended with, for each
@@ -148,6 +166,7 @@ impl Pan {
             extent_mode: 0,
             sound_size: 0.0,
             min_extent: 0.0,
+            surround: false,
             position: [0.0, 0.0, 0.0],
             input: Spread::default(),
             last: None,
@@ -185,11 +204,11 @@ impl Pan {
             // had in each speaker is a channel now.
             let before = around(ONE[0]);
             let mut six = [0.0; 6];
-            for (c, from, to) in SIX { six.iter_mut().zip(around((from, to))).for_each(|(o, g)| *o += g * before[c]); }
+            for (c, at) in SIX { six.iter_mut().zip(moved(at, angle, extent)).for_each(|(o, g)| *o += g * before[c]); }
             let whole = folded(&before).iter().sum::<f32>();
             (vec![six], [folded(&six).map(|g| g / whole); 2])
         } else {
-            let six = TWO.map(around);
+            let six = if self.surround { [330.0, 30.0].map(|at| moved(at, angle, extent)) } else { TWO.map(around) };
             (six.to_vec(), six.map(|g| folded(&g)))
         };
         // Of one sound both sides are the same but for their level.
@@ -293,6 +312,22 @@ mod tests {
             for (part, want) in TWO.into_iter().zip([left, right]) {
                 let got = placed(part, angle, extent);
                 assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < close), "{angle} {extent}: {got:?} {want:?}");
+            }
+        }
+    }
+
+    /// A stereo sound that reaches the spatializer in 5.1: the numbers are
+    /// the original's, both sides alike, at 56 degrees, with a size of 19 and
+    /// at least 120 degrees, within 40.
+    #[test]
+    fn in_a_bus_of_five_speakers_a_sound_is_in_the_two_in_front() {
+        const NONE: f32 = -120.0;
+        for (away, want) in [(0.36, [0.0, 0.0, -46.4, NONE, NONE, NONE]), (3.0, [-0.6, 0.0, -9.3, NONE, NONE, -27.5]), (8.0, [NONE, 1.7, -0.3, NONE, NONE, -14.2])] {
+            let extent = 360.0 * 9.5 * 9.5 / (away * away + 9.5 * 9.5);
+            let (l, r) = (moved(330.0, 56.0, extent), moved(30.0, 56.0, extent));
+            for i in 0..6 {
+                let db = 20.0 * (l[i] + r[i]).max(1.0e-6).log10();
+                assert!((db - want[i]).abs() < 0.4 || db < -45.0 && want[i] < -45.0, "{away} {i}: {db} {}", want[i]);
             }
         }
     }

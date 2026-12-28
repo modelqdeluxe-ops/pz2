@@ -40,8 +40,8 @@ impl Banks {
 
     fn bus(&self, pad: &str, g: &Guid) -> Option<Guid> {
         let (kind, b) = self.get(|m| m.buses.get(g))?;
-        println!("{pad}bus {} {kind:?} {} dB, {} vol2, mode {} out {} vcas {:?}", self.name(g), b.body.volume_db, b.body.unknown_vol_2, b.body.speaker_mode, b.output.speaker_mode,
-            b.body.vcas.iter().map(|v| self.name(v)).collect::<Vec<_>>());
+        println!("{pad}bus {} {kind:?} {} dB, {} vol2, mode {} out {} effects in {:?} {:?} vcas {:?}", self.name(g), b.body.volume_db, b.body.unknown_vol_2, b.body.speaker_mode, b.output.speaker_mode,
+            b.body.effect_speaker_modes, b.body.effect_speaker_modes_2, b.body.vcas.iter().map(|v| self.name(v)).collect::<Vec<_>>());
         self.properties(pad, g);
         for (n, list) in [(1, &b.body.effects), (2, &b.body.effects_2)] {
             for e in list {
@@ -94,6 +94,7 @@ impl Banks {
         }
         for s in e.parameter_sheets.iter().filter_map(|s| self.get(|m| m.parameter_sheets.get(s))) {
             println!("{pad}  sheet of {} with {}", self.get(|m| m.parameters.get(&s.parameter)).map_or("?", |p| &p.name), s.instruments.len());
+            for i in &s.instruments { self.instrument(&format!("{pad}   "), i, &mut nested, &mut buses, 0); }
         }
         let mut done = HashSet::new();
         for b in buses { let mut at = Some(b); while let Some(b) = at.filter(|b| done.insert(*b)) { at = self.bus(&format!("{pad}  "), &b); } }

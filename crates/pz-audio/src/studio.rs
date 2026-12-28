@@ -177,12 +177,16 @@ enum Driver {
 /// What happens to the signal on its way through a bus, in order.
 enum Stage {
     Volume,
-    Effect { effect: crate::bank::Effect, moves: Vec<Automation>, keys: Vec<Guid> },
+    /// `surround`: what comes into it is already in 5.1.
+    Effect { effect: crate::bank::Effect, moves: Vec<Automation>, keys: Vec<Guid>, surround: bool },
     Send { to: Guid, level_db: f32, moves: Vec<Automation> },
     Sidechain { id: Guid, gain: f32 },
     /// Sends to one of the channels in the air, or adds what it carries.
     Air { sends: bool, channel: usize, level_db: f32, effect: Guid, moves: Vec<Automation> },
 }
+
+/// `FMOD_SPEAKERMODE_5POINT1`, as the banks write it.
+const SURROUND: u32 = 6;
 
 /// How many channels there are in the air.
 const CHANNELS: usize = 32;
@@ -872,14 +876,18 @@ impl Studio {
         let models: Vec<&BankModel> = self.banks.iter().map(|b| &b.model).collect();
         let made = models.iter().find_map(|m| m.buses.get(bus)).map(|(_, b)| {
             let mut stages = Vec::new();
-            let stage = |g: &Guid| -> Option<Stage> {
+            // Each one gives what it says and takes what the one before gives.
+            let mut channels = b.body.speaker_mode;
+            let mut stage = |(g, gives): (&Guid, Option<&u32>)| -> Option<Stage> {
+                let takes = channels;
+                channels = gives.copied().unwrap_or(takes);
                 if let Some(x) = models.iter().find_map(|m| m.effects.get(g)) {
                     if x.bypass { return None; }
                     if let Some((sends, channel, level_db)) = transceiver(x) {
                         return Some(Stage::Air { sends, channel, level_db, effect: x.id, moves: Automation::all_of(g, &models) });
                     }
                     let keys = self.listeners.get(g).cloned().unwrap_or_default();
-                    return Some(Stage::Effect { effect: x.clone(), moves: Automation::all_of(g, &models), keys });
+                    return Some(Stage::Effect { effect: x.clone(), moves: Automation::all_of(g, &models), keys, surround: takes == SURROUND });
                 }
                 if let Some(x) = models.iter().find_map(|m| m.sends.get(g)) {
                     return (!x.bypass).then(|| Stage::Send { to: x.return_bus, level_db: x.level_db, moves: Automation::all_of(g, &models) });
@@ -887,9 +895,9 @@ impl Studio {
                 let x = models.iter().find_map(|m| m.sidechains.get(g))?;
                 (!x.bypass).then(|| Stage::Sidechain { id: x.id, gain: db_to_gain(x.level_db) })
             };
-            stages.extend(b.body.effects.iter().filter_map(&stage));
+            stages.extend(b.body.effects.iter().enumerate().filter_map(|(k, g)| stage((g, b.body.effect_speaker_modes.get(k)))));
             stages.push(Stage::Volume);
-            stages.extend(b.body.effects_2.iter().filter_map(&stage));
+            stages.extend(b.body.effects_2.iter().enumerate().filter_map(|(k, g)| stage((g, b.body.effect_speaker_modes_2.get(k)))));
             let (mut vcas, mut next) = (Vec::new(), b.body.vcas.clone());
             while let Some(g) = next.pop() {
                 if vcas.len() > 32 { break; }
@@ -1616,7 +1624,7 @@ impl Studio {
 
     /// Runs what comes into an event's tracks through them and its master
     /// bus. What comes out, if anything does.
-    fn run_event_buses(&mut self, id: InstanceId, e: &Event, mut bufs: HashMap<Guid, Signal>, frames: usize) -> Option<Signal> {
+    fn run_event_buses(&mut self, id: InstanceId, e: &Event, mut bufs: HashMap<Guid, Signal>, frames: usize, level: (f32, f32)) -> Option<Signal> {
         // The deepest first; each once, however many tracks there are.
         let mut pending: Vec<(usize, Guid)> = bufs.keys().filter(|g| **g != e.master_bus).map(|g| (self.depth(g), *g)).collect();
         while let Some(k) = (0..pending.len()).max_by_key(|&k| pending[k]) {
@@ -1624,7 +1632,7 @@ impl Studio {
             let Some(mut buf) = bufs.remove(&g) else { continue };
             let target = match self.strip(&g) {
                 Some(strip) if strip.output != Guid::NULL => {
-                    self.run_event_strip(id, &strip, &mut buf);
+                    self.run_event_strip(id, &strip, &mut buf, (1.0, 1.0));
                     strip.output
                 }
                 _ => e.master_bus,
@@ -1635,18 +1643,23 @@ impl Studio {
             if pending.len() > 512 { break; }
         }
         let mut buf = bufs.remove(&e.master_bus)?;
-        if let Some(strip) = self.strip(&e.master_bus) { self.run_event_strip(id, &strip, &mut buf); }
+        match self.strip(&e.master_bus) {
+            Some(strip) => self.run_event_strip(id, &strip, &mut buf, level),
+            None => crate::dsp::ramp(&mut buf.data, buf.channels, [level.0; 2], [level.1; 2]),
+        }
         Some(buf)
     }
 
-    fn run_event_strip(&mut self, id: InstanceId, strip: &Strip, buf: &mut Signal) {
+    fn run_event_strip(&mut self, id: InstanceId, strip: &Strip, buf: &mut Signal, level: (f32, f32)) {
         let Some(mut rack) = self.instances.get_mut(&id).and_then(|i| i.racks.remove(&strip.bus)) else { return };
-        self.run_strip(strip, &mut rack, buf);
+        self.run_strip(strip, &mut rack, buf, level);
         self.instances.get_mut(&id).unwrap().racks.insert(strip.bus, rack);
     }
 
     /// A block through a bus: its effects, its volume and its sends in order.
-    fn run_strip(&mut self, strip: &Strip, rack: &mut Rack, buf: &mut Signal) {
+    /// `level` goes with its volume, where the last block ended and where
+    /// this one goes: what is turned down sends less to the reverb too.
+    fn run_strip(&mut self, strip: &Strip, rack: &mut Rack, buf: &mut Signal, level: (f32, f32)) {
         let frames = buf.data.len() / buf.channels;
         let silent = buf.silent();
         let listens = strip.stages.iter().any(|s| matches!(s, Stage::Air { sends: false, channel, .. } if self.air.get(*channel).is_some_and(|a| a.hear(self.block).is_some())));
@@ -1665,6 +1678,7 @@ impl Studio {
             match stage {
                 Stage::Volume => {
                     let (from, to) = gains();
+                    let (from, to) = (from * level.0, to * level.1);
                     crate::dsp::ramp(&mut buf.data, buf.channels, [from; 2], [to; 2]);
                 }
                 Stage::Effect { keys, .. } => {
@@ -1719,7 +1733,7 @@ impl Studio {
         if rack.gains.len() != strip.stages.len() {
             rack.gains = vec![(None, 0.0); strip.stages.len()];
             rack.dsps = strip.stages.iter().map(|s| match s {
-                Stage::Effect { effect, .. } => crate::dsp::from_effect(effect, SAMPLE_RATE, range),
+                Stage::Effect { effect, surround, .. } => crate::dsp::from_effect(effect, SAMPLE_RATE, range, *surround),
                 _ => None,
             }).collect();
         }
@@ -1841,7 +1855,7 @@ impl Studio {
             let life = Life { seed: 1, age: self.clock, released: None };
             self.plan(&strip, &mut rack, &life, [0.0; 3], (1.0, 20.0), &|c| self.global_input(c));
             let root = strip.output == Guid::NULL;
-            self.run_strip(&strip, &mut rack, &mut buf);
+            self.run_strip(&strip, &mut rack, &mut buf, (1.0, 1.0));
             self.racks.insert(g, rack);
             for s in &strip.stages {
                 let Stage::Send { to, .. } = s else { continue };
@@ -2126,11 +2140,12 @@ impl Studio {
             let i = &self.instances[&id];
             let event = self.banks[i.bank].model.events[&i.event].clone();
             let (parent, target) = (i.parent, i.parent_track);
-            let Some(buf) = self.run_event_buses(id, &event, bufs, frames) else { continue };
             let i = self.instances.get_mut(&id).unwrap();
             let to = i.level;
             let from = i.last_gain.replace(to).unwrap_or(to);
-            let peak = buf.data.iter().fold(0f32, |m, s| m.max(s.abs())) * to;
+            let Some(buf) = self.run_event_buses(id, &event, bufs, frames, (from, to)) else { continue };
+            let peak = buf.data.iter().fold(0f32, |m, s| m.max(s.abs()));
+            let i = self.instances.get_mut(&id).unwrap();
             i.peak = i.peak.max(peak);
             let dst = if let Some(owner) = parent {
                 let e = &self.banks[self.instances[&owner].bank].model.events[&self.instances[&owner].event];
@@ -2142,7 +2157,7 @@ impl Studio {
                 heard.1 = heard.1.max(peak);
                 self.bus_buffers.entry(event.input_bus).or_insert_with(|| Signal::new(2, frames))
             };
-            dst.add(&buf, (from, to));
+            dst.add(&buf, (1.0, 1.0));
         }
         // A parent remains playing until its last nested event finishes.
         let mut playing_parents = HashSet::new();
@@ -2397,6 +2412,7 @@ impl Studio {
             let channels = if mono { 1 } else { 2 };
             let buf = tracks.entry(id).or_default().entry(track).or_insert_with(|| Signal::new(channels, frames));
             v.play(&mut buf.data, channels, gain, rate, &mut spare);
+            if let Some(s) = v.spread() { buf.spread = s; }
         }
         self.spare = spare;
         voices.retain(|v| !v.finished());

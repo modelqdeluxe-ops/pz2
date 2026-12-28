@@ -109,7 +109,7 @@ use crate::bank::{effect_type, Effect, ParamValue};
 /// Build the runtime DSP for a bank effect, or `None` for effects that do
 /// not change the signal or are not ported yet. `event_range` is the owning
 /// event's min/max distance, used by spatialisers that do not override it.
-pub fn from_effect(e: &Effect, _rate: u32, event_range: (f32, f32)) -> Option<Box<dyn Dsp>> {
+pub fn from_effect(e: &Effect, _rate: u32, event_range: (f32, f32), surround: bool) -> Option<Box<dyn Dsp>> {
     let f = |i: usize| e.params.get(i).map_or(0.0, ParamValue::as_f32);
     let b = |i: usize| matches!(e.params.get(i), Some(ParamValue::Bool(true)));
     match e.kind {
@@ -125,6 +125,7 @@ pub fn from_effect(e: &Effect, _rate: u32, event_range: (f32, f32)) -> Option<Bo
             p.extent_mode = i(14);
             p.sound_size = f(15);
             p.min_extent = f(16);
+            p.surround = surround;
             Some(Box::new(p))
         }
         effect_type::LIMITER => Some(Box::new(dynamics::Limiter::new(f(0), f(1), f(2), b(3)))),
