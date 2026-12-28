@@ -481,7 +481,7 @@ impl InventoryItem {
                     if t.hunger_change < 0.0 {
                         f.hung_change * 100.0 / t.hunger_change
                     } else if t.thirst_change < 0.0 {
-                        f.thirst_change * 100.0 / t.thirst_change
+                        self.get_thirst_change() * 100.0 / t.thirst_change
                     } else {
                         1.0
                     }

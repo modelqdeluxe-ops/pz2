@@ -459,6 +459,8 @@ impl LuaObject for HumanVisualObject {
 pub enum WornItemsObject {
     Desc(Rc<RefCell<LuaSurvivorDesc>>),
     Character(crate::bind_character_sim::LuaGameCharacterRef),
+    /// Those of a mannequin.
+    Held(pz_inventory::worn_items::InventoryWornItemsRef),
 }
 
 impl LuaObject for WornItemsObject {
@@ -1868,6 +1870,26 @@ impl WornBacking for DescWorn {
     }
 }
 
+/// The worn items of something that has them itself.
+pub(crate) fn held_worn_items(worn: pz_inventory::worn_items::InventoryWornItemsRef) -> Value {
+    Value::Object(Rc::new(WornItemsObject::Held(worn)))
+}
+
+struct HeldWorn(pz_inventory::worn_items::InventoryWornItemsRef);
+
+impl WornBacking for HeldWorn {
+    type Item = pz_inventory::shared::ItemRef;
+    fn with<R>(&self, f: impl FnOnce(&mut WornItems<Self::Item>) -> R) -> LuaResult<R> {
+        Ok(f(&mut *self.0.try_borrow_mut().map_err(|_| LuaError::runtime("WornItems is borrowed"))?))
+    }
+    fn value(&self, item: Option<Self::Item>) -> Value {
+        item.map(|i| crate::bind_items::item_value(&i)).unwrap_or_default()
+    }
+    fn item_arg(&self, c: &NativeCall<'_>, i: usize) -> LuaResult<Option<Self::Item>> {
+        Ok(crate::bind_items::item_arg_value(&c.arg(i)))
+    }
+}
+
 /// Runs `$body` with `$b` bound to the `WornItems` object's backing.
 macro_rules! with_worn {
     ($c:expr, |$b:ident| $body:expr) => {{
@@ -1878,6 +1900,10 @@ macro_rules! with_worn {
             }
             WornItemsObject::Character(chr) => {
                 let $b = crate::bind_character_sim::CharacterWorn(chr);
+                $body
+            }
+            WornItemsObject::Held(worn) => {
+                let $b = HeldWorn(worn);
                 $body
             }
         }

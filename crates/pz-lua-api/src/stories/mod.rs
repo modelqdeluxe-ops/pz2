@@ -12,6 +12,7 @@ mod rats;
 mod roads;
 mod rooms;
 mod stage;
+mod stash;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -20,7 +21,7 @@ mod zones;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use pz_kahlua::Thread;
+use pz_kahlua::{LuaResult, Thread};
 
 /// A bit of somebody on its way to the ground.
 #[derive(Clone, Copy, Debug)]
@@ -64,12 +65,18 @@ pub(crate) fn chunk_arrives(chunk: (i32, i32), new: bool) {
     choose::chunk_arrives(chunk, new);
     roads::chunk_arrives(chunk, new);
     zones::chunk_arrives(chunk, new);
+    stash::look_again();
+}
+
+/// An annotated map has been read.
+pub(crate) fn map_read() {
+    stash::look_again();
 }
 
 /// Tells those that wait, one after another, until `time` is over.
 pub fn tell(t: &mut Thread, time: Option<Duration>) {
     let start = Instant::now();
-    while (choose::next(t) || roads::next(t) || zones::next(t)) && time.is_none_or(|time| start.elapsed() < time) {}
+    while (stash::next(t) || choose::next(t) || roads::next(t) || zones::next(t)) && time.is_none_or(|time| start.elapsed() < time) {}
 }
 
 /// Another world.
@@ -77,7 +84,27 @@ pub fn reset() {
     choose::reset();
     roads::reset();
     zones::reset();
+    stash::look_again();
     take_bits();
+}
+
+/// Leaves something new on a piece of furniture: `turned` any way, as if
+/// somebody had `used` it, and only if one can be `reached`.
+pub(crate) fn on_top_of(
+    t: &mut Thread,
+    at: stage::At,
+    object: &pz_world::IsoObjectRef,
+    kind: &str,
+    (turned, used, reached): (bool, bool, bool),
+) -> LuaResult<Option<pz_inventory::shared::ItemRef>> {
+    let mut s = stage::Stage::new(t);
+    if reached && !s.reachable(at)? {
+        return Ok(None);
+    }
+    match stage::things(at)?.into_iter().find(|o| std::rc::Rc::ptr_eq(&o.object, object)) {
+        Some(thing) => s.rests(kind, &thing, turned, used),
+        None => Ok(None),
+    }
 }
 
 /// The same hands, for what is not a story.

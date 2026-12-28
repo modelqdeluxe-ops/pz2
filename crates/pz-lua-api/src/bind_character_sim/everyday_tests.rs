@@ -34,8 +34,11 @@ fn a_character_can_be_moved_and_looks_where_it_is_told() {
         &mut thread,
         r#"
         player:teleportTo(50.5, 60.5, 0)
-        assert(player:getX() == 50.5 and player:getY() == 60.5 and player:getZ() == 0)
-        assert(math.abs(player:DistToSquared(53.5, 64.5) - 25) < 0.001)
+        -- `teleportTo` goes to the corner of the square.
+        assert(player:getX() == 50 and player:getY() == 60 and player:getZ() == 0)
+        assert(math.abs(player:DistToSquared(53, 64) - 25) < 0.001)
+        player:teleportTo(50.5, 60.5, 99)
+        assert(player:getZ() == 31)
         player:setPosition(51.5, 60.5, 0)
         assert(player:getX() == 51.5)
         player:facePosition(60, 60)

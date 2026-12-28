@@ -823,6 +823,18 @@ fn player_positions() -> [Option<PlayerPos>; MAX_PLAYERS] {
     })
 }
 
+/// How far ahead of the car the map is loaded, by the way the player looks
+/// and how fast they go.
+fn look_ahead(p: &LuaGameCharacterRef) -> (f32, f32) {
+    let me = pz_lua_api::bind_vehicles::seats::SeatedCharacter::handle(p);
+    let p = p.borrow();
+    let Some(v) = p.path.vehicle.and_then(pz_vehicles::manager::vehicle_by_id) else { return (0.0, 0.0) };
+    let speed = v.current_speed_kmh() / 5.0;
+    let at_the_wheel = v.is_driver(&me) && v.current_absolute_speed_kmh() >= 0.8;
+    let far = if at_the_wheel { speed } else { (speed * 2.0).min(20.0) };
+    ((p.vars.forward_x * far).round(), (p.vars.forward_y * far).round())
+}
+
 /// What the sandbox and the game mode say about breaking things.
 fn thump_settings(sim: &FrameSim, trigger_house_alarm: bool) -> ThumpSettings {
     use pz_lua_api::bind_sandbox::{current_bool, current_double};
@@ -1160,7 +1172,9 @@ impl IsoWorld {
             for (n, p) in players.iter().enumerate().take(s.num_players()) {
                 if let Some(p) = p {
                     if !s.chunk_map(n).ignore {
-                        s.process_chunk_pos(n, *p, cell, ctx);
+                        let ahead = pz_lua_api::bind_players::player(n).map_or((0.0, 0.0), |p| look_ahead(&p));
+                        let to = PlayerPos { x: p.x + ahead.0, y: p.y + ahead.1, ..*p };
+                        s.process_chunk_pos(n, to, cell, ctx);
                     }
                 }
             }
@@ -3079,7 +3093,8 @@ impl IsoWorld {
     /// ([`pz_characters::GameCharacter::become_dead_body`] with
     /// [`pz_world::square_mutation::MutationEnv::place_new_corpse`]).
     /// Returns the characters whose corpse is on its square with the corpse
-    /// (none when only `CorpseCount` failed), and the errors. A dying
+    /// (none when only `CorpseCount` failed, or when it lay nowhere), and the
+    /// errors. A dying
     /// character is a zombie or a local player.
     pub(crate) fn place_new_corpses(
         &mut self,
@@ -3212,6 +3227,8 @@ impl IsoWorld {
                 });
                 match result {
                     Ok(true) => placed.push((*id, corpse)),
+                    // One that dies where the world is not loaded is gone.
+                    Ok(false) if zombies.iter().any(|z| z.id == *id) => placed.push((*id, None)),
                     Ok(false) => errors.push(format!("IsoDeadBody: no loaded square for character {id}")),
                     Err(e) => errors.push(format!("IsoGameCharacter.becomeCorpse: {e}")),
                 }

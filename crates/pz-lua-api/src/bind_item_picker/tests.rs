@@ -26,13 +26,13 @@ const SCRIPTS: &str = "module Base {
     item Knife { ItemType = base:normal, Weight = 0.5, ConditionMax = 10, Tags = base:showcondition, }
 }";
 
-fn scripts() -> Rc<ScriptManager> {
+fn scripts(more: &str) -> Rc<ScriptManager> {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("pz-bind-item-picker-{}-{n}", std::process::id()));
     let p = dir.join("media/scripts/test.txt");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(&p, SCRIPTS).unwrap();
+    std::fs::write(&p, format!("{SCRIPTS}\nmodule Base {{ {more} }}")).unwrap();
     let sm = ScriptManager::new();
     sm.enable_texture_capture();
     for id in ["base:normal", "base:food", "base:container", "base:key", "base:drainable"] {
@@ -63,7 +63,12 @@ fn scripts() -> Rc<ScriptManager> {
 }
 
 pub(crate) fn setup() -> Thread {
-    let sm = scripts();
+    setup_with("")
+}
+
+/// The game with some more items of its own.
+pub(crate) fn setup_with(more: &str) -> Thread {
+    let sm = scripts(more);
     crate::bind_registry::install_script_manager(sm.clone());
     let mut env = GameItemEnv::new(None);
     env.rand = Some(pz_core::random::Rand::new(7));
@@ -214,7 +219,7 @@ fn loot_type_picks_the_modifier() {
 /// A roll over the bound is lost whatever the item is: it is not looked for.
 #[test]
 fn no_item_gets_more_than_the_bound_of_the_chances() {
-    let sm = scripts();
+    let sm = scripts("");
     let mut l = item_picker::loot_settings();
     let rand = pz_core::random::Rand::new(11);
     let mut some = |max: f32| rand.next(10_000) as f32 / 10_000.0 * max;

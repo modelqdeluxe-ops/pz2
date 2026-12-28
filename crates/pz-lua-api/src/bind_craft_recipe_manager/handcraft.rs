@@ -71,6 +71,8 @@ pub(crate) struct DataState {
     pub calculated_ratio: f32,
     /// `toOutputItems`.
     pub to_output: Vec<OutputItem>,
+    /// `eatPercentage`: how much of what is opened is eaten at once.
+    pub eat_percentage: i32,
 }
 
 impl DataState {
@@ -87,6 +89,7 @@ impl DataState {
             target_ratio: f32::MAX,
             calculated_ratio: f32::MAX,
             to_output: Vec::new(),
+            eat_percentage: 0,
         }
     }
 
@@ -103,6 +106,7 @@ impl DataState {
             target_ratio: f32::MAX,
             calculated_ratio: f32::MAX,
             to_output: Vec::new(),
+            eat_percentage: 0,
         }
     }
 
@@ -598,7 +602,7 @@ impl<'a> RecipeData<'a> {
     }
 
     /// `getAllInputItemsWithFlag(flag)`.
-    fn input_items_with_flag(&self, flag: InputFlag) -> Vec<usize> {
+    pub fn input_items_with_flag(&self, flag: InputFlag) -> Vec<usize> {
         (0..self.inputs.len())
             .filter(|&i| self.inputs[i].resource_type() == ResourceType::Item && self.inputs[i].has_flag(flag))
             .flat_map(|i| self.st.inputs[i].cache.applied.iter().copied())
@@ -991,6 +995,26 @@ impl<'a> RecipeData<'a> {
     /// recipe does not leave out of what is told of the thing made.
     pub fn recorded_items(&self) -> Vec<usize> {
         self.applied_items(|i| !i.is_keep() && !i.has_flag(InputFlag::DontRecordInput))
+    }
+
+    /// `getAllKeepInputItems()`.
+    pub fn kept_items(&self) -> Vec<usize> {
+        self.applied_items(|i| i.is_keep())
+    }
+
+    /// `getAllDestroyInputItems()`.
+    pub fn destroyed_items(&self) -> Vec<usize> {
+        self.applied_items(|i| i.is_destroy())
+    }
+
+    /// `getFirstInputFluidWithFlag(flag)`: a taste of the fluid that a line
+    /// with the flag took from an item.
+    pub fn fluid_with_flag(&self, flag: InputFlag) -> Option<Vec<pz_entity::fluids::FluidInstance>> {
+        (0..self.inputs.len()).find_map(|i| {
+            let from = self.inputs[i].consume_from_item_script().and_then(|l| self.recipe.io_lines().get(l)?.as_input());
+            let sample = &self.st.inputs[i].cache.fluid_sample;
+            (from.is_some_and(|f| f.has_flag(flag)) && !sample.is_empty()).then(|| sample.clone())
+        })
     }
 
     /// `getAllConsumedItems(list, false, false)`: the keep inputs' items

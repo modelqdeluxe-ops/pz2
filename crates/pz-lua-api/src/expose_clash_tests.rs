@@ -7,7 +7,7 @@ use pz_kahlua::{stdlib, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn all_bindings() -> LuaManager {
+pub(crate) fn all_bindings() -> LuaManager {
     let dir = std::env::temp_dir().join(format!("pz-expose-clash-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     LuaManager::init(Rc::new(RefCell::new(GameFs::new(&dir)))).unwrap()

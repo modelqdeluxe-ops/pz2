@@ -511,6 +511,8 @@ pub struct InventoryItem {
     /// Actual DrainableComboItem.heat; absent for every other native class.
     /// Constructors initialize 1; inherited item save/load omit this field.
     pub drainable_heat: Option<f32>,
+    /// What its own update remembers.
+    pub clock: crate::item_clock::ItemClock,
     pub favorite: bool,
     pub stash_map: Option<String>,
     pub zombie_infected: bool,
@@ -674,6 +676,7 @@ impl InventoryItem {
             wet_cooldown: t.wet_cooldown,
             item_heat: 1.0,
             drainable_heat: (t.class == ItemClass::Drainable).then_some(1.0),
+            clock: Default::default(),
             favorite: false,
             stash_map: None,
             zombie_infected: false,

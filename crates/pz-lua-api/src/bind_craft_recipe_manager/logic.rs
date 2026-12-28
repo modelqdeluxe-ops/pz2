@@ -21,7 +21,7 @@ mod recipe;
 mod search;
 pub(super) use recipe::{find_craft_surface, in_reach_of_surface};
 pub(crate) use recipe::data_mapper_output_item;
-pub(super) use recipe::{add_to_craft_history, RecipeDataObject};
+pub(super) use recipe::{add_to_craft_history, finish_made, input_flag, RecipeDataObject};
 
 use super::handcraft::DataState;
 use super::{cached_recipe_info, container_items};

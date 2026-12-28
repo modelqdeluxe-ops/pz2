@@ -35,7 +35,7 @@ fn call(t: &mut Thread, obj: &Value, name: &str, args: &[Value]) -> LuaResult<Va
 }
 
 /// The global function `name` called with `args`; nil when missing.
-fn call_global(t: &mut Thread, name: &str, args: &[Value]) -> LuaResult<Value> {
+pub(crate) fn call_global(t: &mut Thread, name: &str, args: &[Value]) -> LuaResult<Value> {
     let f = t.globals().get_str(name);
     if f.is_nil() {
         return Ok(Value::Nil);

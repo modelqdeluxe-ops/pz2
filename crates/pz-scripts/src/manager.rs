@@ -363,6 +363,9 @@ pub struct ScriptManager {
     native_game_modes: Option<crate::native_game_modes::NativeGameModeStaticsRef>,
     /// Built-in name tables (perks, ragdoll bones, vehicle enums).
     pub builtin_tables: RefCell<crate::registry::builtin::BuiltinTables>,
+    /// `ItemTags`: the items of each tag, in loading order, by the address
+    /// of the tag. Made anew by `post_world_dictionary_init`.
+    items_by_tag: RefCell<HashMap<usize, Vec<ScriptRef>>>,
 }
 
 impl Default for ScriptManager {
@@ -402,6 +405,7 @@ impl ScriptManager {
             native_item_keys: None,
             native_game_modes: None,
             builtin_tables: Default::default(),
+            items_by_tag: RefCell::default(),
         }
     }
 
@@ -989,8 +993,27 @@ impl ScriptManager {
         }
     }
 
+    /// `ItemTags.Init(getAllItems())`.
+    fn index_item_tags(&self) {
+        let mut by_tag: HashMap<usize, Vec<ScriptRef>> = HashMap::new();
+        for script in self.get_scripts_for_type(ScriptType::Item) {
+            let Some(item) = script.downcast::<crate::objects::items::Item>() else { continue };
+            let Ok(item) = item.try_borrow() else { continue };
+            for tag in item.item_tags.iter().flatten() {
+                by_tag.entry(Rc::as_ptr(tag) as usize).or_default().push(script.clone());
+            }
+        }
+        *self.items_by_tag.borrow_mut() = by_tag;
+    }
+
+    /// `ItemTags.getItemsForTag(tag)`.
+    pub fn items_for_tag(&self, tag: &Rc<crate::registry::RegistryKey>) -> Vec<ScriptRef> {
+        self.items_by_tag.borrow().get(&(Rc::as_ptr(tag) as usize)).cloned().unwrap_or_default()
+    }
+
     /// `PostWorldDictionaryInit`.
     pub fn post_world_dictionary_init(&self) {
+        self.index_item_tags();
         for c in &self.collections {
             if let Err(e) = c.on_post_world_dictionary_init(self) {
                 self.log_exception(&e);
@@ -1016,6 +1039,7 @@ impl ScriptManager {
         for c in &self.collections {
             c.reset();
         }
+        self.items_by_tag.borrow_mut().clear();
         self.module_map.borrow_mut().clear();
         self.module_list.borrow_mut().clear();
         self.module_aliases.borrow_mut().clear();

@@ -24,6 +24,7 @@ pub mod food_age;
 pub mod gameplay;
 pub mod io;
 pub mod item;
+pub mod item_clock;
 pub mod item_components;
 pub mod item_configurator;
 pub mod item_texture;

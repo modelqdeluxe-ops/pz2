@@ -119,8 +119,14 @@ fn perk_level(t: &mut Thread, chr: &Value, perk: &str) -> LuaResult<i32> {
 
 /// The best of the skills a recipe is about, and how good the character is.
 fn best_skill(c: &mut NativeCall<'_>, h: &ScriptHandle) -> LuaResult<Option<(Value, i32)>> {
-    let (chr, auto_learn) = (c.arg(1), bool_arg(c, 2));
+    let auto_learn = bool_arg(c, 2);
     let perks = h.read(|r: &CraftRecipe| relevant_skill_perks(r, auto_learn))?;
+    best_of(c, perks)
+}
+
+/// The skill the character of the call's first argument is best at.
+fn best_of(c: &mut NativeCall<'_>, perks: Vec<String>) -> LuaResult<Option<(Value, i32)>> {
+    let chr = c.arg(1);
     let mut best: Option<(Value, i32)> = None;
     for perk in perks {
         let level = perk_level(c.thread, &chr, &perk)?;
@@ -374,6 +380,13 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     // `getHighestRelevantSkill(chr)`: of the skills the recipe is about, the
     // one the character is best at; and its level.
     method(&b, "getHighestRelevantSkill", |c, h| Ok(best_skill(c, h)?.map_or(Value::Nil, |(perk, _)| perk)));
+    // `getHighestRelevantSkillFromXpAward(chr)`: only of those it teaches.
+    method(&b, "getHighestRelevantSkillFromXpAward", |c, h| {
+        let perks = h.read(|r: &CraftRecipe| {
+            r.xp_award.iter().flatten().map(|x| x.perk().to_string()).collect::<Vec<_>>()
+        })?;
+        Ok(best_of(c, perks)?.map_or(Value::Nil, |(perk, _)| perk))
+    });
     method(&b, "getHighestRelevantSkillLevel", |c, h| Ok(Value::from(best_skill(c, h)?.map_or(0, |(_, level)| level))));
     method(&b, "getProp1", |_, h| opt_io(h, h.read(|r: &CraftRecipe| r.prop1_index())?));
     method(&b, "getProp2", |_, h| opt_io(h, h.read(|r: &CraftRecipe| r.prop2_index())?));

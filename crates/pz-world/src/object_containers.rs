@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use pz_inventory::io::{SaveError, SaveResult};
 use pz_inventory::shared::{ContainerRef, SharedContainer};
 
-use crate::objects::{IsoObject, ItemContainer};
+use crate::objects::{IsoObject, ItemContainer, ObjectKind};
 
 /// The live `container` and `secondaryContainers` of an object.
 #[derive(Debug, Default, PartialEq)]
@@ -55,8 +55,19 @@ fn snapshot(c: &ContainerRef) -> SaveResult<ItemContainer> {
 }
 
 impl IsoObject {
+    /// A mannequin's, which it keeps with what it wears.
+    fn worn_container(&self) -> Option<&ContainerRef> {
+        match &self.kind {
+            ObjectKind::Mannequin(m) => m.runtime_container.as_ref(),
+            _ => None,
+        }
+    }
+
     /// `getContainerCount()`.
     pub fn container_count(&self) -> usize {
+        if self.worn_container().is_some() {
+            return 1;
+        }
         match &self.runtime_containers {
             Some(r) => r.main.is_some() as usize + r.secondary.len(),
             None => self.container.is_some() as usize + self.secondary_containers.len(),
@@ -65,7 +76,7 @@ impl IsoObject {
 
     /// `container != null`.
     pub fn has_main_container(&self) -> bool {
-        match &self.runtime_containers {
+        self.worn_container().is_some() || match &self.runtime_containers {
             Some(r) => r.main.is_some(),
             None => self.container.is_some(),
         }
@@ -73,6 +84,9 @@ impl IsoObject {
 
     /// `getContainerByIndex(i).getType()` for each container, in order.
     pub fn container_types(&self) -> Vec<Option<String>> {
+        if self.worn_container().is_some() {
+            return vec![Some("mannequin".into())];
+        }
         match &self.runtime_containers {
             Some(r) => r.iter().map(|c| Some(c.borrow().kind.clone())).collect(),
             None => self.containers().map(|c| c.kind.clone()).collect(),

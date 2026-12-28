@@ -17,9 +17,10 @@ use pz_character_model::corpse::{
     DeadBody, DeadBodyAtlas, PointLight,
 };
 use pz_character_model::data::{ClothingItemExt, HumanModel, ResolvedItemVisual, WHITE};
-use pz_character_model::items::EquippedModels;
+use pz_character_model::items::{AttachedModel, EquippedModels, HeldItem};
 use pz_character_model::model_tree::{CharacterModelInput, ModelSlot};
 use pz_character_model::texture_creator::{create_textures, SmartTextureJob, TextureCreatorInput};
+use pz_inventory::shared::ItemRef;
 use pz_inventory::SavedItem;
 use pz_iso_render::objects::ShadowRequest;
 use pz_iso_render::Camera;
@@ -161,6 +162,17 @@ fn died_bone_transforms(body: &IsoDeadBody) -> Vec<BoneTransform> {
             t
         })
         .collect()
+}
+
+/// The items a body holds, and those on it with where they are.
+fn belongings(body: &mut IsoDeadBody) -> ([Option<ItemRef>; 2], Vec<(String, ItemRef)>) {
+    let any = body.runtime.is_some() || !body.attached_items.is_empty();
+    if !any || body.runtime_container().is_none() {
+        return Default::default();
+    }
+    let Some(r) = &body.runtime else { return Default::default() };
+    let hanging = r.attached.iter().filter_map(|(at, item)| Some((at.clone(), item.clone()?))).collect();
+    (r.hands.clone(), hanging)
 }
 
 /// Resolved animal corpse rendering inputs derived from `IsoDeadBody`,
@@ -315,6 +327,19 @@ impl WorldModels {
         let female = body.female;
         let zombie = body.was_zombie;
         let skeleton = body.is_skeleton();
+        // What is in its hands and what hangs from it, or is stuck in it.
+        let (hands, hanging) = belongings(body);
+        for item in hands.iter().flatten().chain(hanging.iter().map(|(_, item)| item)) {
+            pz_inventory::moddata::prepare_static_model_mod_data_ref(item).map_err(|e| e.to_string())?;
+        }
+        let env = pz_lua_api::bind_items::item_env();
+        let item_assets = env.context().assets();
+        let look = |item: &pz_inventory::shared::ItemRef| {
+            let item = item.borrow();
+            let h = HeldItem::new(&item);
+            [h.try_static_model(&*sm), h.try_static_model_exception(&*sm)].map(|m| m.ok().flatten().filter(|m| !m.is_empty()))
+        };
+        let held = [0, 1].map(|n| hands[n].as_ref().and_then(|i| look(i)[0].clone()));
         let dead = DeadBody {
             x: body.base.x,
             y: body.base.y,
@@ -328,9 +353,9 @@ impl WorldModels {
             fall_on_front: body.fall_on_front,
             killed_by_fall: body.killed_by_fall,
             being_grappled: false,
-            primary_hand: None,
-            secondary_hand: None,
-            has_hand_item: false,
+            primary_hand: held[0].clone(),
+            secondary_hand: held[1].clone(),
+            has_hand_item: hands.iter().any(Option::is_some),
             outside: sq.outside,
             room: sq.room,
             lights: sq.lights.clone(),
@@ -341,8 +366,6 @@ impl WorldModels {
             died_bone_transforms: died_bone_transforms(body),
         };
         // `getItemVisuals`: the worn items' visuals, in worn order.
-        let env = pz_lua_api::bind_items::item_env();
-        let item_assets = env.context().assets();
         let mut visuals = Vec::new();
         let mut add_visual = |location: &str, item: &mut pz_inventory::InventoryItem| -> Result<(), String> {
             let assets = item_assets.ok_or("worn-item visual assets are unavailable")?;
@@ -382,14 +405,22 @@ impl WorldModels {
             return Err("unsupported: IsoDeadBody.render for an animal".into());
         };
         let chars = pz_lua_api::bind_characters::shared_characters();
-        let (group, hair_colors) = {
+        let (group, places, hair_colors) = {
             let mut c = chars
                 .try_borrow_mut()
                 .map_err(|_| "body-location registry is already borrowed")?;
             let group = c.body_locations.get_group("Human").map_err(|e| e.to_string())?;
+            let places = c.attached_locations.get_group(Some("Human")).map_err(|e| e.to_string())?;
             let colors: Vec<[f32; 3]> = c.survivor_desc.hair_common_colors.iter().map(|c| c.rgb()).collect();
-            (group, colors)
+            (group, places, colors)
         };
+        let hanging: Vec<_> = hanging
+            .into_iter()
+            .map(|(place, item)| {
+                let at = places.borrow().location(Some(&place)).and_then(|l| l.borrow().attachment_name().map(str::to_string));
+                (at, item)
+            })
+            .collect();
         let body_visuals: Vec<ResolvedItemVisual> = hv
             .body_visuals
             .iter()
@@ -423,7 +454,16 @@ impl WorldModels {
             skin_color,
             skin_texture: non_empty(human.skin_texture()),
             total_blood,
-            attached: Vec::new(),
+            attached: hanging
+                .iter()
+                .filter_map(|(at, item)| {
+                    let blood = match &item.borrow().kind {
+                        pz_inventory::ItemKind::Weapon(w) => w.blood_level,
+                        _ => 0.0,
+                    };
+                    Some((at.clone(), None, Some(look(item)[1].clone()?), blood))
+                })
+                .collect(),
             clothing,
         };
         let key = body_key(&dead, &vkey);
@@ -438,13 +478,34 @@ impl WorldModels {
                     let mut player = AnimationPlayer::with_rig(rig);
                     pose(&mut player, set, &dead);
                     let bone_index = |n: &str| player.skinning_bone_index(n, -1);
-                    let simple_clothing = pz_lua_api::bind_core::shared_core()
-                        .borrow()
-                        .is_option_simple_clothing_textures(zombie);
+                    let (simple_clothing, simple_weapon_textures) = {
+                        let core = pz_lua_api::bind_core::shared_core();
+                        let core = core.borrow();
+                        (core.is_option_simple_clothing_textures(zombie), core.get_option_simple_weapon_textures())
+                    };
+                    let hands = [0, 1].map(|n| hands[n].as_ref().map(|i| i.borrow()));
+                    let hanging: Vec<_> = hanging.iter().map(|(at, item)| (at, item.borrow())).collect();
+                    let held = |item| {
+                        let mut h = HeldItem::new(item);
+                        if let Some(assets) = item_assets {
+                            h = h.with_replacement_assets(assets);
+                        }
+                        h
+                    };
+                    let equipped = EquippedModels {
+                        primary: hands[0].as_deref().map(held),
+                        secondary: hands[1].as_deref().map(held),
+                        attached: hanging
+                            .iter()
+                            .map(|(at, item)| AttachedModel { attachment_name: (*at).clone(), item: held(item) })
+                            .collect(),
+                        simple_weapon_textures,
+                        ..Default::default()
+                    };
                     let slot = ModelSlot::try_build(&CharacterModelInput {
                         human: &human,
                         item_visuals: &visuals,
-                        equipped: &EquippedModels::default(),
+                        equipped: &equipped,
                         body_locations: &group.borrow(),
                         hair_styles: a.pop.hair_styles.as_ref(),
                         beard_styles: a.pop.beard_styles.as_ref(),

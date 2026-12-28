@@ -774,6 +774,7 @@ impl GameState for IngameState {
         pz_lua_api::bind_world::set_cell(None);
         pz_lua_api::bind_sprites::install_sprite_manager(None);
         pz_lua_api::bind_world::square_queries::install_square_light(None);
+        pz_lua_api::loose_lights::reset();
         // Native KillCell precedes DesignationZone.Reset/Animal.Reset. The
         // permanent class lists retain identity; reset only their contents.
         if let Some(world) = cx.world.as_mut() {

@@ -136,6 +136,10 @@ pub struct WorldRender {
     cutaways: [Cutaways; MAX_PLAYERS],
     /// What each player's chunk textures were cut away as.
     drawn: [Drawn; MAX_PLAYERS],
+    /// The lights of Lua, by its number for them.
+    lua_lights: rustc_hash::FxHashMap<u64, u64>,
+    /// The buildings that were cut away for each player in the last frame.
+    collapsed: [Vec<pz_iso_render::world::BuildingId>; MAX_PLAYERS],
     /// The furniture between each player and the camera, see-through while
     /// it hides them.
     obscuring: [pz_iso_render::obscuring::Obscuring; MAX_PLAYERS],
@@ -149,6 +153,8 @@ pub struct WorldRender {
     corpse_error: Option<String>,
     /// The last mannequin render error, reported once.
     mannequin_error: Option<String>,
+    /// The mannequins that were drawn where, or as, they are not.
+    shown: Vec<pz_lua_api::world_mannequins::shown::Shown>,
     /// What the square mutations changed since the last frame.
     pub pending: PendingRender,
     /// Squares reported `first_seen` by `WorldLighting::frame`, queued for
@@ -278,6 +284,15 @@ fn square_on_screen(cam: &Camera, v: &RenderView, x: i32, y: i32, z: i32) -> boo
         && (-MARGIN..v.height as f32 * v.zoom + MARGIN).contains(&sy)
 }
 
+/// `BuildingDef.getClosestPoint`: how far, squared, somebody is from the
+/// nearest square of a building's rooms.
+fn how_far(meta: &pz_world::IsoMetaGrid, building: pz_iso_render::world::BuildingId, x: f32, y: f32) -> f32 {
+    let rooms = meta.building_defs.get(building.0 as usize).map_or(&[][..], |b| &b.rooms);
+    let rects = rooms.iter().filter_map(|r| meta.room_defs.get(r.0 as usize)).flat_map(|r| &r.rects);
+    let off = |at: f32, from: i32, size: i32| at - at.max(from as f32 + 0.5).min((from + size) as f32 - 0.5);
+    rects.map(|r| off(x, r.x, r.w).powi(2) + off(y, r.y, r.h).powi(2)).fold(f32::MAX, f32::min)
+}
+
 /// `IsoCell.playerWindowPeekingRoomId`: the room somebody outside looks into,
 /// at a window or a door of it that lets see.
 fn peeked_into(view: &WorldView<'_>, world: &RenderWorld, v: &RenderView) -> Option<pz_iso_render::cutaways::PeekedRoom> {
@@ -354,12 +369,15 @@ impl WorldRender {
             obscuring: Default::default(),
             cutaways: std::array::from_fn(|_| Cutaways::new()),
             drawn: Default::default(),
+            collapsed: Default::default(),
+            lua_lights: Default::default(),
             start: Instant::now(),
             #[cfg(test)]
             fixed_nanos: None,
             lighting_error: false,
             corpse_error: None,
             mannequin_error: None,
+            shown: Vec::new(),
             pending: PendingRender::new(),
             pending_first_seen: Vec::new(),
             drawn_players: [false; MAX_PLAYERS],
@@ -757,7 +775,7 @@ impl WorldRender {
                     radius: l.radius,
                 })
                 .collect();
-            let vert_light = self.lighting.square_light(p, sx, sy, sz).map(|l| l.vert_light);
+            let vert_light = self.lighting.drawn_light(&self.world, p, (sx, sy, sz)).map(|l| l.vert_light);
             for body in &sq.static_moving {
                 let Ok(mut body) = body.try_borrow_mut() else {
                     continue;
@@ -797,6 +815,34 @@ impl WorldRender {
         }
     }
 
+    /// The lights that Lua has put in the world, changed or taken out.
+    fn sync_lua_lights(&mut self) {
+        for news in pz_lua_api::loose_lights::take() {
+            if let Some(key) = self.lua_lights.remove(&news.id) {
+                self.lighting.remove_lamppost(key);
+            }
+            let Some(l) = news.light else { continue };
+            let [r, g, b] = l.rgb;
+            let light = pz_world_render::lighting::CellLight { active: l.active, life: l.life, ..pz_world_render::lighting::CellLight::new(l.at.0, l.at.1, l.at.2, r, g, b, l.radius) };
+            self.lua_lights.insert(news.id, self.lighting.add_lamppost(light));
+        }
+    }
+
+    /// The mannequins Lua wants to be seen where, or as, they are not: what is
+    /// drawn again is where that changes.
+    fn show_mannequins(&mut self) {
+        type Shown = pz_lua_api::world_mannequins::shown::Shown;
+        let now = pz_lua_api::world_mannequins::shown::take();
+        let same = |a: &Shown, b: &Shown| std::rc::Rc::ptr_eq(&a.object, &b.object) && (a.at, a.dir) == (b.at, b.dir);
+        if now.len() == self.shown.len() && now.iter().zip(&self.shown).all(|(a, b)| same(a, b)) {
+            return;
+        }
+        for (x, y, z) in now.iter().chain(&self.shown).map(|s| s.at) {
+            self.caches[0].invalidate(x.div_euclid(8), y.div_euclid(8), z, dirty::REDRAW);
+        }
+        self.shown = now;
+    }
+
     /// `FBORenderCorpses.render(renderChunkIndex, IsoMannequin)` and
     /// `renderMannequinShadows`: draws ready mannequin models straight into
     /// dirty chunk textures (`objects.chunk_models`) and emits each
@@ -804,29 +850,39 @@ impl WorldRender {
     #[allow(clippy::too_many_arguments)]
     fn render_mannequins(
         lighting: &WorldLighting,
+        world: &RenderWorld,
         cache: &mut ChunkCache,
         mannequin_error: &mut Option<String>,
         view: &WorldView<'_>,
         v: &RenderView,
         chunks: &[pz_iso_render::frame::ChunkLevels<'_>],
         squares: &[pz_world::SquareRef],
+        shown: &[pz_lua_api::world_mannequins::shown::Shown],
         models: &mut WorldModels,
         objects: &mut FrameObjects,
     ) {
+        // Where one would be put there may be none yet.
+        let mut squares = squares.to_vec();
+        for (x, y, z) in shown.iter().filter(|s| !s.there).map(|s| s.at) {
+            let known = squares.iter().any(|s| s.try_borrow().is_ok_and(|s| (s.x, s.y, s.z) == (x, y, z)));
+            if !known {
+                squares.extend(view.cell.get_grid_square(x, y, z));
+            }
+        }
         let p_i32 = v.player as i32;
         let world_age_days = (pz_lua_api::bind_climate::shared_game_time()
             .borrow()
             .world_age_hours()
             / 24.0) as f32;
         let cam_xy = [v.x, v.y];
-        for sq_owner in squares {
+        for sq_owner in &squares {
             let sq = sq_owner.borrow();
             let (sx, sy, sz) = (sq.x, sq.y, sq.z);
             let (wx, wy) = (sx.div_euclid(8), sy.div_euclid(8));
             let outside = sq.is_exterior(view.sprites);
             let room = sq.room_id != -1;
             let rgb = lighting
-                .square_light(p_i32, sx, sy, sz)
+                .drawn_light(world, p_i32, (sx, sy, sz))
                 .map(|l| {
                     let c = pz_iso_render::models::interpolate_light(&l.vert_light, 0.5, 0.5);
                     [c.r, c.g, c.b]
@@ -855,13 +911,19 @@ impl WorldRender {
                 })
                 .map(|c| c.texture);
             let mut surfaces_below = Vec::new();
-            for slot in &sq.objects {
-                let handle = slot.ref_handle();
+            let there = sq.objects.iter().map(|slot| (slot.ref_handle(), false));
+            let put = shown.iter().filter(|s| !s.there && s.at == (sx, sy, sz)).map(|s| (s.object.clone(), true));
+            for (handle, only_shown) in there.chain(put) {
                 let Ok(mut obj) = handle.try_borrow_mut() else {
                     continue;
                 };
-                let obj_id = obj.id;
+                let obj_id = if only_shown { crate::world_models::NOT_THERE } else { obj.id };
                 if let pz_world::objects::ObjectKind::Mannequin(man) = &mut obj.kind {
+                    let turned = shown.iter().find(|s| std::rc::Rc::ptr_eq(&s.object, &handle)).and_then(|s| s.dir);
+                    let own_dir = man.dir;
+                    if let Some(dir) = turned {
+                        man.dir = dir as i8;
+                    }
                     let input = crate::world_models::MannequinSquare {
                         x: sx,
                         y: sy,
@@ -876,7 +938,9 @@ impl WorldRender {
                         alpha: 1.0,
                         world_age_days,
                     };
-                    match models.render_mannequin(man, &input, dirty_texture, cam_xy) {
+                    let drawn = models.render_mannequin(man, &input, dirty_texture, cam_xy);
+                    man.dir = own_dir;
+                    match drawn {
                         Ok(d) => {
                             objects.mannequins.push(pz_iso_render::objects::ObjectRender {
                                 shadow: Some(d.shadow),
@@ -939,7 +1003,7 @@ impl WorldRender {
                 "FootstepMaterial",
                 "Carpet",
             );
-            let vert_light = self.lighting.square_light(p, sx, sy, sz).map(|l| l.vert_light);
+            let vert_light = self.lighting.drawn_light(&self.world, p, (sx, sy, sz)).map(|l| l.vert_light);
             for obj_slot in &sq.objects {
                 let Ok(obj) = obj_slot.try_borrow() else {
                     continue;
@@ -998,7 +1062,7 @@ impl WorldRender {
         let nothing = pz_inventory::item_components::ItemComponents::default();
         for (item, [x, y, z]) in loose {
             let (sx, sy, sz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
-            let rgb = self.lighting.square_light(p, sx, sy, sz).map_or([v.climate.climate.ambient; 3], |l| {
+            let rgb = self.lighting.drawn_light(&self.world, p, (sx, sy, sz)).map_or([v.climate.climate.ambient; 3], |l| {
                 let c = pz_iso_render::models::interpolate_light(&l.vert_light, x - sx as f32, y - sy as f32);
                 [c.r, c.g, c.b]
             });
@@ -1061,6 +1125,9 @@ impl WorldRender {
             width: v.width,
             height: v.height,
         };
+        if p == 0 {
+            self.show_mannequins();
+        }
         // `LightingJNI.update` for the player, then the decoded results
         // into the render squares.
         if !self.lighting_error {
@@ -1201,6 +1268,7 @@ impl WorldRender {
                 let sq_owner = view.cell.get_grid_square(x, y, z)?;
                 let sq = sq_owner.borrow();
                 let light = self.lighting.square_light(p as i32, x, y, z);
+                let drawn_light = self.lighting.drawn_light(&self.world, p as i32, (x, y, z));
                 // Port extension: in first person the view is from inside
                 // the camera character's head.
                 let own_head = first_person
@@ -1217,7 +1285,7 @@ impl WorldRender {
                 if hidden {
                     return None;
                 }
-                let ambient = light.map(|l| {
+                let ambient = drawn_light.map(|l| {
                     pz_iso_render::models::interpolate_light(
                         &l.vert_light,
                         chr.vars.x - x as f32,
@@ -1231,7 +1299,7 @@ impl WorldRender {
                     x: chr.vars.x,
                     y: chr.vars.y,
                     z: chr.vars.z,
-                    result_lights: self.lighting.result_lights(p as i32, x, y, z).to_vec(),
+                    result_lights: drawn_light.map_or(Vec::new(), |l| l.lights.clone()),
                     target_ambient: color,
                     outside: sq.room_id == -1,
                     in_room: sq.room_id != -1,
@@ -1371,6 +1439,10 @@ impl WorldRender {
                 .collect();
             around.into_iter().filter(|c| self.world.chunks.contains_key(c)).collect()
         };
+        let collapsed: Vec<_> = self.collapsed[p].iter().map(|&b| (b, how_far(view.meta, b, v.x, v.y))).collect();
+        for (wx, wy, z) in self.lighting.black_out(p as i32, &collapsed, &mut self.world) {
+            self.caches[p].invalidate(wx, wy, z, dirty::LIGHTING);
+        }
         let inputs = self.world.chunk_inputs_of(&order, level_on_screen);
         collect_object_outlines(&things.outlined, &self.world, p, &cam, &mut objects.object_outlines);
         // The world goes on top of what there is: some thousands of commands
@@ -1401,6 +1473,7 @@ impl WorldRender {
             )),
         };
         let mut state = timed("cortar las paredes", || self.cutaways[p].update(&self.world, &player));
+        self.collapsed[p].clone_from(&state.buildings_to_collapse);
         let hiding = self.obscuring[p].update(&self.world, v.x, v.y, v.z);
         state.obscuring = self.obscuring[p].clone();
         let cv = pz_iso_render::alpha::CutawayView {
@@ -1464,12 +1537,14 @@ impl WorldRender {
         if let Some(models) = models {
             Self::render_mannequins(
                 &self.lighting,
+                &self.world,
                 &mut self.caches[p],
                 &mut self.mannequin_error,
                 view,
                 v,
                 &chunks,
                 &things.mannequins,
+                &self.shown,
                 models,
                 &mut objects,
             );
@@ -2080,6 +2155,7 @@ impl IsoWorld {
             for light in crate::gore::take_lights() {
                 r.lighting.add_lamppost(light);
             }
+            r.sync_lua_lights();
             r.lighting.begin_frame();
             // `currentCell.render()`.
             if view.player == 0 {

@@ -160,6 +160,7 @@ pub mod bind_randomized_world;
 pub mod bind_sprite_models;
 pub mod bind_sprites;
 pub mod ghost_tiles;
+pub mod loose_lights;
 pub mod bind_vehicles;
 pub mod bind_vehicle_manager;
 pub mod bind_radio;

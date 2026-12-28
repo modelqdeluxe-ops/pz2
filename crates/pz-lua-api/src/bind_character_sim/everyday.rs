@@ -312,11 +312,18 @@ fn place(b: &ClassBuilder) {
         move_to(&chr_of(c)?, x, y, z);
         Ok(0)
     });
-    // `teleportTo(x, y[, z])`: without `z` the character keeps its floor.
+    // `teleportTo(x, y[, z])`: to the corner of the square, on the ground
+    // without `z`, and out of the car.
     b.method("teleportTo", |c| {
-        let (x, y) = (float_arg(c, 1), float_arg(c, 2));
-        let z = (c.nargs() > 3).then(|| float_arg(c, 3));
-        move_to(&chr_of(c)?, x, y, z);
+        let this = c.arg(0);
+        let (x, y) = (float_arg(c, 1).floor(), float_arg(c, 2).floor());
+        let z = if c.nargs() > 3 { float_arg(c, 3).floor().clamp(-32.0, 31.0) } else { 0.0 };
+        let vehicle = call(c.thread, &this, "getVehicle", &[])?;
+        if !vehicle.is_nil() {
+            call(c.thread, &vehicle, "exit", &[this.clone()])?;
+            super::fire_event(c.thread, "OnExitVehicle", &[this]);
+        }
+        move_to(&chr_of(c)?, x, y, Some(z));
         Ok(0)
     });
     get!(b, "isCollidedN", |o| o.vars.collided_n);

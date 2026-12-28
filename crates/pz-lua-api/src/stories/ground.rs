@@ -18,7 +18,6 @@ pub(crate) enum Fire {
     Pit,
     /// One with a grill.
     CookingPit,
-    Brazier,
 }
 
 impl Stage<'_> {
@@ -47,11 +46,6 @@ impl Stage<'_> {
     pub fn floor_picture(&mut self, at: At) -> LuaResult<Option<String>> {
         let Some(floor) = self.floor(at)? else { return Ok(None) };
         crate::bind_climb::with_query_world(|w| Ok(w.env().sprite_name(&floor.borrow())))
-    }
-
-    /// Bare earth or sand.
-    pub fn earthy(&mut self, at: At) -> LuaResult<bool> {
-        Ok(self.floor_picture(at)?.is_some_and(|f| is_earth(&f)))
     }
 
     /// Takes everything off the square but its floor and what lies loose on
@@ -179,7 +173,6 @@ impl Stage<'_> {
             Fire::Camp => return self.tile(at, "camping_01_6", true),
             Fire::Pit => "camping_03_16",
             Fire::CookingPit => "camping_03_19",
-            Fire::Brazier => "crafted_02_42",
         };
         self.clean(at)?;
         self.made("IsoFireplace", at, picture, false)?;

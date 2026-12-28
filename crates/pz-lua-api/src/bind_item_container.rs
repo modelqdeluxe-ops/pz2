@@ -1127,6 +1127,15 @@ fn is_fridge_or_freezer_warming(t: &mut Thread, c: &ContainerRef) -> LuaResult<b
     Ok(days == shut && (num(&call(t, &gt, "getTimeOfDay", &[])?) as f32) < 13.0)
 }
 
+/// `isTemperatureChanging()`.
+pub(crate) fn is_temperature_changing(t: &mut Thread, c: &ContainerRef) -> LuaResult<bool> {
+    let p = parent(c);
+    if instance_of(&p, ISO_BARBECUE) || instance_of(&p, ISO_FIREPLACE) || instance_of(&p, ISO_STOVE) {
+        return Ok(call(t, &p, "isTemperatureChanging", &[])?.truthy());
+    }
+    is_fridge_or_freezer_warming(t, c)
+}
+
 /// `getTemperature()`.
 pub(crate) fn temperature(t: &mut Thread, c: &ContainerRef) -> LuaResult<f32> {
     let custom = c.borrow().custom_temperature;
@@ -1134,6 +1143,10 @@ pub(crate) fn temperature(t: &mut Thread, c: &ContainerRef) -> LuaResult<f32> {
         return Ok(custom);
     }
     let p = parent(c);
+    // A bag, a pocket: as warm as the room, without asking for the current.
+    if p.is_nil() || instance_of(&p, ISO_GAME_CHARACTER) {
+        return Ok(1.0);
+    }
     if is_powered(t, c)? && (is_fridge(t, c)? || c.borrow().is_freezer()) {
         return Ok(0.2);
     }
@@ -1189,6 +1202,7 @@ pub fn add_item(
     }
     set_container(&item, Some(c));
     c.borrow_mut().items.push(item.clone());
+    crate::bind_process_items::put_away(&item);
     let p = parent(c);
     if instance_of(&p, ISO_FEEDING_TROUGH) {
         call_if_bound(t, &p, "onFoodAdded", &[])?;
@@ -1222,8 +1236,11 @@ pub fn add_item_type(t: &mut Thread, c: &ContainerRef, ty: &str) -> LuaResult<Op
         if let ItemKind::Food(f) = &mut item.borrow_mut().kind {
             f.heat = temp;
         }
+    } else if item.borrow().get_fluid_ref().is_ok_and(|f| f.is_some()) && script.borrow().is_cookable {
+        let temp = temperature(t, c)?;
+        item.borrow_mut().set_item_heat(temp);
     }
-    // STUB: `setItemHeat` of cookable fluid containers is not ported.
+    crate::bind_process_items::put_away(&item);
     Ok(Some(item))
 }
 
@@ -1242,7 +1259,8 @@ pub fn add_item_uses(t: &mut Thread, c: &ContainerRef, ty: &str, use_delta: f32)
             .set_current_uses_with(n, Some(e.context()));
     }
     set_container(&item, Some(c));
-    c.borrow_mut().items.push(item);
+    c.borrow_mut().items.push(item.clone());
+    crate::bind_process_items::put_away(&item);
     Ok(true)
 }
 
@@ -3230,15 +3248,7 @@ fn register_fields(b: &crate::expose::ClassBuilder) {
     b.method("getTemprature", temp);
     b.method("isTemperatureChanging", |c| {
         let s = this(c)?;
-        let p = parent(&s);
-        if instance_of(&p, ISO_BARBECUE)
-            || instance_of(&p, ISO_FIREPLACE)
-            || instance_of(&p, ISO_STOVE)
-        {
-            let v = call(c.thread, &p, "isTemperatureChanging", &[])?;
-            return Ok(c.push(v.truthy()));
-        }
-        let v = is_fridge_or_freezer_warming(c.thread, &s)?;
+        let v = is_temperature_changing(c.thread, &s)?;
         Ok(c.push(v))
     });
     b.method("isFridgeOrFreezerWarming", |c| {
@@ -3361,6 +3371,10 @@ fn register_parent(b: &crate::expose::ClassBuilder) {
                 let v = call(c.thread, &props, "get", &[k])?;
                 return Ok(c.push(v));
             }
+        }
+        // The game's texts only know it with a capital.
+        if instance_of(&p, ISO_MANNEQUIN) {
+            return Ok(c.push(Value::str("Mannequin")));
         }
         let v = s.borrow().kind.clone();
         Ok(c.push(v))

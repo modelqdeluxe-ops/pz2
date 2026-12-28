@@ -93,6 +93,10 @@ pub struct Studio {
     listeners: HashMap<Guid, Vec<Guid>>,
     /// What each of them carried, and in which block.
     sides: HashMap<Guid, (u64, Vec<f32>)>,
+    /// The channels that any bus may send to and listen to (`TRANSCEIVER`).
+    air: Vec<Air>,
+    /// The buses of each event that listen to one of them.
+    ears: HashMap<Guid, Vec<(Guid, usize)>>,
     /// Blocks and frames mixed so far.
     block: u64,
     clock: u64,
@@ -153,6 +157,16 @@ fn silence_length(raw: &[u8]) -> Option<f32> {
     (v.is_finite() && v > 0.0).then_some(v)
 }
 
+/// Whether a `TRANSCEIVER` sends or listens, on which channel, and how loud.
+fn transceiver(e: &crate::bank::Effect) -> Option<(bool, usize, f32)> {
+    use crate::bank::ParamValue;
+    if e.kind != crate::bank::effect_type::TRANSCEIVER { return None; }
+    let sends = matches!(e.params.first(), Some(ParamValue::Bool(true)));
+    let channel = match e.params.get(2) { Some(ParamValue::Int(n)) => usize::try_from(*n).ok()?, _ => 0 };
+    let level = e.params.get(1).map_or(0.0, ParamValue::as_f32);
+    (channel < CHANNELS).then_some((sends, channel, level))
+}
+
 /// What the value a curve is read at comes from.
 #[derive(Clone, Copy)]
 enum Driver {
@@ -166,6 +180,41 @@ enum Stage {
     Effect { effect: crate::bank::Effect, moves: Vec<Automation>, keys: Vec<Guid> },
     Send { to: Guid, level_db: f32, moves: Vec<Automation> },
     Sidechain { id: Guid, gain: f32 },
+    /// Sends to one of the channels in the air, or adds what it carries.
+    Air { sends: bool, channel: usize, level_db: f32, effect: Guid, moves: Vec<Automation> },
+}
+
+/// How many channels there are in the air.
+const CHANNELS: usize = 32;
+
+/// One of them: what it carried in the last block and in the one before. All
+/// who listen hear the block before, whole: who sends in this one may still
+/// have to be mixed.
+#[derive(Default)]
+struct Air {
+    at: u64,
+    now: Vec<f32>,
+    before: Vec<f32>,
+    before_at: u64,
+}
+
+impl Air {
+    fn send(&mut self, block: u64, buf: &Signal, gains: (f32, f32)) {
+        if self.at != block {
+            std::mem::swap(&mut self.now, &mut self.before);
+            (self.before_at, self.at) = (self.at, block);
+            self.now.clear();
+            self.now.resize(buf.data.len() / buf.channels * 2, 0.0);
+        }
+        let mut heard = Signal { data: std::mem::take(&mut self.now), ..Signal::new(2, 0) };
+        heard.add(buf, gains);
+        self.now = heard.data;
+    }
+
+    /// What is heard in this block, if anything.
+    fn hear(&self, block: u64) -> Option<&Vec<f32>> {
+        if self.at == block { (self.before_at + 1 == block).then_some(&self.before) } else { (self.at + 1 == block).then_some(&self.now) }
+    }
 }
 
 /// A bus with everything it needs to work.
@@ -477,6 +526,8 @@ impl Studio {
             drivers: HashMap::new(),
             listeners: HashMap::new(),
             sides: HashMap::new(),
+            air: Vec::new(),
+            ears: HashMap::new(),
             block: 0,
             clock: 0,
             moves: HashMap::new(),
@@ -824,6 +875,9 @@ impl Studio {
             let stage = |g: &Guid| -> Option<Stage> {
                 if let Some(x) = models.iter().find_map(|m| m.effects.get(g)) {
                     if x.bypass { return None; }
+                    if let Some((sends, channel, level_db)) = transceiver(x) {
+                        return Some(Stage::Air { sends, channel, level_db, effect: x.id, moves: Automation::all_of(g, &models) });
+                    }
                     let keys = self.listeners.get(g).cloned().unwrap_or_default();
                     return Some(Stage::Effect { effect: x.clone(), moves: Automation::all_of(g, &models), keys });
                 }
@@ -876,6 +930,20 @@ impl Studio {
                 let Some((up, down)) = Automation::all_of(&p.id, &models).iter().find_map(Automation::seek) else { continue };
                 let whole = p.maximum - p.minimum;
                 self.seeks.insert(p.id, (up * whole, down * whole));
+            }
+        }
+        self.ears.clear();
+        for m in &models {
+            let hears = |b: &Guid| {
+                let body = &m.buses.get(b)?.1.body;
+                let effects = body.effects.iter().chain(&body.effects_2).filter_map(|fx| m.effects.get(fx)).filter(|x| !x.bypass);
+                let found = effects.filter_map(transceiver).find(|(sends, ..)| !sends);
+                found.map(|(_, channel, _)| (*b, channel))
+            };
+            if !m.effects.values().filter_map(transceiver).any(|(sends, ..)| !sends) { continue; }
+            for e in m.events.values() {
+                let ears: Vec<(Guid, usize)> = e.tracks.iter().chain([&e.master_bus]).filter_map(hears).collect();
+                if !ears.is_empty() { self.ears.insert(e.id, ears); }
             }
         }
         self.drifting = models.iter().flat_map(|m| m.parameters.values()).filter(|p| p.velocity != 0.0 && p.velocity.is_finite()).map(|p| p.id).collect();
@@ -1581,8 +1649,9 @@ impl Studio {
     fn run_strip(&mut self, strip: &Strip, rack: &mut Rack, buf: &mut Signal) {
         let frames = buf.data.len() / buf.channels;
         let silent = buf.silent();
+        let listens = strip.stages.iter().any(|s| matches!(s, Stage::Air { sends: false, channel, .. } if self.air.get(*channel).is_some_and(|a| a.hear(self.block).is_some())));
         // What nobody hears is not worth its work.
-        if !self.thorough && (rack.mute || silent) && rack.settled() {
+        if !self.thorough && (rack.mute || silent && !listens) && rack.settled() {
             if !silent { buf.data.fill(0.0); }
             rack.rest(frames);
             return;
@@ -1628,6 +1697,18 @@ impl Studio {
                     let gain = gain * buf.spread.power.sqrt();
                     heard.add(buf, (gain, gain));
                     side.1 = heard.data;
+                }
+                Stage::Air { sends, channel, .. } => {
+                    let gains = gains();
+                    if gains == (0.0, 0.0) { continue; }
+                    if self.air.is_empty() { self.air.resize_with(CHANNELS, Air::default); }
+                    let air = &mut self.air[*channel];
+                    if *sends {
+                        if !buf.silent() { air.send(block, buf, gains); }
+                    } else if let Some(heard) = air.hear(block).filter(|h| h.len() == frames * 2) {
+                        let heard = Signal { data: heard.clone(), ..Signal::new(2, 0) };
+                        buf.add(&heard, gains);
+                    }
                 }
             }
         }
@@ -1677,6 +1758,16 @@ impl Studio {
                     out |= alive && (gain != 0.0 || rack.gains[k].0.is_some_and(|g| g != 0.0));
                 }
                 Stage::Sidechain { .. } => out |= alive,
+                Stage::Air { sends, level_db, effect, moves, .. } => {
+                    let which = property::EFFECT_PARAMETER + 1;
+                    let mut db = value_of(moves, which, *level_db, life, input);
+                    for &(w, value, much) in self.snapped.get(effect).into_iter().flatten() {
+                        if w == which { db += (value - db) * much; }
+                    }
+                    let gain = db_to_gain(db);
+                    rack.gains[k].1 = gain;
+                    if *sends { out |= alive && (gain != 0.0 || rack.gains[k].0.is_some_and(|g| g != 0.0)); }
+                }
             }
         }
         rack.mute = !(alive || out);
@@ -1938,6 +2029,7 @@ impl Studio {
         self.bus_buffers.clear();
         self.racks.clear();
         self.sides.clear();
+        self.air.clear();
         self.channels.stop_all();
     }
 
@@ -2255,7 +2347,12 @@ impl Studio {
         } else {
             // What an effect of its own still has to say.
             let left: Vec<Guid> = i.racks.iter().filter(|(_, r)| !r.settled()).map(|(g, _)| *g).collect();
-            for bus in left {
+            // And what it hears from others.
+            let ears = self.ears.get(&e.id).into_iter().flatten();
+            let ears = ears.filter(|(_, channel)| self.air.get(*channel).is_some_and(|a| a.hear(self.block).is_some())).map(|(bus, _)| *bus);
+            let ears: Vec<Guid> = ears.collect();
+            let ears: Vec<Guid> = ears.into_iter().filter(|bus| !self.way_is_mute(id, &e, *bus, rel) || self.thorough).collect();
+            for bus in left.into_iter().chain(ears) {
                 let mono = self.strip(&bus).is_some_and(|s| s.mono);
                 tracks.entry(id).or_default().entry(bus).or_insert_with(|| Signal::new(if mono { 1 } else { 2 }, frames));
             }
@@ -3293,6 +3390,56 @@ mod music_tests {
             s.start(i);
         }
         s
+    }
+
+    /// What one event sends to a channel in the air comes out of the bus of
+    /// another that listens to it, and out of no one else's.
+    #[test]
+    fn who_listens_to_a_channel_hears_what_is_sent_to_it() {
+        use crate::bank::{effect_type, Effect, ParamValue};
+        let peak = |sends_on: i32, hears_on: i32, sender: bool| {
+            let mut model = BankModel::default();
+            let air = |id: u32, sends: bool, channel: i32| {
+                let params = vec![ParamValue::Bool(sends), ParamValue::Float(0.0), ParamValue::Int(channel), ParamValue::Int(-1)];
+                (g(id), Effect { id: g(id), kind: effect_type::TRANSCEIVER, params, bypass: false })
+            };
+            let bus = |id: u32, to: u32, effect: u32, volume_db: f32| {
+                let output = Output { target: g(to), speaker_mode: 0, unknown: 0 };
+                (g(id), (BusKind::Group, Bus { id: g(id), output, body: BusBody { effects: vec![g(effect)], volume_db, ..Default::default() } }))
+            };
+            // The first is not heard itself: it only sends. The second plays
+            // nothing of its own, for as long as its line lasts.
+            let line = |id: u32, instruments: Vec<Placement>| (g(id), Timeline {
+                id: g(id), instruments, instruments_2: vec![], sustain: vec![], markers: vec![], tempos: vec![],
+            });
+            model.events.extend([event(10, 0, &[], 11), event(20, 0, &[], 21)]);
+            model.events.get_mut(&g(20)).unwrap().tracks = vec![g(22)];
+            model.instruments.extend([wave(12, 3, -1, &[]), instrument(23, 0, InstrumentKind::Silence { raw: [[0u8; 16].as_slice(), &60_000f32.to_le_bytes()].concat() }, &[])]);
+            model.timelines.extend([
+                line(11, vec![Placement { instrument: g(12), start: 0, length: 1 << 30 }]),
+                line(21, vec![Placement { instrument: g(23), start: 0, length: 1 << 30 }]),
+            ]);
+            model.effects.extend([air(13, true, sends_on), air(24, false, hears_on)]);
+            model.buses.extend([bus(9010, 0, 13, -80.0), bus(9020, 0, 99, 0.0), bus(22, 9020, 24, 0.0)]);
+            let mut s = studio("air", 30_000, model);
+            s.wire();
+            for (event, on) in [(10, sender), (20, true)] {
+                if !on { continue; }
+                let i = s.create_instance(g(event)).unwrap();
+                s.start(i);
+            }
+            let mut loudest = 0f32;
+            for _ in 0..40 {
+                let mut block = vec![0.0; 1024];
+                s.mix(&mut block);
+                loudest = block.iter().fold(loudest, |m, v| m.max(v.abs()));
+            }
+            loudest
+        };
+        assert!(peak(5, 5, true) > 0.05, "{}", peak(5, 5, true));
+        assert_eq!(peak(5, 6, true), 0.0);
+        assert_eq!(peak(5, 5, false), 0.0);
+        assert_eq!(peak(99, 5, true), 0.0, "there is no such channel");
     }
 
     /// What is not worked on because nobody hears it is not missed.

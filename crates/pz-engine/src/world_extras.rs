@@ -313,6 +313,8 @@ pub(crate) fn note_camera(cam: Camera) {
 pub(crate) fn build_cursor(lua: &mut pz_lua_api::LuaManager) {
     pz_lua_api::ghost_tiles::clear();
     GHOSTS.with_borrow_mut(Vec::clear);
+    // What a cursor that is no longer there asked for.
+    let _ = pz_lua_api::world_mannequins::shown::take();
     let Some(cursor) = pz_lua_api::bind_world::dragged(0) else { return };
     let Some(cam) = CAMERA.get() else { return };
     let Some([x, y]) = picked_tile_from_mouse(&cam) else { return };

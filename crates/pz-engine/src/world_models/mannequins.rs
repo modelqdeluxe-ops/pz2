@@ -54,6 +54,10 @@ pub struct MannequinSquare {
     pub world_age_days: f32,
 }
 
+/// [`MannequinSquare::object_id`] of the one that only shows where it would
+/// be put.
+pub const NOT_THERE: u32 = u32::MAX;
+
 /// Output of [`WorldModels::render_mannequin`] for one mannequin in one frame.
 pub struct MannequinDraw {
     /// Model draw into the mannequin's dirty chunk texture, when ready.
@@ -98,15 +102,37 @@ struct CachedMannequin {
     player: AnimationPlayer,
     textures: Option<TextureInput>,
     jobs: Option<Vec<SmartTextureJob>>,
+    /// [`Mannequins::frame`] of the last time it was in view.
+    seen: u64,
 }
+
+/// Frames out of view after which a mannequin is let go.
+const FORGOTTEN: u64 = 1800;
 
 /// Cached posed mannequins owned by [`WorldModels`].
 #[derive(Default)]
 pub(super) struct Mannequins {
     entries: HashMap<MannequinId, CachedMannequin>,
+    frame: u64,
 }
 
 impl Mannequins {
+    /// Another frame: those that have been out of view for long go.
+    pub(super) fn next_frame(&mut self, textures: &mut Vec<pz_render::Texture>) {
+        self.frame += 1;
+        if self.frame % 256 != 0 {
+            return;
+        }
+        let now = self.frame;
+        let old: Vec<MannequinId> =
+            self.entries.iter().filter(|(_, m)| now - m.seen > FORGOTTEN).map(|(id, _)| *id).collect();
+        for id in old {
+            if let Some(m) = self.entries.remove(&id) {
+                retire_slot(m.slot, textures);
+            }
+        }
+    }
+
     /// Build `TextureCreator` jobs for newly built/rebuilt mannequins before
     /// [`WorldModels::prepare`] runs them on the combiner.
     pub(super) fn create_textures(
@@ -259,6 +285,19 @@ pub(crate) fn build_mannequin(
     }
 }
 
+/// The mesh with the bones of the body `model` and where its poses are, when
+/// it does not have those of a person (`ModelScript.animationsMesh`).
+fn own_bones(model: &str, sm: &pz_scripts::ScriptManager) -> Option<(String, Vec<String>)> {
+    use pz_scripts::objects::models::{AnimationsMesh, ModelScript};
+    let model = sm.get::<ModelScript>(pz_scripts::ScriptType::Model, model)?;
+    let model = model.borrow();
+    let name = model.animations_mesh.as_deref().filter(|n| !n.eq_ignore_ascii_case("Human"))?;
+    let bones = sm.get::<AnimationsMesh>(pz_scripts::ScriptType::AnimationMesh, name)?;
+    let bones = bones.borrow();
+    let mesh = bones.mesh_file.clone().filter(|m| !m.trim().is_empty())?;
+    Some((mesh, bones.animation_directories.clone()))
+}
+
 fn resolved_skin_name(man: &IsoMannequin) -> Option<String> {
     let raw = man
         .texture_name
@@ -389,12 +428,12 @@ impl WorldModels {
             worn: visuals.clone(),
             simple_clothing,
         };
-        let id = MannequinId {
-            x: sq.x,
-            y: sq.y,
-            z: sq.z,
-            object_id: sq.object_id,
+        let id = match sq.object_id {
+            // The same one wherever it goes.
+            NOT_THERE => MannequinId { x: 0, y: 0, z: 0, object_id: NOT_THERE },
+            object_id => MannequinId { x: sq.x, y: sq.y, z: sq.z, object_id },
         };
+        let seen = self.mannequins.frame;
         let needs_rebuild = self
             .mannequins
             .entries
@@ -404,7 +443,13 @@ impl WorldModels {
             if let Some(old) = self.mannequins.entries.remove(&id) {
                 retire_slot(old.slot, &mut self.retired_textures);
             }
-            let rig = a.skeleton(man.female, &set).ok_or_else(|| {
+            // A scarecrow or a skeleton has bones of its own.
+            let bones = model_script.as_deref().and_then(|name| own_bones(name, &sm));
+            let rig = match bones {
+                Some((mesh, dirs)) => a.skeleton_for_mesh(&mesh, &dirs, &set),
+                None => a.skeleton(man.female, &set),
+            };
+            let rig = rig.ok_or_else(|| {
                 format!(
                     "mannequin body skeleton is unavailable ({}, female={})",
                     desc.anim_set, man.female
@@ -485,6 +530,7 @@ impl WorldModels {
                     player,
                     textures: Some(textures),
                     jobs: None,
+                    seen,
                 },
             );
             return Ok(MannequinDraw {
@@ -497,8 +543,9 @@ impl WorldModels {
         let entry = self
             .mannequins
             .entries
-            .get(&id)
+            .get_mut(&id)
             .expect("mannequin entry checked above");
+        entry.seen = seen;
         if entry.textures.is_some() || entry.jobs.is_some() {
             return Ok(MannequinDraw {
                 chunk_models: None,

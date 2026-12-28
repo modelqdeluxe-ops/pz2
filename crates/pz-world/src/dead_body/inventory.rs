@@ -41,6 +41,8 @@ pub struct CorpseInventory {
     pub worn: Vec<(String, Option<ItemRef>)>,
     /// `attachedItems`: location and item, as [`Self::worn`].
     pub attached: Vec<(String, Option<ItemRef>)>,
+    /// `primaryHandItem` and `secondaryHandItem`, which are not saved.
+    pub hands: [Option<ItemRef>; 2],
 }
 
 impl CorpseInventory {
@@ -69,6 +71,10 @@ impl Clone for CorpseInventory {
         Self {
             worn: map(&self.worn),
             attached: map(&self.attached),
+            hands: [0, 1].map(|n| {
+                let i = usize::try_from(self.position(&self.hands[n])).ok()?;
+                container.borrow().items.get(i).cloned()
+            }),
             container,
         }
     }
@@ -125,6 +131,7 @@ impl IsoDeadBody {
             container: container.clone(),
             worn,
             attached,
+            hands: [None, None],
         });
         Some(container)
     }
@@ -140,6 +147,7 @@ impl IsoDeadBody {
         if let Some(r) = &mut self.runtime {
             r.worn.clear();
             r.attached.clear();
+            r.hands = [None, None];
             if let Ok(mut container) = r.container.try_borrow_mut() {
                 container.items.clear();
             }
@@ -147,16 +155,17 @@ impl IsoDeadBody {
     }
 
     /// `isEquipped(item)`: `isEquippedClothing(item)` (`wornItems`
-    /// holds it) or `isHandItem(item)`. The port's corpses have no hand
-    /// items. Call after [`Self::runtime_container`].
+    /// holds it) or `isHandItem(item)`. Call after
+    /// [`Self::runtime_container`].
     pub fn is_equipped(&self, item: &ItemRef) -> bool {
         self.runtime.as_ref().is_some_and(|r| {
-            r.worn.iter().any(|(_, i)| i.as_ref().is_some_and(|i| Rc::ptr_eq(i, item)))
+            r.worn.iter().map(|(_, i)| i).chain(&r.hands).flatten().any(|i| Rc::ptr_eq(i, item))
         })
     }
 
     /// `checkClothing(item)`: the worn and attached items that are no
-    /// longer in the container leave `wornItems` and `attachedItems`.
+    /// longer in the container leave `wornItems` and `attachedItems`, and
+    /// the hands what they held.
     pub fn check_clothing(&mut self) {
         let Some(r) = &mut self.runtime else {
             return;
@@ -168,6 +177,11 @@ impl IsoDeadBody {
         };
         r.worn.retain(|(_, item)| inside(item));
         r.attached.retain(|(_, item)| inside(item));
+        for hand in &mut r.hands {
+            if !inside(hand) {
+                *hand = None;
+            }
+        }
     }
 
     /// The container and the worn and attached entries as saving writes

@@ -371,6 +371,16 @@ pub fn translate(key: &str) -> String {
     with_translator(|t| t.get_text(key, &[])).unwrap_or_else(|| key.to_string())
 }
 
+/// `Translator.getItemEvolvedRecipeName(fullType)`: how a dish calls what was
+/// put in it; as the item is called, when it does not say.
+pub(crate) fn evolved_recipe_name(full_type: &str) -> String {
+    let own = |full: &str| {
+        let sm = crate::bind_registry::shared_script_manager();
+        crate::item_picker::find_item(&sm, full).map(|item| item.borrow().display_name())
+    };
+    with_translator_mut(|t| t.get_item_evolved_recipe_name(full_type, own)).unwrap_or_else(|| full_type.to_string())
+}
+
 /// `TextManager.isSdf(font)`.
 pub fn is_distance_font(font: UIFont) -> bool {
     with_tm(|t| t.is_sdf(Some(font))).unwrap_or(false)
@@ -616,8 +626,7 @@ fn register_translator(thread: &mut Thread) {
     });
     t.static_fn("getItemEvolvedRecipeName", |c| {
         let k = key(c, 0);
-        let r = with_translator_mut(|t| t.get_item_evolved_recipe_name(&k, |_| None)).unwrap_or(k);
-        Ok(c.push(r))
+        Ok(c.push(evolved_recipe_name(&k)))
     });
     for (name, f) in [
         (

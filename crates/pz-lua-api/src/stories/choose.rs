@@ -56,6 +56,14 @@ pub(super) fn chunk_arrives(chunk: (i32, i32), new: bool) {
     });
 }
 
+/// Whether all of a building is on the map (`isFullyStreamedIn`).
+pub(super) fn is_whole(id: usize) -> bool {
+    look_at_world(|w| {
+        let (Some(meta), Some(cell)) = (w.meta_grid.as_ref(), w.cell.as_ref()) else { return false };
+        meta.building_defs.get(id).is_some_and(|d| chunks_of(d).all(|c| has_arrived(c) && cell.chunks.contains_key(&c)))
+    })
+}
+
 /// Whether a chunk has come with all it has.
 pub(super) fn has_arrived(chunk: (i32, i32)) -> bool {
     WAITING.with(|w| w.borrow().arrived.contains_key(&chunk))

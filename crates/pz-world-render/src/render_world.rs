@@ -94,7 +94,9 @@ pub fn render_square(
             pz_world::ObjectKind::Trap(t) if t.weapon.is_some() => ObjectKind::WorldInventory,
             _ => ObjectKind::Plain,
         };
-        let world_item = kind == ObjectKind::WorldInventory;
+        // A mannequin is its model (`IsoMannequin.render`), never its sprite.
+        let model = matches!(o.kind, pz_world::ObjectKind::Mannequin(_));
+        let world_item = kind == ObjectKind::WorldInventory || model;
         let sprite = if world_item {
             // `IsoWorldInventoryObject.render` draws its item, never the
             // object's sprite, and not into the chunk's texture: the

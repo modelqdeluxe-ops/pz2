@@ -282,6 +282,13 @@ pub(crate) fn refill(t: &mut Thread, c: &ContainerRef, place: &str) -> LuaResult
     Ok(true)
 }
 
+/// Adds to a container what it would have in another kind of place.
+pub(crate) fn add_more(t: &mut Thread, c: &ContainerRef, place: &str) -> LuaResult<()> {
+    let d = item_picker::shared();
+    let Some(room) = d.rooms.get(place) else { return Ok(()) };
+    fill_container_type(t, &d, Some(room), &Target::new(c), "", &Value::Nil)
+}
+
 /// `fillContainerType(room, container, roomName, chr)`.
 fn fill_container_type(
     t: &mut Thread,

@@ -192,13 +192,13 @@ impl InventoryItem {
         self.food().map_or(0, |f| f.flu_reduction)
     }
 
-    /// Port of `Food.getThirstChange()` (burnt `/ 5`, cooked `/ 1.1`).
+    /// Port of `Food.getThirstChange()` (burnt `/ 5`, cooked `/ 2`).
     pub fn get_thirst_change(&self) -> f32 {
         let Some(f) = self.food() else { return 0.0 };
         if f.burnt {
             f.thirst_change / 5.0
         } else if f.cooked {
-            f.thirst_change / 1.1
+            f.thirst_change / 2.0
         } else {
             f.thirst_change
         }
@@ -210,9 +210,9 @@ impl InventoryItem {
         if f.burnt {
             f.end_change / 3.0
         } else if f.age >= f.off_age as f32 && f.age < f.off_age_max as f32 {
-            f.end_change / 1.3
+            f.end_change / 2.0
         } else if f.cooked {
-            f.end_change * 1.3
+            f.end_change * 2.0
         } else {
             f.end_change
         }

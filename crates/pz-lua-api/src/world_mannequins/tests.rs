@@ -192,3 +192,73 @@ fn wear_keeps_detached_container_and_visual_owner_until_engine_drain() {
     assert!(weak_container.upgrade().is_none());
     assert!(weak_owner.upgrade().is_none());
 }
+
+/// A mannequin that holds two things and wears the first.
+fn dressed() -> (IsoObjectRef, ContainerRef, ItemRef) {
+    let (group, hat) = {
+        let scripts = ScriptManager::new();
+        let hat = scripts.registries.get("item_body_location").unwrap().borrow_mut().register_id("test:hat", false).unwrap();
+        let group = crate::bind_characters::shared_characters().borrow_mut().body_locations.get_group("Human").unwrap();
+        group.borrow_mut().get_or_create_location(Some(hat.clone())).unwrap();
+        (group, hat)
+    };
+    let thing = |name: &str| {
+        pz_inventory::shared::new_item(InventoryItem::create(Rc::new(ItemTemplate::new(ItemClass::Normal, "Base", name)), 1))
+    };
+    let container = SharedContainer::default().into_ref();
+    let (on, off) = (thing("On"), thing("Off"));
+    container.borrow_mut().items.extend([on.clone(), off]);
+    let worn = Rc::new(RefCell::new(WornItems::new(group)));
+    worn.borrow_mut().set_item(Some(hat), Some(on.clone())).unwrap();
+    let mut mannequin = IsoMannequin::new(7);
+    drop(mannequin.install_runtime_inventory(container.clone(), worn));
+    let object = ObjectSlot::new(IsoObject::new(1, ObjectKind::Mannequin(Box::new(mannequin)), None)).ref_handle();
+    (object, container, on)
+}
+
+#[test]
+fn what_it_holds_is_the_container_of_the_object() {
+    let _restore = RestoreCharacters(crate::bind_characters::shared_characters());
+    crate::bind_characters::install_characters(Rc::new(RefCell::new(Default::default())));
+    let (object, container, _) = dressed();
+    crate::bind_world_object::ensure_class(&object, "zombie.iso.objects.IsoMannequin").unwrap();
+    assert_eq!(object.borrow().container_count(), 1);
+    assert_eq!(object.borrow().container_types(), [Some("mannequin".to_string())]);
+    assert!(object.borrow().has_main_container());
+    let main = crate::bind_world_object::main_container(&object).unwrap().unwrap();
+    assert!(Rc::ptr_eq(&main, &container));
+    assert!(!crate::bind_item_container::parent(&container).is_nil());
+}
+
+#[test]
+fn it_stops_wearing_what_is_taken_from_it_and_starts_again_without_anything() {
+    let _restore = RestoreCharacters(crate::bind_characters::shared_characters());
+    crate::bind_characters::install_characters(Rc::new(RefCell::new(Default::default())));
+    let (object, container, on) = dressed();
+    let worn = || deeds::with(&object, |m| m.runtime_worn_items.as_ref().unwrap().borrow().size()).unwrap();
+    deeds::looks_over(&object).unwrap();
+    assert_eq!(worn(), 1);
+    container.borrow_mut().items.retain(|i| !Rc::ptr_eq(i, &on));
+    deeds::looks_over(&object).unwrap();
+    assert_eq!(worn(), 0);
+    deeds::with(&object, |m| {
+        m.pose = Some("pose02".into());
+        m.init = true;
+        deeds::strip(m);
+        assert!(m.pose.is_none() && !m.init);
+        assert!(m.runtime_container.is_some(), "its container is still the same");
+    })
+    .unwrap();
+}
+
+#[test]
+fn what_is_shown_waits_for_the_renderer_once() {
+    let object = ObjectSlot::new(IsoObject::new(1, ObjectKind::Mannequin(Box::new(IsoMannequin::new(7))), None)).ref_handle();
+    shown::show(object.clone(), (3, 4, 0), Some(IsoDirections::E));
+    shown::turn(object.clone(), (5, 6, 0), IsoDirections::W);
+    let all = shown::take();
+    assert_eq!(all.len(), 2);
+    assert!(!all[0].there && all[1].there);
+    assert_eq!((all[1].at, all[1].dir), ((5, 6, 0), Some(IsoDirections::W)));
+    assert!(shown::take().is_empty());
+}

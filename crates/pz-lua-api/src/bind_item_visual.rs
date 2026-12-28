@@ -578,6 +578,47 @@ fn register_item_visual(thread: &mut Thread) {
             Ok(0)
         });
     }
+    type Stain = fn(&mut ItemVisual, usize, f32, usize);
+    let stains: [(&str, Stain); 2] = [("setBlood", ItemVisual::set_blood), ("setDirt", ItemVisual::set_dirt)];
+    for (name, set) in stains {
+        b.method(name, move |c| {
+            let (p, amount) = (part_index(c, 1), num_arg(c, 2) as f32);
+            vis(c, |v, _| set(v, p, amount, 18))?;
+            Ok(0)
+        });
+    }
+    b.method("removePatch", |c| {
+        let p = part_index(c, 1);
+        vis(c, |v, _| v.remove_patch(p))?;
+        Ok(0)
+    });
+    b.method("copyFrom", |c| {
+        let other = match c.arg(1) {
+            Value::Nil => None,
+            Value::Object(o) => {
+                let o = o.as_any().downcast_ref::<ItemVisualObject>().ok_or_else(|| LuaError::runtime("Expected an ItemVisual"))?;
+                Some(o.0.clone())
+            }
+            _ => return Err(LuaError::runtime("Expected an ItemVisual")),
+        };
+        let other = match other {
+            Some(o) => o.try_borrow().map_err(|_| LuaError::runtime("ItemVisual is borrowed"))?.visual.clone(),
+            None => {
+                vis(c, |v, _| *v = ItemVisual::new(""))?;
+                None
+            }
+        };
+        if let Some(other) = other {
+            vis(c, |v, _| *v = other)?;
+        }
+        Ok(0)
+    });
+    b.method("getScriptItem", |c| {
+        let kind = vis(c, |v, _| v.full_type.clone())?;
+        let manager = crate::bind_everyday_globals::call_global(c.thread, "getScriptManager", &[])?;
+        let v = crate::item_tooltip::chr::call_or(c.thread, &manager, "getItem", &[Value::str(&kind)], Value::Nil)?;
+        Ok(c.push(v))
+    });
     b.method("getHolesNumber", |c| {
         let v = vis(c, |v, _| v.get_holes_number())?;
         Ok(c.push(v))

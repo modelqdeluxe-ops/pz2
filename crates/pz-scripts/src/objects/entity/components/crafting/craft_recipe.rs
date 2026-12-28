@@ -930,12 +930,11 @@ impl CraftRecipe {
                 input.item_apply_mode = ItemApplyMode::Keep;
             }
         }
-        let linked =
-            |t: ResourceType| [create, consume].iter().flatten().any(|&i| self.io_lines[i].resource_type() == t);
-        let filtered = linked(ResourceType::Fluid) || linked(ResourceType::Energy);
+        let linked: Vec<_> =
+            [create, consume].iter().flatten().map(|&i| self.io_lines[i].resource_type()).collect();
         let buildable = self.is_buildable_recipe();
         let input = self.input_mut(index);
-        input.resolve_items(sm, recipe_name.as_deref(), buildable, filtered)?;
+        input.resolve_items(sm, recipe_name.as_deref(), buildable, &linked)?;
         // TODO(Fluid): fluids and categories go into the sealed fluid filter;
         // the original throws for unknown fluids. TODO(Energy): likewise for energies.
         input.fluid_filter_sealed = true;

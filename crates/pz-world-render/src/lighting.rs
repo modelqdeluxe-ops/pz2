@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 
 use pz_iso_render::color::ColorInfo as RenderColor;
+use pz_iso_render::world::BuildingId;
 use pz_iso_render::grid::SquareGrid;
 use pz_lighting::jni::{
     detection_range, effective_fatigue, luma_inverted, seam, update_player, ChunkInfo, ChunkLevelLight,
@@ -379,9 +380,24 @@ pub fn full_view() -> bool {
     FULL_VIEW.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A square that is seen and where there is no light.
+fn no_light() -> SquareLight {
+    let mut l = SquareLight::default();
+    l.vis = 7;
+    (l.light_info.r, l.light_info.g, l.light_info.b) = (0.0, 0.0, 0.0);
+    l.vert_light = [0xFF00_0000; 8];
+    l.light_level = 0;
+    l
+}
+
 /// The lighting side of the world: the pz-lighting session, its inputs
 /// built from pz-world and the decoded results per player.
 pub struct WorldLighting {
+    /// `blackedOutBuildings` of each player: those cut away that are too far
+    /// for their rooms to be looked at.
+    blacked_out: [Vec<BuildingId>; 4],
+    /// What is seen in them.
+    darkness: SquareLight,
     /// `None` while [`Self::thread`] has it.
     session: Option<LightingSession>,
     /// `None` works the light out within [`Self::frame`].
@@ -472,6 +488,8 @@ impl WorldLighting {
             next_key: 1,
             levels: FxHashMap::default(),
             sights: RefCell::default(),
+            blacked_out: Default::default(),
+            darkness: no_light(),
             light_source_update: 100.0,
             cache_cleared: [true; 4],
             chunk_maps: [None; 4],
@@ -1234,6 +1252,38 @@ impl WorldLighting {
         Some(&lvl.light.squares[(x.rem_euclid(8) + y.rem_euclid(8) * 8) as usize])
     }
 
+    /// The light a square is drawn in: none in a building that is blacked out.
+    pub fn drawn_light(&self, world: &RenderWorld, player: i32, (x, y, z): (i32, i32, i32)) -> Option<&SquareLight> {
+        let out = &self.blacked_out[player as usize & 3];
+        if !out.is_empty() && world.squares.get(&(x, y, z)).is_some_and(|s| s.cut.building.is_some_and(|b| out.contains(&b))) {
+            return Some(&self.darkness);
+        }
+        self.square_light(player, x, y, z)
+    }
+
+    /// `FBORenderCell.checkBlackedOutBuildings`: of the buildings cut away
+    /// (`collapsed`, with how far the player is from each, squared) those more
+    /// than ten squares off go dark. The chunk levels that look otherwise now.
+    pub fn black_out(&mut self, player: i32, collapsed: &[(BuildingId, f32)], render: &mut RenderWorld) -> Vec<(i32, i32, i32)> {
+        let far: Vec<BuildingId> = collapsed.iter().filter(|(_, d)| *d > 100.0).map(|(b, _)| *b).collect();
+        let last = &mut self.blacked_out[player as usize & 3];
+        if far.len() == last.len() && far.iter().all(|b| last.contains(b)) {
+            return Vec::new();
+        }
+        let last = std::mem::replace(last, far);
+        let now = self.blacked_out[player as usize & 3].clone();
+        let changed = |b: BuildingId| last.contains(&b) != now.contains(&b);
+        let mut out = Vec::new();
+        for (at, level) in render.squares.levels_mut() {
+            if level.iter_mut().any(|(_, s)| s.cut.building.is_some_and(changed)) {
+                level.stamp = 0;
+                out.push(at);
+            }
+        }
+        self.apply(player, render);
+        out
+    }
+
     /// `square.lighting[player].getResultLight(0..resultLightCount())`:
     /// the square's result lights (at most five), as `JNILighting`
     /// decoded them from `getSquareLighting` the last time the square was
@@ -1461,6 +1511,7 @@ impl WorldLighting {
     /// `light_info`, `vert_lights`, `light_level` (`getLightLevel`: the
     /// brightest channel) and the cutaway visibility fields.
     pub fn apply(&self, player: i32, render: &mut RenderWorld) {
+        let blacked_out = &self.blacked_out[player as usize & 3];
         for ((wx, wy, z), level) in render.squares.levels_mut() {
             let Some(lvl) = self.levels.get(&(player, wx, wy, z)) else {
                 continue;
@@ -1472,14 +1523,16 @@ impl WorldLighting {
             let there = self.squares.0.level(wx, wy, z).map_or(0, |l| l.mask());
             for (i, rs) in level.iter_mut().filter(|(i, _)| there & (1 << i) != 0) {
                 let l = &lvl.light.squares[i];
-                let c = l.light_info;
+                let dark = !blacked_out.is_empty() && rs.cut.building.is_some_and(|b| blacked_out.contains(&b));
+                let lit = if dark { &self.darkness } else { l };
+                let c = lit.light_info;
                 rs.light_info = RenderColor {
                     r: c.r,
                     g: c.g,
                     b: c.b,
                     a: c.a,
                 };
-                rs.vert_lights = l.vert_light;
+                rs.vert_lights = lit.vert_light;
                 rs.light_level = c.r.max(c.g).max(c.b);
                 rs.cut.seen = l.seen();
                 rs.cut.can_see = l.can_see();

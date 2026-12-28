@@ -29,6 +29,7 @@ mod thrown;
 mod toxic;
 mod trap;
 mod wet;
+pub(crate) use wet::is_wet;
 #[cfg(test)]
 mod tests;
 
@@ -324,7 +325,6 @@ pub fn end_frame(t: &mut Thread) -> LuaResult<()> {
         }
     }
     thrown::update(t)?;
-    wet::update(t)?;
     let taken = gone.iter().any(|(_, reaches)| reaches.is_some());
     if taken || frame % 300 == 0 {
         generator::forget_missing(t)?;

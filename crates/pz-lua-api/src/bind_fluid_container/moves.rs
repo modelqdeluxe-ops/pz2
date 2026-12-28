@@ -175,6 +175,11 @@ lua_object!(LuaConsume, FluidConsume, CONSUME_CLASS);
 lua_object!(LuaSample, Vec<FluidInstance>, SAMPLE_CLASS);
 lua_object!(LuaProperties, SealedFluidProperties, PROPERTIES_CLASS);
 
+/// A `FluidSample` of a mixture.
+pub(crate) fn sample_value(fluids: Vec<FluidInstance>) -> Value {
+    LuaSample::value(fluids)
+}
+
 fn of<T: 'static, R>(v: &Value, f: impl FnOnce(&T) -> R) -> LuaResult<R> {
     match v {
         Value::Object(o) => o.as_any().downcast_ref::<T>().map(f),

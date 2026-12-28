@@ -31,7 +31,7 @@ use pz_entity::runtime::ComponentBodyMut;
 use pz_entity::ComponentType;
 use pz_inventory::ItemEnv;
 use pz_kahlua::{LuaError, LuaResult, TableRef, Thread, Value};
-use pz_scripts::objects::entity::components::crafting::{CraftRecipe, LuaCall, StartMode};
+use pz_scripts::objects::entity::components::crafting::{CraftRecipe, InputFlag, InputScript, LuaCall, OutputFlag, StartMode};
 use pz_scripts::objects::entity::components::resources::{ResourceIO, ResourceType};
 use pz_scripts::objects::entity::components::spriteconfig::SpriteOverlayConfigScript;
 use pz_scripts::objects::entity::GameEntityScript;
@@ -148,6 +148,14 @@ impl Craft {
 
     fn inputs(&self) -> impl Iterator<Item = &ItemRef> {
         self.applied.iter().flatten()
+    }
+
+    /// What went in by the lines of the recipe that pass `keep`.
+    fn of_lines(&self, keep: impl Fn(&InputScript) -> bool) -> LuaResult<Vec<ItemRef>> {
+        let recipe = self.recipe.downcast::<CraftRecipe>().ok_or_else(npe)?;
+        let recipe = recipe.borrow();
+        let lines = recipe.inputs().zip(&self.applied).filter(|(line, _)| keep(line));
+        Ok(lines.flat_map(|(_, items)| items.iter().cloned()).collect())
     }
 }
 
@@ -274,8 +282,36 @@ fn attempt(t: &mut Thread, recipe: &ScriptRef, items: &[ItemRef]) -> LuaResult<O
     })
 }
 
+/// What the lines of a recipe ask of each thing made, and which of the items
+/// inside those take after.
+type Asked = (Vec<(Vec<OutputFlag>, i32)>, Vec<(InputFlag, ItemRef)>);
+
+fn what_it_asks(craft: &Craft) -> LuaResult<Asked> {
+    let (items, state) = inside(&craft.recipe, &craft.applied, craft.ratio)?;
+    with_recipe(None, &craft.recipe, &items, Some(state), |data, _, _| {
+        data.create_outputs_internal(false)?;
+        let asked = data.st.to_output.iter().filter_map(|o| match o {
+            OutputItem::Create(_, flags, split) => Some((flags.clone(), *split)),
+            _ => None,
+        });
+        let asked = asked.collect();
+        let find = |k: usize| items.iter().find(|i| key(i) == k).cloned();
+        let sources = data.inherit_sources().into_iter().filter_map(|(flag, k)| Some((flag, find(k)?))).collect();
+        Ok((asked, sources))
+    })
+}
+
 /// What comes out of what is already inside (`createRecipeOutputs(true)`).
 fn outputs_of_inputs(recipe: &ScriptRef, applied: &[Vec<ItemRef>], ratio: f32) -> LuaResult<Vec<String>> {
+    let (items, state) = inside(recipe, applied, ratio)?;
+    with_recipe(None, recipe, &items, Some(state), |data, _, _| {
+        data.create_outputs_internal(true)?;
+        Ok(outputs_of(&data.st))
+    })
+}
+
+/// The state of a recipe whose things went in already.
+fn inside(recipe: &ScriptRef, applied: &[Vec<ItemRef>], ratio: f32) -> LuaResult<(Vec<ItemRef>, DataState)> {
     let items: Vec<ItemRef> = applied.iter().flatten().cloned().collect();
     let state = {
         let script = recipe.downcast::<CraftRecipe>().ok_or_else(npe)?;
@@ -287,10 +323,7 @@ fn outputs_of_inputs(recipe: &ScriptRef, applied: &[Vec<ItemRef>], ratio: f32) -
         st.has_tested_inputs = true;
         st
     };
-    with_recipe(None, recipe, &items, Some(state), |data, _, _| {
-        data.create_outputs_internal(true)?;
-        Ok(outputs_of(&data.st))
-    })
+    Ok((items, state))
 }
 
 /// The live machine of an object; `None` when it is not one.
@@ -652,15 +685,20 @@ impl Machine {
             self.show(None)?;
         } else {
             let mut made = Vec::new();
-            for name in &craft.outputs {
+            let (asked, sources) = what_it_asks(craft)?;
+            for (i, name) in craft.outputs.iter().enumerate() {
                 match crate::bind_items::try_create_item(name, 1.0)? {
                     Some(item) => {
                         crate::bind_items::initialise_item(t, &item);
+                        if let Some((flags, split)) = asked.get(i) {
+                            super::logic::finish_made(t, &Value::Nil, &item, flags, *split, &sources)?;
+                        }
                         made.push(item);
                     }
                     None => (t.log)(&format!("machine {}: {name} could not be made", self.entity)),
                 }
             }
+            *craft.made.borrow_mut() = made.clone();
             for (items, moves) in craft.applied.iter().zip(&craft.moves) {
                 if *moves {
                     made.extend(items.iter().cloned());
@@ -673,7 +711,6 @@ impl Machine {
                     None => self.drop_beside(t, item)?,
                 }
             }
-            *craft.made.borrow_mut() = made;
             self.lua_call(t, craft, LuaCall::OnCreate)?;
             self.show(Some(100))?;
         }

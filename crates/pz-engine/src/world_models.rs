@@ -37,7 +37,7 @@ mod animals;
 mod corpses;
 pub use corpses::{CorpseDraw, CorpseSquare};
 mod mannequins;
-pub use mannequins::{MannequinDraw, MannequinId, MannequinSquare};
+pub use mannequins::{MannequinDraw, MannequinId, MannequinSquare, NOT_THERE};
 mod wardrobe;
 use wardrobe::{Patience, Turn, Wardrobe};
 mod world_items;
@@ -663,6 +663,7 @@ impl WorldModels {
             if let Err(e) = self.corpses.create_textures(a, &fs) {
                 eprintln!("ERROR: DeadBodyAtlas: {e}");
             }
+            self.mannequins.next_frame(&mut self.retired_textures);
             if let Err(e) = self.mannequins.create_textures(a, &fs) {
                 eprintln!("ERROR: IsoMannequin.createTextures: {e}");
             }

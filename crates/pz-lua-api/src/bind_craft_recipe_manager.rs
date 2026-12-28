@@ -718,11 +718,11 @@ impl CraftItem for LuaCraftItem {
         let left = (self.item.borrow().get_current_uses() - uses).max(0);
         self.item.borrow_mut().set_current_uses_with(left, Some(env.context()));
     }
-    fn take_fluid(&self, litres: f32) -> LuaResult<()> {
-        if let Some(fluid) = crate::live_animals::view::item_fluid(&self.item.borrow()) {
-            crate::bind_fluid_container::moves::change(&fluid, |f, _| f.take(litres))?;
-        }
-        Ok(())
+    fn take_fluid(&self, litres: f32) -> LuaResult<Vec<pz_entity::fluids::FluidInstance>> {
+        let fluid = crate::live_animals::view::item_fluid(&self.item.borrow());
+        fluid.map_or(Ok(Vec::new()), |fluid| {
+            crate::bind_fluid_container::moves::change(&fluid, |f, _| f.take(litres))
+        })
     }
     fn fluid_container(&self) -> LuaResult<Option<item_status::FluidState>> {
         let Some(fc) = crate::bind_item_container::fluid_container(&self.item.borrow()) else {

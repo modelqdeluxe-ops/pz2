@@ -238,6 +238,36 @@ pub(crate) fn register(thread: &mut Thread) {
         let body = this(c)?;
         container(c, &body)
     });
+    // What it holds, which is also among its things.
+    for (n, get_name, set_name) in [
+        (0, "getPrimaryHandItem", "setPrimaryHandItem"),
+        (1, "getSecondaryHandItem", "setSecondaryHandItem"),
+    ] {
+        get(&b, get_name, move |c| {
+            let body = this(c)?;
+            let body = body.try_borrow().map_err(|_| borrowed())?;
+            let item = body.runtime.as_ref().and_then(|r| r.hands[n].as_ref());
+            Ok(item.map_or(Value::Nil, crate::bind_items::item_value))
+        });
+        b.method(set_name, move |c| {
+            let body = this(c)?;
+            let item = crate::bind_items::item_arg_value(&c.arg(1));
+            let bag = {
+                let mut body = body.try_borrow_mut().map_err(|_| borrowed())?;
+                let bag = body.runtime_container();
+                if let Some(r) = &mut body.runtime {
+                    r.hands[n] = item.clone();
+                }
+                bag
+            };
+            if let (Some(bag), Some(item)) = (bag, item) {
+                if !bag.borrow().items.iter().any(|i| std::rc::Rc::ptr_eq(i, &item)) {
+                    crate::bind_item_container::add_item(c.thread, &bag, Some(item))?;
+                }
+            }
+            Ok(0)
+        });
+    }
     // `getInventoryWeight()`: 0 without a container; else per item the
     // hotbar weight of an attached item not equipped, the equipped weight
     // of an equipped one, or the unequipped weight.

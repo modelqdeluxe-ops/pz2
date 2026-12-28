@@ -465,7 +465,7 @@ pub enum CoreRequest {
 }
 
 /// The game version this port reports (`Core.gameVersion`).
-pub const GAME_VERSION: (i32, i32, &str) = (42, 21, "");
+pub const GAME_VERSION: (i32, i32, &str) = (42, 23, "");
 /// The release git revision string baked into the build.
 pub const GIT_REVISION: &str = "4a0e9546ec";
 

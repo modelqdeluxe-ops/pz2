@@ -358,9 +358,6 @@ fn remove_possible_at(x: i32, y: i32) {
 /// when a stash map is read): the first read of a known stash records the
 /// name and queues its building. Unknown names and repeated reads change
 /// nothing; the possible list is left alone.
-///
-/// TODO(port): `doBuildingStash` for a building that is already fully
-/// streamed in (loot, zombies, barricades, traps).
 pub fn prepare_building_stash(stash_name: &str) {
     let Some(stash) = get_stash(stash_name) else {
         return;
@@ -373,6 +370,17 @@ pub fn prepare_building_stash(stash_name: &str) {
         reg.already_read_map.push(stash_name.to_owned());
         reg.buildings_to_do.push(stash.as_building());
     });
+    crate::stories::map_read();
+}
+
+/// The stashes somebody has a map of and that nobody has prepared yet, with
+/// the place of their building.
+pub(crate) fn to_prepare() -> Vec<(String, i32, i32)> {
+    STASH_STATE.with(|s| s.borrow().buildings_to_do.iter().map(|b| (b.stash_name.clone(), b.building_x, b.building_y)).collect())
+}
+
+pub(crate) fn prepared(name: &str) {
+    STASH_STATE.with(|s| s.borrow_mut().buildings_to_do.retain(|b| b.stash_name != name));
 }
 
 /// Whether `(x, y)` lies strictly inside the building rectangle.

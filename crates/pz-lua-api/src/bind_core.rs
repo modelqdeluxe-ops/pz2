@@ -2068,9 +2068,9 @@ mod tests {
             let world = core.borrow().game_save_world.clone();
             world
         };
-        run(None, "if Core.gameMap ~= 'Muldraugh, KY' then error('field') end");
+        run(Some(22), "if Core.gameMap ~= 'Muldraugh, KY' then error('field') end");
         let world = run(
-            Some(23),
+            None,
             "if Core.gameMap() ~= 'Muldraugh, KY' then error('method') end
              Core.gameSaveWorld('night')
              if Core.gameSaveWorld() ~= 'night' then error('set') end",
@@ -2122,7 +2122,7 @@ mod tests {
             assert(core:getScreenWidth() == 1280 and core:getScreenHeight() == 720)
             assert(core:getGameMode() == GameMode.SANDBOX)
             assert(core:getDebug() == false)
-            assert(core:getVersion() == "42.21.0 4a0e9546ec")
+            assert(core:getVersion() == "42.23.0 4a0e9546ec")
             assert(Core.getTileScale() == 2)
             assert(Core.isLastStand() == false)
 
@@ -2251,7 +2251,7 @@ mod tests {
             assert(core:getKey("Forward") == 0)
 
             local v = core:getGameVersion()
-            assert(v:getMajor() == 42 and v:getMinor() == 21 and tostring(v) == "42.21")
+            assert(v:getMajor() == 42 and v:getMinor() == 23 and tostring(v) == "42.23")
             assert(v:isGreaterThan(core:getBreakModGameVersion()))
 
             local o = core:getOptionByIndex(0)

@@ -231,7 +231,7 @@ Medido desde fuera; falta pasarlo a `FORMAT.md`.
     El origen sigue durante la salida; el destino empieza en longitud − entrada; la posición se queda quieta mientras tanto y
     no hay otra transición hasta el final.
 
-El transmisor (efecto 34) no está hecho.
+El transmisor (efecto 34) lleva cuatro valores: si envía o escucha, el nivel en dB, el canal (0 a 31, comunes a todo) y los altavoces (−1, los que lleguen). El que envía deja pasar su señal igual; el que escucha suma lo del canal a la suya. `World/Ambiance` envía lluvia, viento, pájaros y demás por los canales 0 a 9, y `World/Ambient/Door` y `World/Ambient/Window` los escuchan: es lo de fuera entrando por puertas y ventanas. Lo nuestro escucha el bloque anterior entero.
 
 ## Anexo B. Funciones que faltan
 

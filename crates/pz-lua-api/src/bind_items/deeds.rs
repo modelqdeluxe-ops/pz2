@@ -143,6 +143,24 @@ fn part_allows(t: &mut Thread, part: &ItemRef, attach: bool, args: &[Value; 3]) 
 
 fn base(b: &ClassBuilder) {
     b.method("SynchSpawn", |_| Ok(0));
+    read(b, "isBloody", |i| Value::from(if super::as_loot::is_clothing(i) {
+        i.get_bloodlevel() > 25.0
+    } else {
+        crate::bind_item_name::blood_level(i, env().context().assets()) > 0.25
+    }));
+    read(b, "isDirty", |i| Value::from(super::as_loot::is_clothing(i) && i.get_dirtyness() > 15.0));
+    // `getPlayer()`: the player who has it on them.
+    b.method("getPlayer", |c| {
+        let item = c.arg(0);
+        let outer = call_or(c.thread, &item, "getOutermostContainer", &[], Value::Nil)?;
+        let holder = call_or(c.thread, &outer, "getParent", &[], Value::Nil)?;
+        Ok(c.push(if crate::item_tooltip::chr::is_player(&holder) { holder } else { Value::Nil }))
+    });
+    read(b, "getEvolvedRecipeName", |i| Value::from(crate::bind_text::evolved_recipe_name(&i.get_full_type())));
+    read(b, "getInverseCoughProbability", |i| f64::from(script(i, |s| s.inverse_cough_probability).unwrap_or(0)).into());
+    read(b, "getInverseCoughProbabilitySmoker", |i| f64::from(script(i, |s| s.inverse_cough_probability_smoker).unwrap_or(0)).into());
+    write(b, "setFatigueChange", |i, c| if let ItemKind::Food(x) = &mut i.kind { x.fatigue_change = num_arg(c, 1) as f32 });
+    write(b, "incrementCondition", |i, c| i.condition += int_arg(c, 1));
     read(b, "canStoreWater", |i| Value::from(script(i, |s| s.can_store_water).unwrap_or(false)));
     read(b, "getAlcoholPower", |i| f(i.template.alcohol_power));
     read(b, "getBandagePower", |i| f(script(i, |s| s.bandage_power).unwrap_or(0.0)));
@@ -472,6 +490,25 @@ fn restores(i: &InventoryItem, level: i32, part: usize, fabric: i8) -> bool {
 }
 
 fn clothing(b: &ClassBuilder) {
+    // `setNoFilter()`, `setNoTank()`: the mask without it, and its picture.
+    for (name, tags, note, crafted, picture) in [
+        ("setNoFilter", &["base:gasmask", "base:respirator", "base:improvisedgasmask"][..], "filterType",
+            "Base.Hat_ImprovisedGasMask", "Item_GasMask_Crafted"),
+        ("setNoTank", &["base:scba"][..], "tankType", "Base.SCBA", "Item_SCBA"),
+    ] {
+        b.method(name, move |c| {
+            let item = this(c)?;
+            if !tags.iter().any(|tag| item.borrow().has_tag(tag)) {
+                return Ok(0);
+            }
+            let notes = pz_inventory::moddata::get_mod_data_ref(&item).map_err(|error| error.to_lua_error())?;
+            notes.set_str(note, Value::Nil);
+            if item.borrow().get_full_type() == crafted {
+                notes.set_str("customInventoryIcon", Value::str(picture));
+            }
+            Ok(0)
+        });
+    }
     read(b, "canBe3DRender", |i| Value::from(i.template.static_model.is_some() || i.template.world_static_model.is_some()
         || script(i, |s| s.clothing_item.is_some()).unwrap_or(false)));
     read(b, "getClothingExtraSubmenu", |i| script_text(i, |s| s.clothing_extra_submenu.clone()));
@@ -818,6 +855,8 @@ fn foods(b: &ClassBuilder) {
     read(b, "getCookingTime", |i| food(i, |x| x.cooking_time));
     // The hours left until thawed, at the rate of the frozen share left.
     read(b, "getMeltingTime", |i| food(i, |x| x.freezing_time));
+    write(b, "setOffAge", |i, c| if let ItemKind::Food(x) = &mut i.kind { x.off_age = int_arg(c, 1) });
+    write(b, "setOffAgeMax", |i, c| if let ItemKind::Food(x) = &mut i.kind { x.off_age_max = int_arg(c, 1) });
     write(b, "setHeat", |i, c| if let ItemKind::Food(x) = &mut i.kind { x.heat = num_arg(c, 1) as f32 });
     write(b, "setChef", |i, c| if let ItemKind::Food(x) = &mut i.kind { x.chef = str_arg(c, 1).map(|s| s.to_string()) });
     write(b, "multiplyFoodValues", |i, c| if let ItemKind::Food(x) = &mut i.kind {

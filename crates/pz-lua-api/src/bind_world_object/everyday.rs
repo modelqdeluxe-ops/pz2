@@ -6,6 +6,7 @@ use super::*;
 use crate::bind_misc_classes::Vector2;
 use crate::bind_world::everyday_squares::{is_bush, is_grass, is_ore, is_stump};
 use crate::expose::{bool_arg, int_arg, num_arg, str_arg, ClassBuilder};
+use crate::item_tooltip::chr::call_or;
 use pz_kahlua::NativeCall;
 use pz_world::objects::{IsoSpriteInstance, ObjectName, ObjectOutlineState, OverlaySprite, SpriteName};
 use pz_world::square::EdgeFacing;
@@ -440,15 +441,19 @@ fn register_containers(b: &ClassBuilder) {
         Ok(c.push(v))
     });
     // `(item or type [, random rotation])`: on the table, not on the floor.
-    for name in ["addItemToObjectSurface", "spawnItemToObjectSurface"] {
-        b.method(name, |c| {
+    // `(kind, turned any way, only where one could reach it)`.
+    for (name, spawned) in [("addItemToObjectSurface", false), ("spawnItemToObjectSurface", true)] {
+        b.method(name, move |c| {
+            let object = receiver_object(c)?;
             let Some(((x, y, z), _)) = place(c)? else { return Ok(c.push(Value::Nil)) };
-            let height = f64::from(ask(c, surface)?) / 96.0;
-            let square = crate::bind_world::square_value(x, y, z);
-            let add = c.thread.table_get(&square, &Value::str("AddWorldInventoryItem"))?;
-            let args = [square, c.arg(1), Value::Num(0.5), Value::Num(0.5), Value::Num(height)];
-            let item = c.thread.call1(&add, &args)?;
-            Ok(c.push(item))
+            let kind = match c.arg(1) {
+                Value::Nil => return Ok(c.push(Value::Nil)),
+                Value::Str(s) => s.to_string(),
+                key => call_or(c.thread, &key, "toString", &[], Value::Nil)?.as_str().unwrap_or_default().to_string(),
+            };
+            let (turned, checked) = (bool_arg(c, 2), spawned && bool_arg(c, 3));
+            let on = crate::stories::on_top_of(c.thread, (x, y, z), &object, &kind, (turned, spawned, checked))?;
+            Ok(c.push(on.map_or(Value::Nil, |i| crate::bind_items::item_value(&i))))
         });
     }
 }

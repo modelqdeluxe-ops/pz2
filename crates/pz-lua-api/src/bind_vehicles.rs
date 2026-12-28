@@ -236,7 +236,8 @@ fn register_vehicle(thread: &mut Thread) {
     }
     // Nor water, nor fuel to pump, nor containers other than its parts'.
     b.method("getAttachedAnimSprite", |c| Ok(c.push(Value::Nil)));
-    for name in ["hasFluid", "hasComponent", "isGrave"] {
+    b.method("getObjectIndex", |c| Ok(c.push(-1)));
+    for name in ["hasFluid", "hasComponent", "isGrave", "checkObjectPowered"] {
         b.method(name, |c| Ok(c.push(false)));
     }
     for name in ["getPipedFuelAmount", "getContainerCount"] {

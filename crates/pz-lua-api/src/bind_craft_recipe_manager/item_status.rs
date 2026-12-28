@@ -151,8 +151,8 @@ pub trait CraftItem {
     /// Takes `uses` of the item, or `litres` of what it holds: what a line
     /// that consumes from the item does when the recipe is really made.
     fn take_uses(&self, _uses: i32) {}
-    fn take_fluid(&self, _litres: f32) -> LuaResult<()> {
-        Ok(())
+    fn take_fluid(&self, _litres: f32) -> LuaResult<Vec<pz_entity::fluids::FluidInstance>> {
+        Ok(Vec::new())
     }
 }
 
@@ -216,11 +216,8 @@ fn is_fluid_match(input: &InputScript, fc: &FluidState) -> LuaResult<bool> {
     Ok(true)
 }
 
-/// `InputScript.containsItem(item)`: `itemScriptCache.contains(item)`. The
-/// original's `OnPostWorldDictionaryInit` adds the items of each input tag
-/// (`ItemTags.getItemsForTag`) to that cache after the listed items; the
-/// port's cache has only the listed items yet (TODO(ItemTags) in
-/// `InputScript::resolve_items`), so the tags are tested here.
+/// `InputScript.containsItem(item)`: one of the items its line names, or
+/// one with a tag it asks for.
 pub fn contains_item(input: &InputScript, script_item: &Rc<RefCell<Item>>) -> bool {
     input.possible_input_items().iter().any(|s| s.downcast::<Item>().is_some_and(|s| Rc::ptr_eq(&s, script_item)))
         || is_tag_item(input, script_item)
@@ -424,6 +421,8 @@ pub struct InputCache {
     pub applied: Vec<usize>,
     /// `fluidConsumed`.
     pub fluid_consumed: f32,
+    /// `fluidSample`: a taste of what was really poured.
+    pub fluid_sample: Vec<pz_entity::fluids::FluidInstance>,
     /// `moveToOutputs`.
     pub move_to_outputs: bool,
 }
@@ -433,6 +432,7 @@ impl InputCache {
     pub fn soft_reset(&mut self) {
         self.applied.clear();
         self.fluid_consumed = 0.0;
+        self.fluid_sample.clear();
     }
 
     /// `clearCache()`: `softReset` and `moveToOutputs`.
@@ -525,17 +525,19 @@ fn consume_item_tests(
         if !ok {
             return Ok(false);
         }
-        if let Some(c) = cache {
-            c.fluid_consumed = poured;
-        }
+        let mut sample = None;
         // Really made: the uses or the litres leave the item, unless the
         // line only needs them there.
         if !test && !from.is_keep() {
             match from.resource_type() {
-                ResourceType::Fluid => item.take_fluid(poured - already)?,
+                ResourceType::Fluid => sample = Some(item.take_fluid(poured - already)?),
                 ResourceType::Item | ResourceType::Energy => item.take_uses((from.amount() as i32).max(1)),
                 ResourceType::Any => {}
             }
+        }
+        if let Some(c) = cache {
+            c.fluid_consumed = poured;
+            c.fluid_sample = sample.unwrap_or_default();
         }
     }
     if input.has_create_to_item() {

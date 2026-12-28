@@ -1726,7 +1726,7 @@ fn register_food(thread: &mut Thread) {
         i.is_b_dangerous_uncooked()
     ));
     get!(b, "getOnEat", |i| opt_str(i.get_on_eat()));
-    get!(b, "getThirstChange", |i| food(&i, |x| x.thirst_change));
+    get!(b, "getThirstChange", |i| f(i.get_thirst_change()));
     get!(b, "getCalories", |i| food(&i, |x| x.calories));
     get!(b, "getProteins", |i| food(&i, |x| x.proteins));
     get!(b, "getLipids", |i| food(&i, |x| x.lipids));
@@ -1749,6 +1749,9 @@ fn register_food(thread: &mut Thread) {
     set_food!("setCarbohydrates", carbohydrates);
     set_food!("setHungChange", hung_change);
     set_food!("setBaseHunger", base_hunger);
+    set_food!("setThirstChange", thirst_change);
+    set_food!("setUnhappyChange", unhappy_change);
+    set_food!("setBoredomChange", boredom_change);
     get!(b, "getHeat", |i| food(&i, |x| x.heat));
     get!(b, "getPainReduction", |i| food(&i, |x| x.pain_reduction));
     get!(b, "getEndChange", |i| food(&i, |x| x.end_change));

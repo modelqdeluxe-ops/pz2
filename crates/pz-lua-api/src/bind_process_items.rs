@@ -116,7 +116,6 @@ pub fn remove_container_items(container: &pz_inventory::shared::ContainerRef) ->
     Ok(())
 }
 
-/// Moves `current` toward `target` by `step`, snapping to `target` within one step.
 /// The items `IsoChunk.removeFromWorld` takes off the list with a part of
 /// the map: those in its furniture, in its corpses and on its floor. They
 /// are made again when that part is read again.
@@ -143,154 +142,83 @@ pub fn remove_chunk_items(wx: i32, wy: i32) {
     }
 }
 
-fn step_heat(current: f32, target: f32, step: f32) -> f32 {
-    if !current.is_finite() || !target.is_finite() || step <= 0.0 {
-        return current;
-    }
-    let next = if current < target {
-        (current + step).min(target)
-    } else if current > target {
-        (current - step).max(target)
-    } else {
-        target
-    };
-    next.clamp(0.02, 3.0)
+thread_local! {
+    /// What has gone into a bag or a cupboard since the last pass.
+    static ADDED: RefCell<Vec<ItemRef>> = const { RefCell::new(Vec::new()) };
+    /// The minute of the last pass.
+    static MINUTE: std::cell::Cell<i32> = const { std::cell::Cell::new(-1) };
 }
 
-/// `IsoCell.ProcessItems()`: steps real runtime `InventoryItem` updates
-/// (Food aging/freezing/heat/cooking via [`crate::bind_item_age`], Drainable
-/// and base item heat convergence) and queues items whose `finishupdate()`
-/// returns `true` for removal by the trailing `ProcessRemoveItems`.
+/// `addToProcessItems()` of an item that has just been put somewhere: it is
+/// taken up, with what it has inside, at the start of the next pass.
+pub(crate) fn put_away(item: &ItemRef) {
+    ADDED.with(|a| a.borrow_mut().push(item.clone()));
+}
+
+fn take_up(queues: &pz_world::process_items::ProcessItemQueues) {
+    let mut new = ADDED.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    if new.is_empty() {
+        return;
+    }
+    let mut at = 0;
+    while let Some(item) = new.get(at).cloned() {
+        at += 1;
+        let inside = item.try_borrow().ok().and_then(|i| pz_inventory::shared::inventory_of(&i));
+        if let Some(inside) = inside {
+            new.extend(inside.borrow().items.iter().cloned());
+        }
+    }
+    let client = crate::bind_core::shared_core().borrow().is_client;
+    queues.add_all(new, client);
+}
+
+/// `IsoCell.ProcessItems()`: every item on the list does what it does by
+/// itself (see [`turn`]); those that are done leave it. The lamps and the
+/// like of the players run whether they are on it or not.
 pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<String> {
     let queues = crate::bind_world::look_at_world(|w| w.cell.as_ref().map(|c| c.process_items.clone()));
     let Some(queues) = queues else {
+        ADDED.with(|a| a.borrow_mut().clear());
         return Vec::new();
     };
-    let size = queues.items.borrow().len();
-    if size == 0 {
-        return Vec::new();
-    }
-    let world_age_hours = crate::bind_climate::shared_game_time()
-        .borrow()
-        .world_age_hours() as f32;
-    let cur_minute = (world_age_hours * 60.0) as i32;
-    let heat_step = 0.001 * multiplier.max(0.0);
+    take_up(&queues);
+    let minute = crate::bind_climate::shared_game_time().borrow().minutes();
+    let mut turn = turn::Turn::new(multiplier.max(0.0), MINUTE.with(|m| m.replace(minute)) != minute);
     let mut errors = Vec::new();
-
+    let size = queues.items.borrow().len();
     for index in 0..size {
         let entry = queues.items.borrow().get(index).cloned().flatten();
         let Some(item) = entry else { continue };
-
-        let class = match item.try_borrow() {
-            Ok(it) => it.template.class,
-            Err(_) => continue,
-        };
-
-        // Alarm clocks are handled by the alarm clock updater; keep them
-        // intact here.
-        if matches!(
-            class,
-            pz_inventory::ItemClass::AlarmClock | pz_inventory::ItemClass::AlarmClockClothing
-        ) {
-            continue;
-        }
-
-        let container = pz_inventory::shared::outermost_container_of(&item);
-        let target_temp = container
-            .as_ref()
-            .and_then(|c| crate::bind_item_container::temperature(thread, c).ok())
-            .unwrap_or(1.0);
-
-        let finished = match class {
-            pz_inventory::ItemClass::Food => {
-                // Full Build 42.22 Food.updateAge / updateFreezing when
-                // SandboxOptions is available (minimal headless fixtures
-                // without projectzomboid.jar skip sandbox-backed aging).
-                if crate::bind_sandbox::instance(thread).is_ok() {
-                    if let Err(err) = crate::bind_item_age::update_age(thread, &item, None) {
-                        let is_npe = matches!(
-                            &err,
-                            LuaError::Runtime {
-                                class: "java.lang.NullPointerException",
-                                ..
-                            }
-                        );
-                        if !is_npe {
-                            errors.push(format!("Food.updateAge: {err}"));
-                        }
-                    }
-                }
-                match item.try_borrow_mut() {
-                    Ok(mut it) => {
-                        let minutes_to_burn = it
-                            .template
-                            .script
-                            .as_ref()
-                            .map_or(120.0, |s| s.0.borrow().minutes_to_burn as f32);
-                        if let pz_inventory::ItemKind::Food(food) = &mut it.kind {
-                            food.heat = step_heat(food.heat, target_temp, heat_step);
-                            if food.last_cook_minute != cur_minute {
-                                if food.last_cook_minute >= 0 && cur_minute > food.last_cook_minute {
-                                    let mins = (cur_minute - food.last_cook_minute) as f32;
-                                    if food.is_cookable && food.heat > 1.6 {
-                                        food.cooking_time += mins;
-                                        if !food.cooked
-                                            && food.minutes_to_cook > 0.0
-                                            && food.cooking_time >= food.minutes_to_cook
-                                        {
-                                            food.cooked = true;
-                                        }
-                                        if !food.burnt
-                                            && minutes_to_burn > 0.0
-                                            && food.cooking_time >= minutes_to_burn
-                                        {
-                                            food.burnt = true;
-                                            food.cooked = false;
-                                        }
-                                    }
-                                }
-                                food.last_cook_minute = cur_minute;
-                            }
-                            container.is_none()
-                                && (food.heat - 1.0).abs() <= 1e-5
-                                && !food.frozen
-                                && food.freezing_time <= 0.0
-                                && food.off_age_max >= 1_000_000_000
-                        } else {
-                            false
-                        }
-                    }
-                    Err(_) => false,
-                }
+        match turn.update(thread, &item) {
+            Ok(turn::Then::Stays) => (),
+            Ok(turn::Then::Done) => queues.queue_remove(Some(item)),
+            Err(e) => {
+                let kind = item.try_borrow().map(|i| i.get_full_type()).unwrap_or_default();
+                errors.push(format!("{kind}: {e}"));
+                // Once is enough to know.
+                queues.queue_remove(Some(item));
             }
-            pz_inventory::ItemClass::Drainable => match item.try_borrow_mut() {
-                Ok(mut it) => {
-                    let heat = step_heat(it.drainable_heat.unwrap_or(1.0), target_temp, heat_step);
-                    it.drainable_heat = Some(heat);
-                    !it.activated
-                        && (heat - target_temp).abs() <= 1e-5
-                        && (target_temp - 1.0).abs() <= 1e-5
-                }
-                Err(_) => false,
-            },
-            pz_inventory::ItemClass::Radio => false,
-            _ => match item.try_borrow_mut() {
-                Ok(mut it) => {
-                    it.item_heat = step_heat(it.item_heat, target_temp, heat_step);
-                    !it.activated
-                        && (it.item_heat - target_temp).abs() <= 1e-5
-                        && (target_temp - 1.0).abs() <= 1e-5
-                }
-                Err(_) => false,
-            },
-        };
-
-        if finished {
-            queues.queue_remove(Some(item));
         }
+    }
+    for n in 0..4 {
+        let Some(player) = crate::bind_players::player(n) else { continue };
+        let me = crate::bind_character_sim::character_value(&player);
+        if let Err(e) = turn::has_on_them(&mut turn, thread, n as i32, &me) {
+            errors.push(format!("the things of player {n}: {e}"));
+        }
+    }
+    if let Err(e) = sizzle::update(&mut turn, thread) {
+        errors.push(format!("cooking sounds: {e}"));
     }
     errors
 }
 
+pub(crate) mod cooking;
+pub(crate) mod eggs;
+pub(crate) mod sizzle;
+mod turn;
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turn_tests;

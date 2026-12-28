@@ -214,22 +214,7 @@ fn constructors(t: &mut Thread) {
         let sprite = sprite_arg(c, 2)?;
         made(c, 1, ObjectKind::Mannequin(Box::new(IsoMannequin::new(BODY_PARTS))), sprite)
     });
-    mannequin.method("getMannequinScriptName", |c| {
-        let object = receiver_object(c)?;
-        let name = match &object.try_borrow().map_err(|_| borrowed("IsoMannequin"))?.kind {
-            ObjectKind::Mannequin(m) => m.mannequin_script_name.clone(),
-            _ => None,
-        };
-        Ok(c.push(name.map(Value::from).unwrap_or_default()))
-    });
-    mannequin.method("setMannequinScriptName", |c| {
-        let name = str_arg(c, 1).map(|s| s.to_string());
-        let object = receiver_object(c)?;
-        if let ObjectKind::Mannequin(m) = &mut object.try_borrow_mut().map_err(|_| borrowed("IsoMannequin"))?.kind {
-            m.mannequin_script_name = name;
-        }
-        Ok(0)
-    });
+    crate::world_mannequins::deeds::register(t);
     let glass = expose_class(t, "zombie.iso.objects.IsoBrokenGlass", Some(ISO_OBJECT));
     glass.static_fn("new", |c| {
         let pick = crate::bind_misc::random_below(4);
@@ -290,10 +275,7 @@ fn openings(t: &mut Thread) {
         });
         b.method("addRandomBarricades", |c| {
             let this = c.arg(0);
-            let barricade = barricade(c.thread, &this)?;
-            for _ in 0..=crate::bind_misc::random_below(4) {
-                call_or(c.thread, &barricade, "addPlank", &[Value::Nil, Value::Nil], Value::Nil)?;
-            }
+            some_boards(c.thread, &this)?;
             Ok(0)
         });
         // `addBarricadesFromCraftRecipe(chr, items, recipeData, opposite)`:
@@ -326,6 +308,33 @@ fn openings(t: &mut Thread) {
         });
     }
 }
+/// `addRandomBarricades()`: from one to three boards outside a door or a
+/// window that gives to the street, and a sheet on a window upstairs.
+fn some_boards(t: &mut Thread, object: &Value) -> LuaResult<()> {
+    let indoors = |t: &mut Thread, square: &Value| Ok::<_, LuaError>(!call_or(t, square, "getRoom", &[], Value::Nil)?.is_nil());
+    let own = call_or(t, object, "getSquare", &[], Value::Nil)?;
+    let across = indoors(t, &own)?;
+    let outside = if across { call_or(t, object, "getOppositeSquare", &[], Value::Nil)? } else { own };
+    let street = !outside.is_nil() && !indoors(t, &outside)?;
+    let window = crate::item_tooltip::chr::instance_of(object, "zombie.iso.objects.IsoWindow");
+    let floor = call_or(t, object, "getZ", &[], Value::Num(0.0))?.as_num().unwrap_or(0.0);
+    if street && (!window || floor == 0.0) {
+        let barricade = barricade_on(t, object, across)?;
+        if !barricade.is_nil() {
+            for _ in 0..1 + crate::bind_misc::random_below(3) {
+                call_or(t, &barricade, "addPlank", &[Value::Nil, Value::Nil], Value::Nil)?;
+            }
+        }
+    } else if window {
+        call_or(t, object, "addSheet", &[Value::Nil], Value::Nil)?;
+        let sheet = call_or(t, object, "HasCurtains", &[], Value::Nil)?;
+        if !sheet.is_nil() {
+            call_or(t, &sheet, "ToggleDoor", &[Value::Nil], Value::Nil)?;
+        }
+    }
+    Ok(())
+}
+
 fn barricade(t: &mut Thread, object: &Value) -> LuaResult<Value> {
     barricade_on(t, object, false)
 }

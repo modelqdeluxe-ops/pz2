@@ -1,6 +1,13 @@
-//! `zombie.scripting.logic.RecipeCodeOnTest`: the Java `OnTest` functions
-//! that recipe scripts name (`OnTest = RecipeCodeOnTest.<name>`). Only
-//! `genericPacking` is ported; the other names stay unbound.
+//! The functions of the game that recipe scripts name: here
+//! `zombie.scripting.logic.RecipeCodeOnTest`, whether an item will do
+//! (`OnTest = RecipeCodeOnTest.<name>`); what a recipe does when it is made,
+//! what some foods do when eaten and when cooked, in the modules inside.
+
+mod deed;
+mod on_create;
+mod on_eat;
+#[cfg(test)]
+mod tests;
 
 use crate::bind_items::ItemRef;
 use crate::expose::expose_class;
@@ -14,7 +21,15 @@ use std::rc::Rc;
 pub const RECIPE_CODE_ON_TEST_CLASS: &str = "zombie.scripting.logic.RecipeCodeOnTest";
 
 pub(super) fn register(thread: &mut Thread, sm: Rc<ScriptManager>) {
+    on_create::register(&expose_class(thread, "zombie.scripting.logic.RecipeCodeOnCreate", None));
+    on_eat::register(&expose_class(thread, "zombie.scripting.logic.RecipeCodeOnEat", None));
+    on_eat::register_cooked(&expose_class(thread, "zombie.scripting.logic.RecipeCodeOnCooked", None));
     let b = expose_class(thread, RECIPE_CODE_ON_TEST_CLASS, None);
+    // `openFire`: a lit one within two squares.
+    b.static_fn("openFire", |c| {
+        let v = open_fire(c.thread, &c.arg(1))?;
+        Ok(c.push(v))
+    });
     b.static_fn("genericPacking", move |c| {
         let item = crate::bind_world_object::item_argument(&c.arg(0))?;
         let v = generic_packing(c.thread, &sm, &item)?;
@@ -105,6 +120,39 @@ pub(super) fn register(thread: &mut Thread, sm: Rc<ScriptManager>) {
         };
         Ok(c.push(!i.has_tag("base:buildingkey") || key_id != -1))
     });
+}
+
+fn open_fire(t: &mut Thread, chr: &Value) -> LuaResult<bool> {
+    use crate::item_tooltip::chr::{call_or, instance_of};
+    let list = |v: &Value| match v {
+        Value::Object(o) => o.as_any().downcast_ref::<crate::bind_java_util::JavaList>().map(|l| l.snapshot()),
+        _ => None,
+    };
+    let square = call_or(t, chr, "getCurrentSquare", &[], Value::Nil)?;
+    let around = call_or(t, &square, "getRadius", &[Value::Num(2.0)], Value::Nil)?;
+    for square in list(&around).unwrap_or_default() {
+        let objects = call_or(t, &square, "getObjects", &[], Value::Nil)?;
+        for object in list(&objects).unwrap_or_default() {
+            let lit = if ["IsoFireplace", "IsoBarbecue"]
+                .iter()
+                .any(|class| instance_of(&object, &format!("zombie.iso.objects.{class}")))
+            {
+                call_or(t, &object, "isLit", &[], Value::Bool(false))?
+            } else if instance_of(&object, "zombie.iso.objects.IsoThumpable") {
+                match call_or(t, &object, "getModData", &[], Value::Nil)? {
+                    Value::Table(notes) => notes.get_str("isLit"),
+                    _ => Value::Nil,
+                }
+            } else {
+                Value::Nil
+            };
+            if lit.truthy() {
+                return Ok(true);
+            }
+        }
+    }
+    let square = call_or(t, chr, "getSquare", &[], Value::Nil)?;
+    Ok(call_or(t, &square, "hasAdjacentFireObject", &[], Value::Bool(false))?.truthy())
 }
 
 /// `item.<name>(args)` through the item's binding.

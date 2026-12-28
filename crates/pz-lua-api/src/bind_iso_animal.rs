@@ -11,6 +11,7 @@ mod act;
 mod ask;
 pub(crate) mod carry;
 mod globals;
+pub(crate) use globals::made;
 
 use std::any::Any;
 use std::cell::RefCell;

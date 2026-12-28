@@ -25,7 +25,7 @@ impl LuaObject for LuaBehavior {
 
 /// `new IsoAnimal(cell, x, y, z, type, breed, skeleton)`: `None` when there
 /// is no world or the game has no such animal.
-pub(super) fn made(
+pub(crate) fn made(
     at: (f32, f32, f32),
     kind: &str,
     breed: &Value,

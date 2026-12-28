@@ -511,15 +511,6 @@ impl<'t> Stage<'t> {
         house.rooms.iter().find(|r| r.is(name) && !self.for_kids(house, r))
     }
 
-    /// One of the containers of the building of these kinds.
-    pub fn container_in(&mut self, house: &House, kinds: &[&str]) -> LuaResult<Option<(At, ContainerRef)>> {
-        let mut all = Vec::new();
-        for at in house.rooms.iter().flat_map(Room::squares).filter(|&at| there(at)) {
-            all.extend(containers_on(at).into_iter().filter(|(_, c)| kinds.contains(&c.borrow().kind.as_str())));
-        }
-        Ok((!all.is_empty()).then(|| all.swap_remove(roll(all.len() as i32) as usize)))
-    }
-
     // ---- things ----
 
     /// Whether the sandbox leaves things of this kind in the stories.
@@ -647,9 +638,19 @@ impl<'t> Stage<'t> {
         if !self.left_in(kind) || !self.reachable(thing.at)? {
             return Ok(None);
         }
+        self.rests(kind, thing, true, true)
+    }
+
+    /// The same, whatever there is around it: `turned` any way, and as if
+    /// somebody had `used` it (`addItemToObjectSurface`).
+    pub fn rests(&mut self, kind: &str, thing: &Thing, turned: bool, used: bool) -> LuaResult<Option<ItemRef>> {
         let Some(item) = self.make(kind)? else { return Ok(None) };
-        as_loot::turned(&item);
-        self.lived_in(&item)?;
+        if turned {
+            as_loot::turned(&item);
+        }
+        if used {
+            self.lived_in(&item)?;
+        }
         let (x, y) = hand_place(thing.facing);
         self.lay(&item, thing.at, (x, y, thing.top), true)?;
         Ok(Some(item))
@@ -767,24 +768,6 @@ impl<'t> Stage<'t> {
             }
         }
         Ok(all)
-    }
-
-    /// Hangs something on somebody; `also` is in their pockets.
-    pub fn wears(&mut self, who: &LuaGameCharacterRef, place: &str, kind: &str, also: Option<&str>) -> LuaResult<()> {
-        let Some(item) = self.make(kind)? else { return Ok(()) };
-        let max = item.borrow().condition_max;
-        crate::bind_items::outcomes::set_condition(self.t, &item, between(2.max(max - 5), max.max(3)).min(max))?;
-        if as_loot::is_weapon(&item) {
-            as_loot::bullets(&item);
-        }
-        let value = character_value(who);
-        self.call(&value, "setAttachedItem", &[Value::str(place), item_value(&item)])?;
-        if let Some(also) = also {
-            if let Some(also) = self.make(also)? {
-                carries(who, &also);
-            }
-        }
-        Ok(())
     }
 
     /// Somebody dead on a square (`createRandomDeadBody`).
@@ -1067,22 +1050,6 @@ pub(crate) fn sprites_on(at: At) -> Vec<String> {
         Ok(square.objects.iter().filter_map(|o| w.env().sprite_name(&o.borrow())).collect())
     })
     .unwrap_or_default()
-}
-
-/// The containers of the furniture of a square.
-pub(crate) fn containers_on(at: At) -> Vec<(At, ContainerRef)> {
-    look_at_world(|w| {
-        let Some(square) = w.cell.as_ref().and_then(|c| c.get_grid_square(at.0, at.1, at.2)) else { return Vec::new() };
-        let square = square.borrow();
-        let mut all = Vec::new();
-        for o in square.objects.iter() {
-            let o = o.borrow();
-            if let Some(live) = &o.runtime_containers {
-                all.extend(live.iter().map(|c| (at, c.clone())));
-            }
-        }
-        all
-    })
 }
 
 /// The number of the building of a square.

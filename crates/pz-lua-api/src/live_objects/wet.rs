@@ -1,73 +1,14 @@
-//! Wet towels and cloths: they dry by themselves in the pockets and bags of
-//! the players, and in a dryer.
+//! Wet towels and cloths, which dry by themselves wherever they are
+//! (`bind_process_items`) and sooner in a dryer.
 
 use super::*;
-use crate::bind_items::{item_arg_value, item_value};
+use crate::bind_items::item_arg_value;
 use crate::expose::{expose_class, num_arg};
 use pz_inventory::item::ItemKind;
 
 const ITEM: &str = "zombie.inventory.InventoryItem";
-/// How much `getMultiplier()` adds up between two looks: about a second.
-const LOOK: f32 = 48.0;
-
-thread_local! {
-    static SINCE: Cell<f32> = const { Cell::new(0.0) };
-}
-
-fn is_wet(item: &pz_inventory::InventoryItem) -> bool {
+pub(crate) fn is_wet(item: &pz_inventory::InventoryItem) -> bool {
     item.wet_cooldown >= 0.0 && trap::script(item, |s| s.is_wet).unwrap_or(false)
-}
-
-pub(super) fn update(t: &mut Thread) -> LuaResult<()> {
-    let since = SINCE.with(|s| {
-        s.set(s.get() + multiplier());
-        s.get()
-    });
-    if since < LOOK {
-        return Ok(());
-    }
-    SINCE.with(|s| s.set(0.0));
-    for player in (0..4).filter_map(crate::bind_players::player) {
-        let me = crate::bind_character_sim::character_value(&player);
-        let bag = call_or(t, &me, "getInventory", &[], Value::Nil)?;
-        if let Some(bag) = container_of_value(&bag) {
-            dry(t, &bag, since)?;
-        }
-    }
-    Ok(())
-}
-
-fn dry(t: &mut Thread, c: &ContainerRef, by: f32) -> LuaResult<()> {
-    let mut dried = Vec::new();
-    let mut bags = Vec::new();
-    for item in &c.borrow().items {
-        let Ok(mut body) = item.try_borrow_mut() else { continue };
-        if matches!(body.kind, ItemKind::Container(_)) {
-            bags.push(item.clone());
-        } else if is_wet(&body) {
-            body.wet_cooldown -= by;
-            if body.wet_cooldown <= 0.0 {
-                dried.push(item.clone());
-            }
-        }
-    }
-    for item in &dried {
-        let to = trap::script(&item.borrow(), |s| s.item_when_dry.clone()).flatten();
-        if let Some(to) = to {
-            crate::bind_item_container::remove(t, c, item)?;
-            crate::bind_item_container::add_item_type(t, c, &to)?;
-        }
-    }
-    if !dried.is_empty() {
-        crate::bind_character_sim::fire_event(t, "OnContainerUpdate", &[]);
-    }
-    for bag in bags {
-        let inside = call_or(t, &item_value(&bag), "getInventory", &[], Value::Nil)?;
-        if let Some(inside) = container_of_value(&inside) {
-            dry(t, &inside, by)?;
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn register(t: &mut Thread) {

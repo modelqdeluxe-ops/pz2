@@ -1,9 +1,8 @@
 //! `ItemSoundManager`'s real item/emitter ownership and deferred retirement.
 //!
 //! Items and emitters are paired by object identity. This ports the add,
-//! remove and delayed-stop phases; item-specific `updateSound`, validity
-//! checks, sound limiters and positioned updates remain unported. No sound
-//! is invented when an item enters the manager.
+//! remove and delayed-stop phases. Food on the fire and lamps in the hand
+//! sound by themselves (`bind_process_items::sizzle`).
 
 use pz_inventory::shared::ItemRef;
 use pz_sound::system::SoundSystem;
@@ -158,8 +157,6 @@ pub fn update_manager(
             manager.to_stop.push(pair);
         }
     }
-    // TODO(port): existing-container/world-item validity, per-item
-    // updateSound, limiter frame/groups and positional emitter parameters.
     // Emitters already owned by actual callers still tick their real voices.
     let emitters: Vec<_> = manager
         .borrow()
@@ -190,6 +187,7 @@ pub fn update() {
 
 /// `ItemSoundManager.Reset`: clear the owning lists, after KillCell.
 pub fn reset() {
+    crate::bind_process_items::sizzle::reset();
     let old = std::mem::take(&mut *shared_manager().borrow_mut());
     if !old.active.is_empty() || !old.to_stop.is_empty() {
         crate::bind_audio::sound_system().borrow_mut().with_world_emitters(|_, ctx| {

@@ -567,7 +567,9 @@ fn initialize(
     Ok(())
 }
 
+pub(crate) mod deeds;
 pub(crate) mod moveable;
+pub mod shown;
 pub(crate) use moveable::{create_moveable, install_item_source};
 
 /// Synchronize the visual state from the live worn owner, retaining completed

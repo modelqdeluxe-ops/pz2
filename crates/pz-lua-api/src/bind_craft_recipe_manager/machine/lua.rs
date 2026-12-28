@@ -9,7 +9,7 @@ use crate::bind_scripts::{crafting::RESOURCE_TYPE_CLASS, script_list, script_val
 use crate::expose::{enum_value, expose_class, this, ClassBuilder};
 use pz_kahlua::value::LuaObject;
 use pz_kahlua::NativeCall;
-use pz_scripts::objects::entity::components::crafting::InputScript;
+use pz_scripts::objects::entity::components::crafting::{InputFlag, InputScript};
 use pz_scripts::objects::entity::components::resources::ResourceChannel;
 use pz_ui::tooltip::Layout;
 use std::any::Any;
@@ -888,25 +888,48 @@ fn logic(t: &mut Thread) {
         "getAllConsumedItems",
         "getAllRecordedConsumedItems",
         "getAllCreatedItems",
+        "getAllKeepInputItems",
+        "getAllDestroyInputItems",
+        "getAllNotKeepInputItems",
+        "getAllInputItemsWithFlag",
+        "getFirstInputItemWithFlag",
+        "getFirstInputFluidWithFlag",
+        "getFirstCreatedItem",
+        "getEatPercentage",
         "getVariableInputRatio",
         "getElapsedTime",
         "getModData",
     ] {
         b.method_unless::<super::super::logic::RecipeDataObject>(name, move |c| {
-            let v = craft_answer(&c.arg(0), name)?;
+            let v = craft_answer(&c.arg(0), &c.arg(1), name)?;
             Ok(c.push(v))
         });
     }
 }
 
 /// What the data of a recipe answers, for one being made.
-fn craft_answer(v: &Value, name: &str) -> LuaResult<Value> {
+fn craft_answer(v: &Value, asked: &Value, name: &str) -> LuaResult<Value> {
     let craft = craft_arg(v).ok_or_else(|| wrong("CraftRecipeData"))?;
-    let inputs = || craft.inputs().cloned().collect::<Vec<_>>();
+    let first = |items: &[ItemRef]| items.first().map_or(Ok(Value::Nil), try_item_value);
     match name {
         "getRecipe" => Ok(script_value(Some(&craft.recipe))),
-        "getAllInputItems" | "getAllConsumedItems" | "getAllRecordedConsumedItems" => items_value(&inputs()),
+        "getAllInputItems" => items_value(&craft.of_lines(|_| true)?),
+        "getAllConsumedItems" | "getAllNotKeepInputItems" => items_value(&craft.of_lines(|i| !i.is_keep())?),
+        "getAllRecordedConsumedItems" => {
+            items_value(&craft.of_lines(|i| !i.is_keep() && !i.has_flag(InputFlag::DontRecordInput))?)
+        }
+        "getAllKeepInputItems" => items_value(&craft.of_lines(InputScript::is_keep)?),
+        "getAllDestroyInputItems" => items_value(&craft.of_lines(InputScript::is_destroy)?),
+        "getAllInputItemsWithFlag" | "getFirstInputItemWithFlag" => {
+            let flag = super::super::logic::input_flag(asked)?;
+            let items = craft.of_lines(|i| i.has_flag(flag))?;
+            if name.starts_with("getAll") { items_value(&items) } else { first(&items) }
+        }
+        // (A machine takes its fluids from pipes, not from what goes in.)
+        "getFirstInputFluidWithFlag" => Ok(Value::Nil),
+        "getEatPercentage" => Ok(Value::Num(0.0)),
         "getAllCreatedItems" => items_value(&craft.made.borrow()),
+        "getFirstCreatedItem" => first(&craft.made.borrow()),
         "getVariableInputRatio" => Ok(Value::Num(f64::from(craft.ratio))),
         "getElapsedTime" => Ok(Value::Num(craft.elapsed.get())),
         _ => Ok(Value::Table(craft.mod_data.clone())),

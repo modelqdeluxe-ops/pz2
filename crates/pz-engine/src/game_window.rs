@@ -320,6 +320,7 @@ impl App {
         pz_lua_api::bind_world::set_cell(None);
         pz_lua_api::bind_sprites::install_sprite_manager(None);
         pz_lua_api::bind_world::square_queries::install_square_light(None);
+        pz_lua_api::loose_lights::reset();
         for mut models in self.retired_models.drain(..) {
             models.clear();
             if let Some(gpu) = self.gpu.as_mut() {

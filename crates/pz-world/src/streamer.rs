@@ -956,7 +956,7 @@ impl ChunkStreamer {
 
     /// `IsoChunkMap.ProcessChunkPos(player)`: follow the player by at most
     /// one chunk per axis step, or reload the whole grid after a jump of a
-    /// grid width or more. (The vehicle look-ahead is not ported.)
+    /// grid width or more. In a car the position is some way ahead of it.
     pub fn process_chunk_pos(
         &mut self,
         m: usize,

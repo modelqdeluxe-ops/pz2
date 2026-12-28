@@ -27,6 +27,14 @@ fn script<R>(item: &ItemRef, f: impl FnOnce(&Item) -> R) -> Option<R> {
     item.borrow().template.script.as_ref().map(|s| f(&s.0.borrow()))
 }
 
+/// `Use(false, false, false)`: one use less, and what comes of it.
+pub(crate) fn use_once(t: &mut Thread, item: &ItemRef) -> LuaResult<()> {
+    let e = env();
+    let owner = e.owner(item);
+    let out = item.borrow_mut().use_with(false, false, false, owner.as_ref(), e.context());
+    used(t, item, out)
+}
+
 /// The rest of `Use(crafting, inContainer, sync)`.
 pub fn used(t: &mut Thread, item: &ItemRef, out: UseOutcome) -> LuaResult<()> {
     if out.ignored {

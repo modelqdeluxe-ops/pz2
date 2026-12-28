@@ -543,24 +543,34 @@ impl InputScript {
     /// items and tags. Every listed item that exists gets the recipe's name
     /// appended to its `usedInRecipes` (once per listing, duplicates kept),
     /// and `isUsedInBuildRecipes` when the recipe is buildable.
-    /// TODO(Item): the any-item caches filtered by fluid container / drainable.
-    /// TODO(ItemTags): items for each tag, with the same `usedInRecipes`
-    /// update (the original throws "Tag has no items" for an empty tag).
-    /// `linked_filtered`: the `+`/`-` line is a fluid or energy line.
+    /// `linked`: what the `+`/`-` lines of an any-item line deal in, which
+    /// leaves only what holds fluid or runs on something.
     pub(crate) fn resolve_items(
         &mut self,
         sm: &ScriptManager,
         recipe_name: Option<&str>,
         buildable: bool,
-        linked_filtered: bool,
+        linked: &[ResourceType],
     ) -> ScriptResult {
+        use crate::objects::items::Item;
         if self.accepts_any_item {
-            self.item_script_cache.clear();
-            let filtered =
-                linked_filtered || self.has_flag(InputFlag::ItemIsFluid) || self.has_flag(InputFlag::ItemIsEnergy);
-            if !filtered {
-                self.item_script_cache = sm.get_scripts_for_type(ScriptType::Item);
+            let fluid = self.has_flag(InputFlag::ItemIsFluid) || linked.contains(&ResourceType::Fluid);
+            let energy = self.has_flag(InputFlag::ItemIsEnergy) || linked.contains(&ResourceType::Energy);
+            let mut all = sm.get_scripts_for_type(ScriptType::Item);
+            if fluid || energy {
+                all.retain(|s| {
+                    s.downcast::<Item>().is_some_and(|i| {
+                        i.try_borrow().is_ok_and(|i| {
+                            if fluid {
+                                i.entity.contains_component(crate::objects::entity::ComponentType::FluidContainer)
+                            } else {
+                                i.is_item_type(sm, "DRAINABLE")
+                            }
+                        })
+                    })
+                });
             }
+            self.item_script_cache = all;
             return Ok(());
         }
         for s in self.loaded_items.clone() {
@@ -579,6 +589,19 @@ impl InputScript {
                 None => {}
             }
         }
+        // A set: many items have several of the tags of the line.
+        let mut had: std::collections::HashSet<String> = self.items.iter().cloned().collect();
+        for tag in self.item_tags.clone().iter().flatten() {
+            for item in sm.items_for_tag(tag) {
+                let name = item.downcast::<Item>().and_then(|i| i.try_borrow().ok().map(|i| i.full_name()));
+                let Some(name) = name else { continue };
+                if had.insert(name.clone()) {
+                    self.items.push(name);
+                    self.item_script_cache.push(item.clone());
+                }
+                mark_used_in_recipe(&item, recipe_name, buildable);
+            }
+        }
         Ok(())
     }
 }
@@ -590,7 +613,7 @@ fn mark_used_in_recipe(item: &ScriptRef, recipe_name: Option<&str>, buildable: b
     let Some(item) = item.downcast::<crate::objects::items::Item>() else {
         return;
     };
-    let mut item = item.borrow_mut();
+    let Ok(mut item) = item.try_borrow_mut() else { return };
     if let Some(name) = recipe_name {
         item.used_in_recipes.push(name.to_string());
     }

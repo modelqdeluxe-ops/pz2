@@ -616,12 +616,30 @@ fn object_containers(this: &Value, object: &IsoObjectRef) -> LuaResult<(Option<C
         }
     };
     let mut body = object.try_borrow_mut().map_err(|_| borrowed("IsoObject body"))?;
+    if matches!(body.kind, ObjectKind::Mannequin(_)) {
+        return Ok((mannequin_container(this, &body, &square)?, Vec::new()));
+    }
     let installed = body.install_runtime_containers(|container| {
         crate::bind_item_container::set_parent(container, this.clone());
         container.borrow_mut().source_grid = (!square.is_nil())
             .then(|| Rc::new(crate::bind_item_container::LuaRef(square.clone())) as Rc<dyn Any>);
     });
     Ok((installed.main.clone(), installed.secondary.clone()))
+}
+
+/// What a mannequin holds and wears.
+fn mannequin_container(this: &Value, body: &pz_world::IsoObject, square: &Value) -> LuaResult<Option<ContainerRef>> {
+    let ObjectKind::Mannequin(m) = &body.kind else { return Ok(None) };
+    let Some(c) = &m.runtime_container else { return Ok(None) };
+    if crate::bind_item_container::parent(c).is_nil() {
+        crate::bind_item_container::set_parent(c, this.clone());
+    }
+    let mut own = c.try_borrow_mut().map_err(|_| borrowed("ItemContainer"))?;
+    if own.source_grid.is_none() && !square.is_nil() {
+        own.source_grid = Some(Rc::new(crate::bind_item_container::LuaRef(square.clone())) as Rc<dyn Any>);
+    }
+    drop(own);
+    Ok(Some(c.clone()))
 }
 
 const ISO_DOOR: &str = "zombie.iso.objects.IsoDoor";
@@ -651,6 +669,9 @@ fn register_door(thread: &mut Thread) {
 /// square link here, and `ItemPicker.fillContainer` needs the source grid.
 pub(crate) fn adopt_square(this: &Value, object: &IsoObjectRef, square: &Value) -> LuaResult<()> {
     let mut body = object.try_borrow_mut().map_err(|_| borrowed("IsoObject body"))?;
+    if matches!(body.kind, ObjectKind::Mannequin(_)) {
+        return mannequin_container(this, &body, square).map(drop);
+    }
     if body.runtime_containers.is_none()
         && body.container.is_none()
         && body.secondary_containers.is_empty()
@@ -687,7 +708,7 @@ fn is_propane_bbq(object: &IsoObjectRef) -> LuaResult<bool> {
     Ok(sprite.as_deref().is_some_and(|s| sprites.has_prop(s, "propaneTank")))
 }
 
-fn receiver_object(c: &pz_kahlua::NativeCall<'_>) -> LuaResult<IsoObjectRef> {
+pub(crate) fn receiver_object(c: &pz_kahlua::NativeCall<'_>) -> LuaResult<IsoObjectRef> {
     let receiver = crate::expose::this::<LuaWorldObject>(c)?;
     Ok(receiver
         .as_any()
@@ -771,6 +792,14 @@ pub(crate) fn world_item_square(item: &pz_inventory::shared::ItemRef) -> Option<
     let object = object.try_borrow().ok()?;
     let square = object.square_slot()?.try_borrow().ok()?;
     Some((square.x, square.y, square.z))
+}
+
+/// Where on its square an item of the floor lies.
+pub(crate) fn floor_offsets(item: &pz_inventory::shared::ItemRef) -> Option<(f32, f32, f32)> {
+    let object = pz_inventory::world_item::get_world_item_ref(item).ok()??.try_handle::<IsoObject>()?;
+    let floor = pz_world::floor_object::runtime::floor_ref(&object).ok()?;
+    let floor = floor.try_borrow().ok()?;
+    Some((floor.xoff, floor.yoff, floor.zoff))
 }
 
 pub(crate) fn get_world_item(item: &pz_inventory::shared::ItemRef) -> LuaResult<Value> {

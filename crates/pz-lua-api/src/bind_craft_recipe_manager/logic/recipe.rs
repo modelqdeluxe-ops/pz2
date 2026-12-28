@@ -12,7 +12,7 @@ use crate::bind_character_sim::{CharacterObject, LuaGameCharacterRef};
 use crate::bind_items::ItemRef;
 use crate::bind_java_util::JavaList;
 use crate::bind_scripts::{script_list, script_value, ScriptHandle};
-use crate::expose::{expose_class, this, ClassBuilder};
+use crate::expose::{expose_class, int_arg, this, ClassBuilder};
 use pz_characters::character::save::CraftHistoryEntry;
 use pz_kahlua::value::LuaObject;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
@@ -615,6 +615,28 @@ fn lua_call(thread: &mut Thread, o: &Rc<dyn LuaObject>, which: LuaCall, chr: Val
     Ok(())
 }
 
+/// What the lines of a recipe ask of a thing just made: its flags, and what it
+/// takes from the things it was made of.
+pub(in super::super) fn finish_made(
+    thread: &mut Thread,
+    player: &Value,
+    item: &ItemRef,
+    flags: &[OutputFlag],
+    split: i32,
+    sources: &[(InputFlag, ItemRef)],
+) -> LuaResult<()> {
+    for flag in flags {
+        crate::bind_items::takes_after::as_made(thread, player, item, *flag)?;
+    }
+    let own_condition = flags.contains(&OutputFlag::DontInheritCondition);
+    for (flag, from) in sources {
+        if !own_condition || *flag != InputFlag::InheritCondition {
+            crate::bind_items::takes_after::inherit(thread, player, item, from, *flag, split)?;
+        }
+    }
+    Ok(())
+}
+
 /// The `toOutputItems` entries to create: `InventoryItemFactory.CreateItem`
 /// for each (`createOutputItemInternal`).
 fn create_output_items(thread: &mut Thread, o: &Rc<dyn LuaObject>) -> LuaResult<()> {
@@ -624,6 +646,8 @@ fn create_output_items(thread: &mut Thread, o: &Rc<dyn LuaObject>) -> LuaResult<
     let player = state(o).borrow().player.clone();
     let sources = with_data(thread, o, &[], |d, _, _| Ok(d.inherit_sources()))?;
     let known = known_items(o);
+    let find = |k: usize| known.iter().find(|i| key(i) == k).cloned();
+    let sources: Vec<_> = sources.into_iter().filter_map(|(flag, k)| Some((flag, find(k)?))).collect();
     for entry in entries {
         let OutputItem::Create(script, flags, split) = entry else {
             out.push(entry);
@@ -636,18 +660,7 @@ fn create_output_items(thread: &mut Thread, o: &Rc<dyn LuaObject>) -> LuaResult<
             continue;
         };
         crate::bind_items::initialise_item(thread, &item);
-        for flag in &flags {
-            crate::bind_items::takes_after::as_made(thread, &player, &item, *flag)?;
-        }
-        let own_condition = flags.contains(&OutputFlag::DontInheritCondition);
-        for (flag, from) in &sources {
-            if own_condition && *flag == InputFlag::InheritCondition {
-                continue;
-            }
-            if let Some(from) = known.iter().find(|i| key(i) == *from) {
-                crate::bind_items::takes_after::inherit(thread, &player, &item, from, *flag, split)?;
-            }
-        }
+        finish_made(thread, &player, &item, &flags, split, &sources)?;
         out.push(OutputItem::Created(key(&item)));
         created.push(item);
     }
@@ -1071,21 +1084,13 @@ pub(super) fn register(b: &ClassBuilder) {
     // `getCreatedOutputItems(list)`: the created items not yet processed.
     b.method("getCreatedOutputItems", |c| {
         let o = logic_arg(c)?;
-        let entries = state(&o).borrow().data.to_output.clone();
-        let mut keys = Vec::new();
-        for e in &entries {
-            match e {
-                OutputItem::Created(k) => keys.push(*k),
-                OutputItem::Kept(_) | OutputItem::Script(_) | OutputItem::Create(..) => {}
-            }
-        }
         let list = match c.arg(1) {
             Value::Object(l) => l,
             Value::Nil => return Err(npe()),
             _ => return Err(class_cast()),
         };
         let list = list.as_any().downcast_ref::<JavaList>().ok_or_else(class_cast)?;
-        for item in items_for_keys(&o, &keys) {
+        for item in created_items(&o) {
             list.push(crate::bind_items::try_item_value(&item)?)?;
         }
         Ok(0)
@@ -1368,6 +1373,36 @@ fn data_items(
     Ok(c.push(v))
 }
 
+fn created_items(o: &Rc<dyn LuaObject>) -> Vec<ItemRef> {
+    let made = |e: &OutputItem| match e {
+        OutputItem::Created(k) => Some(*k),
+        _ => None,
+    };
+    let keys: Vec<usize> = state(o).borrow().data.to_output.iter().filter_map(made).collect();
+    items_for_keys(o, &keys)
+}
+
+fn first_value(items: &[ItemRef]) -> LuaResult<Value> {
+    items.first().map_or(Ok(Value::Nil), crate::bind_items::try_item_value)
+}
+
+/// The text of a value, or the name of a constant.
+fn name_of(v: &Value) -> String {
+    match v {
+        Value::Object(o) => o.to_lua_string(),
+        v => v.as_str().unwrap_or_default().to_string(),
+    }
+}
+
+/// `InputFlag.valueOf(name)`, of a name or of the flag itself.
+pub(in super::super) fn input_flag(v: &Value) -> LuaResult<InputFlag> {
+    let name = name_of(v);
+    InputFlag::value_of(&name).map_err(|_| LuaError::Runtime {
+        message: format!("No enum constant InputFlag.{name}"),
+        class: "java.lang.IllegalArgumentException",
+    })
+}
+
 pub(super) fn register_recipe_data(thread: &mut Thread) {
     let b = expose_class(thread, CRAFT_RECIPE_DATA_CLASS, None);
     b.method("getRecipe", |c| {
@@ -1414,9 +1449,69 @@ pub(super) fn register_recipe_data(thread: &mut Thread) {
         }
         data_items(c, |d| d.recorded_items())
     });
-    // `setEatPercentage(percent)`: only a recipe that eats as it goes has a
-    // use for it.
-    b.method("setEatPercentage", |_| Ok(0));
+    b.method("getAllKeepInputItems", |c| data_items(c, |d| d.kept_items()));
+    b.method("getAllDestroyInputItems", |c| data_items(c, |d| d.destroyed_items()));
+    b.method("getAllNotKeepInputItems", |c| data_items(c, |d| d.consumed_items()));
+    b.method("getAllInputItemsWithFlag", |c| {
+        let flag = input_flag(&c.arg(1))?;
+        data_items(c, |d| d.input_items_with_flag(flag))
+    });
+    b.method("getFirstInputItemWithFlag", |c| {
+        let (o, flag) = (data_logic(c)?, input_flag(&c.arg(1))?);
+        if selected(&o).is_none() {
+            return Ok(c.push(Value::Nil));
+        }
+        let first = with_data(c.thread, &o, &[], |d, _, _| Ok(d.input_items_with_flag(flag).first().copied()))?;
+        let v = first_value(&items_for_keys(&o, first.as_slice()))?;
+        Ok(c.push(v))
+    });
+    b.method("getFirstInputItemWithTag", |c| {
+        let (o, tag) = (data_logic(c)?, name_of(&c.arg(1)));
+        let keys = if selected(&o).is_some() {
+            with_data(c.thread, &o, &[], |d, _, _| Ok(d.all_input_items()))?
+        } else {
+            Vec::new()
+        };
+        let mut items = items_for_keys(&o, &keys);
+        items.retain(|i| i.borrow().has_tag(&tag));
+        let v = first_value(&items)?;
+        Ok(c.push(v))
+    });
+    b.method("getFirstInputFluidWithFlag", |c| {
+        let (o, flag) = (data_logic(c)?, input_flag(&c.arg(1))?);
+        if selected(&o).is_none() {
+            return Ok(c.push(Value::Nil));
+        }
+        let sample = with_data(c.thread, &o, &[], |d, _, _| Ok(d.fluid_with_flag(flag)))?;
+        Ok(c.push(sample.map_or(Value::Nil, crate::bind_fluid_container::moves::sample_value)))
+    });
+    // `getAllCreatedItems([list])`: what the recipe made.
+    b.method("getAllCreatedItems", |c| {
+        let o = data_logic(c)?;
+        let items = created_items(&o);
+        if let Value::Object(list) = c.arg(1) {
+            let list = list.as_any().downcast_ref::<JavaList>().ok_or_else(class_cast)?;
+            for item in &items {
+                list.push(crate::bind_items::try_item_value(item)?)?;
+            }
+            return Ok(c.push(c.arg(1)));
+        }
+        let v = item_list(&items)?;
+        Ok(c.push(v))
+    });
+    b.method("getFirstCreatedItem", |c| {
+        let v = first_value(&created_items(&data_logic(c)?))?;
+        Ok(c.push(v))
+    });
+    b.method("setEatPercentage", |c| {
+        let percent = int_arg(c, 1);
+        state(&data_logic(c)?).borrow_mut().data.eat_percentage = percent;
+        Ok(0)
+    });
+    b.method("getEatPercentage", |c| {
+        let percent = state(&data_logic(c)?).borrow().data.eat_percentage;
+        Ok(c.push(f64::from(percent)))
+    });
     b.method("getAllConsumedItems", |c| {
         if let Value::Object(list) = c.arg(1) {
             // `(list[, …])`: added to the list given.

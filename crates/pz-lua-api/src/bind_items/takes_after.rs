@@ -109,7 +109,7 @@ pub(crate) fn copy_clothing(t: &mut Thread, to: &ItemRef, from: &ItemRef) -> Lua
 }
 
 /// `copyConditionStatesFrom(item)`.
-pub(super) fn condition_states_from(t: &mut Thread, to: &ItemRef, from: &ItemRef) -> LuaResult<()> {
+pub(crate) fn condition_states_from(t: &mut Thread, to: &ItemRef, from: &ItemRef) -> LuaResult<()> {
     if copy_clothing(t, to, from)? {
         return Ok(());
     }

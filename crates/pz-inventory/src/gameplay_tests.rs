@@ -632,7 +632,7 @@ fn food_thirst_endurance_and_sickness_follow_the_food_state() {
     if let ItemKind::Food(d) = &mut food.kind {
         d.cooked = true;
     }
-    assert_eq!(state(&food), (-0.2 / 1.1, 0.1 * 1.3, -13));
+    assert_eq!(state(&food), (-0.2 / 2.0, 0.1 * 2.0, -13));
     if let ItemKind::Food(d) = &mut food.kind {
         d.burnt = true;
     }
