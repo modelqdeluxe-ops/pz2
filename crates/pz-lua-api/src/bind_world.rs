@@ -2118,6 +2118,21 @@ pub(crate) fn meta_chunk_zombie_intensity(wx: i32, wy: i32) -> Option<u8> {
     grid(|g| Ok(g.meta_chunk_mut(cx, cy, i).map(|c| c.get_zombie_intensity()))).ok()?
 }
 
+/// The building a square is in, if any.
+pub(crate) fn building_at(x: i32, y: i32, z: i32) -> Option<usize> {
+    look_at_world(|w| {
+        let meta = w.meta_grid.as_ref()?;
+        let square = w.cell.as_ref()?.get_grid_square(x, y, z)?;
+        let square = square.try_borrow().ok()?;
+        square.room_def(meta)?.building.map(|b| b.0 as usize)
+    })
+}
+
+/// Whether that square of the map is loaded.
+pub(crate) fn is_there(x: i32, y: i32, z: i32) -> bool {
+    look_at_world(|w| w.cell.as_ref().is_some_and(|c| c.get_grid_square(x, y, z).is_some()))
+}
+
 fn square_building(x: i32, y: i32, z: i32) -> LuaResult<Option<usize>> {
     match square_room(x, y, z)? {
         Some(r) => grid(|g| Ok(g.room_defs[r].building.map(|b| b.0 as usize))),

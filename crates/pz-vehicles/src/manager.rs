@@ -98,6 +98,24 @@ struct Cell {
 thread_local! {
     static IDS: RefCell<VehicleIdMap> = RefCell::new(VehicleIdMap::default());
     static CELL: RefCell<Cell> = RefCell::new(Cell::default());
+    /// The cars that have come and whose key may be anywhere, and whether
+    /// they crashed there.
+    static ARRIVED: RefCell<std::collections::VecDeque<(i16, bool)>> = const { RefCell::new(std::collections::VecDeque::new()) };
+}
+
+pub(crate) fn note_arrived(id: i16, crashed: bool) {
+    ARRIVED.with(|a| a.borrow_mut().push_back((id, crashed)));
+}
+
+/// The next car whose key is to be somewhere, and whether it crashed. One
+/// that has gone meanwhile is left out.
+pub fn next_arrived() -> Option<(VehicleRef, bool)> {
+    loop {
+        let (id, crashed) = ARRIVED.with(|a| a.borrow_mut().pop_front())?;
+        if let Some(v) = vehicle_by_id(id).filter(|v| cell_contains(v)) {
+            return Some((v, crashed));
+        }
+    }
 }
 
 pub fn id_map_allocate() -> i16 {
@@ -175,6 +193,7 @@ pub fn process_add_vehicles() {
 pub fn reset() {
     CELL.with(|c| *c.borrow_mut() = Cell::default());
     IDS.with(|m| *m.borrow_mut() = VehicleIdMap::default());
+    ARRIVED.with(|a| a.borrow_mut().clear());
 }
 
 /// Adds a vehicle to the world the way a loaded chunk does

@@ -100,14 +100,14 @@ impl Runtime {
     }
 }
 
-fn in_fridge(thread: &mut Thread, container: Option<&ContainerRef>) -> LuaResult<bool> {
+pub(crate) fn in_fridge(thread: &mut Thread, container: Option<&ContainerRef>) -> LuaResult<bool> {
     match container {
         Some(c) => crate::bind_item_container::is_fridge(thread, c),
         None => Ok(false),
     }
 }
 
-fn in_freezer(container: Option<&ContainerRef>) -> bool {
+pub(crate) fn in_freezer(container: Option<&ContainerRef>) -> bool {
     container.is_some_and(|c| c.borrow().is_freezer())
 }
 

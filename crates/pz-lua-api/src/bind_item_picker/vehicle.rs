@@ -1,19 +1,19 @@
 //! `BaseVehicle.randomizeContainers()`: what the gloveboxes, trunks and
 //! seats of a car that has just appeared have in them, from Lua's
-//! `VehicleDistributions`. How the original weighs a special load against the
-//! usual one is not written anywhere we can read: one car in twelve here.
+//! `VehicleDistributions`.
 
 use std::rc::Rc;
 
 use pz_kahlua::{LuaResult, Thread, Value};
 use pz_vehicles::vehicle::VehicleRef;
 
-use super::{fill_container_type, rand, Target};
-use crate::bind_item_container::part_container;
+use super::{fill_container_type, rand, trigger, Target};
+use crate::bind_item_container::{container_value, part_container};
 use crate::item_picker::{shared, PickerRoom, VehicleRooms};
 
-/// One car in this many carries one of the special loads of its kind.
-const SPECIAL: i32 = 12;
+/// How many cars out of a hundred carry one of the special loads of their
+/// kind, when their script does not say.
+const SPECIAL: i32 = 8;
 
 /// The load of a car: what its script calls for with this paint, or with
 /// any, and among the special ones the one the car was made with.
@@ -44,10 +44,12 @@ pub fn fill_vehicle(t: &mut Thread, v: &VehicleRef) -> LuaResult<()> {
     let painted = d.vehicles.get(&format!("{name}{skin}"));
     let Some(rooms) = painted.or_else(|| d.vehicles.get(name)) else { return Ok(()) };
     // A paint with a load of its own (a police car) always has that one.
-    let special = painted.is_none() && rand(SPECIAL) == 0;
+    let often = v.script().map_or(0, |s| s.borrow().special_loot_chance());
+    let special = painted.is_none() && rand(100) <= if often > 0 { often } else { SPECIAL };
     let Some(room) = choose(rooms, wanted.as_deref(), special) else { return Ok(()) };
     let coords = v.square_coords();
     for c in &parts {
+        c.borrow_mut().items.clear();
         let mut target = Target::new(c);
         if target.coords.is_none() {
             if let Some((x, y, z)) = coords {
@@ -58,6 +60,7 @@ pub fn fill_vehicle(t: &mut Thread, v: &VehicleRef) -> LuaResult<()> {
         // Being in a room is for furniture.
         target.room = None;
         fill_container_type(t, &d, Some(&room), &target, "", &Value::Nil)?;
+        trigger(t, "OnFillContainer", &[Value::str(name), Value::str(&target.kind), container_value(c)]);
         c.borrow_mut().explored = true;
     }
     Ok(())

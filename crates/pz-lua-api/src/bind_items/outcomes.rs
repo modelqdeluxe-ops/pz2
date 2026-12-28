@@ -434,7 +434,7 @@ fn some_condition(t: &mut Thread, item: &ItemRef) -> LuaResult<()> {
     quietly(t, item, pz_core::random::next(max + 1).max(1))
 }
 
-fn randomize(t: &mut Thread, item: &ItemRef) -> LuaResult<()> {
+pub(super) fn randomize(t: &mut Thread, item: &ItemRef) -> LuaResult<()> {
     let kept = matches!(item.borrow().kind, ItemKind::Weapon(_)) && script(item, |s| s.physics_object.is_none()).unwrap_or(true);
     if kept { Ok(()) } else { some_condition(t, item) }
 }

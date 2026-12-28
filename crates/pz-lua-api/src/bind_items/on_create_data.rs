@@ -478,6 +478,24 @@ fn load_generation(jar: &Jar, tables: &mut Tables) -> Result<(), String> {
                 J::New { class, .. } if class == WEIGHTED_LIST => {
                     tables.weighted.insert(init.field, Weighted::default());
                 }
+                // A map from a name to a list: each is a list called
+                // `FIELD/name`.
+                J::Call { name, args, .. } if name == "ofEntries" => {
+                    let Some(J::Array(all)) = args.first() else { continue };
+                    for entry in all {
+                        let J::Call { args, .. } = entry else { continue };
+                        let [J::Str(key), value] = args.as_slice() else { continue };
+                        let Some(items) = list_items(value) else { continue };
+                        let entries: Result<Vec<Rc<Entry>>, String> =
+                            static_names(&items).iter().map(|(c, f)| resolve(tables, c, f)).collect();
+                        match entries {
+                            Ok(entries) => {
+                                tables.lists.insert(format!("{}/{key}", init.field), entries);
+                            }
+                            Err(e) => log(&format!("ItemCodeOnCreate: {}: {e}", init.field)),
+                        }
+                    }
+                }
                 value => {
                     let Some(items) = list_items(value) else {
                         continue;

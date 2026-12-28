@@ -34,6 +34,8 @@ pub(crate) mod on_create_data;
 mod reading;
 mod recipe_code_on_test;
 pub(crate) mod row_read_flags;
+pub(crate) mod as_loot;
+pub(crate) use on_create_callbacks::name_regional_paper;
 pub(crate) mod takes_after;
 mod texture_fields;
 
@@ -2137,6 +2139,7 @@ pub fn register(thread: &mut Thread) {
     from_script::register(thread);
     outcomes::register(thread);
     takes_after::register(thread);
+    as_loot::register(thread);
     deeds::register_patch(thread);
 }
 

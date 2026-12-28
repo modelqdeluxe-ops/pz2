@@ -281,7 +281,7 @@ pub struct ZombieFields {
     /// location group's order.
     pub attached_items: Vec<(String, pz_inventory::InventoryItem)>,
     /// `itemsToSpawnAtDeath`.
-    pub items_to_spawn_at_death: Vec<pz_inventory::InventoryItem>,
+    pub items_to_spawn_at_death: Vec<pz_inventory::shared::ItemRef>,
     pub pending_outfit_name: Option<String>,
     /// The outfit name (`getHumanVisual().getOutfit().name`), set by the
     /// outfit system.

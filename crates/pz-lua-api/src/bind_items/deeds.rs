@@ -452,7 +452,7 @@ fn new_patch(level: i32, fabric: i8, hole: bool) -> ClothingPatch {
 }
 
 /// `Clothing.getCondLossPerHole()`.
-fn loss_per_hole(i: &InventoryItem) -> i32 {
+pub(super) fn loss_per_hole(i: &InventoryItem) -> i32 {
     let e = env();
     let covered = e.context().assets().and_then(|a| i.get_covered_parts(a)).map_or(0, |p| p.len());
     (i.condition_max / (covered.max(1) as i32)).max(1)

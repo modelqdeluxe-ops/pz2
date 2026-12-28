@@ -399,8 +399,8 @@ impl<I: 'static> GameCharacter<I> {
                     }
                     _ => {
                         if let Some(item) = cx.world.create_item(ensure) {
-                            if !self.zombie.items_to_spawn_at_death.iter().any(|i| i.id == item.id) {
-                                self.zombie.items_to_spawn_at_death.push(item);
+                            if !self.zombie.items_to_spawn_at_death.iter().any(|i| i.borrow().id == item.id) {
+                                self.zombie.items_to_spawn_at_death.push(std::rc::Rc::new(std::cell::RefCell::new(item)));
                             }
                         }
                     }

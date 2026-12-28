@@ -708,6 +708,19 @@ fn name_newspaper(item: &ItemRef, paper: &Entry) -> LuaResult<()> {
     )
 }
 
+/// `ItemPickerJava.onCreateRegion(item, region)`: one of the papers read
+/// there.
+pub(crate) fn name_regional_paper(item: &ItemRef, region: &str) -> LuaResult<()> {
+    let tables = tables()?;
+    let papers = tables
+        .list(&format!("REGIONAL_PAPERS/{region}"))
+        .or_else(|_| tables.list("REGIONAL_PAPERS/General"))?;
+    match papers.len() as i32 {
+        0 => Ok(()),
+        n => name_newspaper(item, &papers[pz_core::random::next(n) as usize]),
+    }
+}
+
 fn newspaper_named(item: &ItemRef, field: &str) -> LuaResult<()> {
     let tables = tables()?;
     let paper = tables

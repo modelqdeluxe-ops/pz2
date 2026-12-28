@@ -94,7 +94,7 @@ fn set_uses(item: &ItemRef, uses: impl FnOnce(i32) -> i32) {
 }
 
 /// `copyClothing(item)`: the game's own Lua function, for two garments.
-fn copy_clothing(t: &mut Thread, to: &ItemRef, from: &ItemRef) -> LuaResult<bool> {
+pub(crate) fn copy_clothing(t: &mut Thread, to: &ItemRef, from: &ItemRef) -> LuaResult<bool> {
     let (to, from) = (item_value(to), item_value(from));
     for v in [&to, &from] {
         if call_or(t, v, "getClothingItem", &[], Value::Nil)?.is_nil() {

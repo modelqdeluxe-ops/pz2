@@ -75,6 +75,7 @@ pub mod attribute_templates;
 pub mod item_picker;
 pub mod item_tooltip;
 pub mod live_animals;
+pub mod keys;
 pub mod loot_respawn;
 pub mod new_chunk;
 /// The furniture that makes things by itself: the drying racks.
@@ -394,6 +395,7 @@ pub fn register_all(mgr: &mut LuaManager) {
     bind_item_picker::register(&mut mgr.thread);
     bind_fish_school::register(&mut mgr.thread);
     loot_respawn::register(&mut mgr.thread);
+    keys::register(&mut mgr.thread);
     bind_item_picker::install_event_sink(mgr.events.clone());
     bind_world_gen_utils::register(&mut mgr.thread, mgr.fs.clone());
     bind_world_gen_params::register(&mut mgr.thread);

@@ -103,7 +103,7 @@ fn dump(z: &GameCharacter<i32>) {
     }
     let mut sd = String::from(" SD");
     for it in &z.zombie.items_to_spawn_at_death {
-        sd += &format!(" {}", it.get_full_type());
+        sd += &format!(" {}", it.borrow().get_full_type());
     }
     println!("{sd}");
 }

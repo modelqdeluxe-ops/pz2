@@ -365,6 +365,8 @@ pub struct VehicleState {
     /// The world objects it is on, by square and id (`breakingObjectsList`).
     pub objects_touched: Vec<(i32, i32, u32)>,
     pub key_spawned: i8,
+    /// Its key has been left on the ground once, or was not lucky.
+    pub attempted_key_drop: bool,
     pub brake_between_updates_speed: f32,
     pub physic_active_check: i64,
     pub constraint_changed_time: i64,
@@ -567,6 +569,7 @@ impl BaseVehicle {
             breaking_slow_factor: 0.0,
             objects_touched: Vec::new(),
             key_spawned: 0,
+            attempted_key_drop: false,
             brake_between_updates_speed: 0.0,
             physic_active_check: -1,
             constraint_changed_time: -1,
@@ -3299,10 +3302,14 @@ impl BaseVehicle {
     // ---- world --------------------------------------------------------------
 
     /// `addToWorld()` (single player): `createPhysics`, the engine's idle
-    /// speed and the siren start time. Key spawning
-    /// (`trySpawnKey`) needs the world's containers and zombies and is not
-    /// ported.
+    /// speed and the siren start time. Where its key is comes later, with
+    /// the houses and the dead there (`manager::take_arrived`).
     pub fn add_to_world(&self) {
+        self.arrive(false);
+    }
+
+    /// `addToWorld(crashed)`: `crashed`, nobody left its key in a drawer.
+    pub fn arrive(&self, crashed: bool) {
         if self.st().added_to_world {
             return;
         }
@@ -3315,6 +3322,13 @@ impl BaseVehicle {
             let mut st = self.st_mut();
             st.added_to_world = true;
             st.removed_from_world = false;
+        }
+        let known = {
+            let st = self.st();
+            st.previously_entered || st.previously_moved || st.key_spawned == 1
+        };
+        if !known && !self.is_hotwired() && !self.is_burnt() {
+            crate::manager::note_arrived(self.id(), crashed);
         }
         self.create_physics(false);
         // `VirtualVehicleManager.removeFromMeta` (single player).

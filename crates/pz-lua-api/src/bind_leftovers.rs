@@ -253,32 +253,6 @@ fn containers(t: &mut Thread) {
 
 fn vehicles(t: &mut Thread) {
     let b = &expose_class(t, pz_vehicles::lua::BASE_VEHICLE_CLASS, None);
-    // `createVehicleKey()`: a key that opens and starts this vehicle.
-    fn key(c: &mut NativeCall<'_>) -> LuaResult<Value> {
-        let this = c.arg(0);
-        let f = c.thread.globals().get_str("instanceItem");
-        if f.is_nil() {
-            return Ok(Value::Nil);
-        }
-        let key = c.thread.call1(&f, &[Value::str("Base.CarKey")])?;
-        let id = call_or(c.thread, &this, "getKeyId", &[], Value::Nil)?;
-        call_or(c.thread, &key, "setKeyId", &[id], Value::Nil)?;
-        Ok(key)
-    }
-    b.method("createVehicleKey", |c| {
-        let v = key(c)?;
-        Ok(c.push(v))
-    });
-    b.method("addKeyToGloveBox", |c| {
-        let this = c.arg(0);
-        let box_ = call_or(c.thread, &this, "getPartById", &[Value::str("GloveBox")], Value::Nil)?;
-        let inside = call_or(c.thread, &box_, "getItemContainer", &[], Value::Nil)?;
-        if !inside.is_nil() {
-            let key = key(c)?;
-            call_or(c.thread, &inside, "AddItem", &[key], Value::Nil)?;
-        }
-        Ok(0)
-    });
     b.method("getHeadlightCanEmmitLight", |c| {
         let this = c.arg(0);
         for part in ["HeadlightLeft", "HeadlightRight"] {

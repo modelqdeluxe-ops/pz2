@@ -167,8 +167,11 @@ pub fn name_key_at(item: &mut pz_inventory::InventoryItem, x: i32, y: i32, z: i3
         return false;
     };
     let suffix = crate::bind_text::translate(&key);
-    let base = item.name.clone();
-    item.set_name(&format!("{base} - {suffix}"));
+    // Whoever leaves it may have named it already.
+    if !item.name.ends_with(&format!(" - {suffix}")) {
+        let base = item.name.clone();
+        item.set_name(&format!("{base} - {suffix}"));
+    }
     item.custom_name = true;
     true
 }

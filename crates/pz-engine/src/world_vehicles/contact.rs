@@ -479,7 +479,22 @@ impl IsoWorld {
                 }
             }
             if start.elapsed() >= FOR {
-                break;
+                return;
+            }
+        }
+        // And then their keys go in them, in a house close by or on
+        // somebody, and those of the houses on the dead who lived there.
+        while start.elapsed() < FOR {
+            let done = if let Some((v, crashed)) = manager::next_arrived() {
+                Self::with_zombies_at_hand(Some(&mut *self), || pz_lua_api::keys::of_a_new_car(&mut lua.thread, &v, crashed))
+                    .map(|()| true)
+            } else if pz_lua_api::keys::any_newcomer() {
+                Self::with_zombies_at_hand(Some(&mut *self), || pz_lua_api::keys::next_newcomer(&mut lua.thread))
+            } else {
+                return;
+            };
+            if let Err(e) = done {
+                eprintln!("a key: {e}");
             }
         }
     }

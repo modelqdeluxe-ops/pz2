@@ -67,12 +67,11 @@ pub fn do_zombie_inventory(thread: &mut Thread, z: &mut LuaGameCharacter) -> Scr
         pz_inventory::shared::set_container(&item, Some(&container));
         container.borrow_mut().items.push(item);
     }
-    for mut item in z.zombie.items_to_spawn_at_death.drain(..) {
-        if container.borrow().items.iter().any(|i| i.borrow().id == item.id) {
+    for item in z.zombie.items_to_spawn_at_death.drain(..) {
+        if container.borrow().items.iter().any(|i| i.borrow().id == item.borrow().id) {
             continue;
         }
-        name_after_owner(&mut item, names.as_ref())?;
-        let item: ItemRef = Rc::new(RefCell::new(item));
+        name_after_owner(&mut item.borrow_mut(), names.as_ref())?;
         pz_inventory::shared::set_container(&item, Some(&container));
         container.borrow_mut().items.push(item);
     }
@@ -158,7 +157,7 @@ mod tests {
     #[test]
     fn items_to_spawn_at_death_are_spawned_into_inventory() {
         let mut z = zombie();
-        z.zombie.items_to_spawn_at_death.push(item(9));
+        z.zombie.items_to_spawn_at_death.push(Rc::new(RefCell::new(item(9))));
 
         do_zombie_inventory(&mut Thread::new(TableRef::new()), &mut z).unwrap();
 

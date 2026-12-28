@@ -2,21 +2,15 @@
 //! that fill a world container the first time it is explored
 //! (`fillContainer`), over the tables of [`crate::item_picker`].
 //!
-//! Ported: `fillContainer` (rooms, the `all` fallback, `other` and
+//! Here: `fillContainer` (rooms, the `all` fallback, `other` and
 //! `NO_GENERIC_LOOT_CONTAINERS`, `NoContainerFillRooms`, corpse outfits),
-//! `fillContainerType`, `rollItem`, `doRollItem` (rolls, chances, junk,
-//! `onlyOne`, a full container stopping the roll), the procedural lists
-//! with their `forceFor*` rules and per-room spawn counts,
-//! `tryAddItemToContainer` and `ItemSpawner.spawnItem`.
+//! `fillContainerType`, `rollItem`, `doRollItem` and `rollContainerItem`
+//! (rolls, chances, junk, `onlyOne`, a full container stopping the roll),
+//! the procedural lists with their `forceFor*` rules and per-room spawn
+//! counts, `tryAddItemToContainer` and `ItemSpawner.spawnItem`. What each
+//! item goes through once it is there is in [`after`].
 //!
-//! Not ported (the spawned item is kept as created): the item
-//! post-processing of `doRollItem` (`ItemConfigurator`, stashes, keys and
-//! `KeyNamer`, recorded media, auto age, weapon upgrades, drainable uses,
-//! conditions, firearms, burnt food, trash/worn/rotten, regions, clothing
-//! from washers, `spawnWith`, owner names, the shop flag they read), the
-//! bags' own loot (`rollContainerItem`), the zone part of
-//! `getCurrentLootMultiplier(square)` and the overlay sprites
-//! (`updateOverlaySprite` does nothing).
+//! No item of the game asks for `ItemConfigurator`, which is not here.
 
 use crate::bind_item_container::{
     add_item, container_of_value, container_value, has_room_for_weight, is_item_allowed, parent_of, source_grid,
@@ -26,7 +20,7 @@ use crate::item_picker::{
     self, actual_spawn_chance, distrib_in_hash_map, find_item, find_item_or_empty, no_generic_loot,
     Distributions, JavaHashMap, LootSettings, PickerContainer, PickerRoom, ProceduralItem,
 };
-use pz_inventory::shared::{container_of, ContainerRef};
+use pz_inventory::shared::{container_of, ContainerRef, ItemRef};
 use pz_kahlua::{LuaError, LuaResult, Thread, Value};
 use pz_sandbox::SandboxOptions;
 use std::cell::RefCell;
@@ -38,9 +32,16 @@ const CLASS: &str = "zombie.inventory.ItemPickerJava";
 /// `RandomizedBuildingBase.maximumRoomCount`.
 const MAXIMUM_ROOM_COUNT: usize = 500;
 
+pub(crate) mod after;
 mod vehicle;
 
+pub(crate) use after::count_tag;
 pub use vehicle::fill_vehicle;
+
+/// `ItemContainer.isShop()`: what is in there is for sale.
+pub(crate) fn is_shop(c: &ContainerRef) -> bool {
+    after::is_shop(&item_picker::shared(), &Target::new(c))
+}
 
 thread_local! {
     static SANDBOX: RefCell<Option<Rc<RefCell<SandboxOptions>>>> = const { RefCell::new(None) };
@@ -83,12 +84,18 @@ fn world_age_days(sb: &SandboxOptions) -> f64 {
 }
 
 /// The settings of `InitSandboxLootSettings()` with the current
-/// `getCurrentLootMultiplier()`.
-fn loot() -> LootSettings {
+/// `getCurrentLootMultiplier(square)`: in the country, away from any
+/// region, others may have taken more or less.
+fn loot(at: Option<(i32, i32, i32)>) -> LootSettings {
     let mut l = item_picker::loot_settings();
     if let Some(sb) = SANDBOX.with(|s| s.borrow().clone()) {
         let sb = sb.borrow();
         l.loot_multiplier = sb.current_loot_multiplier(world_age_days(&sb));
+        let country = at.is_some_and(|(x, y, _)| crate::keys::zone_name_at(x, y, "Region").is_none());
+        if country && l.loot_multiplier < 1.0 {
+            let more = sb.double("RuralLooted").trunc() as f32;
+            l.loot_multiplier = 1.0 - ((1.0 - l.loot_multiplier) * more).clamp(0.0, 1.0);
+        }
     }
     l
 }
@@ -299,9 +306,9 @@ fn roll_item(
         return roll_procedural(t, d, &dist.procedural_items, tg, density, room);
     }
     if let Some(junk) = &dist.junk {
-        do_roll_item(t, junk, tg, density, do_item_container, room, true)?;
+        do_roll_item(t, d, junk, tg, density, do_item_container, room, true)?;
     }
-    do_roll_item(t, dist, tg, density, do_item_container, room, false)
+    do_roll_item(t, d, dist, tg, density, do_item_container, room, false)
 }
 
 /// `IsoChunk.loadGridSquareIfNeeded` then
@@ -433,26 +440,43 @@ fn zombie_density_factor(t: &mut Thread, dist: &PickerContainer, tg: &Target, pl
 
 /// `doRollItem(containerDist, container, zombieDensity, chr,
 /// doItemContainer, room, isJunk)`.
+#[allow(clippy::too_many_arguments)]
 fn do_roll_item(
+    t: &mut Thread,
+    d: &Distributions,
+    dist: &PickerContainer,
+    tg: &Target,
+    density: f32,
+    do_item_container: bool,
+    room: Option<&PickerRoom>,
+    is_junk: bool,
+) -> LuaResult<()> {
+    let place = after::Place::new(d, dist, tg, room);
+    roll(t, dist, tg, density, is_junk, &mut |t, item, was_empty| {
+        after::in_furniture(t, d, item, dist, tg, &place, was_empty, do_item_container)
+    })
+}
+
+/// `rollContainerItem(bag, chr, containerDist)`: `tg` is the inside of the
+/// bag.
+fn roll_within(t: &mut Thread, d: &Distributions, dist: &PickerContainer, tg: &Target, is_junk: bool) -> LuaResult<()> {
+    let density = zombie_density_factor(t, dist, tg, &Value::Nil)?;
+    roll(t, dist, tg, density, is_junk, &mut |t, item, was_empty| after::in_bag(t, d, item, dist, tg, was_empty))
+}
+
+/// Rolls the items of a list, and puts each that comes out in the container
+/// and through `after`, which is told whether what holds a drink was asked
+/// for empty. A full container, or `after`, ends it.
+fn roll(
     t: &mut Thread,
     dist: &PickerContainer,
     tg: &Target,
     density: f32,
-    _do_item_container: bool,
-    _room: Option<&PickerRoom>,
     is_junk: bool,
+    after: &mut dyn FnMut(&mut Thread, &ItemRef, bool) -> LuaResult<after::Then>,
 ) -> LuaResult<()> {
     let sm = crate::bind_registry::shared_script_manager();
-    let l = loot();
-    // The washer and dryer draws (the clothing changes they pick are not
-    // ported); the shop flag only feeds the post-processing, which is not
-    // ported either.
-    if class_is(&tg.parent, "zombie.iso.objects.IsoClothingDryer") || tg.kind == "clothingdryer" {
-        next_bool(5);
-    }
-    if class_is(&tg.parent, "zombie.iso.objects.IsoClothingWasher") || tg.kind == "clothingwasher" {
-        next_bool(2);
-    }
+    let l = loot(tg.coords);
     let rolls = ((dist.rolls as f64 * l.rolls_multiplier) as i32).max(1);
     let most = l.most(density, is_junk);
     for _ in 0..rolls {
@@ -465,10 +489,8 @@ fn do_roll_item(
             if roll >= actual_spawn_chance(&sm, &l, item, &found, density, is_junk) {
                 continue;
             }
-            if try_add_item_to_container(t, tg, &found.0)?.is_none() {
-                return Ok(());
-            }
-            if dist.only_one {
+            let Some(spawned) = try_add_item_to_container(t, tg, &found.0)? else { return Ok(()) };
+            if after(t, &spawned, found.0 != item.item_name)? == after::Then::Stop {
                 return Ok(());
             }
         }
@@ -481,7 +503,7 @@ fn try_add_item_to_container(
     t: &mut Thread,
     tg: &Target,
     name: &str,
-) -> LuaResult<Option<crate::bind_items::ItemRef>> {
+) -> LuaResult<Option<ItemRef>> {
     let sm = crate::bind_registry::shared_script_manager();
     let Some(script) = find_item(&sm, name) else {
         return Ok(None);
@@ -516,9 +538,9 @@ fn try_add_item_to_container(
     Ok(spawned)
 }
 
-/// `ItemSpawner.spawnItem(name, container, true)` (the bag roll is not
-/// ported).
-fn spawn_item(t: &mut Thread, c: &ContainerRef, name: &str) -> LuaResult<Option<crate::bind_items::ItemRef>> {
+/// `ItemSpawner.spawnItem(name, container, true)`: a bag comes with what
+/// its kind carries, and food as old as it would be there.
+pub(crate) fn spawn_item(t: &mut Thread, c: &ContainerRef, name: &str) -> LuaResult<Option<ItemRef>> {
     let item = crate::bind_items::try_create_item(name, 1.0)?;
     if let Some(i) = &item {
         crate::bind_items::initialise_item(t, i);
@@ -526,7 +548,12 @@ fn spawn_item(t: &mut Thread, c: &ContainerRef, name: &str) -> LuaResult<Option<
     if !is_item_allowed(t, c, item.as_ref())? {
         return Ok(None);
     }
-    add_item(t, c, item)
+    let added = add_item(t, c, item)?;
+    if let Some(item) = &added {
+        after::usual_contents(t, &item_picker::shared(), item)?;
+        crate::bind_items::as_loot::auto_age(t, item)?;
+    }
+    Ok(added)
 }
 
 /// `rollProceduralItem(list, container, zombieDensity, chr, room)`.
@@ -629,9 +656,9 @@ fn roll_procedural(
         return Ok(());
     };
     if let Some(junk) = &dist.junk {
-        do_roll_item(t, junk, tg, density, true, room, true)?;
+        do_roll_item(t, d, junk, tg, density, true, room, true)?;
     }
-    do_roll_item(t, dist, tg, density, true, room, false)?;
+    do_roll_item(t, d, dist, tg, density, true, room, false)?;
     if let Some(id) = room_id {
         PROC_SPAWNED.with(|m| {
             let mut m = m.borrow_mut();
@@ -680,6 +707,18 @@ fn zones_at(t: &mut Thread, x: i32, y: i32) -> LuaResult<Vec<(String, String)>> 
 }
 
 pub fn register(thread: &mut Thread) {
+    let b = expose_class(thread, "zombie.inventory.ItemContainer", None);
+    b.method("isShop", |c| {
+        let shop = container_of_value(&c.arg(0)).is_some_and(|c| is_shop(&c));
+        Ok(c.push(shop))
+    });
+    let b = expose_class(thread, "zombie.iso.IsoGridSquare", None);
+    b.method("isShop", |c| {
+        let room = crate::bind_world::square_coords(&c.arg(0))
+            .and_then(|(x, y, z)| crate::bind_world::square_room_info(x, y, z));
+        let shop = room.is_some_and(|r| item_picker::shared().rooms.get(&r.name).is_some_and(|r| r.is_shop));
+        Ok(c.push(shop))
+    });
     let b = expose_class(thread, CLASS, Some("java.lang.Object"));
     b.static_fn("fillContainer", |c| {
         let Some(container) = container_of_value(&c.arg(0)) else {
@@ -741,4 +780,4 @@ pub fn register(thread: &mut Thread) {
 
 #[cfg(test)]
 #[path = "bind_item_picker/tests.rs"]
-mod tests;
+pub(crate) mod tests;

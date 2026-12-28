@@ -17,6 +17,13 @@ const SCRIPTS: &str = "module Base {
     item Rock { ItemType = base:normal, Weight = 2, }
     item Apple { ItemType = base:food, Weight = 0.2, HungerChange = -10, DaysFresh = 5, }
     item Beans { ItemType = base:food, Weight = 0.5, HungerChange = -10, CannedFood = true, }
+    item Sack { ItemType = base:container, Weight = 1, Capacity = 20, }
+    item Purse { ItemType = base:container, Weight = 1, Capacity = 20, Tags = base:neverempty, }
+    item KeyRing { ItemType = base:container, Weight = 0.1, Capacity = 1, }
+    item CarKey { ItemType = base:key, Weight = 0.05, Tags = base:carkey, }
+    item Key1 { ItemType = base:key, Weight = 0.05, Tags = base:buildingkey, }
+    item Lighter { ItemType = base:drainable, Weight = 0.1, UseDelta = 0.05, }
+    item Knife { ItemType = base:normal, Weight = 0.5, ConditionMax = 10, Tags = base:showcondition, }
 }";
 
 fn scripts() -> Rc<ScriptManager> {
@@ -28,7 +35,7 @@ fn scripts() -> Rc<ScriptManager> {
     std::fs::write(&p, SCRIPTS).unwrap();
     let sm = ScriptManager::new();
     sm.enable_texture_capture();
-    for id in ["base:normal", "base:food"] {
+    for id in ["base:normal", "base:food", "base:container", "base:key", "base:drainable"] {
         sm.registries
             .get("item_type")
             .unwrap()
@@ -36,16 +43,26 @@ fn scripts() -> Rc<ScriptManager> {
             .register_id(id, true)
             .unwrap();
     }
+    for id in ["base:neverempty", "base:carkey", "base:buildingkey", "base:showcondition"] {
+        sm.registries.get("item_tag").unwrap().borrow_mut().register_id(id, true).unwrap();
+    }
     let mut st = sm.statics.items.borrow_mut();
-    st.constants.insert("item_type", "NORMAL", "base:normal");
-    st.constants.insert("item_type", "FOOD", "base:food");
+    for (name, id) in [
+        ("NORMAL", "base:normal"),
+        ("FOOD", "base:food"),
+        ("CONTAINER", "base:container"),
+        ("KEY", "base:key"),
+        ("DRAINABLE", "base:drainable"),
+    ] {
+        st.constants.insert("item_type", name, id);
+    }
     drop(st);
     sm.load(&pz_fs::GameFs::new(dir.clone()), &[]).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     Rc::new(sm)
 }
 
-fn setup() -> Thread {
+pub(crate) fn setup() -> Thread {
     let sm = scripts();
     crate::bind_registry::install_script_manager(sm.clone());
     let mut env = GameItemEnv::new(None);
@@ -62,11 +79,13 @@ fn setup() -> Thread {
     let mut l = LootSettings::default();
     l.modifiers.insert("Other", 1.0);
     l.modifiers.insert("Food", 1.0);
+    l.modifiers.insert("Container", 1.0);
+    l.modifiers.insert("Key", 1.0);
     item_picker::install_loot_settings(l);
     t
 }
 
-fn run(t: &mut Thread, src: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn run(t: &mut Thread, src: &str) -> Result<Vec<Value>, String> {
     let f = pz_kahlua::stdlib::load_string(src, Some("test"), t.globals().clone()).expect("compile");
     t.pcall(&f, &[])
         .map_err(|(e, tr)| format!("{}\n{tr}", pz_kahlua::exec::java_value_of(&e)))
@@ -404,7 +423,7 @@ fn load_gridsquare_sets_container_overlays_by_item_count() {
 }
 
 /// A `Base.TestVan` with the given paint.
-fn van(skin: i32) -> pz_vehicles::vehicle::VehicleRef {
+pub(crate) fn van(skin: i32) -> pz_vehicles::vehicle::VehicleRef {
     pz_vehicles::vehicle::set_script_manager(crate::bind_registry::shared_script_manager());
     let v = pz_vehicles::BaseVehicle::new();
     v.set_script("Base.TestVan");
@@ -466,8 +485,9 @@ fn a_car_has_in_it_what_its_kind_carries() {
         fill_vehicle(&mut t, &v).unwrap();
         assert_eq!(count(&v), before);
     }
-    // One in twelve has the special one: without any in 200 it is not luck.
-    assert!((150..200).contains(&usual), "{usual} of 200");
+    // Nine in a hundred have the special one: without any in 200 it is not
+    // luck.
+    assert!((155..200).contains(&usual), "{usual} of 200");
 }
 
 #[test]
@@ -502,4 +522,134 @@ fn lua_reaches_the_boot_of_a_car() {
     drop((t, v));
     assert!(gone.upgrade().is_none());
     assert!(crate::bind_item_container::part_of(&c.borrow()).is_none());
+}
+
+/// The things a container of that kind gets, together with the container.
+fn filled(t: &mut Thread, kind: &str) -> (ContainerRef, Vec<ItemRef>) {
+    let src = format!(
+        "local c = ItemContainer.new('{kind}', nil, nil)
+         c:setCapacity(50)
+         c:setSourceGrid({{}})
+         ItemPickerJava.fillContainer(c, nil)
+         return c"
+    );
+    let c = container_of_value(&run(t, &src).unwrap()[0]).unwrap();
+    let items = c.borrow().items.clone();
+    (c, items)
+}
+
+/// Lists with the bags `bags` can be filled from.
+fn install_bags(containers: Vec<(&str, PickerContainer)>, bags: Vec<(&str, PickerContainer)>) {
+    install_all(containers, vec![]);
+    let mut d = Distributions::default();
+    d.rooms.insert("all".into(), item_picker::shared().rooms["all"].clone());
+    for (k, v) in bags {
+        d.containers.insert(k.to_string(), v);
+    }
+    item_picker::install(d);
+}
+
+#[test]
+fn a_bag_comes_with_what_its_kind_carries() {
+    let mut t = setup();
+    let within = |bag: &ItemRef| -> Vec<String> {
+        let inside = pz_inventory::shared::inventory_of(&bag.borrow()).unwrap();
+        let kinds = inside.borrow().items.iter().map(|i| i.borrow().get_type().to_string()).collect();
+        kinds
+    };
+    install_bags(vec![("shelves", dist(&[("Base.Sack", 100.0)], 1.0))], vec![("Sack", dist(&[("Base.Apple", 100.0)], 2.0))]);
+    let (_, items) = filled(&mut t, "shelves");
+    assert_eq!(items.len(), 1);
+    let inside = within(&items[0]);
+    assert!(inside.len() >= 2 && inside.iter().all(|i| i == "Apple"), "{inside:?}");
+    // A list of its own for the bags of that place.
+    let mut own = dist(&[("Base.Sack", 100.0)], 1.0);
+    own.bags = Some(Box::new(dist(&[("Base.Rock", 100.0)], 1.0)));
+    install_bags(vec![("shelves", own)], vec![]);
+    let (_, items) = filled(&mut t, "shelves");
+    assert_eq!(within(&items[0]), ["Rock"]);
+    // For sale: empty.
+    let mut shop = dist(&[("Base.Sack", 100.0)], 1.0);
+    shop.is_shop = true;
+    install_bags(vec![("shelves", shop)], vec![]);
+    let (_, items) = filled(&mut t, "shelves");
+    assert!(within(&items[0]).is_empty());
+}
+
+#[test]
+fn a_purse_nobody_filled_is_not_left_there() {
+    let mut t = setup();
+    install_bags(
+        vec![("shelves", dist(&[("Base.Purse", 100.0)], 1.0))],
+        vec![("Purse", PickerContainer { fill_rand: 1, ..dist(&[("Base.Apple", 0.0)], 1.0) })],
+    );
+    let (_, items) = filled(&mut t, "shelves");
+    assert!(items.is_empty());
+}
+
+#[test]
+fn rubbish_is_worn_out_and_a_trade_is_not() {
+    let mut t = setup();
+    let list = || dist(&[("Base.Knife", 100.0), ("Base.Lighter", 100.0)], 40.0);
+    let condition = |items: &[ItemRef], kind: &str| -> Vec<i32> {
+        items.iter().filter(|i| i.borrow().get_type() == kind).map(|i| i.borrow().condition).collect()
+    };
+    let uses = |items: &[ItemRef]| -> Vec<i32> {
+        items.iter().filter(|i| i.borrow().get_type() == "Lighter").map(|i| i.borrow().get_current_uses()).collect()
+    };
+    install_all(vec![("bin", PickerContainer { is_trash: true, ..list() })], vec![]);
+    let (_, items) = filled(&mut t, "bin");
+    let knives = condition(&items, "Knife");
+    assert!(knives.len() > 10 && knives.iter().all(|c| *c == 1), "{knives:?}");
+    assert!(uses(&items).iter().filter(|u| **u == 1).count() * 2 > uses(&items).len());
+
+    install_all(vec![("bin", PickerContainer { is_shop: true, ..list() })], vec![]);
+    let (_, items) = filled(&mut t, "bin");
+    assert!(condition(&items, "Knife").iter().all(|c| *c == 10));
+    let full = uses(&items);
+    assert!(full.iter().all(|u| *u == full[0]) && full[0] > 1, "{full:?}");
+
+    // At home some have been used and some have not.
+    install_all(vec![("bin", list())], vec![]);
+    let (_, items) = filled(&mut t, "bin");
+    let knives = condition(&items, "Knife");
+    assert!(knives.iter().any(|c| *c == 10) && knives.iter().any(|c| *c < 10), "{knives:?}");
+}
+
+#[test]
+fn food_is_as_old_as_the_world() {
+    let mut t = setup();
+    install_all(vec![("shelves", dist(&[("Base.Apple", 100.0)], 1.0))], vec![]);
+    let clock = crate::bind_climate::shared_game_time();
+    let before = clock.borrow().nights_survived;
+    clock.borrow_mut().nights_survived = 30;
+    let (_, items) = filled(&mut t, "shelves");
+    clock.borrow_mut().nights_survived = before;
+    let age = match &items[0].borrow().kind {
+        pz_inventory::ItemKind::Food(f) => f.age,
+        _ => panic!("not food"),
+    };
+    assert!((29.0..32.0).contains(&age), "{age}");
+    assert!(!items[0].borrow().is_fresh());
+}
+
+#[test]
+fn a_key_among_the_loot_opens_a_car_that_is_there_or_is_not_there() {
+    let mut t = setup();
+    crate::bind_vehicles::register(&mut t);
+    pz_vehicles::manager::reset();
+    install_all(vec![("shelves", dist(&[("Base.CarKey", 100.0)], 1.0))], vec![]);
+    let (_, items) = filled(&mut t, "shelves");
+    assert!(items.is_empty(), "no car, no key");
+    let v = van(0);
+    v.set_key_id(77);
+    pz_vehicles::manager::cell_add(&v);
+    pz_vehicles::manager::process_add_vehicles();
+    let (_, items) = filled(&mut t, "shelves");
+    assert_eq!(items[0].borrow().get_key_id(), 77);
+    assert!(v.st().key_spawned == 1 && v.st().previously_moved);
+    // One key to each car.
+    let (_, items) = filled(&mut t, "shelves");
+    assert!(items.is_empty());
+    pz_vehicles::manager::reset();
 }

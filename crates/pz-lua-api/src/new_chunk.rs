@@ -21,7 +21,7 @@ mod vermin;
 mod tests;
 
 /// A square.
-type At = (i32, i32, i32);
+pub(crate) type At = (i32, i32, i32);
 
 thread_local! {
     /// `IsoWorld.timeSinceLastSurvivorInHorde`, in new chunks.
@@ -45,19 +45,19 @@ fn ask(t: &mut Thread, at: At, name: &str, args: &[Value]) -> LuaResult<Value> {
     call(t, &square_value(at.0, at.1, at.2), name, args)
 }
 
-fn is(t: &mut Thread, at: At, name: &str) -> LuaResult<bool> {
+pub(crate) fn is(t: &mut Thread, at: At, name: &str) -> LuaResult<bool> {
     Ok(ask(t, at, name, &[])?.truthy())
 }
 
-fn free(t: &mut Thread, at: At, of_movers: bool) -> LuaResult<bool> {
+pub(crate) fn free(t: &mut Thread, at: At, of_movers: bool) -> LuaResult<bool> {
     Ok(ask(t, at, "isFree", &[Value::Bool(of_movers)])?.truthy())
 }
 
-fn there((x, y, z): At) -> bool {
+pub(crate) fn there((x, y, z): At) -> bool {
     look_at_world(|w| w.cell.as_ref().is_some_and(|c| c.get_grid_square(x, y, z).is_some()))
 }
 
-fn beside((x, y, z): At, dir: IsoDirections) -> At {
+pub(crate) fn beside((x, y, z): At, dir: IsoDirections) -> At {
     let (dx, dy) = dir.delta();
     (x + dx, y + dy, z)
 }
@@ -154,7 +154,7 @@ fn times(amount: f32) -> i32 {
 }
 
 /// `VirtualZombieManager.canSpawnAt`: free, and not a hole between walls.
-fn can_stand(t: &mut Thread, at: At) -> LuaResult<bool> {
+pub(crate) fn can_stand(t: &mut Thread, at: At) -> LuaResult<bool> {
     if !free(t, at, false)? || is(t, at, "HasStairs")? {
         return Ok(false);
     }
@@ -413,6 +413,11 @@ fn survivor(t: &mut Thread, chunk: (i32, i32)) -> LuaResult<()> {
         surrounded(t, chunk, (middle(x, w, chunk.0), middle(y, h, chunk.1), 0))?;
     }
     Ok(())
+}
+
+/// Ground where something may lie, though somebody stands on it.
+pub(crate) fn open_floor(t: &mut Thread, at: At) -> LuaResult<bool> {
+    Ok(there(at) && !is(t, at, "isSolid")? && !is(t, at, "isSolidTrans")? && !is(t, at, "HasTree")?)
 }
 
 /// `isGoodSquare()` outside and without a car on it.

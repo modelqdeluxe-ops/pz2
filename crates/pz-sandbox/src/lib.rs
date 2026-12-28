@@ -418,7 +418,7 @@ impl SandboxOptions {
         self.option_by_name(name).map_or(0, |o| o.config.get_int())
     }
 
-    fn double(&self, name: &str) -> f64 {
+    pub fn double(&self, name: &str) -> f64 {
         self.option_by_name(name)
             .map_or(0.0, |o| o.config.get_double())
     }

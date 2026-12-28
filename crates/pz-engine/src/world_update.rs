@@ -3657,67 +3657,9 @@ impl IsoWorld {
             let building_keys = std::mem::take(&mut ops.building_keys);
             *zombie_places = std::mem::take(&mut ops.places);
             drop(ops);
-            spawn_building_keys_for_zombies(cell, meta, zombies, &building_keys, rand);
+            pz_lua_api::keys::newcomers(&building_keys);
             Some(r)
         })
-    }
-}
-
-/// `VirtualZombieManager.checkAndSpawnZombieForBuildingKey`: for each zombie
-/// whose `trySpawnBuildingKey` roll succeeded, if its current square is in a
-/// building with a valid `key_id` (`!= -1`), queue a random house key
-/// (`Base.Key1`..`Base.Key5`) with that `key_id` in `items_to_spawn_at_death`.
-fn spawn_building_keys_for_zombies(
-    cell: &IsoCell,
-    meta: &IsoMetaGrid,
-    zombies: &mut [Box<LuaGameCharacter>],
-    ids: &[i32],
-    rand: &mut StandardRand,
-) {
-    const HOUSE_KEYS: [&str; 5] = [
-        "Base.Key1",
-        "Base.Key2",
-        "Base.Key3",
-        "Base.Key4",
-        "Base.Key5",
-    ];
-    for &id in ids {
-        let Some(z) = zombies.iter_mut().find(|z| z.id == id) else {
-            continue;
-        };
-        let (x, y, z_lvl) = z.path.current_square.unwrap_or((
-            z.vars.x.floor() as i32,
-            z.vars.y.floor() as i32,
-            z.vars.z.floor() as i32,
-        ));
-        let Some(sq) = cell.get_grid_square(x, y, z_lvl) else {
-            continue;
-        };
-        let key_id = sq
-            .try_borrow()
-            .ok()
-            .and_then(|s| s.room_def(meta))
-            .and_then(|r| r.building)
-            .and_then(|b| meta.building_defs.get(b.0 as usize))
-            .map(|b| b.key_id)
-            .unwrap_or(-1);
-        if key_id == -1 {
-            continue;
-        }
-        let key_type = HOUSE_KEYS[(rand.next(HOUSE_KEYS.len() as i32).rem_euclid(5)) as usize];
-        let Some(key_ref) = pz_lua_api::bind_items::create_item(key_type, 1.0) else {
-            continue;
-        };
-        let mut key = key_ref.borrow().clone();
-        key.set_key_id(key_id, &pz_inventory::env::NoItemEnv);
-        if !z
-            .zombie
-            .items_to_spawn_at_death
-            .iter()
-            .any(|i| i.id == key.id)
-        {
-            z.zombie.items_to_spawn_at_death.push(key);
-        }
     }
 }
 

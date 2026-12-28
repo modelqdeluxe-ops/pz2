@@ -122,6 +122,8 @@ pub struct Distributions {
     pub vehicles: HashMap<String, VehicleRooms>,
     /// `NoContainerFillRooms`.
     pub no_container_fill_rooms: Vec<String>,
+    /// `WeaponUpgrades`: what a gun may have on it, by its type.
+    pub upgrades: HashMap<String, Vec<String>>,
     /// `addedInvalidAlready`: invalid item names reported once.
     pub invalid_reported: Vec<String>,
 }
@@ -453,6 +455,12 @@ pub fn parse(globals: &TableRef, valid: &dyn Fn(&str) -> bool) -> Distributions 
     if let Some(t) = table(&globals.rawget(&Value::str("NoContainerFillRooms"))) {
         for (k, _) in t.entries() {
             d.no_container_fill_rooms.push(key_string(&k));
+        }
+    }
+    if let Some(t) = table(&globals.rawget(&Value::str("WeaponUpgrades"))) {
+        for (k, v) in t.entries() {
+            let parts = table(&v).map(|v| v.entries().iter().map(|(_, part)| key_string(part)).collect());
+            d.upgrades.insert(key_string(&k), parts.unwrap_or_default());
         }
     }
     let mut invalid = Vec::new();

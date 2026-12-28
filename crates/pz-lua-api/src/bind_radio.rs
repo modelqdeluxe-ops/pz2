@@ -330,6 +330,16 @@ pub(crate) fn media_data_from_index(index: i16) -> Value {
     media_value(id.as_deref())
 }
 
+/// `RecordedMedia.getRandomFromCategory(category)`: nil when there is none
+/// left to give.
+pub(crate) fn random_media(category: &str) -> Value {
+    let id = with_media(|m| {
+        m.random_from_category(category, &mut |n| pz_vehicles::rand::next(n)).map(|d| d.id().to_string())
+    })
+    .flatten();
+    media_value(id.as_deref())
+}
+
 /// The one Lua object of each media id (Java hands out the same
 /// `MediaData`).
 fn media_value(id: Option<&str>) -> Value {
@@ -633,12 +643,7 @@ fn register_media(thread: &mut Thread) {
     });
     b.method("getRandomFromCategory", |c| {
         let cat = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
-        let id = with_media(|m| {
-            m.random_from_category(&cat, &mut |n| pz_vehicles::rand::next(n))
-                .map(|d| d.id().to_string())
-        })
-        .flatten();
-        Ok(c.push(media_value(id.as_deref())))
+        Ok(c.push(random_media(&cat)))
     });
     b.method("hasListenedToLine", |c| {
         let player = c.arg(1);

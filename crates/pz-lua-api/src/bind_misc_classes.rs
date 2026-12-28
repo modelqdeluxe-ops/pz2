@@ -1059,7 +1059,7 @@ fn register_immutable_color(thread: &mut Thread, jar: Option<&pz_classfile::Jar>
 }
 
 /// `java.awt.Color.HSBtoRGB` (also `Color.HSBtoRGB`, which rounds the same way).
-fn hsb_to_rgb(hue: f32, saturation: f32, brightness: f32) -> [i32; 3] {
+pub(crate) fn hsb_to_rgb(hue: f32, saturation: f32, brightness: f32) -> [i32; 3] {
     let c = |v: f32| (v * 255.0 + 0.5) as i32;
     if saturation == 0.0 {
         let v = c(brightness);

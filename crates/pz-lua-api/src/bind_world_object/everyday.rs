@@ -84,6 +84,12 @@ fn surface(w: &World<'_>, o: &IsoObject) -> f32 {
     w.env().obj_prop(o, "Surface").and_then(|v| v.parse().ok()).unwrap_or(0.0)
 }
 
+/// `getSurfaceOffsetNoTable`: how high things lie on it, in pixels.
+pub(crate) fn top(w: &World<'_>, o: &IsoObject) -> f32 {
+    let more = w.env().obj_prop(o, "ItemHeight").and_then(|v| v.parse().ok()).filter(|n| (0..=127).contains(n));
+    surface(w, o) + o.render_y_offset + more.unwrap_or(0) as f32
+}
+
 /// The middle of the edge or of the square the object takes up.
 fn facing_position(w: &World<'_>, o: &IsoObject) -> (f32, f32) {
     let (north, west) = (has_any(w, o, &NORTH), has_any(w, o, &WEST));
@@ -220,9 +226,15 @@ fn register_sprite_questions(b: &ClassBuilder) {
             Ok(c.push(v))
         });
     }
-    for (name, table) in [("getSurfaceOffset", true), ("getSurfaceNormalOffset", true), ("getSurfaceOffsetNoTable", false)] {
+    type Height = fn(&World<'_>, &IsoObject) -> f32;
+    let heights: [(&str, Height); 3] = [
+        ("getSurfaceOffset", |w, o| if w.env().obj_has_prop(o, "IsTable") { surface(w, o) } else { 0.0 }),
+        ("getSurfaceNormalOffset", |w, o| if w.env().obj_has_prop(o, "IsSurfaceOffset") { surface(w, o) } else { 0.0 }),
+        ("getSurfaceOffsetNoTable", top),
+    ];
+    for (name, of) in heights {
         b.method(name, move |c| {
-            let n = ask(c, |w, o| if table || !w.env().obj_has_prop(o, "IsTable") { surface(w, o) } else { 0.0 })?;
+            let n = ask(c, of)?;
             Ok(c.push(f64::from(n)))
         });
     }
