@@ -277,7 +277,7 @@ fn objects_listed_from_a_square_give_their_containers_that_source_grid() {
 }
 
 #[test]
-fn an_object_read_from_a_square_reports_it_until_it_leaves() {
+fn an_object_taken_off_its_square_remembers_it() {
     let mut f = Fixture::new();
     crate::bind_world_object::register_classes(&mut f.thread);
     crate::world_menu_logic::register(&mut f.thread);
@@ -286,7 +286,7 @@ fn an_object_read_from_a_square_reports_it_until_it_leaves() {
     f.square(|sq| sq.objects.push(slot));
     f.run("o = a:getObjects():get(0); assert(o:getSquare() == a)");
     f.square(|sq| drop(sq.objects.pop()));
-    f.run("assert(o:getSquare() == nil)");
+    f.run("assert(o:getSquare() == a)");
 }
 
 #[test]

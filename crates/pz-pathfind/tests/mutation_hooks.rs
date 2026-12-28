@@ -50,3 +50,27 @@ fn square_edits_queue_square_and_chunk_updates() {
         s.update_thread();
     }
 }
+
+/// A floor built above everything a chunk had: the pathfinder hears of the
+/// level first, and of its squares after it.
+#[test]
+fn a_new_level_goes_before_its_squares() {
+    let mut map = Map::new();
+    let mut s = map.service();
+    while s.has_thread_work() {
+        s.update_thread();
+    }
+    let changes = s.square_changes();
+    changes.notify_new_level(&map.m, &map.meta, &map.cell, &DefaultBitsHooks, (1, 1));
+    // A chunk nobody added stays unknown.
+    changes.notify_new_level(&map.m, &map.meta, &map.cell, &DefaultBitsHooks, (90, 90));
+    changes.notify(&map.m, &map.meta, &map.cell, &DefaultBitsHooks, (10, 10, 0));
+    assert!(s.has_thread_work());
+    let done = s.update_thread();
+    assert_eq!((done.chunk_tasks, done.square_tasks), (1, 9));
+    // One that leaves meanwhile does not come back.
+    changes.notify_new_level(&map.m, &map.meta, &map.cell, &DefaultBitsHooks, (1, 1));
+    s.remove_chunk_from_world(1, 1);
+    assert_eq!(s.update_thread().chunk_tasks, 1);
+    assert_eq!(s.chunk_load_id(1, 1), None);
+}

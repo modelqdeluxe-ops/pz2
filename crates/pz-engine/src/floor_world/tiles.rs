@@ -6,6 +6,17 @@ use pz_lua_api::{bind_map_objects, bind_world::square_queries::square_object_val
 use pz_world::square_mutation::{MutationEnv, NoMutationHooks, RenderSquareHooks};
 use pz_world::{IsoObject, IsoObjectRef, ObjectKind, ObjectSlot, SquareRef};
 
+/// The chunks a change took to a level they did not have: the pathfinder
+/// has to be told, or nobody finds the way over what is built up there.
+#[derive(Default)]
+struct NewLevels(Vec<(i32, i32)>);
+
+impl pz_world::square_mutation::PathfindSquareHooks for NewLevels {
+    fn add_chunk_to_world(&mut self, _cell: &pz_world::IsoCell, wx: i32, wy: i32) {
+        self.0.push((wx, wy));
+    }
+}
+
 impl LiveFloorWorld {
     fn with_tile_env<R>(
         &self,
@@ -58,7 +69,7 @@ impl LiveFloorWorld {
                 .meta_grid
                 .as_ref()
                 .ok_or_else(|| unsupported("tile meta grid"))?;
-            let mut pathfind = NoMutationHooks;
+            let mut pathfind = NewLevels::default();
             let mut hooks = super::tile_hooks::TileHooks {
                 objects: cell.process_objects.clone(),
                 items: cell.process_items.clone(),
@@ -75,7 +86,11 @@ impl LiveFloorWorld {
                 render,
                 num_players: players,
             };
-            run(&mut env, &world.geometry)
+            let done = run(&mut env, &world.geometry);
+            for chunk in pathfind.0 {
+                world.geometry.new_level(cell, meta, &sprites, chunk);
+            }
+            done
         })
     }
 

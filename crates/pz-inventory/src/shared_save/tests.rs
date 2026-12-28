@@ -298,7 +298,7 @@ fn comparison_overflow_retries_before_later_provider_and_reentrant_save_shares_b
 }
 
 #[test]
-fn typed_table_borrow_and_selected_raw_records_keep_native_stream_prefixes() {
+fn a_table_in_use_stops_a_save_and_a_stray_record_does_not() {
     let _restore = Restore::new();
     let t = Rc::new(template(ItemClass::Normal, "Table"));
     let item = actual(t.clone(), 1, 55);
@@ -321,21 +321,11 @@ fn typed_table_borrow_and_selected_raw_records_keep_native_stream_prefixes() {
     root.borrow_mut()
         .raw_items
         .push(crate::SavedItem::Raw(vec![0; 7]));
+    // A record that is not an item costs itself, never the whole save.
+    let env = Env(vec![item.borrow().template.clone()]);
     let mut w = Writer::new();
-    assert!(matches!(
-        save_container_ref(&root, &mut w, &Env(vec![])),
-        Err(ItemPersistenceError::Host(RuntimeHostError::Unsupported {
-            operation: "actual container save selected raw archive records",
-            ..
-        }))
-    ));
-    let mut prefix = Writer::new();
-    prefix.string("none");
-    prefix.bool(false);
-    assert_eq!(
-        w.buf, prefix.buf,
-        "raw capability fails before compression count placeholder"
-    );
+    save_container_ref(&root, &mut w, &env).unwrap();
+    assert_eq!(decoded(&w, &env).items.len(), 1);
 }
 
 #[test]

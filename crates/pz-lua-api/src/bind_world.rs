@@ -64,6 +64,14 @@ impl GeometryChanges {
         }
     }
 
+    /// A chunk has squares on a level it did not reach before.
+    pub fn new_level(&self, cell: &IsoCell, meta: &IsoMetaGrid, sprites: &pz_world::IsoSpriteManager,
+        chunk: (i32, i32)) {
+        if let Some(queue) = &self.pathfind {
+            queue.notify_new_level(sprites, meta, cell, &pz_world::ObjectHooks::new(cell, sprites), chunk);
+        }
+    }
+
     /// `pos` looks different, though nothing on it moved.
     pub fn repaint(&self, pos: (i32, i32, i32)) {
         if let Some(pending) = self.render.borrow_mut().as_mut() {

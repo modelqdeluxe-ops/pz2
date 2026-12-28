@@ -291,6 +291,16 @@ pub(crate) fn object_square(object: &LuaWorldObject) -> LuaResult<Value> {
     Ok(if holds { crate::bind_world::square_value(x, y, z) } else { Value::Nil })
 }
 
+/// `IsoObject.square` as a script sees it: taking an object off its square
+/// does not make it forget which one it was.
+pub(crate) fn last_square(object: &LuaWorldObject) -> LuaResult<Value> {
+    let square = object_square(object)?;
+    Ok(match object.read_from.get() {
+        Some([x, y, z]) if square.is_nil() => crate::bind_world::square_value(x, y, z),
+        _ => square,
+    })
+}
+
 /// The pathfinding identity of the world object behind `value`: the square
 /// it is read from (see [`object_square`]) and its id. `None` when the
 /// object is off the map.

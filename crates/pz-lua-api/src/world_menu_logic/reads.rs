@@ -8,7 +8,7 @@ use pz_kahlua::value::LuaObject;
 use pz_kahlua::{LuaResult, Thread, Value};
 
 use super::Cx;
-use crate::bind_world_object::{borrowed, object_from_value, object_square, LuaWorldObject, ISO_OBJECT};
+use crate::bind_world_object::{borrowed, object_from_value, LuaWorldObject, ISO_OBJECT};
 use crate::expose::expose_class;
 
 const SPRITE_INSTANCE: &str = "zombie.iso.sprite.IsoSpriteInstance";
@@ -43,7 +43,7 @@ pub(super) fn register(thread: &mut Thread) {
     // getSquare(): `square`.
     object.method("getSquare", |c| {
         let this = c.arg(0);
-        let square = object_square(receiver(&this)?)?;
+        let square = crate::bind_world_object::last_square(receiver(&this)?)?;
         Ok(c.push(square))
     });
     // getProperties(): `sprite == null ? null : sprite.getProperties()`.

@@ -77,6 +77,16 @@ pub(super) fn register(thread: &mut Thread) {
 
     let building = expose_class(thread, "zombie.iso.areas.IsoBuilding", Some("java.lang.Object"));
     get(&building, "getDef", |c| Ok(obj(Key::Building(building_arg(c)?.0))));
+    for name in ["hasRoom", "containsRoom"] {
+        get(&building, name, |c| {
+            let building = building_arg(c)?;
+            let name = str_arg(c, 1).unwrap_or_default();
+            grid(|g| {
+                let has = |rooms: &[RoomIdx]| rooms.iter().any(|r| g.room_defs[r.0 as usize].name == *name);
+                Ok(g.with_runtime_building_rooms(building, has).unwrap_or(false).into())
+            })
+        });
+    }
     get(&building, "getRandomRoom", |c| {
         let building = building_arg(c)?;
         let named = c.nargs() > 1;

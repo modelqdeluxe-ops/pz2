@@ -144,8 +144,9 @@ fn save_container_inner(
         let body = container
             .try_borrow()
             .map_err(|_| RuntimeHostError::Borrowed("actual container save items"))?;
+        // Records nobody made into items: the rest must be saved all the same.
         if !body.raw_items.is_empty() {
-            return Err(unsupported("actual container save selected raw archive records").into());
+            eprintln!("{} unread records of a {kind} are not saved", body.raw_items.len());
         }
         body.items.clone()
     };

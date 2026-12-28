@@ -753,8 +753,7 @@ impl IsoWorld {
                 self.animal_defs = Some(Rc::new(tables));
             }
             Err(e) => {
-                self.errors
-                    .push(format!("AnimalDefinitions.getAnimalDefs: {e}"));
+                self.log_error(format!("AnimalDefinitions.getAnimalDefs: {e}"));
             }
         }
     }
@@ -772,8 +771,7 @@ impl IsoWorld {
                 self.animal_defs = Some(Rc::new(tables));
             }
             Err(e) => {
-                self.errors
-                    .push(format!("AnimalTracksDefinitions.loadTracksDefinitions: {e}"));
+                self.log_error(format!("AnimalTracksDefinitions.loadTracksDefinitions: {e}"));
             }
         }
     }
@@ -1691,24 +1689,28 @@ end
                 }
                 match result {
                     Ok(())=>{},
-                    Err(DesignationIoError::Io(error))=>self.errors.push(format!("IsoMetaGrid.load: {error}")),
+                    Err(DesignationIoError::Io(error))=>self.log_error(format!("IsoMetaGrid.load: {error}")),
                     Err(DesignationIoError::Host(error))=>return Err(format!("IsoMetaGrid.load host failure: {error:?}")),
                 }
             },
             Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
-            Err(error)=>self.errors.push(format!("IsoMetaGrid.load: {error}")),
+            Err(error)=>self.log_error(format!("IsoMetaGrid.load: {error}")),
         }
         let save_dir=&self.save_dir;
         let spawned_zones=&mut self.spawned_zones;
         let uuids=&mut self.uuids;
-        let errors=&mut self.errors;
-        try_with_world(|world| {
+        let mut errors=Vec::new();
+        let done=try_with_world(|world| {
             let grid=world.meta_grid.as_mut().ok_or(pz_entity::runtime_load::RuntimeHostError::InvalidHostState("metadata grid disappeared before zones"))?;
             if let Err(error)=grid.load_zones_file(save_dir,spawned_zones,uuids) {errors.push(format!("IsoMetaGrid.loadZone: {error}"));}
             errors.extend(pz_lua_api::world_save::load_meta_grid_extras(grid,save_dir));
             grid.process_zones();
             Ok(())
-        }).map_err(|error|format!("metadata zones host failure: {error:?}"))
+        });
+        for error in errors {
+            self.log_error(error);
+        }
+        done.map_err(|error|format!("metadata zones host failure: {error:?}"))
     }
 
     /// `MapCollisionData.instance.init(metaGrid)` then

@@ -244,6 +244,8 @@ pub struct SquareChanges(Arc<Mutex<SquareChangeState>>);
 struct SquareChangeState {
     loaded_chunks: HashMap<(i32, i32), i16>,
     tasks: VecDeque<SquareTask>,
+    /// Chunks that got a level they did not have.
+    rebuilt: HashMap<(i32, i32), (i16, Vec<u8>)>,
 }
 
 impl SquareChanges {
@@ -261,6 +263,16 @@ impl SquareChanges {
             }
         }
         self.queue_square_update(square, bits);
+    }
+
+    /// `PathfindNative.addChunkToWorld(chunk)` for a chunk the pathfinder
+    /// knows and that has a new level since (`IsoChunk.setSquare`): it goes
+    /// before the changes of its squares, which need the level.
+    pub fn chunk_grew<G: GetSquare>(&self, chunk: &IsoChunk, bits: &SquareBits<'_, G>) {
+        let at = (chunk.wx, chunk.wy);
+        let Some(load_id) = self.0.lock().unwrap().loaded_chunks.get(&at).copied() else { return };
+        let buffer = bits.chunk_update_buffer(chunk);
+        self.0.lock().unwrap().rebuilt.insert(at, (load_id, buffer));
     }
 
     fn queue_square_update<G: GetSquare>(&self, sq: &IsoGridSquare, bits: &SquareBits<'_, G>) {
@@ -404,7 +416,11 @@ impl PathfindService {
     pub fn stop(&mut self) {
         self.wait();
         self.chunk_tasks.clear();
-        self.square_changes.0.lock().unwrap().tasks.clear();
+        {
+            let mut changes = self.square_changes.0.lock().unwrap();
+            changes.tasks.clear();
+            changes.rebuilt.clear();
+        }
         self.vehicle_tasks.clear();
         self.request_tasks.clear();
         self.requests = RequestQueue::default();
@@ -449,12 +465,9 @@ impl PathfindService {
     /// `PathfindNative.removeChunkFromWorld(chunk)`.
     pub fn remove_chunk_from_world(&mut self, wx: i32, wy: i32) {
         self.chunk_tasks.push_back(ChunkTask::Remove { wx, wy });
-        self.square_changes
-            .0
-            .lock()
-            .unwrap()
-            .loaded_chunks
-            .remove(&(wx, wy));
+        let mut changes = self.square_changes.0.lock().unwrap();
+        changes.loaded_chunks.remove(&(wx, wy));
+        changes.rebuilt.remove(&(wx, wy));
     }
 
     /// The load id the chunk at `(wx, wy)` was added with, while it is
@@ -622,7 +635,7 @@ impl PathfindService {
     /// has anything to do.
     pub fn has_thread_work(&self) -> bool {
         !self.chunk_tasks.is_empty()
-            || !self.square_changes.0.lock().unwrap().tasks.is_empty()
+            || self.square_changes.0.lock().is_ok_and(|c| !c.tasks.is_empty() || !c.rebuilt.is_empty())
             || !self.vehicle_tasks.is_empty()
             || !self.request_tasks.is_empty()
             || !self.requests.is_empty()
@@ -679,6 +692,18 @@ impl PathfindService {
     /// Takes the next pass's part off the queues.
     fn next_pass(&mut self) -> Pass {
         let mut pass = Pass::default();
+        let rebuilt = std::mem::take(&mut self.square_changes.0.lock().unwrap().rebuilt);
+        for ((wx, wy), (load_id, buffer)) in rebuilt {
+            // Still waiting for its first turn: with the new level, then.
+            let waiting = self.chunk_tasks.iter_mut().rev().find_map(|t| match t {
+                ChunkTask::Update { wx: x, wy: y, buffer, .. } if (*x, *y) == (wx, wy) => Some(buffer),
+                _ => None,
+            });
+            match waiting {
+                Some(old) => *old = buffer,
+                None => pass.chunk_tasks.push_back(ChunkTask::Update { load_id, wx, wy, buffer }),
+            }
+        }
         let mut update = CHUNK_UPDATES_PER_PASS;
         while update > 0 {
             let Some(task) = self.chunk_tasks.pop_front() else { break };

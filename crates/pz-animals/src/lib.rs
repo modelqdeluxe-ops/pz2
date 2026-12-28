@@ -119,6 +119,8 @@ AnimalDefinitions.animals["b"] = { babyNbr = "2,4", minAge = 3 * 30, hutches = "
   stages = { b = { ageToGrow = 10, nextStage = "c" } },
   breeds = { one = { texture = "x,y", forcedGenes = { MaxWeight = { minValue = 0.1, maxValue = 0.2 } } } },
   genes = { "maxWeight", "meatRatio", "maxWeight" } }
+MigrationGroupDefinitions = { class = "java", getName = function() end,
+  deer = { male = "buck", groups = { { animal = "doe", chance = 100 } } } }
 "#,
         );
         write(
@@ -130,6 +132,8 @@ AnimalDefinitions.animals["b"] = { babyNbr = "2,4", minAge = 3 * 30, hutches = "
         let lua = lua::DefinitionsLua::load(&fs).unwrap();
         assert!(lua.errors.is_empty(), "{:?}", lua.errors);
         let t = AnimalDefinitionTables::load(&lua.env()).unwrap();
+        // What a class leaves in the table is no group, and spoils nothing.
+        assert_eq!(t.migration.keys(), vec!["deer"]);
         // a.lua runs first and B.lua extends its table.
         let a = t.def("a").unwrap();
         assert!(a.wild && a.udder);

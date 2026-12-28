@@ -7,6 +7,7 @@
 
 use pz_inventory::shared::ItemRef;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Java collections can contain null when mutated directly through Lua.
@@ -20,6 +21,14 @@ pub fn same_item(a: &Option<ItemRef>, b: &Option<ItemRef>) -> bool {
         (None, None) => true,
         _ => false,
     }
+}
+
+fn address(item: &ItemRef) -> usize {
+    Rc::as_ptr(item) as *const () as usize
+}
+
+fn is_in(these: &HashSet<usize>, item: &Option<ItemRef>) -> bool {
+    item.as_ref().is_some_and(|i| these.contains(&address(i)))
 }
 
 #[derive(Clone, Default)]
@@ -63,9 +72,26 @@ impl ProcessItemQueues {
     }
 
     pub fn add_all(&self, items: impl IntoIterator<Item = ItemRef>, client: bool) {
-        for item in items {
-            self.add(Some(item), client);
+        if client {
+            return;
         }
+        let new: Vec<ItemRef> = items.into_iter().collect();
+        if new.is_empty() {
+            return;
+        }
+        let coming: HashSet<_> = new.iter().map(|i| address(i)).collect();
+        // As in `add`, what is let go outlives the borrows.
+        let cancelled: Vec<_> = {
+            let mut pending = self.remove.borrow_mut();
+            let (back, still) = std::mem::take(&mut *pending).into_iter().partition(|p| is_in(&coming, p));
+            *pending = still;
+            back
+        };
+        let mut items = self.items.borrow_mut();
+        let mut known: HashSet<_> = items.iter().flatten().map(address).collect();
+        items.extend(new.into_iter().filter(|i| known.insert(address(i))).map(Some));
+        drop(items);
+        drop(cancelled);
     }
 
     pub fn queue_remove(&self, item: Option<ItemRef>) {
@@ -89,16 +115,12 @@ impl ProcessItemQueues {
     pub fn drain_remove(&self) -> RemovedProcessItems {
         let pending = std::mem::take(&mut *self.remove.borrow_mut());
         let mut removed = Vec::new();
-        {
+        if !pending.is_empty() {
+            let gone: HashSet<_> = pending.iter().flatten().map(address).collect();
+            let null = pending.iter().any(Option::is_none);
             let mut items = self.items.borrow_mut();
             let old = std::mem::take(&mut *items);
-            for item in old {
-                if pending.iter().any(|p| same_item(p, &item)) {
-                    removed.push(item);
-                } else {
-                    items.push(item);
-                }
-            }
+            (removed, *items) = old.into_iter().partition(|i| if i.is_none() { null } else { is_in(&gone, i) });
         }
         RemovedProcessItems {
             _slots: removed,

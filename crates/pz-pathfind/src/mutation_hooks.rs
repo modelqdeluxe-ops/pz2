@@ -38,6 +38,21 @@ impl crate::service::SquareChanges {
         };
         self.square_changed(&square, &bits);
     }
+
+    /// [`Self::chunk_grew`] with the chunk as it is now.
+    pub fn notify_new_level(
+        &self,
+        sprites: &IsoSpriteManager,
+        meta: &IsoMetaGrid,
+        cell: &IsoCell,
+        hooks: &dyn SquareBitsHooks,
+        chunk: (i32, i32),
+    ) {
+        let Some(chunk) = cell.chunks.get(&chunk) else { return };
+        if let Ok(bits) = SquareBits::new(sprites, meta, cell, hooks) {
+            self.chunk_grew(chunk, &bits);
+        }
+    }
 }
 
 /// What a square mutation tells the pathfinder.

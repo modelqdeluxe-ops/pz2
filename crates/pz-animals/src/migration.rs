@@ -108,6 +108,11 @@ impl MigrationGroupDefinitions {
             return Ok(out);
         };
         for (k, v) in entries(&definitions) {
+            // The class of the same name shares the global: its functions
+            // are no group.
+            if !matches!(v, Value::Table(_)) {
+                continue;
+            }
             let mut def = MigrationGroupDefinitions {
                 type_: Some(java::to_string(&k)),
                 ..Default::default()
