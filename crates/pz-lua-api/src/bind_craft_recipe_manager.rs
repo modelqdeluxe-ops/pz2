@@ -660,6 +660,7 @@ impl CraftItem for LuaCraftItem {
             cookable: f.is_cookable,
             cooked: i.is_cooked(),
             burnt: i.is_burnt(),
+            age: f.age,
         })
     }
     fn is_broken(&self) -> bool {

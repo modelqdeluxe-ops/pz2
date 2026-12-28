@@ -394,6 +394,8 @@ pub struct VehicleState {
     pub impulse_from_server: VehicleImpulse,
     pub impulses_from_squished_bodies: [Option<VehicleImpulse>; 4],
     pub impulses_from_hit_objects: Vec<VehicleImpulse>,
+    /// `pedestrianContacts`.
+    pub contacts: crate::contact::Contacts,
     pub create_physics_recursion: i32,
     /// The `IsoObject`/`IsoMovingObject` fields `save` writes that the
     /// runtime does not otherwise keep (`offsetX`, `offsetY`, `dir`, the
@@ -590,6 +592,7 @@ impl BaseVehicle {
             impulse_from_server: VehicleImpulse::default(),
             impulses_from_squished_bodies: [None; 4],
             impulses_from_hit_objects: Vec::new(),
+            contacts: Default::default(),
             create_physics_recursion: 0,
             iso_object: None,
         };
@@ -3057,18 +3060,19 @@ impl BaseVehicle {
             5 => 0.9,
             _ => 1.3,
         };
-        let dmg = delta;
         let delta = delta.abs() / modifier;
         if front {
             self.add_damage_front(delta as i32);
         } else {
             self.add_damage_rear((delta / modifier).abs() as i32);
         }
-        self.damage_players(dmg.abs());
-        env::events().vehicle_event(self, &format!("crashSound {:x}", dmg.to_bits()));
+        self.damage_players(delta);
+        env::events().vehicle_event(self, &format!("crashSound {:x}", delta.to_bits()));
         if let Some(t) = self.vehicle_towing() {
             t.crash(delta, front);
         }
+        let side = if front { "animalsCrashFront" } else { "animalsCrashRear" };
+        env::events().vehicle_event(self, &format!("{side} {:x}", delta.to_bits()));
     }
 
     /// `damagePlayers(damage)`: injuries are the character port's; the

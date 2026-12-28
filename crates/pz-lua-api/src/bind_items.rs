@@ -34,6 +34,7 @@ pub(crate) mod on_create_data;
 mod reading;
 mod recipe_code_on_test;
 pub(crate) mod row_read_flags;
+pub(crate) mod takes_after;
 mod texture_fields;
 
 use crate::bind_java_util::JavaList;
@@ -2135,6 +2136,7 @@ pub fn register(thread: &mut Thread) {
     deeds::register(thread);
     from_script::register(thread);
     outcomes::register(thread);
+    takes_after::register(thread);
     deeds::register_patch(thread);
 }
 

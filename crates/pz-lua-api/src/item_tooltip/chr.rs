@@ -271,8 +271,10 @@ pub(crate) fn is_unwanted_for(t: &mut Thread, item: &ItemRef, player: &Value) ->
         (it.recorded_media_index >= 0, full)
     };
     if media {
-        // TODO(RecordedMedia): player.isUnwanted(getMediaData().getId()).
-        return Ok(false);
+        let v = crate::bind_items::item_value(item);
+        let data = call_or(t, &v, "getMediaData", &[], Value::Nil)?;
+        let id = call_or(t, &data, "getId", &[], Value::Nil)?;
+        return Ok(!id.is_nil() && call_or(t, player, "isUnwanted", &[id], Value::Bool(false))?.truthy());
     }
     let mut keyed = None;
     for key in ["literatureTitle", "printMedia", "collectibleKey"] {

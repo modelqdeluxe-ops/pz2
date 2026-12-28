@@ -514,7 +514,8 @@ impl City {
         world.update_population(&sim).unwrap();
         world.update_pathfinding();
         world.update_flies_sound(&sim, 3, false);
-        pz_lua_api::loot_respawn::update_from_sandbox(&mut self.horde.lua.thread);
+        let rules = pz_lua_api::loot_respawn::LootRespawn::current();
+        pz_lua_api::loot_respawn::update(&mut self.horde.lua.thread, &rules);
     }
 
     fn render(&mut self) -> Duration {

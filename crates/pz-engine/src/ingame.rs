@@ -259,9 +259,16 @@ impl IngameState {
         let sleep_ff = pz_lua_api::bind_players::all_players_asleep()
             && pz_ui::with_ui(|ui| ui.fade_alpha >= 1.0);
         pz_lua_api::bind_climate::set_all_players_asleep(sleep_ff);
+        pz_lua_api::bind_climate::refresh_settings();
+        if let Some(w) = &cx.world {
+            pz_lua_api::bind_climate::set_helicopter_active(w.meta_tracker.borrow().helicopter.active);
+        }
         pz_lua_api::bind_climate::update_game_time(&mut cx.lua.thread);
         let snow = pz_lua_api::bind_climate::take_snow_effects();
-        if let Some(w) = &cx.world { w.apply_snow_effects(snow); }
+        if let Some(w) = cx.world.as_mut() {
+            w.apply_snow_effects(snow);
+            crate::guard::part("los sonidos lejanos", || w.play_far_sounds(cx.lua));
+        }
         let sim = FrameSim::capture();
         let (hearing, fire_spread, decaying_corpse_health_impact, zombie_health_impact) =
             match sandbox(cx.lua) {
@@ -314,7 +321,8 @@ impl IngameState {
                     zombie_health_impact,
                 );
             }
-            pz_lua_api::loot_respawn::update_from_sandbox(&mut cx.lua.thread);
+            let rules = pz_lua_api::loot_respawn::LootRespawn::current();
+            pz_lua_api::loot_respawn::update(&mut cx.lua.thread, &rules);
             // `CraftLogicSystem`, by the steps of `EntitySimulation`.
             pz_lua_api::machines::step(&mut cx.lua.thread);
             // TODO(port): the vehicle sound `Manager`, `AnimEventEmulator`,
@@ -680,6 +688,7 @@ impl GameState for IngameState {
             }
         };
         set_music_state(if tutorial { "Tutorial" } else { "InGame" });
+        pz_lua_api::bind_climate::refresh_settings();
         pz_lua_api::bind_climate::update_climate_only(&mut cx.lua.thread);
         // TODO(port): `AmbientStreamManager.instance.checkHaveElectricity()`.
         // `WorldMarkers.instance.init()` with the game.

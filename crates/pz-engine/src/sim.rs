@@ -35,6 +35,12 @@ pub struct FrameSim {
     pub realworld_seconds: f32,
     /// `PerformanceSettings.getLockFPS()`.
     pub lock_fps: i32,
+    /// `SandboxOptions.instance`.
+    rules: Rc<pz_characters::character::SandboxRules>,
+    /// `GameTime.isNight()`.
+    is_night: bool,
+    /// `GameTime.multiplierBias`.
+    multiplier_bias: f32,
     pub events: RefCell<Vec<SimEvent>>,
     /// The zombies that are close to a player or on a square one sees or
     /// could see, once they have been looked at in this frame.
@@ -78,6 +84,9 @@ impl FrameSim {
                 calendar_millis: g.calendar_time_in_millis(),
                 realworld_seconds: g.realworld_seconds_since_last_update(),
                 lock_fps,
+                rules: pz_lua_api::bind_sandbox::rules(),
+                is_night: g.is_night(&ctx),
+                multiplier_bias: g.multiplier_bias,
                 events: RefCell::default(),
                 in_sight: RefCell::default(),
                 share: std::cell::Cell::new(1.0),
@@ -114,13 +123,17 @@ impl FrameSim {
 pub(crate) struct PlayerSim<'a>(&'a FrameSim);
 
 impl SimContext for PlayerSim<'_> {
+    fn rules(&self) -> &pz_characters::character::SandboxRules { &self.0.rules }
+    fn xp_multiplier_for(&self, perk: &str) -> f32 { self.0.xp_multiplier_for(perk) }
+    fn is_night(&self) -> bool { self.0.is_night }
+    fn option_auto_prone_attack(&self) -> bool { self.0.option_auto_prone_attack() }
+    fn option_use_physics_hit_reaction(&self) -> bool { self.0.option_use_physics_hit_reaction() }
+    fn ignore_prone_zombie_range(&self) -> f32 { self.0.ignore_prone_zombie_range() }
     fn zomboid_globals(&self) -> &pz_characters::character::ZomboidGlobals {
         self.0.zomboid_globals()
     }
     fn hydro_power_on(&self) -> bool { self.0.hydro_power_on() }
-    fn lore_hearing(&self) -> i32 { self.0.lore_hearing() }
     fn is_listener_in_range(&self, x: f32, y: f32, range: f32) -> bool { self.0.is_listener_in_range(x, y, range) }
-    fn easy_climbing(&self) -> bool { self.0.easy_climbing() }
     fn debug_always_trip_over_fence(&self) -> bool { self.0.debug_always_trip_over_fence() }
     fn is_debug(&self) -> bool {
         self.0.is_debug()
@@ -178,9 +191,6 @@ impl SimContext for PlayerSim<'_> {
     fn month(&self) -> i32 {
         self.0.game_time.borrow().month
     }
-    fn time_since_apo(&self) -> i32 {
-        self.0.time_since_apo()
-    }
     fn animal_sandbox(&self) -> pz_characters::pz_animals::AnimalSandbox {
         self.0.animal_sandbox()
     }
@@ -201,27 +211,6 @@ impl SimContext for PlayerSim<'_> {
     }
     fn wet_ground_final_value(&self) -> f32 {
         self.0.wet_ground_final_value()
-    }
-    fn clothing_degradation(&self) -> i32 {
-        self.0.clothing_degradation()
-    }
-    fn blood_level(&self) -> i32 {
-        self.0.blood_level()
-    }
-    fn firearm_use_damage_chance(&self) -> i32 {
-        self.0.firearm_use_damage_chance()
-    }
-    fn firearm_moodle_multiplier(&self) -> f64 {
-        self.0.firearm_moodle_multiplier()
-    }
-    fn firearm_weather_multiplier(&self) -> f64 {
-        self.0.firearm_weather_multiplier()
-    }
-    fn firearm_head_gear_effect(&self) -> bool {
-        self.0.firearm_head_gear_effect()
-    }
-    fn firearm_jam_multiplier(&self) -> f64 {
-        self.0.firearm_jam_multiplier()
     }
     fn max_active_ragdolls(&self) -> i32 {
         self.0.max_active_ragdolls()
@@ -247,15 +236,32 @@ impl SimContext for PlayerSim<'_> {
 }
 
 impl SimContext for FrameSim {
+    fn rules(&self) -> &pz_characters::character::SandboxRules {
+        &self.rules
+    }
+    fn xp_multiplier_for(&self, perk: &str) -> f32 {
+        pz_lua_api::bind_sandbox::current_double(&format!("MultiplierConfig.{perk}")).unwrap_or(1.0) as f32
+    }
+    fn is_night(&self) -> bool {
+        self.is_night
+    }
+    fn multiplier_bias(&self) -> f32 {
+        self.multiplier_bias
+    }
+    fn option_auto_prone_attack(&self) -> bool {
+        pz_lua_api::bind_core::shared_core().try_borrow().map_or(true, |c| c.is_option_auto_prone_atk())
+    }
+    fn option_use_physics_hit_reaction(&self) -> bool {
+        pz_lua_api::bind_core::shared_core().try_borrow().map_or(true, |c| c.get_option_use_physics_hit_reaction())
+    }
+    fn ignore_prone_zombie_range(&self) -> f32 {
+        pz_lua_api::bind_core::shared_core().try_borrow().map_or(1.5, |c| c.get_ignore_prone_zombie_range())
+    }
     fn zomboid_globals(&self) -> &pz_characters::character::ZomboidGlobals {
         &self.zomboid_globals
     }
     fn hydro_power_on(&self) -> bool { pz_lua_api::bind_world::power::hydro_power_on() }
-    fn lore_hearing(&self) -> i32 {
-        pz_lua_api::bind_sandbox::current_double("ZombieLore.Hearing").unwrap_or(2.0) as i32
-    }
     fn is_listener_in_range(&self, x: f32, y: f32, range: f32) -> bool { self.hearing_players.in_range(x, y, range) }
-    fn easy_climbing(&self) -> bool { pz_lua_api::bind_sandbox::current_bool("EasyClimbing").unwrap_or(false) }
     fn debug_always_trip_over_fence(&self) -> bool {
         self.debug
             && pz_core::debug::debug_options()
@@ -304,11 +310,6 @@ impl SimContext for FrameSim {
     }
     fn month(&self) -> i32 {
         self.game_time.try_borrow().map(|g| g.month).unwrap_or(7)
-    }
-    fn time_since_apo(&self) -> i32 {
-        pz_lua_api::bind_sandbox::current_double("TimeSinceApo")
-            .map(|v| v as i32)
-            .unwrap_or(1)
     }
     fn animal_sandbox(&self) -> pz_characters::pz_animals::AnimalSandbox {
         let mut s = pz_characters::pz_animals::AnimalSandbox::default();
@@ -363,27 +364,6 @@ impl SimContext for FrameSim {
             .state
             .wet_ground
             .get()
-    }
-    fn clothing_degradation(&self) -> i32 {
-        pz_lua_api::bind_sandbox::current_int("ClothingDegradation").unwrap_or(3)
-    }
-    fn blood_level(&self) -> i32 {
-        pz_lua_api::bind_sandbox::current_int("BloodLevel").unwrap_or(3)
-    }
-    fn firearm_use_damage_chance(&self) -> i32 {
-        pz_lua_api::bind_sandbox::current_int("FirearmUseDamageChance").unwrap_or(2)
-    }
-    fn firearm_moodle_multiplier(&self) -> f64 {
-        pz_lua_api::bind_sandbox::current_double("FirearmMoodleMultiplier").unwrap_or(1.0)
-    }
-    fn firearm_weather_multiplier(&self) -> f64 {
-        pz_lua_api::bind_sandbox::current_double("FirearmWeatherMultiplier").unwrap_or(1.0)
-    }
-    fn firearm_head_gear_effect(&self) -> bool {
-        pz_lua_api::bind_sandbox::current_bool("FirearmHeadGearEffect").unwrap_or(true)
-    }
-    fn firearm_jam_multiplier(&self) -> f64 {
-        pz_lua_api::bind_sandbox::current_double("FirearmJamMultiplier").unwrap_or(0.0)
     }
     fn max_active_ragdolls(&self) -> i32 {
         pz_lua_api::bind_core::shared_core()

@@ -264,6 +264,33 @@ pub fn current_int(name: &str) -> Option<i32> {
     .flatten()
 }
 
+/// The options as the rules of the characters read them.
+struct Options<'a>(&'a SandboxOptions);
+
+impl pz_characters::character::SandboxSource for Options<'_> {
+    fn int(&self, name: &str) -> Option<i32> {
+        self.double(name).map(|v| v as i32)
+    }
+    fn double(&self, name: &str) -> Option<f64> {
+        match self.0.option_by_name(name)?.config.get_value_as_object() {
+            pz_core::config::ConfigObject::Double(d) => Some(d),
+            _ => None,
+        }
+    }
+    fn boolean(&self, name: &str) -> Option<bool> {
+        match self.0.option_by_name(name)?.config.get_value_as_object() {
+            pz_core::config::ConfigObject::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+
+/// What the characters go by in this game, as the options are now.
+pub fn rules() -> Rc<pz_characters::character::SandboxRules> {
+    use pz_characters::character::SandboxRules;
+    Rc::new(with_current(|o| SandboxRules::read(&Options(o))).unwrap_or(SandboxRules::DEFAULT))
+}
+
 /// `SandboxOptions.instance`.
 pub fn instance(thread: &mut Thread) -> LuaResult<Value> {
     if let Some(v) = INSTANCE.with(|i| i.borrow().clone()) {

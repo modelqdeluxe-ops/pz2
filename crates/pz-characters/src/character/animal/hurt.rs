@@ -1,19 +1,26 @@
 //! What an animal suffers from a vehicle and what a player suffers from an
-//! animal (`BaseVehicle.hitAnimal`, `BodyDamage.DamageFromAnimal`). How much
-//! each hit takes is our own rule: the lighter the animal, the worse the
-//! car; the stronger the animal, the worse the butt.
+//! animal (`IsoAnimal.Hit(vehicle, ...)`, `BodyDamage.DamageFromAnimal`).
 
 use crate::character::state::StateCx;
-use crate::character::{GameCharacter, SimEvent};
+use crate::character::{GameCharacter, SimContext, SimEvent};
+use crate::Characters;
+use pz_animals::AnimalCtx;
+use pz_scripts::{ScriptManager, ScriptResult};
+
+use super::CtxClock;
+use crate::character::combat::Side;
 
 /// An animal's attack that reached a player.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnimalAttack {
-    /// `calcDamage()`: around 0.1 for a hen and 1 for a bull.
+    /// `calcDamage()`.
     pub damage: f32,
     /// Where it comes from.
     pub from: (f32, f32),
     pub attacker: i32,
+    /// `knockdownAttack` and `canDoLaceration` of its definition.
+    pub knocks_down: bool,
+    pub lacerates: bool,
 }
 
 impl<I: 'static> GameCharacter<I> {
@@ -25,60 +32,97 @@ impl<I: 'static> GameCharacter<I> {
             && self.path.current_square.is_some()
     }
 
-    /// `vehicle.hitAnimal(animal)` at `kmh` towards the animal. The state
-    /// machine does the fall (`hitreact`, and the ground when it dies).
-    pub fn on_animal_hit_by_vehicle(&mut self, kmh: f32, driver: Option<i32>) {
-        if kmh < 4.0 || self.is_dead() {
+    /// `Hit(vehicle, speed, fromBehind, hitDir)`: no animal lives through
+    /// it. The state machine does the fall (the ground when it dies).
+    pub fn on_animal_hit_by_vehicle(&mut self, speed: f32, dir: (f32, f32), driver: Option<i32>, ctx: &dyn SimContext) {
+        if self.is_dead() {
             return;
         }
-        let weight = self.animal.as_ref().map_or(20.0, |f| f.animal.data.weight).max(1.0);
-        // Around 60 kg one life goes at 45 km/h; a hen at half of that.
-        let hardness = (weight / 60.0).powf(0.35).clamp(0.45, 2.2);
         self.vars.attacked_by = driver;
-        self.vars.hit_reaction = "hitreact".to_string();
-        self.animal_set_health(self.health - kmh / (45.0 * hardness));
-        if let Some(f) = self.animal.as_mut() {
-            let stress = f.animal.stress_level + 30.0;
-            f.animal.set_debug_stress(stress);
+        (self.vars.hit_dir_x, self.vars.hit_dir_y) = dir;
+        self.vars.hit_force = speed * 0.15;
+        if self.vars.on_floor {
+            self.vars.hit_reaction = "Floor".into();
         }
+        self.animal_set_health(0.0);
+        self.blood_from_vehicle(speed, ctx);
     }
 
-    /// `hitConsequences(null, animal, false, damage, false)` of a player.
+    /// `carCrash(delta, front)` of one in a trailer.
+    pub fn on_animal_car_crash(&mut self, delta: f32, front: bool, cx: &mut StateCx<'_, I>) {
+        if self.health < 0.0 || delta < 2.0 {
+            return;
+        }
+        let part = if front { 15.0 } else { 30.0 };
+        let (clock, sandbox) = (CtxClock(cx.ctx), cx.ctx.animal_sandbox());
+        let Some(host) = cx.world.animal_host(self.id) else { return };
+        let actx = AnimalCtx { defs: host.defs, clock: &clock, sandbox: &sandbox };
+        let loss = self.animal.as_ref().map_or(0.0, |f| f.animal.data_health_loss(Some(part), actx));
+        self.animal_set_health(self.health - delta * loss);
+    }
+
+    /// `hitConsequences(null, animal, false, damage, false)` of a player:
+    /// `DamageFromAnimal`, and down it goes if that animal knocks over.
     pub fn on_animal_attack(&mut self, attack: &AnimalAttack, cx: &mut StateCx<'_, I>) {
         let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
         if self.is_dead() || self.is_invulnerable(ctx) {
             return;
         }
         self.vars.attacked_by = Some(attack.attacker);
-        let (dx, dy) = (self.vars.x - attack.from.0, self.vars.y - attack.from.1);
-        let len = (dx * dx + dy * dy).sqrt().max(1.0e-4);
-        self.vars.hit_dir_x = dx / len;
-        self.vars.hit_dir_y = dy / len;
-        self.vars.hit_from_behind = dx * self.vars.forward_x + dy * self.vars.forward_y > 0.0;
+        self.vars.hit_from_behind = self.test_dot_side(attack.from.0, attack.from.1) == Side::Behind;
+        if let Err(e) = self.wounds_of_animal(attack, sm, chars, ctx) {
+            cx.record_state_error(e.into());
+            return;
+        }
+        self.vars.knocked_down = attack.knocks_down;
         self.vars.hit_reaction = "HitReaction".into();
-        self.state.action_context.report_event(None, "washit");
-        if attack.damage >= 0.8 && ctx.rand_next(4) == 0 {
-            self.vars.knocked_down = true;
-        }
-        let Ok(env) = self.injury_env(sm, ctx) else { return };
+    }
+
+    fn wounds_of_animal(&mut self, attack: &AnimalAttack, sm: &ScriptManager, chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
         let types = &chars.sim.body_part_types;
-        // Below the chest: what a goat or a ram reaches.
-        let reach = ["Hand_L", "Hand_R", "Torso_Lower", "Groin", "UpperLeg_L", "UpperLeg_R", "LowerLeg_L", "LowerLeg_R"];
-        let name = reach[ctx.rand_next(reach.len() as i32) as usize];
-        let Ok(index) = types.index(name) else { return };
-        let Ok(slot) = self.part_slot(chars, index as i32) else { return };
-        let hurt = (attack.damage * ctx.rand_next_float(12.0, 22.0)).clamp(1.0, 35.0);
-        let part = &mut self.body_damage.parts[slot];
-        part.add_damage(hurt);
-        if hurt > 20.0 && ctx.bone_fracture() && ctx.rand_next(30) == 0 {
-            let days = ctx.rand_next_range(10, 25) as f32;
-            part.generate_fracture_new(&env, days);
+        let (first, max) = (types.index("Hand_L")? as i32, types.max_index() as i32);
+        let part = ctx.rand_next_range(first, max);
+        if (ctx.rand_next(100) as f32) < self.items.body_part_clothing_defense(sm, part, true, false) {
+            self.items.add_hole_from_zombie_attacks(sm, ctx, part as usize, false);
+            ctx.event(SimEvent::AddHoleFromZombieAttacks { part, scratch_or_bite: false });
+            return Ok(());
+        }
+        self.items.add_hole(sm, ctx, part as usize, false);
+        ctx.event(SimEvent::AddHole { part, all_layers: false });
+        for _ in 0..3 {
+            self.splat_blood_floor_big(ctx);
+        }
+        let env = self.injury_env(sm, ctx)?;
+        let slot = self.part_slot(chars, part)?;
+        let body = &mut self.body_damage.parts[slot];
+        if attack.lacerates && ctx.rand_next(6) == 0 {
+            body.generate_deep_wound(&env);
+        } else if attack.lacerates && ctx.rand_next(3) == 0 {
+            body.set_cut(&env, true, false);
+        } else if ctx.rand_next(2) == 0 {
+            body.set_scratched(&env, true, true);
+        }
+        let harder = match types.field_of(part) {
+            "Head" | "Neck" => 4.0,
+            "Torso_Upper" => 2.0,
+            _ => 1.0,
+        };
+        self.body_damage_add_damage(slot, attack.damage * harder)?;
+        let pain = self.body_damage.initial_scratch_pain * types.pain_modifier(part);
+        self.stats.add(&chars.sim.character_stats.field("PAIN")?, pain);
+        // An animal that rams spikes hurts itself.
+        let (dx, dy) = (self.vars.x - attack.from.0, self.vars.y - attack.from.1);
+        let far = (dx * dx + dy * dy).sqrt().max(1.0e-5);
+        let behind = (dx * self.vars.forward_x + dy * self.vars.forward_y) / far > 0.6;
+        let spiked = if behind {
+            self.items.body_part_is_spiked_behind(sm, part)
         } else {
-            part.stiffness = part.stiffness.max((hurt * 1.5).min(50.0));
+            self.items.body_part_is_spiked(sm, part)
+        };
+        if spiked {
+            ctx.event(SimEvent::AddBlood { part, scratched: true, bitten: false, all_layers: false });
+            ctx.event(SimEvent::SpikePart { chr: attack.attacker, part: types.index("Head")? as i32 });
         }
-        if self.asleep {
-            self.force_awake();
-        }
-        ctx.event(SimEvent::PlayerGetDamage { kind: "ANIMALDAMAGE", amount: hurt });
+        Ok(())
     }
 }

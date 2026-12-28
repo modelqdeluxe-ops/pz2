@@ -67,7 +67,7 @@ fn stand(h: &mut Horde, i: usize, x: f32, y: f32) -> i32 {
 #[test]
 fn a_fast_car_kills_who_stands_in_front_and_nobody_else() {
     let (mut h, v) = street(3, true);
-    let front = stand(&mut h, 0, v.x() + 2.1, v.y());
+    let front = stand(&mut h, 0, v.x() + 2.1, v.y() + 0.1);
     let beside = stand(&mut h, 1, v.x(), v.y() + 3.5);
     stand(&mut h, 2, CENTRE + 30.0, CENTRE);
     drive(&v, 80.0);
@@ -88,7 +88,7 @@ fn a_fast_car_kills_who_stands_in_front_and_nobody_else() {
 #[test]
 fn a_slow_car_pushes_and_then_waits_before_it_hits_again() {
     let (mut h, v) = street(1, true);
-    let id = stand(&mut h, 0, v.x() + 2.1, v.y());
+    let id = stand(&mut h, 0, v.x() + 2.1, v.y() + 0.1);
     drive(&v, 9.0);
     let sim = FrameSim::capture();
     h.world.vehicle_contacts(&mut h.lua, &sim).unwrap();

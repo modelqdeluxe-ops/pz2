@@ -45,8 +45,8 @@ pub(crate) enum OutputItem {
     Script(Rc<RefCell<Item>>),
     /// An item to create (`InventoryItemFactory.CreateItem` in
     /// `createOutputItemInternal`), not processed, with what its line asks
-    /// of it.
-    Create(Rc<RefCell<Item>>, Vec<OutputFlag>),
+    /// of it and how many the line makes.
+    Create(Rc<RefCell<Item>>, Vec<OutputFlag>, i32),
     /// A kept input item (`collectKeepItems`), processed.
     Kept(usize),
     /// An item `Create` made, not processed (the crafting logic makes it).
@@ -142,7 +142,7 @@ pub(crate) const EPSILON: f32 = 0.00001;
 
 /// The `Inherit*` input flags that `createOutputItems` reads from the first
 /// applied item of an input with the flag.
-const INHERIT_FLAGS: [InputFlag; 18] = [
+const INHERIT_FLAGS: [InputFlag; 17] = [
     InputFlag::InheritColor,
     InputFlag::InheritModelVariation,
     InputFlag::InheritCondition,
@@ -160,7 +160,6 @@ const INHERIT_FLAGS: [InputFlag; 18] = [
     InputFlag::InheritName,
     InputFlag::InheritFood,
     InputFlag::InheritCooked,
-    InputFlag::InheritFoodAge,
 ];
 
 /// `CraftRecipeData` over a `DataState`, for the items in `items`.
@@ -579,12 +578,31 @@ impl<'a> RecipeData<'a> {
     /// The `Inherit*` and `Copy*` flags the recipe has, each with the item
     /// the output takes after.
     pub fn inherit_sources(&self) -> Vec<(InputFlag, usize)> {
-        INHERIT_FLAGS.iter().filter_map(|&f| Some((f, self.first_input_item_with_flag(f)?))).collect()
+        let first = |&f: &InputFlag| Some((f, self.first_input_item_with_flag(f)?));
+        let mut out: Vec<_> = INHERIT_FLAGS.iter().filter_map(first).collect();
+        // Of several foods, the oldest.
+        let age = |k: usize| self.item(k).food().map_or(0.0, |f| f.age);
+        let mut oldest: Option<usize> = None;
+        for k in self.input_items_with_flag(InputFlag::InheritFoodAge) {
+            if age(k) > oldest.map_or(0.0, age) {
+                oldest = Some(k);
+            }
+        }
+        out.extend(oldest.map(|k| (InputFlag::InheritFoodAge, k)));
+        out
     }
 
     /// The items given to be researched (`ResearchInput`).
-    pub fn researched_item(&self) -> Option<usize> {
-        self.first_input_item_with_flag(InputFlag::ResearchInput)
+    pub fn researched_items(&self) -> Vec<usize> {
+        self.input_items_with_flag(InputFlag::ResearchInput)
+    }
+
+    /// `getAllInputItemsWithFlag(flag)`.
+    fn input_items_with_flag(&self, flag: InputFlag) -> Vec<usize> {
+        (0..self.inputs.len())
+            .filter(|&i| self.inputs[i].resource_type() == ResourceType::Item && self.inputs[i].has_flag(flag))
+            .flat_map(|i| self.st.inputs[i].cache.applied.iter().copied())
+            .collect()
     }
 
     /// `getFirstInputItemWithFlag(flag)`: the first applied item of the first
@@ -617,7 +635,7 @@ impl<'a> RecipeData<'a> {
         self.collect_keep_items();
         // `distributeItemsToResources` needs `allowOutputResources`, and
         // `allowOutputItems` takes the unprocessed items.
-        // (What a researched item teaches is the logic's: `researched_item`.)
+        // (What a researched item teaches is the logic's: `researched_items`.)
         Ok(true)
     }
 
@@ -709,12 +727,13 @@ impl<'a> RecipeData<'a> {
         if count <= 0 {
             return Ok(true);
         }
-        const ASKED: [OutputFlag; 5] = [
+        const ASKED: [OutputFlag; 6] = [
             OutputFlag::IsBlunt,
             OutputFlag::HasOneUse,
             OutputFlag::HasNoUses,
             OutputFlag::SetActivated,
             OutputFlag::EquipSecondary,
+            OutputFlag::DontInheritCondition,
         ];
         let flags: Vec<OutputFlag> = ASKED.into_iter().filter(|f| output.has_flag(*f)).collect();
         for _ in 0..count {
@@ -722,7 +741,7 @@ impl<'a> RecipeData<'a> {
             if output.chance() < 1.0 && pz_core::random::next_float(0.0, 1.0) >= output.chance() {
                 continue;
             }
-            self.st.to_output.push(OutputItem::Create(item.clone(), flags.clone()));
+            self.st.to_output.push(OutputItem::Create(item.clone(), flags.clone(), output.int_amount()));
         }
         Ok(true)
     }

@@ -6,6 +6,7 @@
 use pz_characters::character::state::{StateCx, StateResult};
 use pz_characters::character::vehicles::VehicleHit;
 use pz_characters::character::SimEvent;
+use pz_lua_api::bind_character_sim::LuaGameCharacter;
 use pz_lua_api::bind_vehicles::seats::{noise, play_at, seated_character};
 use pz_lua_api::LuaManager;
 use pz_vehicles::contact::CharacterHit;
@@ -26,12 +27,57 @@ const BODY_RADIUS: f32 = 0.3;
 struct Touched {
     id: i32,
     vehicle: usize,
-    how: How,
+    hit: CharacterHit,
+    /// Where it is left: off the vehicle's side, or under a wheel.
+    at: (f32, f32),
 }
 
-enum How {
-    Hit(CharacterHit),
-    RunOver { wheels: usize, kmh: f32 },
+/// `testCollideWithVehicles(vehicle)`: whether it touches this body, and
+/// how hard. One on the ground is only hurt by a wheel of somebody's.
+fn touches(v: &VehicleRef, c: &LuaGameCharacter) -> Option<(CharacterHit, (f32, f32))> {
+    let (x, y) = (c.vars.x, c.vars.y);
+    if !c.is_prone() {
+        let dist = ((x - v.x()).powi(2) + (y - v.y()).powi(2)).sqrt();
+        let at = v.test_collision_with_character(c.vars.next_x, c.vars.next_y, dist, BODY_RADIUS)?;
+        return Some((v.hit_character(c.id, (x, y), false, 1.0)?, at));
+    }
+    let (at, heard) = v.roll_over((x, y), (c.vars.forward_x, c.vars.forward_y))?;
+    if heard {
+        play_over(v, (x, y));
+    }
+    if v.driver_regardless_of_tow().is_none() || !v.is_engine_running() {
+        return None;
+    }
+    Some((v.hit_character(c.id, (x, y), true, 1.0)?, at))
+}
+
+fn play_over(v: &VehicleRef, (x, y): (f32, f32)) {
+    pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip("VehicleRunOverBody", [x, y, v.z()], true);
+}
+
+/// `playSoundVehicleHitCharacter(chr)`, and what the driver's music makes
+/// of it.
+fn blow_heard(v: &VehicleRef, hit: &CharacterHit, (x, y): (f32, f32)) {
+    if let Some(place) = hit.sound {
+        let sounds = pz_lua_api::bind_audio::sound_system();
+        let mut sounds = sounds.borrow_mut();
+        let (emitter, sound) = sounds.play_world_clip("VehicleHitCharacter", [x, y, v.z()], true);
+        sounds.with(|_, ctx| {
+            let mut e = emitter.borrow_mut();
+            e.set_parameter_value_by_name(sound, "VehicleHitLocation", place as f32, ctx);
+            e.set_parameter_value_by_name(sound, "VehicleSpeed", v.current_absolute_speed_kmh(), ctx);
+        });
+    }
+    music(v, "VehicleHitCharacter");
+}
+
+/// `driver.triggerMusicIntensityEvent(name)`.
+fn music(v: &VehicleRef, name: &str) {
+    let Some(driver) = v.driver_regardless_of_tow().as_ref().and_then(seated_character) else { return };
+    let Ok(driver) = driver.try_borrow() else { return };
+    if driver.is_player() {
+        pz_lua_api::bind_audio::intensity_config().borrow().trigger(Some(name), &driver.player.music_intensity_events);
+    }
 }
 
 fn driver_id(v: &VehicleRef) -> Option<i32> {
@@ -45,47 +91,60 @@ pub(crate) fn driver_of(vehicle: i16) -> Option<i32> {
     driver_id(&manager::vehicle_by_id(vehicle)?)
 }
 
-/// The two ends of a body lying at `(x, y)`, facing `forward`.
-fn lying(x: f32, y: f32, forward: (f32, f32)) -> ((f32, f32), (f32, f32)) {
-    let (fx, fy) = forward;
-    ((x + fx * 0.65, y + fy * 0.65), (x - fx * 0.65, y - fy * 0.65))
-}
-
 impl IsoWorld {
     /// The contacts of this tick.
     pub(crate) fn vehicle_contacts(&mut self, lua: &mut LuaManager, sim: &FrameSim) -> StateResult<()> {
         let movers: Vec<VehicleRef> = manager::with_cell_vehicles(|all| {
             all.iter().filter(|v| v.should_collide_with_characters()).cloned().collect()
         });
-        self.vehicle_hit_pauses(sim, !movers.is_empty());
+        let before = std::mem::take(&mut self.vehicle_collisions);
         if !movers.is_empty() {
             self.vehicles_hit_characters(lua, sim, &movers)?;
             self.vehicles_hit_players(lua, sim, &movers)?;
+            self.vehicles_roll_over_corpses(&movers);
         }
+        // `setVehicleCollision(false)` of who is not touched any more.
+        let now = &self.vehicle_collisions;
+        let freed: Vec<i32> = before.into_iter().filter(|id| !now.contains(id)).collect();
+        if !freed.is_empty() {
+            for z in self.zombies.iter_mut().filter(|z| freed.contains(&z.id)) {
+                z.vars.vehicle_collision = false;
+            }
+        }
+        let seconds = pz_characters::SimContext::time_delta(sim);
+        manager::with_cell_vehicles(|all| all.iter().for_each(|v| v.end_contacts(seconds)));
         self.sirens_draw_zombies();
         self.vehicles_break_objects(sim);
         self.vehicle_news(lua, sim)
     }
 
-    /// The pause between two hits on the same body runs down.
-    fn vehicle_hit_pauses(&mut self, sim: &FrameSim, moving: bool) {
-        if !moving && !self.vehicle_hits_pending {
-            return;
-        }
-        let dt = pz_characters::SimContext::time_delta(sim);
-        let mut pending = false;
-        for z in self.zombies.iter_mut().filter(|z| z.vars.vehicle_hit_pause > 0.0) {
-            z.update_vehicle_hit_pause(dt);
-            pending = true;
-        }
-        for p in local_players().into_iter().flatten() {
-            let mut p = p.borrow_mut();
-            if p.vars.vehicle_hit_pause > 0.0 {
-                p.update_vehicle_hit_pause(dt);
-                pending = true;
+    /// `testCollisionWithCorpse`: the vehicles jump over the dead.
+    fn vehicles_roll_over_corpses(&self, movers: &[VehicleRef]) {
+        for v in movers.iter().filter(|v| v.should_collide_with_objects() && v.current_absolute_speed_kmh() >= 3.0) {
+            let (x, y, z) = (v.xi(), v.yi(), v.zi());
+            let r = v.script().map_or(0.0, |s| {
+                let s = s.borrow();
+                (s.extents().x / 2.0).max(s.extents().z / 2.0) + 1.3
+            });
+            let r = r.ceil() as i32;
+            let mut bodies = Vec::new();
+            pz_lua_api::bind_world::with_world(|w| {
+                let Some(cell) = w.cell.as_ref() else { return };
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if let Some(sq) = cell.get_grid_square(x + dx, y + dy, z) {
+                            bodies.extend(sq.borrow().static_moving.iter().cloned());
+                        }
+                    }
+                }
+            });
+            for body in bodies {
+                let Ok(b) = body.try_borrow() else { continue };
+                if let Some((_, true)) = v.roll_over((b.base.x, b.base.y), (b.angle.cos(), b.angle.sin())) {
+                    play_over(v, (b.base.x, b.base.y));
+                }
             }
         }
-        self.vehicle_hits_pending = pending;
     }
 
     /// Who of the zombies is under or in front of a moving vehicle.
@@ -106,36 +165,20 @@ impl IsoWorld {
                 if !z.can_be_hit_by_vehicle() {
                     continue;
                 }
-                let how = if c.on_floor || c.crawling {
-                    let (head, feet) = lying(c.x, c.y, (c.forward_x, c.forward_y));
-                    match v.wheels_over(head, feet) {
-                        0 => continue,
-                        wheels => {
-                            v.bump_over_body(c.x, c.y, wheels);
-                            How::RunOver { wheels, kmh: v.speed_2d() * 3.6 }
-                        }
-                    }
-                } else {
-                    let dist = ((c.x - vx).powi(2) + (c.y - vy).powi(2)).sqrt();
-                    if v.test_collision_with_character(c.next_x, c.next_y, dist, BODY_RADIUS).is_none() {
-                        continue;
-                    }
-                    match v.hit_character(c.x, c.y) {
-                        Some(hit) => How::Hit(hit),
-                        None => continue,
-                    }
-                };
-                touched.push(Touched { id: z.id, vehicle: index, how });
+                if let Some((hit, at)) = touches(v, z) {
+                    touched.push(Touched { id: z.id, vehicle: index, hit, at });
+                }
             }
         }
         if touched.is_empty() {
             return Ok(());
         }
-        self.vehicle_hits_pending = true;
+        self.vehicle_collisions.extend(touched.iter().map(|t| t.id));
         let sm = pz_lua_api::bind_registry::shared_script_manager();
         let chars = pz_lua_api::bind_characters::shared_characters();
         let mut dying = Vec::new();
         let mut killed = Vec::new();
+        let mut places = Vec::new();
         let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
         let Some(sprites) = sprites.as_mut() else { return Ok(()) };
         let result = with_states_and_characters(
@@ -158,12 +201,9 @@ impl IsoWorld {
                     let from = sim.events.borrow().len();
                     let alive = !z.is_dead();
                     let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
-                    match &t.how {
-                        How::Hit(hit) => {
-                            z.on_hit_by_vehicle(&VehicleHit { kmh: hit.kmh(), dir: hit.dir, driver }, &mut cx)
-                        }
-                        How::RunOver { wheels, kmh } => z.on_run_over(*kmh, *wheels, driver, &mut cx),
-                    }
+                    let (speed, dir, first) = (t.hit.speed, t.hit.dir, t.hit.first);
+                    z.on_hit_by_vehicle(&VehicleHit { speed, dir, at: t.at, first, driver }, &mut cx);
+                    places.push((z.vars.x, z.vars.y));
                     let state = cx.state_result();
                     if alive && z.is_dead() {
                         killed.push(t.id);
@@ -180,9 +220,9 @@ impl IsoWorld {
         if let Some(Err(error)) = result {
             return self.finish_state_host_fault(lua, None, sim, Vec::new(), error);
         }
-        for t in &touched {
+        for (t, place) in touched.iter().zip(places) {
             let v = &movers[t.vehicle];
-            play_at(v, if matches!(t.how, How::Hit(_)) { "VehicleHitCharacter" } else { "VehicleRunOverBody" });
+            blow_heard(v, &t.hit, place);
             if killed.contains(&t.id) {
                 if let Some(chr) = v.driver_regardless_of_tow().as_ref().and_then(seated_character) {
                     chr.borrow_mut().zombie_kills += 1;
@@ -211,14 +251,12 @@ impl IsoWorld {
                     if (v.x() - x).abs() > REACH || (v.y() - y).abs() > REACH || (v.z() - z).abs() > 0.8 {
                         return None;
                     }
-                    let dist = ((x - v.x()).powi(2) + (y - v.y()).powi(2)).sqrt();
-                    v.test_collision_with_character(c.vars.next_x, c.vars.next_y, dist, BODY_RADIUS)?;
-                    let hit = v.hit_character(x, y)?;
-                    Some(VehicleHit { kmh: hit.kmh(), dir: hit.dir, driver: driver_id(v) })
+                    let (hit, at) = touches(v, &c)?;
+                    blow_heard(v, &hit, (x, y));
+                    Some(VehicleHit { speed: hit.speed, dir: hit.dir, at, first: hit.first, driver: driver_id(v) })
                 })
             };
             let Some(hit) = hit else { continue };
-            self.vehicle_hits_pending = true;
             self.with_player_in_world(lua, sim, &p, |c, cx| c.on_hit_by_vehicle(&hit, cx))?;
         }
         Ok(())
@@ -231,7 +269,7 @@ impl IsoWorld {
         lua: &mut LuaManager,
         sim: &FrameSim,
         p: &pz_lua_api::bind_character_sim::LuaGameCharacterRef,
-        f: impl FnOnce(&mut pz_lua_api::bind_character_sim::LuaGameCharacter, &mut StateCx<'_, pz_lua_api::bind_characters::LuaItem>),
+        f: impl FnOnce(&mut LuaGameCharacter, &mut StateCx<'_, pz_lua_api::bind_characters::LuaItem>),
     ) -> StateResult<()> {
         let sm = pz_lua_api::bind_registry::shared_script_manager();
         let chars = pz_lua_api::bind_characters::shared_characters();
@@ -398,6 +436,16 @@ impl IsoWorld {
                     self.with_player_in_world(lua, sim, &chr, |c, cx| {
                         c.crash_injury(damage, protection, glass, cx)
                     })?;
+                }
+                VehicleNews::AnimalsCrash { vehicle, delta, front } => {
+                    if let Some(v) = manager::vehicle_by_id(vehicle) {
+                        music(&v, "VehicleCrash");
+                    }
+                    if let Some(live) = self.live_animals() {
+                        for id in live.in_vehicle(vehicle) {
+                            live.tell(id, move |a, cx| a.on_animal_car_crash(delta, front, cx));
+                        }
+                    }
                 }
                 VehicleNews::PartAnim { vehicle, part, anim } => {
                     if let (Some(v), Some(wv)) = (manager::vehicle_by_id(vehicle), self.vehicles_runtime.as_ref()) {

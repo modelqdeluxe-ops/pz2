@@ -2,128 +2,257 @@
 //! car, and the zombie states that go with them (`AttackVehicleState`,
 //! `VehicleCollisionState`, `VehicleCollisionMinorStaggerState`,
 //! `VehicleCollisionOnGroundState`).
-//!
-//! How hard a hit is and how it is spread over a body are our own rules.
 
 use pz_anim::AnimEventRecord;
 use pz_scripts::ScriptResult;
 
-use super::context::SimEvent;
-use super::state::{State, StateCx, StateId, StateRef, VehicleAttackHit};
+use super::context::{SimContext, SimEvent};
+use super::state::{State, StateCx, StateId, StateRef};
 use super::states::ids;
 use super::GameCharacter;
 
-/// A body a vehicle ran into.
+/// A body a vehicle ran into, or is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleHit {
-    /// Of the vehicle towards the body.
-    pub kmh: f32,
-    /// The way the body is thrown (a unit vector).
+    /// How hard, in squares a second.
+    pub speed: f32,
+    /// The way the body is thrown.
     pub dir: (f32, f32),
+    /// Where the vehicle leaves it: off its side, or under a wheel.
+    pub at: (f32, f32),
+    /// It was not touching it before.
+    pub first: bool,
     /// Who drives.
     pub driver: Option<i32>,
 }
 
-/// Seconds before the same body can be hit again: what the zombie needs to
-/// leave the way of the car, or to fall.
-const HIT_PAUSE: f32 = 0.6;
-/// Below this a body is only pushed aside.
-const STAGGER_KMH: f32 = 4.0;
-/// Above this nobody stays on their feet.
-const KNOCK_DOWN_KMH: f32 = 12.0;
+/// `calculateDamageFromVehicleImpact(speed)`: ten at 20 squares a second.
+fn impact_damage(speed: f32) -> f32 {
+    let a = (speed - 2.0) / 18.0;
+    if a < 0.0 { 0.0 } else { 10.0 * a * a }
+}
+
+/// `calculateDamageFromVehicleRunOver(speed)`.
+fn run_over_damage(speed: f32) -> f32 {
+    let a = (speed - 0.2) / 9.8;
+    if a < 0.0 { 0.0 } else { 0.5 * a * a }
+}
+
+/// `PZMath.lerpFunc_EaseInQuad(x)`, in hundredths.
+fn chance_in(x: f32) -> i32 {
+    ((1.0 - (1.0 - x) * (1.0 - x)) * 100.0) as i32
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// How well who has the wounds heals.
+fn healing(env: &super::InjuryEnv<'_>) -> f32 {
+    if env.fast_healer {
+        0.8
+    } else if env.slow_healer {
+        1.2
+    } else {
+        1.0
+    }
+}
+
+/// `VehicleHitDamageConstants.generateFractureTime(damage)`.
+fn fracture_time(ctx: &dyn SimContext, hurt: f32) -> f32 {
+    let min = ctx.rand_next_float(10.0, hurt + 10.0);
+    let max = ctx.rand_next_float(hurt + 20.0, hurt + 30.0);
+    ctx.rand_next_float(min, max)
+}
 
 impl<I: 'static> GameCharacter<I> {
-    /// Whether a vehicle that touches this character hits it now.
+    /// Whether a vehicle that touches this character hits it: a corpse to be
+    /// is left alone.
     pub fn can_be_hit_by_vehicle(&self) -> bool {
-        self.path.vehicle.is_none() && !self.is_dead() && !self.vars.no_clip && self.vars.vehicle_hit_pause <= 0.0
+        self.path.vehicle.is_none() && !self.vars.no_clip && !(self.is_dead() && self.is_prone())
     }
 
-    /// The pause between two hits runs down.
-    pub fn update_vehicle_hit_pause(&mut self, seconds: f32) {
-        self.vars.vehicle_hit_pause = (self.vars.vehicle_hit_pause - seconds).max(0.0);
-        if self.vars.vehicle_hit_pause <= 0.0 {
-            self.vars.vehicle_collision = false;
-        }
-    }
-
-    /// `onHitByVehicle(vehicle, speed, hitDir, ...)`: a standing body.
+    /// `onHitByVehicle(vehicle, speed, hitDir, impactPos)`.
     pub fn on_hit_by_vehicle(&mut self, hit: &VehicleHit, cx: &mut StateCx<'_, I>) {
-        self.vars.vehicle_hit_pause = HIT_PAUSE;
-        self.vars.vehicle_collision = true;
+        let down = self.is_prone() || self.is_getting_up();
+        if self.is_zombie() && down {
+            self.zombie.fake_dead = false;
+        }
         self.vars.attacked_by = hit.driver;
+        if let Some(driver) = hit.driver {
+            if self.is_zombie() {
+                self.set_zombie_target(Some(driver));
+            }
+            if let Some(d) = cx.world.character_mut(driver) {
+                d.vars.use_hand_weapon = None;
+            }
+        }
+        if !down && !self.vars.ragdoll_simulation_active {
+            if hit.at != (0.0, 0.0) {
+                self.slide_away_to_collision_pos(hit.at.0, hit.at.1, false);
+            }
+            self.slide_away_from_walls(0.25, false, true, cx);
+        }
+        let len = (hit.dir.0 * hit.dir.0 + hit.dir.1 * hit.dir.1).sqrt();
+        let along = hit.dir.0 * self.vars.forward_x + hit.dir.1 * self.vars.forward_y;
+        self.vars.hit_from_behind = len > 3.0e-4 && along / len >= 0.5;
         self.vars.hit_dir_x = hit.dir.0;
         self.vars.hit_dir_y = hit.dir.1;
-        self.vars.hit_force = (hit.kmh / 25.0).clamp(0.2, 3.0);
-        self.vars.hit_from_behind =
-            hit.dir.0 * self.vars.forward_x + hit.dir.1 * self.vars.forward_y > 0.0;
-        if self.is_player() {
-            if hit.kmh >= STAGGER_KMH {
-                self.crash_injury(hit.kmh, 0.0, 0, cx);
-            }
-            if hit.kmh >= KNOCK_DOWN_KMH {
-                self.vars.knocked_down = true;
-            }
-            return;
-        }
-        if !self.is_zombie() {
-            return;
-        }
-        if hit.driver.is_some() {
-            self.vars.target = hit.driver;
-        }
-        self.zombie.fake_dead = false;
-        self.vars.moving = false;
-        // A zombie has around two points of health: around 45 km/h kills
-        // most of them at once.
-        let damage = (hit.kmh / 24.0) * cx.ctx.rand_next_float(0.75, 1.25);
-        if hit.kmh >= STAGGER_KMH {
-            self.apply_damage_checked(cx.ctx, damage);
-        }
-        if hit.kmh >= KNOCK_DOWN_KMH {
-            for _ in 0..(1 + (hit.kmh / 30.0) as i32) {
-                cx.ctx.event(SimEvent::CharacterSplatBloodFloorBig { chr: self.id });
-            }
-        }
-        if self.is_dead() {
-            self.vars.knocked_down = true;
-            self.vars.stagger_back = true;
-            self.kill_by(hit.driver, cx);
-            return;
-        }
-        if hit.kmh < STAGGER_KMH {
-            return;
-        }
-        self.vars.stagger_back = true;
-        self.vars.knocked_down = hit.kmh >= KNOCK_DOWN_KMH || self.vars.always_knocked_down;
-        if hit.kmh > 20.0 && !self.vars.crawling && (cx.ctx.rand_next(100) as f32) < hit.kmh * 0.6 {
-            // Its legs are broken.
-            self.vars.become_crawler = true;
+        self.vars.hit_force = hit.speed * 0.15;
+        self.vars.vehicle_collision = true;
+        self.harm_of_vehicle(hit, cx);
+        if self.is_prone() || self.is_getting_up() {
+            self.vars.hit_reaction = "Floor".into();
+        } else if self.is_zombie() {
+            self.zombie_stance_after_vehicle(hit.speed, cx);
+        } else if !self.is_dead() {
+            self.stance_after_vehicle(hit.speed, cx);
         }
     }
 
-    /// The wheels go over a body on the ground.
-    pub fn on_run_over(&mut self, kmh: f32, wheels: usize, driver: Option<i32>, cx: &mut StateCx<'_, I>) {
-        self.vars.vehicle_hit_pause = HIT_PAUSE;
-        self.vars.attacked_by = driver;
-        let damage = (0.35 + kmh / 40.0) * wheels as f32;
-        cx.ctx.event(SimEvent::CharacterSplatBloodFloorBig { chr: self.id });
-        if self.is_player() {
-            self.crash_injury((damage * 30.0).min(90.0), 0.0, 0, cx);
+    /// `onHitByVehicleApplyDamage(vehicle, speed)`: a blow when it comes,
+    /// and the weight of the wheels for as long as they are on it.
+    fn harm_of_vehicle(&mut self, hit: &VehicleHit, cx: &mut StateCx<'_, I>) {
+        if self.is_dead() || self.is_invulnerable(cx.ctx) {
             return;
         }
-        self.zombie.fake_dead = false;
-        self.apply_damage_checked(cx.ctx, damage);
-        if self.is_dead() {
-            self.kill_by(driver, cx);
+        let prone = self.is_prone();
+        let harm = if prone { run_over_damage(hit.speed) } else { impact_damage(hit.speed) };
+        let harm = match (hit.first, prone) {
+            (true, _) => harm,
+            (false, true) => harm * 0.2 * cx.ctx.multiplier(),
+            (false, false) => 0.0,
+        };
+        if harm <= 1.0e-5 {
+            return;
         }
+        if self.is_player() {
+            self.wounds_of_vehicle(hit.speed, harm, cx);
+            return;
+        }
+        if harm > 0.05 {
+            self.blood_from_vehicle(hit.speed, cx.ctx);
+        }
+        self.apply_damage_checked(cx.ctx, harm);
+        if self.is_dead() {
+            self.vars.damaged_by_vehicle = true;
+            self.kill_by(hit.driver, cx);
+            self.vars.damaged_by_vehicle = false;
+        }
+    }
+
+    /// `addBloodFromVehicleImpact(speed)`.
+    pub(crate) fn blood_from_vehicle(&self, speed: f32, ctx: &dyn SimContext) {
+        if ctx.rand_next(10) as f32 > speed || ctx.blood_level() <= 1 {
+            return;
+        }
+        let splats = ctx.rand_next_range(4, 10);
+        let splats = match ctx.blood_level() {
+            2 => splats / 2,
+            4 => splats * 2,
+            5 => splats * 5,
+            _ => splats,
+        };
+        for _ in 0..splats {
+            ctx.event(SimEvent::CharacterSplatBlood { chr: self.id, dist: 2, alpha: 0.3 });
+        }
+        ctx.event(SimEvent::CharacterSplatBloodFloorBig { chr: self.id });
+        ctx.event(SimEvent::BloodSplatterSound { chr: self.id });
+        if self.is_zombie() {
+            self.gib_from_vehicle(ctx);
+        }
+    }
+
+    /// `IsoPlayer.applyDamageFromVehicleHit`: two parts of the body or more
+    /// are hurt, as much as the sandbox lets a car hurt a player.
+    fn wounds_of_vehicle(&mut self, speed: f32, harm: f32, cx: &mut StateCx<'_, I>) {
+        let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
+        let harm = harm * ctx.rules().hit_by_a_car_multiplier();
+        if harm <= 0.0 {
+            return;
+        }
+        let Ok(env) = self.injury_env(sm, ctx) else { return };
+        let types = &chars.sim.body_part_types;
+        let index = |name: &str| types.index(name).map(|i| i as i32);
+        let (Ok(first), Ok(last), Ok(head), Ok(groin)) = (index("Hand_L"), index("Foot_R"), index("Head"), index("Groin")) else { return };
+        for _ in 0..(2.0 + harm * 0.07) as i32 {
+            let part = ctx.rand_next_range(first, last + 1);
+            let Ok(slot) = self.part_slot(chars, part) else { continue };
+            let hurt = ctx.rand_next_float(harm - 15.0, harm).max(5.0) * healing(&env) * ctx.rules().injury_severity_multiplier() * 0.9;
+            let body = &mut self.body_damage.parts[slot];
+            body.add_damage(hurt);
+            if hurt > 40.0 && ctx.rand_next(12) == 0 {
+                body.generate_deep_wound(&env);
+            }
+            if !ctx.bone_fracture() {
+                continue;
+            }
+            if hurt > 10.0 && ctx.rand_next(100) <= 10 {
+                body.generate_fracture(ctx, fracture_time(ctx, hurt));
+            }
+            if hurt > 30.0 && ctx.rand_next(100) <= 80 && part == head {
+                body.generate_fracture(ctx, fracture_time(ctx, hurt));
+            }
+            if hurt > 10.0 && ctx.rand_next(100) <= 60 && part > groin {
+                body.generate_fracture(ctx, fracture_time(ctx, hurt + 10.0));
+            }
+        }
+        self.blood_from_vehicle(speed, ctx);
+        ctx.event(SimEvent::PlayerGetDamage { kind: "CARHITDAMAGE", amount: harm });
+    }
+
+    /// `postHitByVehicleUpdateStance(speed, true)` of a player.
+    fn stance_after_vehicle(&mut self, speed: f32, cx: &mut StateCx<'_, I>) {
+        let ctx = cx.ctx;
+        if !self.vars.knocked_down && speed > 3.5 {
+            let a = (speed - 3.5) / 11.0;
+            if a > 1.0 || ctx.rand_next(100) <= chance_in(a) {
+                self.vars.knocked_down = true;
+                if self.is_player() {
+                    self.vars.reanimate_timer = 20.0;
+                }
+            }
+        }
+        if self.is_player() {
+            if self.vars.hit_reaction.is_empty() {
+                self.vars.hit_reaction = "HitReaction".into();
+            }
+            self.state.action_context.report_event(None, "washit");
+        }
+    }
+
+    /// `postHitByVehicleUpdateStance(speed, true)` of a zombie: one that
+    /// is off its balance goes down sooner, and may never get up again.
+    fn zombie_stance_after_vehicle(&mut self, speed: f32, cx: &mut StateCx<'_, I>) {
+        let ctx = cx.ctx;
+        let mut unbalanced = self.zombie.unbalanced_level;
+        let a = unbalanced.clamp(0.0, 1.0);
+        let staggers_from = lerp(2.0, 0.1, a);
+        let (falls_from, falls_at) = (lerp(5.0, 0.1, a), lerp(25.0, 15.0, a));
+        if !self.vars.stagger_back {
+            let s = speed / staggers_from;
+            self.vars.stagger_back = s > 1.0 || ctx.rand_next(100) <= (s * s * 100.0) as i32;
+        }
+        if self.vars.stagger_back {
+            unbalanced = lerp(unbalanced, 1.0, 0.35 * ctx.multiplier()).clamp(0.35, 1.0);
+        }
+        if !self.vars.knocked_down && speed > falls_from {
+            let f = lerp(1.0, 10.0, unbalanced) * (speed - falls_from) / (falls_at - falls_from);
+            self.vars.knocked_down = f > 1.0 || ctx.rand_next(100) <= chance_in(f);
+        }
+        if !self.vars.become_crawler && self.vars.knocked_down && speed > 2.0 {
+            let c = (speed - 2.0) / 18.5;
+            self.vars.become_crawler = c > 1.0 || ctx.rand_next(100) <= (c * c * 100.0) as i32;
+        }
+        self.zombie.unbalanced_level = unbalanced;
     }
 
     /// `addRandomDamageFromCrash(chr, damage)`: one to three parts of the
-    /// body are hurt, less with the vehicle's protection, with glass when
-    /// windows are broken.
+    /// body are hurt, as much as the vehicle's script lets it, with glass
+    /// where windows are broken.
     pub fn crash_injury(&mut self, damage: f32, protection: f32, broken_windows: usize, cx: &mut StateCx<'_, I>) {
         let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
-        if damage < 5.0 || self.is_dead() || self.is_invulnerable(ctx) {
+        if self.is_dead() || self.is_invulnerable(ctx) {
             return;
         }
         let Ok(env) = self.injury_env(sm, ctx) else { return };
@@ -135,38 +264,36 @@ impl<I: 'static> GameCharacter<I> {
             1
         };
         let types = &chars.sim.body_part_types;
-        let (Ok(first), Ok(last)) = (types.index("Hand_L"), types.index("Foot_R")) else { return };
+        let index = |name: &str| types.index(name).map(|i| i as i32);
+        let (Ok(first), Ok(last), Ok(neck), Ok(groin)) = (index("Hand_L"), index("Foot_R"), index("Neck"), index("Groin")) else { return };
         for _ in 0..count {
-            let part = ctx.rand_next_range(first as i32, last as i32 + 1);
+            let part = ctx.rand_next_range(first, last + 1);
             let Ok(slot) = self.part_slot(chars, part) else { continue };
-            let mut hurt = ctx.rand_next_float((damage - 15.0).max(1.0), damage.max(2.0)).max(5.0);
-            if env.fast_healer {
-                hurt *= 0.8;
-            } else if env.slow_healer {
-                hurt *= 1.2;
-            }
-            hurt *= match ctx.injury_severity() {
-                1 => 0.5,
-                3 => 1.5,
-                _ => 1.0,
-            };
-            hurt *= 0.9 * (1.0 - protection.clamp(0.0, 1.0));
-            let part = &mut self.body_damage.parts[slot];
-            part.add_damage(hurt);
+            let hurt = ctx.rand_next_float(damage - 15.0, damage).max(5.0)
+                * healing(&env)
+                * ctx.rules().injury_severity_multiplier()
+                * protection
+                * 0.9;
+            let body = &mut self.body_damage.parts[slot];
+            body.add_damage(hurt);
             if hurt > 40.0 && ctx.rand_next(12) == 0 {
-                part.generate_deep_wound(&env);
-            } else if hurt > 30.0 && ctx.bone_fracture() && ctx.rand_next(12) == 0 {
-                let t = ctx.rand_next_range(10, 30) as f32;
-                part.generate_fracture_new(&env, t);
-            } else {
-                part.stiffness = part.stiffness.max(hurt.min(60.0));
+                body.generate_deep_wound(&env);
+            } else if hurt > 50.0 && ctx.rand_next(10) == 0 && ctx.bone_fracture() {
+                if part == neck || part == groin {
+                    body.generate_deep_wound(&env);
+                } else {
+                    body.generate_fracture(ctx, fracture_time(ctx, hurt));
+                }
             }
-            if broken_windows > 0 && ctx.rand_next(12.max(1)) < broken_windows.min(4) as i32 {
-                part.generate_deep_shard_wound(&env);
+            if hurt > 30.0 && ctx.rand_next((12 - broken_windows.min(11)) as i32) == 0 {
+                if let Ok(Some(slot)) = self.set_scratched_window(sm, chars, ctx) {
+                    if ctx.rand_next(5) == 0 {
+                        let body = &mut self.body_damage.parts[slot];
+                        body.generate_deep_wound(&env);
+                        body.have_glass = true;
+                    }
+                }
             }
-        }
-        if self.asleep {
-            self.force_awake();
         }
         ctx.event(SimEvent::PlayerGetDamage { kind: "CARCRASHDAMAGE", amount: damage });
     }
@@ -242,70 +369,81 @@ impl<I: 'static> State<I> for AttackVehicleState {
     fn is_attacking(&self, _owner: &GameCharacter<I>) -> bool {
         true
     }
-    fn enter(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
-        owner.clear_var("AttackDidDamage");
-        owner.vars.moving = false;
-    }
     fn execute(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
         let Some((t, vehicle, seat, dead, target)) = prey(owner, cx) else { return };
         if dead {
             owner.set_zombie_target(None);
             return;
         }
-        owner.vars.time_since_seen_flesh = 0.0;
-        let me = owner.id;
-        if let Some(c) = cx.world.character_mut(t) {
-            c.seen.last_targetted_by = Some(me);
-        }
-        let at = cx.world.vehicle_attack_position(vehicle, seat, target, owner);
-        let away = match at {
-            Some((x, y)) => (x - owner.vars.x).abs() > 0.15 || (y - owner.vars.y).abs() > 0.15,
-            None => true,
-        };
-        if away && owner.zombie.allow_repath_delay <= 0.0 {
-            // Its place next to the car is another one, or the car moved.
-            owner.zombie_path_to_character(t, cx);
-            owner.zombie.allow_repath_delay = 30.0;
+        let here = (owner.vars.x, owner.vars.y, owner.vars.z);
+        if !cx.world.vehicle_attack_view(vehicle, seat, here).adjacent {
             return;
         }
-        let (dx, dy) = (target.0 - owner.vars.x, target.1 - owner.vars.y);
-        if dx != 0.0 || dy != 0.0 {
-            owner.set_forward_direction(dx, dy);
+        let settled = match cx.world.vehicle_attack_position(vehicle, seat, target, owner) {
+            None => false,
+            Some((x, y)) if (x - here.0).abs() > 0.1 || (y - here.1).abs() > 0.1 => {
+                // It keeps up with one that moves and is not far.
+                let (kmh, far) = cx.world.vehicle_speed_and_distance(vehicle, (here.0, here.1));
+                if kmh.abs() > 0.8 && far < 16.0 {
+                    return;
+                }
+                false
+            }
+            Some(_) => true,
+        };
+        if settled {
+            let (dx, dy) = (target.0 - here.0, target.1 - here.1);
+            if dx != 0.0 || dy != 0.0 {
+                owner.set_forward_direction(dx, dy);
+            }
+        } else if owner.zombie.allow_repath_delay <= 0.0 {
+            owner.zombie_path_to_character(t, cx);
+            owner.zombie.allow_repath_delay = 6.25;
         }
     }
-    fn exit(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
-        owner.clear_var("AttackDidDamage");
-        owner.zombie.allow_repath_delay = 0.0;
-    }
     fn anim_event(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>, e: &AnimEventRecord) {
-        let blow = is(e, "AttackCollisionCheck");
-        if !blow && !is(e, "ThumpFrame") {
+        let bite = is(e, "AttackCollisionCheck");
+        if !bite && !is(e, "ThumpFrame") {
             return;
         }
         let Some((t, vehicle, seat, dead, _)) = prey(owner, cx) else { return };
         if dead {
             return;
         }
-        let at = (owner.vars.x, owner.vars.y, owner.vars.z);
-        let view = cx.world.vehicle_attack_view(vehicle, seat, at);
-        if !view.adjacent {
-            return;
-        }
         if let Some(c) = cx.world.character_mut(t) {
-            c.seen.time_since_zombie_attack = 0;
             if c.asleep {
                 c.force_awake();
             }
         }
-        owner.zombie.time_thumping += 1;
-        match cx.world.vehicle_attack(vehicle, seat, (at.0, at.1), owner.zombie.strength) {
-            VehicleAttackHit::Passenger if blow && !owner.zombie.no_teeth => {
-                let _ = super::states::zombie::damage_target(owner, t, "", cx);
+        if bite {
+            if let Err(e) = super::states::zombie::damage_target(owner, t, "", cx) {
+                cx.record_state_error(e.into());
             }
-            VehicleAttackHit::Passenger | VehicleAttackHit::Nothing => {}
-            VehicleAttackHit::Window => owner.zombie.thump_flag = 3,
-            VehicleAttackHit::Bodywork => owner.zombie.thump_flag = 4,
+            return;
         }
+        let (window, place) = cx.world.vehicle_attack(vehicle, seat, (owner.vars.x, owner.vars.y), owner.zombie.strength);
+        let (sound, flag) = if window { ("ZombieThumpVehicleWindow", 3) } else { ("ZombieThumpVehicle", 1) };
+        owner.zombie.thump_flag = flag;
+        cx.ctx.event(SimEvent::ObstacleSound {
+            name: sound.into(),
+            parameter: "VehicleHitLocation",
+            value: place as f32,
+            movement_speed: false,
+        });
+    }
+}
+
+/// `getMaxStaggerTime(owner)` and `getMaxReactTime(owner)`: a tenth of a
+/// second or two, `rate` per unit of force.
+fn react_time<I: 'static>(owner: &GameCharacter<I>, rate: f32, ctx: &dyn SimContext) -> f32 {
+    let seconds = (rate * owner.vars.hit_force * owner.vars.stagger_time_mod).clamp(0.1, 0.2);
+    seconds * 0.8 * ctx.multiplier_bias() * 60.0
+}
+
+/// While the vehicle keeps pushing, a softer push may shorten the wait.
+fn keeps_reacting<I: 'static>(owner: &mut GameCharacter<I>, rate: f32, ctx: &dyn SimContext) {
+    if owner.vars.vehicle_collision {
+        owner.vars.state_event_delay_timer = owner.vars.state_event_delay_timer.min(react_time(owner, rate, ctx));
     }
 }
 
@@ -314,18 +452,7 @@ impl<I: 'static> State<I> for VehicleCollisionState {
         Self::ID
     }
     fn enter(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
-        owner.vars.moving = false;
-        owner.set_var_bool("bPathfind", false);
-    }
-    fn exit(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
-        owner.vars.vehicle_collision = false;
-        owner.vars.shootable = true;
-    }
-    fn anim_event(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>, e: &AnimEventRecord) {
-        if is(e, "FallOnFront") {
-            owner.environment.fall_on_front =
-                super::states::stagger_back::parse_boolean(e.event.parameter_value.as_deref());
-        }
+        owner.vars.state_event_delay_timer = 0.0;
     }
 }
 
@@ -333,9 +460,11 @@ impl<I: 'static> State<I> for VehicleCollisionMinorStaggerState {
     fn id(&self) -> StateId {
         Self::ID
     }
-    fn exit(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
-        owner.vars.vehicle_collision = false;
-        owner.vars.stagger_back = false;
+    fn enter(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
+        owner.vars.state_event_delay_timer = react_time(owner, 3.0, cx.ctx);
+    }
+    fn execute(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
+        keeps_reacting(owner, 3.0, cx.ctx);
     }
 }
 
@@ -343,13 +472,10 @@ impl<I: 'static> State<I> for VehicleCollisionOnGroundState {
     fn id(&self) -> StateId {
         Self::ID
     }
-    fn enter(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
-        owner.vars.on_floor = true;
-        owner.vars.moving = false;
+    fn enter(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
+        owner.vars.state_event_delay_timer = react_time(owner, 2.0, cx.ctx);
     }
-    fn exit(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
-        owner.vars.vehicle_collision = false;
-        owner.vars.stagger_back = false;
-        owner.vars.knocked_down = false;
+    fn execute(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
+        keeps_reacting(owner, 2.0, cx.ctx);
     }
 }

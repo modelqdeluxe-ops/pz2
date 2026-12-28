@@ -180,4 +180,4 @@ pub(super) fn register(b: &ClassBuilder) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

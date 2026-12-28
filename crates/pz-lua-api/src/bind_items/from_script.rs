@@ -15,10 +15,10 @@ const WEAPON: &str = "zombie.inventory.types.HandWeapon";
 const LITERATURE: &str = "zombie.inventory.types.Literature";
 
 /// The getters that hand back what the script says.
-const OF_SCRIPT: [&str; 22] = [
+const OF_SCRIPT: [&str; 20] = [
     "getConditionLowerChance", "getDigType", "getDoubleClickRecipe", "getDropSound", "getFabricType",
     "getFillFromDispenserSound", "getFillFromLakeSound", "getFillFromTapSound", "getFillFromToiletSound",
-    "getFireFuelRatio", "getIconsForTexture", "getItemAfterCleaning", "getMinutesToBurn", "getMinutesToCook",
+    "getFireFuelRatio", "getIconsForTexture", "getItemAfterCleaning",
     "getPlaceMultipleSound", "getPlaceOneSound", "getPourType", "hasResearchableRecipes", "isIsCookable", "isSpice",
     "isVisualAid", "getMapID",
 ];

@@ -61,6 +61,7 @@ pub mod nutrition;
 pub mod path_mover;
 pub mod player;
 pub mod reading;
+pub mod rules;
 pub mod safety;
 pub mod save;
 pub mod sleeping_event;
@@ -74,6 +75,8 @@ pub mod grapple;
 pub mod outline;
 pub mod update;
 pub mod vehicles;
+#[cfg(test)]
+mod vehicles_tests;
 pub mod xp;
 pub mod zombie;
 
@@ -97,6 +100,7 @@ pub use fitness::{Fitness, FitnessExercise};
 pub use metabolics::Metabolics;
 pub use moodles::{ChevronColor, Moodle, MoodleLevel, MoodleStat, MoodleStatRef, MoodleStats, Moodles};
 pub use nutrition::Nutrition;
+pub use rules::{SandboxRules, SandboxSource};
 pub use stats::{CharacterStat, CharacterStatRef, CharacterStats, Stats};
 pub use thermoregulator::{ThermalNode, Thermoregulator};
 pub use xp::{PerkInfo, XPMultiplier, XP};

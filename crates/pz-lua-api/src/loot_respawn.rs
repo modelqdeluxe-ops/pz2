@@ -1,263 +1,172 @@
-//! `zombie.LootRespawn`: periodic container loot refilling across loaded
-//! chunks based on sandbox `LootRespawn`, `SeenHoursPreventLootRespawn`,
-//! `MaxItemsForLootRespawn`, and safehouse exclusion.
+//! `zombie.LootRespawn`: what was taken from the containers of the towns is
+//! found again after so many hours (`HoursForLootRespawn`), where nobody has
+//! built and nobody has been for a while.
 
+use crate::bind_world::{look_at_world, with_world};
 use crate::expose::expose_class;
 use pz_inventory::shared::ContainerRef;
+use pz_inventory::ItemKind;
 use pz_kahlua::{Thread, Value};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use pz_world::{IsoObjectRef, ObjectKind};
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub const LOOT_RESPAWN_CLASS: &str = "zombie.LootRespawn";
+const TOWN: [&str; 3] = ["TownZone", "TownZones", "TrailerPark"];
 
-/// Maps sandbox `LootRespawn` enum (1..=5) to respawn interval hours
-/// (`LootRespawn.getRespawnInterval()`):
-/// 1 = None (`-1`), 2 = Every Day (`24`), 3 = Every Week (`168`),
-/// 4 = Every Month (`720`), 5 = Every 2 Months (`1440`).
-pub fn loot_respawn_interval_hours(option: i32) -> i32 {
-    match option {
-        2 => 24,
-        3 => 168,
-        4 => 720,
-        5 => 1440,
-        _ => -1,
-    }
-}
-
-/// Live clock and sandbox parameters for one [`update`] tick.
+/// What the sandbox says of it, and the hour of the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LootRespawnConfig {
-    /// Respawn interval in game hours (`<= 0` disables loot respawn).
-    pub respawn_hours: i32,
-    /// Sandbox `SeenHoursPreventLootRespawn` (`<= 0` disables seen guard).
-    pub seen_hours_prevent: i32,
-    /// Sandbox `MaxItemsForLootRespawn` (`<= 0` disables item cap check).
+pub struct LootRespawn {
+    /// `HoursForLootRespawn`: never when it is 0.
+    pub every: i32,
+    /// `SeenHoursPreventLootRespawn`: whoever was there less than this ago
+    /// keeps it from happening.
+    pub seen_hours: i32,
+    /// `MaxItemsForLootRespawn`: only in containers with fewer.
     pub max_items: i32,
-    /// `GameTime.getInstance().getWorldAgeHours()`.
+    /// `ConstructionPreventsLootRespawn`.
+    pub not_where_built: bool,
     pub world_age_hours: f64,
 }
 
-impl Default for LootRespawnConfig {
-    fn default() -> Self {
-        Self {
-            respawn_hours: -1,
-            seen_hours_prevent: 0,
-            max_items: 4,
-            world_age_hours: 0.0,
+impl LootRespawn {
+    /// As the options and the clock are now.
+    pub fn current() -> Self {
+        use crate::bind_sandbox::{current_bool, current_int};
+        LootRespawn {
+            every: current_int("HoursForLootRespawn").unwrap_or(0),
+            seen_hours: current_int("SeenHoursPreventLootRespawn").unwrap_or(0),
+            max_items: current_int("MaxItemsForLootRespawn").unwrap_or(5),
+            not_where_built: current_bool("ConstructionPreventsLootRespawn").unwrap_or(true),
+            world_age_hours: crate::bind_climate::shared_game_time().borrow().world_age_hours(),
         }
+    }
+
+    /// The last hour at which there was new loot, at seven in the morning
+    /// for whole days. `None`: it does not happen, or not yet.
+    fn last_hour(&self) -> Option<i32> {
+        let times = (self.every > 0).then(|| (self.world_age_hours / f64::from(self.every)) as i32)?;
+        Some(7 + times * self.every)
     }
 }
 
-#[derive(Default)]
-struct LootRespawnState {
-    last_respawn_hour: i32,
-    initialized: bool,
-    /// Last `world_age_hours` when any active player was in or adjacent to chunk `(wx, wy)`.
-    chunk_seen_hour: HashMap<(i32, i32), f64>,
-}
-
 thread_local! {
-    static STATE: RefCell<LootRespawnState> = RefCell::new(LootRespawnState::default());
+    static LAST: Cell<i32> = const { Cell::new(-1) };
 }
 
 /// `LootRespawn.Reset()`.
 pub fn reset() {
-    STATE.with(|s| {
-        let mut st = s.borrow_mut();
-        st.last_respawn_hour = -1;
-        st.initialized = false;
-        st.chunk_seen_hour.clear();
-    });
+    LAST.with(|l| l.set(-1));
 }
 
-/// Marks chunk `(wx, wy)` as seen by a player at `world_age_hours`.
-pub fn record_player_seen(wx: i32, wy: i32, world_age_hours: f64) {
-    STATE.with(|s| {
-        s.borrow_mut()
-            .chunk_seen_hour
-            .insert((wx, wy), world_age_hours);
-    });
+/// A container that somebody has looked into and taken from.
+struct Looted {
+    object: IsoObjectRef,
+    container: ContainerRef,
+    at: (i32, i32, i32),
+    room: Option<String>,
 }
 
-fn recently_seen(wx: i32, wy: i32, cfg: &LootRespawnConfig) -> bool {
-    if cfg.seen_hours_prevent <= 0 {
-        return false;
-    }
-    STATE.with(|s| {
-        s.borrow()
-            .chunk_seen_hour
-            .get(&(wx, wy))
-            .is_some_and(|&seen| (cfg.world_age_hours - seen) < cfg.seen_hours_prevent as f64)
-    })
-}
-
-/// Attempts to respawn eligible containers in chunk `(wx, wy)` for the
-/// given `respawn_hour` boundary. Returns the number of containers refilled.
-pub fn respawn_in_chunk(
-    thread: &mut Thread,
-    wx: i32,
-    wy: i32,
-    respawn_hour: i32,
-    cfg: &LootRespawnConfig,
-) -> usize {
-    if cfg.respawn_hours <= 0 || recently_seen(wx, wy, cfg) {
+/// `checkChunk` and `respawnInChunk`: fills again what was looted in a chunk
+/// when it is its hour, and says how many containers got something.
+pub fn check_chunk(thread: &mut Thread, chunk: (i32, i32), rules: &LootRespawn) -> usize {
+    let Some(hour) = rules.last_hour().filter(|_| rules.world_age_hours >= f64::from(rules.every)) else {
         return 0;
-    }
-    let containers: Vec<ContainerRef> = crate::bind_world::with_world(|w| {
-        let Some(cell) = w.cell.as_mut() else {
-            return Vec::new();
-        };
-        let Some(chunk) = cell.chunks.get_mut(&(wx, wy)) else {
-            return Vec::new();
-        };
-        if chunk.saved.loot_respawn_hour == -1 {
-            chunk.saved.loot_respawn_hour = respawn_hour;
-            return Vec::new();
-        }
-        if chunk.saved.loot_respawn_hour >= respawn_hour {
-            return Vec::new();
-        }
-        chunk.saved.loot_respawn_hour = respawn_hour;
-
-        let mut out = Vec::new();
-        for sq_ref in chunk.squares() {
-            let Ok(sq) = sq_ref.try_borrow() else {
-                continue;
-            };
-            if crate::bind_safehouse::is_in_safehouse(sq.x, sq.y) {
-                continue;
-            }
-            for obj_ref in &sq.objects {
-                let Ok(obj) = obj_ref.try_borrow() else {
-                    continue;
-                };
-                let Some(rc) = &obj.runtime_containers else {
-                    continue;
-                };
-                for c in rc.iter() {
-                    let Ok(cb) = c.try_borrow() else {
-                        continue;
-                    };
-                    if !cb.explored {
-                        continue;
-                    }
-                    if cfg.max_items > 0 && cb.items.len() >= cfg.max_items as usize {
-                        continue;
-                    }
-                    out.push(c.clone());
-                }
-            }
-        }
-        out
-    });
-
-    if containers.is_empty() {
-        return 0;
-    }
-
-    let dist = crate::item_picker::shared();
-    let mut refilled = 0;
-    for c in containers {
-        if let Ok(mut cb) = c.try_borrow_mut() {
-            cb.has_been_looted = false;
-        }
-        if let Err(e) = crate::bind_item_picker::fill_container(thread, &dist, &c, &Value::Nil) {
-            eprintln!("ERROR: LootRespawn.fill_container: {e}");
-        } else {
-            refilled += 1;
-        }
-    }
-    refilled
-}
-
-/// `LootRespawn.update()`: advances the respawn hour slot and refills
-/// eligible containers across all loaded chunks when a new boundary passes.
-pub fn update(thread: &mut Thread, cfg: &LootRespawnConfig) -> usize {
-    if cfg.respawn_hours <= 0 {
-        return 0;
-    }
-    let cur_hour = cfg.world_age_hours.floor() as i32;
-    let respawn_hour = cur_hour - cur_hour.rem_euclid(cfg.respawn_hours);
-
-    let should_run = STATE.with(|s| {
-        let mut st = s.borrow_mut();
-        if !st.initialized {
-            st.initialized = true;
-            st.last_respawn_hour = respawn_hour;
-            return false;
-        }
-        if respawn_hour <= st.last_respawn_hour {
-            return false;
-        }
-        st.last_respawn_hour = respawn_hour;
-        true
-    });
-    if !should_run {
-        return 0;
-    }
-
-    let chunk_coords: Vec<(i32, i32)> = crate::bind_world::look_at_world(|w| {
-        w.cell
-            .as_ref()
-            .map(|cell| cell.chunks.keys().copied().collect())
-            .unwrap_or_default()
-    });
-    let mut total = 0;
-    for (wx, wy) in chunk_coords {
-        total += respawn_in_chunk(thread, wx, wy, respawn_hour, cfg);
-    }
-    total
-}
-
-/// Engine convenience entry: reads live sandbox options and `GameTime`,
-/// records active players' current chunks as seen, and runs [`update`].
-pub fn update_from_sandbox(thread: &mut Thread) -> usize {
-    let world_age_hours = crate::bind_climate::shared_game_time()
-        .borrow()
-        .world_age_hours();
-    let cfg = match crate::bind_sandbox::instance(thread) {
-        Ok(Value::Object(o)) => o
-            .as_any()
-            .downcast_ref::<crate::bind_sandbox::SandboxObj>()
-            .map(|sb| {
-                let sb = sb.0.borrow();
-                let respawn_opt = sb
-                    .option_by_name("LootRespawn")
-                    .map_or(1, |o| o.config.get_int());
-                let seen_hours = sb
-                    .option_by_name("SeenHoursPreventLootRespawn")
-                    .map_or(0, |o| o.config.get_int());
-                let max_items = sb
-                    .option_by_name("MaxItemsForLootRespawn")
-                    .map_or(4, |o| o.config.get_int());
-                LootRespawnConfig {
-                    respawn_hours: loot_respawn_interval_hours(respawn_opt),
-                    seen_hours_prevent: seen_hours,
-                    max_items,
-                    world_age_hours,
-                }
-            })
-            .unwrap_or_default(),
-        _ => LootRespawnConfig::default(),
     };
-    if cfg.respawn_hours <= 0 {
-        return 0;
+    let looted = with_world(|w| {
+        let Some(chunk) = w.cell.as_mut().and_then(|c| c.chunks.get_mut(&chunk)) else { return Vec::new() };
+        let before = chunk.saved.loot_respawn_hour;
+        chunk.saved.loot_respawn_hour = hour;
+        if before >= hour {
+            return Vec::new();
+        }
+        let Some(meta) = w.meta_grid.as_mut() else { return Vec::new() };
+        let mut looted = Vec::new();
+        for square in chunk.squares() {
+            let Ok(sq) = square.try_borrow() else { continue };
+            // It is the ground that counts for all the floors above it.
+            let zone = meta.get_zone_at(sq.x, sq.y, 0).map(|z| &meta.zone_defs[z.0 as usize]);
+            let there = zone.is_some_and(|z| {
+                TOWN.contains(&z.zone_type.as_str())
+                    && !(rules.not_where_built && z.have_construction)
+                    && (rules.seen_hours <= 0
+                        || rules.world_age_hours as f32 - z.hour_last_seen as f32 > rules.seen_hours as f32)
+            });
+            if !there {
+                continue;
+            }
+            let room = sq.room_def(meta).map(|r| (r.name.clone(), r.building));
+            if let Some(building) = room.as_ref().and_then(|r| r.1).filter(|_| sq.z == 0) {
+                let def = &mut meta.building_defs[building.0 as usize];
+                def.loot_respawn_hour = def.loot_respawn_hour.min(rules.world_age_hours as i32);
+                if def.loot_respawn_hour < hour {
+                    def.key_spawned = 0;
+                    def.loot_respawn_hour = hour;
+                }
+            }
+            for slot in &sq.objects {
+                let Ok(body) = slot.try_borrow() else { continue };
+                if matches!(body.kind, ObjectKind::Thumpable(_) | ObjectKind::Compost(_)) {
+                    continue;
+                }
+                let Some(all) = &body.runtime_containers else { continue };
+                for container in all.iter() {
+                    let Ok(c) = container.try_borrow() else { continue };
+                    if c.explored && c.has_been_looted && (c.items.len() as i32) < rules.max_items {
+                        looted.push(Looted {
+                            object: Rc::clone(slot.owner_slot()),
+                            container: Rc::clone(container),
+                            at: (sq.x, sq.y, sq.z),
+                            room: room.as_ref().map(|r| r.0.clone()),
+                        });
+                    }
+                }
+            }
+        }
+        looted
+    });
+    let mut filled = 0;
+    for l in looted {
+        match fill_again(thread, &l) {
+            Ok(got) => filled += usize::from(got),
+            Err(e) => eprintln!("ERROR: LootRespawn.respawnInContainer: {e}"),
+        }
     }
-    if cfg.seen_hours_prevent > 0 {
-        for i in 0..crate::bind_players::MAX_PLAYERS {
-            if let Some(p) = crate::bind_players::player(i) {
-                let (wx, wy) = {
-                    let p = p.borrow();
-                    (
-                        (p.vars.x.floor() as i32).div_euclid(8),
-                        (p.vars.y.floor() as i32).div_euclid(8),
-                    )
-                };
-                record_player_seen(wx, wy, world_age_hours);
+    filled
+}
+
+/// `respawnInContainer`: whether it got anything new, which is fresh.
+fn fill_again(thread: &mut Thread, l: &Looted) -> pz_kahlua::LuaResult<bool> {
+    let before = l.container.borrow().items.clone();
+    crate::bind_item_picker::fill_container(thread, &crate::item_picker::shared(), &l.container, &Value::Nil)?;
+    let after = l.container.borrow().items.clone();
+    if after.len() == before.len() {
+        return Ok(false);
+    }
+    l.container.borrow_mut().has_been_looted = false;
+    for item in after.iter().filter(|i| !before.iter().any(|b| Rc::ptr_eq(b, i))) {
+        if let Ok(mut item) = item.try_borrow_mut() {
+            if let ItemKind::Food(food) = &mut item.kind {
+                food.age = 0.0;
             }
         }
     }
-    update(thread, &cfg)
+    if crate::bind_sprites::manager().is_ok() {
+        let (x, y, z) = l.at;
+        let sq = pz_world::tile_overlays::OverlaySquare { x, y, z, room: l.room.as_deref() };
+        crate::bind_tile_overlays::update_container_overlay_sprite(&l.object, sq)?;
+    }
+    Ok(true)
+}
+
+/// `LootRespawn.update()`: once for every chunk of the map when the hour
+/// comes.
+pub fn update(thread: &mut Thread, rules: &LootRespawn) -> usize {
+    let Some(hour) = rules.last_hour().filter(|h| LAST.with(|l| l.get()) < *h) else { return 0 };
+    LAST.with(|l| l.set(hour));
+    let chunks: Vec<(i32, i32)> =
+        look_at_world(|w| w.cell.as_ref().map(|c| c.chunks.keys().copied().collect()).unwrap_or_default());
+    chunks.into_iter().map(|c| check_chunk(thread, c, rules)).sum()
 }
 
 pub fn register(thread: &mut Thread) {
@@ -267,7 +176,7 @@ pub fn register(thread: &mut Thread) {
         Ok(0)
     });
     b.static_fn("update", |c| {
-        let _ = update_from_sandbox(c.thread);
+        update(c.thread, &LootRespawn::current());
         Ok(0)
     });
 }
@@ -278,115 +187,54 @@ mod tests {
     use pz_inventory::shared::SharedContainer;
     use pz_kahlua::TableRef;
     use pz_world::object_containers::RuntimeContainers;
-    use pz_world::{IsoCell, IsoChunk, IsoGridSquare, IsoObject, ObjectKind};
+    use pz_world::{IsoCell, IsoChunk, IsoGridSquare, IsoObject};
     use std::cell::RefCell;
-    use std::rc::Rc;
 
-    fn make_container(c: SharedContainer) -> ContainerRef {
-        Rc::new(RefCell::new(c))
+    #[test]
+    fn it_happens_every_so_many_hours() {
+        let at = |every, world_age_hours| LootRespawn {
+            every,
+            seen_hours: 0,
+            max_items: 5,
+            not_where_built: true,
+            world_age_hours,
+        };
+        assert_eq!(at(0, 500.0).last_hour(), None);
+        assert_eq!(at(168, 100.0).last_hour(), Some(7));
+        assert_eq!(at(168, 168.0).last_hour(), Some(175));
+        assert_eq!(at(168, 400.0).last_hour(), Some(343));
     }
 
     #[test]
-    fn interval_mapping_matches_sandbox_enum() {
-        assert_eq!(loot_respawn_interval_hours(1), -1);
-        assert_eq!(loot_respawn_interval_hours(2), 24);
-        assert_eq!(loot_respawn_interval_hours(3), 168);
-        assert_eq!(loot_respawn_interval_hours(4), 720);
-        assert_eq!(loot_respawn_interval_hours(5), 1440);
-    }
-
-    #[test]
-    fn respawn_respects_interval_seen_hours_max_items_and_safehouses() {
+    fn a_chunk_is_looked_over_once_for_every_hour() {
         reset();
-        crate::bind_safehouse::install_safehouses(vec![[8, 0, 8, 8]]);
         let mut t = Thread::new(TableRef::new());
         pz_kahlua::stdlib::install(&mut t, None).unwrap();
-
+        let container = Rc::new(RefCell::new(SharedContainer {
+            kind: "crate".into(),
+            explored: true,
+            has_been_looted: true,
+            ..SharedContainer::default()
+        }));
+        let mut crate_ = IsoObject::new(1, ObjectKind::Object, None);
+        crate_.runtime_containers = Some(RuntimeContainers { main: Some(container.clone()), secondary: Vec::new() });
+        let mut square = IsoGridSquare::new(2, 2, 0);
+        square.objects.push(crate_.into());
+        let mut chunk = IsoChunk::new(0, 0);
+        chunk.set_square(2, 2, 0, Some(square.into()));
         let mut cell = IsoCell::default();
-        // Chunk (0, 0): eligible explored container (< max_items), not in safehouse.
-        let mut c0 = IsoChunk::new(0, 0);
-        c0.saved.loot_respawn_hour = 0;
-        let mut sq0 = IsoGridSquare::new(2, 2, 0);
-        let cont0 = make_container(SharedContainer {
-            kind: "crate".into(),
-            explored: true,
-            ..SharedContainer::default()
-        });
-        let mut obj0 = IsoObject::new(1, ObjectKind::Object, None);
-        obj0.runtime_containers = Some(RuntimeContainers {
-            main: Some(cont0.clone()),
-            secondary: Vec::new(),
-        });
-        sq0.objects.push(obj0.into());
-        c0.set_square(2, 2, 0, Some(sq0.into()));
-        cell.chunks.insert((0, 0), c0);
-
-        // Chunk (1, 0): inside safehouse [8..16, 0..8) -> skipped.
-        let mut c1 = IsoChunk::new(1, 0);
-        c1.saved.loot_respawn_hour = 0;
-        let mut sq1 = IsoGridSquare::new(10, 2, 0);
-        let cont1 = make_container(SharedContainer {
-            kind: "crate".into(),
-            explored: true,
-            ..SharedContainer::default()
-        });
-        let mut obj1 = IsoObject::new(2, ObjectKind::Object, None);
-        obj1.runtime_containers = Some(RuntimeContainers {
-            main: Some(cont1.clone()),
-            secondary: Vec::new(),
-        });
-        sq1.objects.push(obj1.into());
-        c1.set_square(2, 2, 0, Some(sq1.into()));
-        cell.chunks.insert((1, 0), c1);
-
+        cell.chunks.insert((0, 0), chunk);
         crate::bind_world::set_cell(Some(cell));
-
-        // First tick initializes baseline at hour 0 -> 0 refills.
-        let base_cfg = LootRespawnConfig {
-            respawn_hours: 24,
-            seen_hours_prevent: 12,
-            max_items: 4,
-            world_age_hours: 10.0,
-        };
-        assert_eq!(update(&mut t, &base_cfg), 0);
-
-        // Mark chunk (0, 0) seen at hour 20 -> at hour 24 only 4h elapsed (< 12h), skipped!
-        record_player_seen(0, 0, 20.0);
-        assert_eq!(
-            update(
-                &mut t,
-                &LootRespawnConfig {
-                    world_age_hours: 24.0,
-                    ..base_cfg
-                }
-            ),
-            0
-        );
-
-        // At hour 48 (28h since seen >= 12h): chunk (0, 0) respawns, chunk (1, 0) skipped by safehouse!
-        assert_eq!(
-            update(
-                &mut t,
-                &LootRespawnConfig {
-                    world_age_hours: 48.0,
-                    ..base_cfg
-                }
-            ),
-            1
-        );
-        // Same boundary again -> already respawned, 0 refills.
-        assert_eq!(
-            update(
-                &mut t,
-                &LootRespawnConfig {
-                    world_age_hours: 50.0,
-                    ..base_cfg
-                }
-            ),
-            0
-        );
-
-        crate::bind_safehouse::install_safehouses(Vec::new());
+        let rules = LootRespawn { every: 24, seen_hours: 0, max_items: 5, not_where_built: true, world_age_hours: 30.0 };
+        let hour = || look_at_world(|w| w.cell.as_ref().unwrap().chunks[&(0, 0)].saved.loot_respawn_hour);
+        // Nothing before the first period is over, nor out of the towns.
+        assert_eq!(check_chunk(&mut t, (0, 0), &LootRespawn { world_age_hours: 10.0, ..rules }), 0);
+        assert_eq!(hour(), -1);
+        assert_eq!(update(&mut t, &rules), 0);
+        assert_eq!(hour(), 31);
+        assert!(container.borrow().has_been_looted, "it is in no town");
+        assert_eq!(update(&mut t, &LootRespawn { world_age_hours: 50.0, ..rules }), 0);
+        assert_eq!(hour(), 55);
         crate::bind_world::set_cell(None);
         reset();
     }

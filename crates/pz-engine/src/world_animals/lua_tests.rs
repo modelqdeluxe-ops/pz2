@@ -32,6 +32,14 @@ fn frames(h: &mut Horde, n: usize) {
     assert_eq!(h.world.errors.first(), None);
 }
 
+/// Frames in which the things of the map have their turn too.
+fn frames_with_objects(h: &mut Horde, n: usize) {
+    for _ in 0..n {
+        frames(h, 1);
+        h.world.process_iso_objects(&mut h.lua, &crate::sim::FrameSim::capture());
+    }
+}
+
 /// An item type and an item of it, as the game's scripts give them.
 fn items(constant: &str, item_type: &str, script: &str) {
     use pz_scripts::script_type::{ScriptLoadMode, ScriptType};
@@ -440,11 +448,11 @@ fn an_animal_on_a_hook_bleeds_and_falls_with_it() {
     let out = run(&mut h, "return hook:isRemovingBlood() and hook:getAnimal() == animal");
     assert!(out[1].truthy());
     assert_eq!(alive(&h), 1, "it is on the map");
-    frames(&mut h, 20);
+    frames_with_objects(&mut h, 20);
     let out = run(&mut h, "return hook:getRemovingBloodProgress(), animal:getModData().BloodQty, window.dry");
     assert!(number(&out, 1) > 0.1 && number(&out, 1) < 0.6, "{out:?}");
     assert!((number(&out, 2) - 1.2).abs() < 1e-6 && out[3].is_nil());
-    frames(&mut h, 130);
+    frames_with_objects(&mut h, 130);
     let out = run(&mut h, "return animal:getModData().BloodQty, window.dry, hook:isRemovingBlood(), animal:getX(), animal:getY()");
     assert_eq!(number(&out, 1), 0.0);
     assert!(out[2].truthy() && !out[3].truthy());
@@ -458,7 +466,8 @@ fn an_animal_on_a_hook_bleeds_and_falls_with_it() {
         "#,
     );
     assert!(out[1].truthy());
-    assert_eq!((out[2].as_str(), number(&out, 3), out[4].as_str()), (Some("goat"), 0.0, Some("goat")));
+    // It keeps the data it had while it hung, not that of a fresh corpse.
+    assert_eq!((out[2].as_str(), number(&out, 3), out[4].as_str()), (None, 0.0, Some("goat")));
     assert_eq!(alive(&h), 0);
     install_tile_placement(None);
 }

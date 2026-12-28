@@ -73,6 +73,8 @@ pub struct ClimateSettings {
     pub weather_shader: bool,
     pub meta_event: i32,
     pub helicopter: i32,
+    /// `IsoWorld.instance.isHelicopterActive()`.
+    pub helicopter_active: bool,
     pub lock_fps: i32,
     pub game_paused: bool,
     pub all_players_asleep: bool,
@@ -93,6 +95,7 @@ impl Default for ClimateSettings {
             weather_shader: false,
             meta_event: 2,
             helicopter: 2,
+            helicopter_active: false,
             lock_fps: 60,
             game_paused: false,
             all_players_asleep: false,
@@ -101,6 +104,20 @@ impl Default for ClimateSettings {
             players: [None; 4],
         }
     }
+}
+
+/// What the clock and the sky make heard from far away. The engine places it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarSound {
+    /// `AmbientStreamManager.addRandomAmbient()`: a dog, a cry, an owl.
+    Ambient,
+    /// `AmbientStreamManager.doGunEvent()`.
+    GunFire,
+    /// `IsoWorld.helicopter.pickRandomTarget()` and `deactivate()`.
+    Helicopter,
+    HelicopterLeaves,
+    /// A clap (`Thunder`) or a roll (`RumbleThunder`) of thunder.
+    Thunder { x: i32, y: i32, rumble: bool },
 }
 
 /// `LuaEventManager.triggerEvent(name, args)`.
@@ -112,6 +129,7 @@ thread_local! {
     static SINK: RefCell<Option<EventSink>> = const { RefCell::new(None) };
     static HANDLES: RefCell<HashMap<Obj, Value>> = RefCell::new(HashMap::new());
     static COLORS: RefCell<HashMap<usize, (ColorRef, Value)>> = RefCell::new(HashMap::new());
+    static FAR: RefCell<Vec<FarSound>> = const { RefCell::new(Vec::new()) };
     static SNOW: RefCell<SnowEffects> = const { RefCell::new(SnowEffects { target: None, ice_queen: None }) };
 }
 
@@ -123,6 +141,27 @@ thread_local! {
 pub struct SnowEffects {
     pub target: Option<i32>,
     pub ice_queen: Option<bool>,
+}
+
+fn far_sound(sound: FarSound) {
+    FAR.with(|f| f.borrow_mut().push(sound));
+}
+
+/// Takes what has been heard from far away since the last call.
+pub fn take_far_sounds() -> Vec<FarSound> {
+    FAR.with(|f| std::mem::take(&mut *f.borrow_mut()))
+}
+
+/// `testHelicopter()` and `endHelicopter()`.
+pub(crate) fn register_helicopter(thread: &mut Thread) {
+    global(thread, "testHelicopter", |_| {
+        far_sound(FarSound::Helicopter);
+        Ok(0)
+    });
+    global(thread, "endHelicopter", |_| {
+        far_sound(FarSound::HelicopterLeaves);
+        Ok(0)
+    });
 }
 
 /// Takes the pending [`SnowEffects`] (the engine applies them to the cell
@@ -145,6 +184,40 @@ pub fn set_climate_settings(s: ClimateSettings) {
     SETTINGS.with(|c| *c.borrow_mut() = s);
 }
 
+/// What the sandbox, the options and the players say of the sky and the
+/// clock now.
+pub fn refresh_settings() {
+    let mut s = climate_settings();
+    let sandbox = crate::bind_sandbox::with_current(|o| {
+        let int = |name: &str, or: i32| {
+            o.option_by_name(name).and_then(|x| x.config.get_value_as_string().parse().ok()).unwrap_or(or)
+        };
+        s.climate_cycle = int("ClimateCycle", 1);
+        s.fog_cycle = int("FogCycle", 1);
+        s.day_night_cycle = int("DayNightCycle", 1);
+        s.meta_event = int("MetaEvent", 2);
+        s.helicopter = int("Helicopter", 2);
+        s.rain_modifier = o.rain_modifier();
+        s.day_length_minutes = (o.day_length_minutes(), o.day_length_minutes_default());
+    });
+    if sandbox.is_none() {
+        return;
+    }
+    s.fog_quality = crate::bind_core::shared_core().borrow().performance.fog_quality;
+    // The world is always drawn through `WeatherShader`.
+    s.weather_shader = true;
+    s.game_speed = pz_ui::with_ui(|ui| ui.speed_controls.clone())
+        .and_then(|e| e.ext::<crate::hud::speed_controls::SpeedControls>().map(|c| c.get_current_game_speed()))
+        .unwrap_or(1);
+    let count = crate::bind_players::num_players().clamp(0, 4) as usize;
+    s.players = std::array::from_fn(|i| {
+        let player = (i < count).then(|| crate::bind_players::player(i)).flatten()?;
+        let player = player.try_borrow().ok()?;
+        Some((player.vars.x, player.vars.y))
+    });
+    set_climate_settings(s);
+}
+
 pub(crate) fn set_lock_fps(fps: i32) {
     SETTINGS.with(|c| c.borrow_mut().lock_fps = fps);
 }
@@ -152,6 +225,11 @@ pub(crate) fn set_lock_fps(fps: i32) {
 /// Update `ClimateSettings::all_players_asleep` for `GameTime.update(...)`.
 pub fn set_all_players_asleep(asleep: bool) {
     SETTINGS.with(|c| c.borrow_mut().all_players_asleep = asleep);
+}
+
+/// Tell the clock whether there is a helicopter about.
+pub fn set_helicopter_active(active: bool) {
+    SETTINGS.with(|c| c.borrow_mut().helicopter_active = active);
 }
 
 pub fn climate_settings() -> ClimateSettings {
@@ -257,6 +335,9 @@ impl GameTimeContext for LuaClimateContext {
     fn helicopter(&self) -> i32 {
         self.settings.helicopter
     }
+    fn helicopter_active(&self) -> bool {
+        self.settings.helicopter_active
+    }
     fn is_game_paused(&self) -> bool {
         is_game_paused()
     }
@@ -285,6 +366,7 @@ pub fn fire_events(thread: &mut Thread, ctx: LuaClimateContext) {
         let mut s = s.borrow_mut();
         for e in &ctx.events {
             match *e {
+                ClimateEvent::ThunderSound { x, y, rumble } => far_sound(FarSound::Thunder { x, y, rumble }),
                 ClimateEvent::SnowTarget(t) => s.target = Some(t),
                 ClimateEvent::IceQueenSnow(b) => s.ice_queen = Some(b),
                 _ => {}
@@ -330,7 +412,10 @@ pub fn fire_events(thread: &mut Thread, ctx: LuaClimateContext) {
             GameTimeEvent::RadioUpdateScripts { hour, minutes } => {
                 crate::bind_radio::on_update_scripts(hour, minutes);
             }
-            _ => {}
+            GameTimeEvent::AddRandomAmbient => far_sound(FarSound::Ambient),
+            GameTimeEvent::DoGunEvent => far_sound(FarSound::GunFire),
+            GameTimeEvent::HelicopterPickRandomTarget => far_sound(FarSound::Helicopter),
+            GameTimeEvent::PlayersTimePassed(_) | GameTimeEvent::SyncClock => {}
         }
     }
 }

@@ -109,14 +109,25 @@ impl StatesWorldAdapter<'_> {
         }
     }
 
-    /// The vehicle runs into the animal: how fast, in km/h.
-    pub(crate) fn vehicle_hits(&self, vehicle: i16, next: (f32, f32), at: (f32, f32)) -> Option<f32> {
+    /// The vehicle runs into the animal: whether it touches it, and the blow
+    /// (one that is falling gets no other).
+    pub(crate) fn vehicle_hits<I: 'static>(
+        &self,
+        vehicle: i16,
+        animal: &pz_characters::character::GameCharacter<I>,
+        falling: bool,
+    ) -> Option<(bool, Option<pz_vehicles::contact::CharacterHit>)> {
         let v = pz_vehicles::manager::vehicle_by_id(vehicle)?;
         if !v.should_collide_with_characters() {
             return None;
         }
-        let dist = ((at.0 - v.x()).powi(2) + (at.1 - v.y()).powi(2)).sqrt();
-        v.test_collision_with_character(next.0, next.1, dist, 0.3)?;
-        v.hit_character(at.0, at.1).map(|hit| hit.kmh())
+        let c = &animal.vars;
+        let dist = ((c.x - v.x()).powi(2) + (c.y - v.y()).powi(2)).sqrt();
+        v.test_collision_with_character(c.next_x, c.next_y, dist, 0.3)?;
+        if falling {
+            return Some((true, None));
+        }
+        let weight = animal.animal_fields().map_or(50.0, |f| f.animal.data.weight);
+        Some((true, v.hit_animal(animal.id, (c.x, c.y), weight)))
     }
 }

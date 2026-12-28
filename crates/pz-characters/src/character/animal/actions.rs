@@ -962,7 +962,7 @@ impl<I: 'static> GameCharacter<I> {
         if self.is_dead() {
             return false;
         }
-        cx.world.vehicle_test_collide_animal(vehicle, self)
+        cx.world.vehicle_test_collide_animal(vehicle, self, cx.ctx)
     }
 
     /// `killed(chr)`: when dead in a designation zone, the zone's animals

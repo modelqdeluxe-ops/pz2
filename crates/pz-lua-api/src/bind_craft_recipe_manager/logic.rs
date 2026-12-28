@@ -12,13 +12,13 @@
 //! the items by hand is in `manual`, and `build` is the building window's
 //! `BuildLogic`, which is this same object with a few methods more.
 //!
-//! What the search box matches, and how the recipes sort by use, are
-//! Cuarentena's own: the original's code for them is not public.
+//! What the search box asks for is in `search`.
 
 mod build;
 mod machine;
 mod manual;
 mod recipe;
+mod search;
 pub(super) use recipe::{find_craft_surface, in_reach_of_surface};
 pub(crate) use recipe::data_mapper_output_item;
 pub(super) use recipe::{add_to_craft_history, RecipeDataObject};
@@ -610,13 +610,13 @@ fn compare_recipes(st: &State, cheat: bool, a: &ScriptRef, b: &ScriptRef) -> Lua
         CompareMode::Name => Ok(by_name),
         // `IsoPlayer.getPlayerCraftHistory()`.
         CompareMode::LastUsed | CompareMode::MostUsed => {
-            // What has never been made goes last, by name.
+            // What has never been made counts as zero.
             let used = |s: &ScriptRef| -> LuaResult<f64> {
                 let name = s.downcast::<CraftRecipe>().ok_or_else(class_cast)?.borrow().name().map(str::to_string);
                 let chr = st.character.borrow();
                 let entry = name.and_then(|n| chr.player_fields.craft_history.get(&n).copied());
                 Ok(match (entry, st.compare_mode) {
-                    (None, _) => -1.0,
+                    (None, _) => 0.0,
                     (Some(e), CompareMode::MostUsed) => f64::from(e.craft_count),
                     (Some(e), _) => e.last_craft_time,
                 })
@@ -746,41 +746,6 @@ fn has_player_learned(thread: &mut Thread, recipe: &CraftRecipe, chr: &LuaGameCh
     Ok(known(recipe.name()) || known(recipe.meta_recipe()) || known(recipe.translation_name()))
 }
 
-/// What the search box looks in: `getFilterMode`'s three choices, which the
-/// window adds to the text after `-@-`.
-#[derive(Clone, Copy, PartialEq)]
-enum SearchIn {
-    RecipeName,
-    InputName,
-    OutputName,
-}
-
-/// Whether a recipe is one the text of the search box asks for. The text is
-/// looked for in any part of the name, whatever its case; with a `!` before it,
-/// it is the full type of an item.
-fn matches_search(recipe: &CraftRecipe, text: &str, place: SearchIn) -> bool {
-    let (exact, text) = match text.strip_prefix('!') {
-        Some(rest) => (true, rest.to_string()),
-        None => (false, text.to_lowercase()),
-    };
-    let item = |s: &ScriptRef| {
-        s.downcast::<pz_scripts::objects::items::Item>().is_some_and(|i| {
-            let i = i.borrow();
-            if exact { i.full_name() == text } else { i.display_name().to_lowercase().contains(&text) }
-        })
-    };
-    match place {
-        SearchIn::RecipeName => recipe
-            .translation_name()
-            .or_else(|| recipe.name())
-            .is_some_and(|n| n.to_lowercase().contains(&text)),
-        SearchIn::InputName => recipe.inputs().any(|i| i.possible_input_items().iter().any(item)),
-        SearchIn::OutputName => {
-            recipe.outputs().any(|o| recipe.output_mapper_for(o).is_some_and(|m| m.result_items().iter().any(item)))
-        }
-    }
-}
-
 /// `BaseCraftingLogic.filterAndSortRecipeList`: the known recipes (for a
 /// category, those of the category; for "*", the player's favourites) that the
 /// search box asks for, sorted.
@@ -816,22 +781,30 @@ fn filter_and_sort_recipe_list(
             .cloned()
             .collect()
     };
-    if let Some(filter) = filter.filter(|f| !null_or_whitespace(Some(f))) {
-        let (text, place) = filter.split_once("-@-").unwrap_or((filter, "RecipeName"));
-        let place = match place {
-            "InputName" => SearchIn::InputName,
-            "OutputName" => SearchIn::OutputName,
-            _ => SearchIn::RecipeName,
-        };
-        list.retain(|s| s.downcast::<CraftRecipe>().is_some_and(|r| matches_search(&r.borrow(), text.trim(), place)));
-    }
-    for script in &list {
+    let put = |script: &ScriptRef| -> LuaResult<()> {
         let recipe = script.downcast::<CraftRecipe>().ok_or_else(class_cast)?;
         out.add(script, &recipe.borrow());
+        Ok(())
+    };
+    let Some(search) = search::Search::read(filter) else {
+        list.iter().try_for_each(put)?;
+        let st = state(o).borrow();
+        return sort_nodes(&st, st.build_cheat(), out);
+    };
+    let mut found = Vec::new();
+    for script in list.drain(..) {
+        if let Some(fit) = search.of(thread, &script)? {
+            found.push((fit, script));
+        }
     }
     let st = state(o).borrow();
     let cheat = st.build_cheat();
-    sort_nodes(&st, cheat, out)
+    for fit in search::FITS {
+        let mut group: Vec<ScriptRef> = found.iter().filter(|(f, _)| *f == fit).map(|(_, s)| s.clone()).collect();
+        try_sort(&mut group, |a, b| compare_recipes(&st, cheat, a, b))?;
+        group.iter().try_for_each(put)?;
+    }
+    Ok(())
 }
 
 /// `CraftRecipeListNodeCollection.setInitialExpandedStates(logic, cheat,

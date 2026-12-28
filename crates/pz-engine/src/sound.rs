@@ -4,6 +4,7 @@
 
 pub(crate) mod ambient;
 mod grid_power;
+pub(crate) mod far;
 pub(crate) mod house_alarms;
 
 use std::cell::RefCell;

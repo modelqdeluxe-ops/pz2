@@ -435,6 +435,8 @@ pub(crate) enum VehicleNews {
     DamageObjects { vehicle: i16, damage: f32 },
     /// Who sits there is hurt in a crash.
     Injury { vehicle: i16, seat: i32, damage: f32 },
+    /// The animals it carries feel the crash.
+    AnimalsCrash { vehicle: i16, delta: f32, front: bool },
     /// `playPartAnim(part, animId)`.
     PartAnim { vehicle: i16, part: String, anim: String },
     /// `UIManager.getSpeedControls().SetCurrentGameSpeed(1)`.
@@ -748,10 +750,15 @@ impl VehicleEvents for EngineVehicleEvents {
             "thumpWorldSound" => self.tell(VehicleNews::Noise { vehicle, radius: 20 }),
             "damageObjects" => self.tell(VehicleNews::DamageObjects { vehicle, damage: number() }),
             "crashSound" => {
-                // The heavier the crash, the farther it is heard.
-                let radius = (number().abs() as i32).clamp(20, 60);
-                self.sound_at(v, if radius > 40 { "VehicleCrash2" } else { "VehicleCrash1" });
-                self.tell(VehicleNews::Noise { vehicle, radius });
+                let sound = match number() {
+                    d if d < 5.0 => "VehicleCrash1",
+                    d if d < 30.0 => "VehicleCrash2",
+                    _ => "VehicleCrash",
+                };
+                self.sound_at(v, sound);
+            }
+            "animalsCrashFront" | "animalsCrashRear" => {
+                self.tell(VehicleNews::AnimalsCrash { vehicle, delta: number(), front: kind == "animalsCrashFront" });
             }
             "partAnim" => {
                 if let Some((part, anim)) = value.split_once(' ') {

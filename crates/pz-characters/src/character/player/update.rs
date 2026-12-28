@@ -86,7 +86,7 @@ fn first_person_move_dir(yaw: f32, move_x: f32, move_y: f32) -> (f32, f32) {
 }
 
 impl<I: 'static> GameCharacter<I> {
-    fn moodle_level(&self, sm: &ScriptManager, f: &str) -> i32 {
+    pub fn moodle_level(&self, sm: &ScriptManager, f: &str) -> i32 {
         self.moodles.moodle_level_of(sm, f).unwrap_or(0)
     }
 
@@ -1141,7 +1141,7 @@ impl<I: 'static> GameCharacter<I> {
     }
 
     /// `calculateBaseSpeed()`.
-    fn calculate_base_speed(&mut self, cx: &StateCx<'_, I>) -> f32 {
+    pub fn calculate_base_speed(&mut self, cx: &StateCx<'_, I>) -> f32 {
         let sm = cx.sm;
         let mut r = 0.8f32;
         r -= self.moodle_level(sm, "ENDURANCE") as f32 * 0.15;

@@ -2,7 +2,7 @@
 //! the hands that held it, what is left of it takes its place, it sounds,
 //! it breaks into pieces (`OnBreak`), worn clothes fall off.
 
-use super::{env, item_arg, item_value, this, ItemRef, GAME_ENTITY_CLASS, INVENTORY_ITEM_CLASS};
+use super::{env, item_value, this, ItemRef, GAME_ENTITY_CLASS, INVENTORY_ITEM_CLASS};
 use crate::expose::{bool_arg, expose_class, int_arg, num_arg};
 use crate::bind_character_sim::fire_event;
 use crate::bind_item_container::{function_object, item_user_use_item, parent};
@@ -277,11 +277,6 @@ fn check_args(c: &NativeCall<'_>) -> (i32, f32, bool, bool, Value) {
     (if c.nargs() > 1 { int_arg(c, 1) } else { 0 }, multiplier, or(3, true), or(4, true), c.arg(5))
 }
 
-/// A condition as the same part of another maximum.
-fn share_of(now: i32, max: i32, other_max: i32) -> i32 {
-    if max == other_max { now } else { (other_max as f32 * (now as f32 / max as f32)) as i32 }
-}
-
 pub(super) fn register(thread: &mut Thread) {
     pz_inventory::edge::install_edge_reader(|item| {
         components::raw_sharpness(item).map(|raw| (components::sharpness(item), (raw + 1.0) / 2.0))
@@ -381,39 +376,6 @@ pub(super) fn register(thread: &mut Thread) {
         }
         Ok(0)
     });
-    // The head keeps the part of its life that the other item has left, and
-    // its edge.
-    b.method("setHeadConditionFromCondition", move |c| {
-        let (item, other) = (this(c)?, item_arg(c, 1)?);
-        if components::has_head_condition(&item.borrow()) {
-            let (now, max) = { let o = other.borrow(); (o.condition, o.condition_max.max(1)) };
-            let head = components::head_condition_max(&item.borrow());
-            set_head_condition(c.thread, &item, share_of(now, max, head))?;
-            copy_edge(&item, &other).map_err(host)?;
-        }
-        Ok(0)
-    });
-    b.method("setConditionFrom", move |c| {
-        let (item, other) = (this(c)?, item_arg(c, 1)?);
-        copy_edge(&item, &other).map_err(host)?;
-        let (now, max, repaired) = { let o = other.borrow(); (o.condition, o.condition_max.max(1), o.have_been_repaired) };
-        let mine = item.borrow().condition_max;
-        quietly(c.thread, &item, share_of(now, max, mine))?;
-        if mine != max {
-            item.borrow_mut().have_been_repaired = repaired;
-        }
-        Ok(0)
-    });
-    b.method("setConditionFromHeadCondition", move |c| {
-        let (item, other) = (this(c)?, item_arg(c, 1)?);
-        if components::has_head_condition(&other.borrow()) {
-            let (now, max) = { let o = other.borrow(); (components::head_condition(&o), components::head_condition_max(&o).max(1)) };
-            let value = share_of(now, max, item.borrow().condition_max);
-            quietly(c.thread, &item, value)?;
-            copy_edge(&item, &other).map_err(host)?;
-        }
-        Ok(0)
-    });
     b.method("getOnBreak", |c| {
         let v = { let item = this(c)?; let item = item.borrow(); item.template.on_break.clone() };
         Ok(c.push(v.map_or(Value::Nil, Value::from)))
@@ -457,14 +419,6 @@ pub(super) fn register(thread: &mut Thread) {
         dull_a_little(&item).map_err(host)?;
         Ok(0)
     });
-}
-
-fn copy_edge(to: &ItemRef, from: &ItemRef) -> pz_entity::runtime_load::HostResult<()> {
-    let edge = components::has_sharpness(&from.borrow()).then(|| components::sharpness(&from.borrow()));
-    match edge {
-        Some(edge) if components::has_sharpness(&to.borrow()) => components::set_sharpness(to, edge),
-        _ => Ok(()),
-    }
 }
 
 /// `setConditionNoSound(value)`.

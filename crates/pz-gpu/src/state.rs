@@ -334,7 +334,7 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
     let (vs, fs) = match key.program {
         Program::Default => ("vs_main", "fs_main"),
         Program::Distance => ("vs_distance", "fs_distance"),
-        Program::Cursor => ("vs_distance", "fs_cursor"),
+        Program::Cursor => ("vs_cursor", "fs_cursor"),
         Program::Clear => ("vs_main", "fs_clear"),
         Program::FogCircle => ("vs_main", "fs_fog_circle"),
         Program::Fog => ("vs_fog", "fs_fog"),

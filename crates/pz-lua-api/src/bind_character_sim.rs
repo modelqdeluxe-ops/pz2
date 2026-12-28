@@ -441,6 +441,12 @@ struct CallContext {
 }
 
 impl SimContext for CallContext {
+    fn rules(&self) -> &pz_characters::character::SandboxRules { self.base.rules() }
+    fn is_night(&self) -> bool { self.base.is_night() }
+    fn option_auto_prone_attack(&self) -> bool { self.base.option_auto_prone_attack() }
+    fn option_use_physics_hit_reaction(&self) -> bool { self.base.option_use_physics_hit_reaction() }
+    fn ignore_prone_zombie_range(&self) -> f32 { self.base.ignore_prone_zombie_range() }
+    fn wet_ground_final_value(&self) -> f32 { self.base.wet_ground_final_value() }
     fn lore_hearing(&self) -> i32 { self.base.lore_hearing() }
     fn is_listener_in_range(&self, x: f32, y: f32, range: f32) -> bool { self.base.is_listener_in_range(x, y, range) }
     fn zomboid_globals(&self) -> &pz_characters::character::ZomboidGlobals {

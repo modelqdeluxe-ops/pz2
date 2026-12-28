@@ -131,6 +131,15 @@ fn best_skill(c: &mut NativeCall<'_>, h: &ScriptHandle) -> LuaResult<Option<(Val
     Ok(best)
 }
 
+/// `getHighestRelevantSkillLevel(chr)`, the ones learned alone included.
+pub(crate) fn highest_relevant_skill(t: &mut Thread, recipe: &CraftRecipe, chr: &Value) -> LuaResult<i32> {
+    let mut best = 0;
+    for perk in relevant_skill_perks(recipe, true) {
+        best = best.max(perk_level(t, chr, &perk)?);
+    }
+    Ok(best)
+}
+
 /// The `PerkFactory.Perk` named `perk` (`Perks[perk]`).
 fn perk_of(t: &Thread, perk: &str) -> Value {
     match t.globals().get_str("Perks") {
@@ -430,7 +439,7 @@ fn flag_arg<F: Copy>(c: &NativeCall<'_>, all: &[F], name: fn(F) -> &'static str)
 /// `hasPossibleFrozenFoodInputItems`: a possible input is food that can freeze.
 /// The fluids an input takes: the ones its line names, those of its
 /// categories, or any.
-fn possible_input_fluids(sm: &ScriptManager, input: &InputScript) -> Vec<Value> {
+pub(crate) fn possible_input_fluids(sm: &ScriptManager, input: &InputScript) -> Vec<Value> {
     use pz_scripts::objects::definitions::FluidDefinitionScript;
     if input.resource_type() != ResourceType::Fluid {
         return Vec::new();

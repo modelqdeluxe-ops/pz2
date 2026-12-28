@@ -351,6 +351,7 @@ pub fn register_all(mgr: &mut LuaManager) {
     );
     bind_item_visual::register(&mut mgr.thread);
     bind_climate::register(mgr);
+    bind_climate::register_helicopter(&mut mgr.thread);
     bind_puddles::register(&mut mgr.thread);
     bind_mods::register(mgr);
     bind_map_symbols::register(mgr);

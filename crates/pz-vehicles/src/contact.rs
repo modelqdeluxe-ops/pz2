@@ -1,35 +1,82 @@
 //! What a moving vehicle does to people and things in its way, what that
 //! does to the vehicle, and what a zombie standing next to it reaches.
-//!
-//! The original's rules for this are not in this repository's sources; the
-//! numbers here are our own, chosen so that momentum adds up (a person of
-//! 80 kg against the mass of the script) and written down next to where
-//! they are used.
 
 use crate::jmath::Vector3f;
 use crate::part::PartRef;
 use crate::rand;
 use crate::vehicle::{BaseVehicle, VehicleImpulse};
 
-/// The mass of a walking body, for the momentum a car loses on it.
-const BODY_MASS: f32 = 80.0;
+/// What a person weighs for the vehicle that runs into them (`getMass()`).
+const BODY_MASS: f32 = 100.0;
 /// Speeds above this (squares a second) hit like this one.
-const MAX_HIT_SPEED: f32 = 30.0;
+const MAX_IMPACT: f32 = 15.0;
+/// Seconds after which a body that was touched may be hit anew.
+const CONTACT_LASTS: f32 = 3.5;
+const SOUND_LASTS: f32 = 0.5;
 
 /// A body the vehicle ran into.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharacterHit {
-    /// Squares a second along the way to the body.
+    /// How hard, in squares a second: its speed and what the engine pushes.
     pub speed: f32,
-    /// The way the body is thrown (a unit vector).
+    /// Away from the vehicle, three at full speed.
     pub dir: (f32, f32),
-    /// The front of the vehicle hit it (the rear otherwise).
-    pub front: bool,
+    /// Not one that is being pushed along since before.
+    pub first: bool,
+    /// A blow to be heard: where it lands, front, rear or side.
+    pub sound: Option<i32>,
 }
 
-impl CharacterHit {
-    pub fn kmh(&self) -> f32 {
-        self.speed * 3.6
+/// Who touches the vehicle (`VehiclePedestrianContactTracking`).
+#[derive(Clone, Debug, Default)]
+pub struct Contacts {
+    now: f32,
+    /// The bodies of late, and when each was last touched.
+    known: Vec<(i32, f32)>,
+    touched: Vec<i32>,
+    /// What the new ones of this tick do to the front and to the rear.
+    harm: (i32, i32),
+    /// When the last blows sounded, and the last bump of each wheel.
+    blows: Vec<f32>,
+    bumps: [Option<f32>; 4],
+}
+
+impl Contacts {
+    pub fn knows(&self, id: i32) -> bool {
+        self.known.iter().any(|(i, _)| *i == id)
+    }
+
+    /// No more than five blows sound at once.
+    fn blow_sounds(&mut self) -> bool {
+        let now = self.now;
+        self.blows.retain(|at| now - at < SOUND_LASTS);
+        let sounds = self.blows.len() < 5;
+        if sounds {
+            self.blows.push(now);
+        }
+        sounds
+    }
+
+    fn bump_sounds(&mut self, wheel: usize) -> bool {
+        let sounds = self.bumps[wheel].map_or(true, |at| self.now - at > SOUND_LASTS);
+        if sounds {
+            self.bumps[wheel] = Some(self.now);
+        }
+        sounds
+    }
+
+    /// The tick is over: what the new contacts do to the front and the rear.
+    fn end_tick(&mut self, seconds: f32) -> (i32, i32) {
+        self.now += seconds;
+        for id in std::mem::take(&mut self.touched) {
+            match self.known.iter_mut().find(|(i, _)| *i == id) {
+                Some((_, at)) => *at = self.now,
+                None => self.known.push((id, self.now)),
+            }
+        }
+        let now = self.now;
+        self.known.retain(|(_, at)| now - at <= CONTACT_LASTS);
+        std::mem::take(&mut self.harm)
     }
 }
 
@@ -43,16 +90,6 @@ pub struct AttackView {
     /// Nothing between the zombie and the passenger: the door or its
     /// window is open, broken or missing.
     pub exposed: bool,
-}
-
-/// What a zombie's blow at an occupied vehicle landed on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttackHit {
-    /// The passenger is within reach.
-    Passenger,
-    Window { smashed: bool },
-    Bodywork,
-    Nothing,
 }
 
 impl BaseVehicle {
@@ -72,7 +109,7 @@ impl BaseVehicle {
     pub fn should_collide_with_objects(&self) -> bool {
         match self.vehicle_towed_by() {
             Some(front) => front.should_collide_with_objects(),
-            None => self.has_controller() && (self.is_engine_running() || self.speed_2d() > 1.0),
+            None => self.has_controller() && self.is_engine_running(),
         }
     }
 
@@ -97,111 +134,248 @@ impl BaseVehicle {
         });
     }
 
-    /// The vehicle runs into a standing body at `(x, y)`: the vehicle
-    /// brakes on it and its front or rear suffers. `None` when the vehicle
-    /// is not moving towards the body.
-    pub fn hit_character(&self, x: f32, y: f32) -> Option<CharacterHit> {
-        let v = self.st().jni_linear_velocity;
-        let speed = (v.x * v.x + v.z * v.z).sqrt();
+    /// `getImpactVelocity()`.
+    pub fn impact_velocity(&self) -> f32 {
+        self.speed_2d().min(MAX_IMPACT)
+    }
+
+    /// `applyImpulseFromHitPedestrian(chr)`: a person slows it down by
+    /// their weight, one on the ground by little of it.
+    fn slow_on(&self, x: f32, y: f32, prone: bool) {
+        let mut v = self.linear_velocity();
+        v.y = 0.0;
+        let speed = v.length();
+        let (dx, dy) = (x - self.x(), y - self.y());
+        let far = dx * dx + dy * dy;
+        if speed < 1.0e-5 || far < 1.0e-5 {
+            return;
+        }
+        let far = far.sqrt();
+        let (ix, iy) = (-dx / far, -dy / far);
+        let dot = (v.x * ix + v.z * iy) / speed;
+        if dot > 0.0 {
+            return;
+        }
+        let strength = -dot * BODY_MASS * if prone { 0.2 } else { 0.8 } * speed;
+        self.st_mut().impulses_from_hit_objects.push(VehicleImpulse {
+            impulse: Vector3f::new(ix * strength, 0.0, iy * strength),
+            rel_pos: Vector3f::new(dx, 0.0, dy),
+            enable: true,
+            applied: false,
+        });
+    }
+
+    /// `hitCharacter(chr, ...)`, the vehicle's part of it: who `id` at
+    /// `(x, y)` is hit how, and what it does to the vehicle at the end of
+    /// the tick. `heavy` is how much worse than a person an animal is.
+    pub fn hit_character(&self, id: i32, (x, y): (f32, f32), prone: bool, heavy: f32) -> Option<CharacterHit> {
+        let (dx, dy) = (x - self.x(), y - self.y());
+        if dx.abs() < 0.01 || dy.abs() < 0.01 {
+            return None;
+        }
+        let speed = self.impact_velocity();
         if speed < 0.05 {
             return None;
         }
-        let (dx, dy) = (x - self.x(), y - self.y());
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 0.01 {
-            return None;
+        self.slow_on(x, y, prone);
+        let far = (dx * dx + dy * dy).sqrt();
+        let push = 3.0 * speed / MAX_IMPACT / far;
+        let engine = self.st().ctrl.as_ref().map_or(0.0, |c| c.client_force) / self.fudged_mass().max(1.0);
+        let first = !self.st().contacts.knows(id);
+        if first {
+            let front = self.local_pos(x, y, self.z()).z > 0.0;
+            let harm = self.harm_of_hitting(heavy);
+            let mut st = self.st_mut();
+            let side = if front { &mut st.contacts.harm.0 } else { &mut st.contacts.harm.1 };
+            *side += harm;
         }
-        let to = (dx / dist, dy / dist);
-        let dot = (v.x * to.0 + v.z * to.1) / speed;
-        // A body beside the car is only brushed.
-        if dot < 0.2 {
-            return None;
+        self.st_mut().contacts.touched.push(id);
+        let sound = first && !prone && self.st_mut().contacts.blow_sounds();
+        Some(CharacterHit {
+            speed: speed + engine,
+            dir: (dx * push, dy * push),
+            first,
+            sound: sound.then(|| self.hit_location(x, y)),
+        })
+    }
+
+    /// `hitAnimal(animal)`: like a person, but it stops the vehicle as much
+    /// as one that weighs like it would.
+    pub fn hit_animal(&self, id: i32, at: (f32, f32), weight: f32) -> Option<CharacterHit> {
+        let pushes = self.st().impulses_from_hit_objects.len();
+        let hit = self.hit_character(id, at, false, (weight / 50.0).min(1.5));
+        self.st_mut().impulses_from_hit_objects.truncate(pushes);
+        let hit = hit?;
+        let mut v = self.linear_velocity();
+        v.y = 0.0;
+        let speed = v.length();
+        let (dx, dy) = (at.0 - self.x(), at.1 - self.y());
+        let far = (dx * dx + dy * dy).sqrt();
+        let dot = (v.x * dx + v.z * dy) / (speed * far);
+        if dot > 0.0 {
+            self.apply_impulse_from(at.0, at.1, self.fudged_mass() * 7.0 * speed.min(MAX_IMPACT) / MAX_IMPACT * dot);
         }
-        let along = (speed * dot).min(MAX_HIT_SPEED);
-        // The impulses are applied as forces of 30 times their size for a
-        // 60th of a second: twice the momentum.
-        self.apply_impulse_from(x, y, 2.0 * BODY_MASS * along * self.fudged_mass() / self.mass().max(1.0));
-        // Thrown mostly the way the vehicle goes, a little to the side.
-        let (mut hx, mut hy) = (v.x / speed + to.0 * 0.4, v.z / speed + to.1 * 0.4);
-        let len = (hx * hx + hy * hy).sqrt().max(1.0e-4);
-        hx /= len;
-        hy /= len;
-        let f = self.forward_vector();
-        let front = f.x * to.0 + f.z * to.1 > 0.0;
-        let hit = CharacterHit { speed: along, dir: (hx, hy), front };
-        self.damage_from_character(&hit);
         Some(hit)
     }
 
-    /// `addDamageFrontHitAChr(dmg)` / `addDamageRearHitAChr(dmg)`.
-    fn damage_from_character(&self, hit: &CharacterHit) {
-        let dmg = (hit.kmh() / 5.0) as i32;
-        let side = if hit.front { "Front" } else { "Rear" };
-        self.set_blood_intensity(side, self.blood_intensity(side) + 0.01);
-        if self.driver_regardless_of_tow().is_some_and(|d| d.is_god_mod()) {
-            return;
-        }
-        if dmg < 4 && rand::next(7) != 0 {
-            return;
-        }
-        let hurt = |id: &str| {
-            if let Some(p) = self.part_by_id(id).filter(|p| p.has_item()) {
-                p.damage(rand::next_range(1.max(dmg - 10), 2.max(dmg - 3)));
-            }
-        };
-        let (lid, glass, lights) = if hit.front {
-            ("EngineDoor", "Windshield", ["HeadlightLeft", "HeadlightRight"])
+    /// `ParameterVehicleHitLocation.calculateLocation`: 0 is the front, 1
+    /// the rear and 2 a side.
+    fn hit_location(&self, x: f32, y: f32) -> i32 {
+        let Some(script) = self.script() else { return 0 };
+        let along = self.local_pos(x, y, self.z()).z;
+        let s = script.borrow();
+        let (half, middle) = (s.extents().z / 2.0, s.center_of_mass_offset().z);
+        if along >= (middle - half) * 0.9 && along <= (middle + half) * 0.9 {
+            2
+        } else if along > 0.0 {
+            0
         } else {
-            ("TrunkDoor", "WindshieldRear", ["HeadlightRearLeft", "HeadlightRearRight"])
-        };
-        hurt(lid);
-        if hit.front && rand::next(4) == 0 {
-            let lid_gone = self.part_by_id(lid).is_none_or(|p| !p.has_item() || p.condition() <= 0);
-            if let Some(engine) = self.part_by_id("Engine").filter(|_| lid_gone) {
-                engine.damage(rand::next_range(1, 3));
+            1
+        }
+    }
+
+    /// `calculateDamageWithCharacter(chr)`.
+    fn harm_of_hitting(&self, heavy: f32) -> i32 {
+        let kmh = self.current_absolute_speed_kmh();
+        if kmh < 5.0 {
+            return 0;
+        }
+        let a = ((kmh - 5.0) / 155.0).clamp(0.0, 1.0);
+        (60.0 * heavy * a * a).round() as i32
+    }
+
+    /// The tick is over: whoever was not being pushed already has left
+    /// their mark on it (`applyDamageFromHitCharacters`).
+    pub fn end_contacts(&self, seconds: f32) {
+        let (front, rear) = self.st_mut().contacts.end_tick(seconds);
+        if front > 0 {
+            self.harm_front(front);
+        }
+        if rear > 0 {
+            self.harm_rear(rear);
+        }
+    }
+
+    fn harm_part(&self, id: &str, min: i32, max: i32) {
+        if let Some(p) = self.part_by_id(id).filter(|p| p.has_item()) {
+            p.damage(rand::next_range(min, max));
+        }
+    }
+
+    /// `damageHeadlight(id, dmg)`: a broken one falls off.
+    fn harm_light(&self, id: &str) {
+        if let Some(p) = self.part_by_id(id).filter(|p| p.has_item()) {
+            p.damage(rand::next_range(1, 4));
+            if p.condition() <= 0 {
+                p.set_inventory_item(None, 0);
+            }
+        }
+    }
+
+    fn unharmed(&self, dmg: i32) -> bool {
+        self.driver_regardless_of_tow().is_some_and(|d| d.is_god_mod()) || (dmg < 4 && rand::next(7) == 0)
+    }
+
+    /// `addDamageFrontHitAChr(dmg)`.
+    fn harm_front(&self, dmg: i32) {
+        if self.unharmed(dmg) {
+            return;
+        }
+        let (min, max) = (1.max(dmg - 10), dmg + 3);
+        self.harm_part("EngineDoor", min, max);
+        let open = self.part_by_id("EngineDoor").is_some_and(|p| p.condition() <= 0 || !p.has_item());
+        if open && rand::next(4) == 0 {
+            if let Some(engine) = self.part_by_id("Engine") {
+                engine.damage(rand::next_range(2, 4));
             }
         }
         if dmg > 12 {
-            hurt(glass);
+            self.harm_part("Windshield", min, max);
         }
-        for light in lights {
-            if rand::next(5) == 0 {
-                hurt(light);
+        if rand::next(5) < dmg {
+            self.harm_part(if rand::next(2) == 0 { "TireFrontLeft" } else { "TireFrontRight" }, 1, 3);
+        }
+        for light in ["HeadlightLeft", "HeadlightRight"] {
+            if rand::next(7) < dmg {
+                self.harm_light(light);
             }
         }
+        self.bloody("Front");
+    }
+
+    /// `addDamageRearHitAChr(dmg)`.
+    fn harm_rear(&self, dmg: i32) {
+        if self.unharmed(dmg) {
+            return;
+        }
+        let (min, max) = (1.max(dmg - 10), dmg + 3);
+        if let Some(bed) = self.part_by_id("TruckBed").filter(|p| p.has_item()) {
+            bed.set_condition(bed.condition() - rand::next_range(min, max));
+        }
+        self.harm_part("DoorRear", min, max);
+        self.harm_part("TrunkDoor", min, max);
+        if dmg > 12 {
+            if let Some(glass) = self.part_by_id("WindshieldRear").filter(|p| p.has_item()) {
+                glass.damage(dmg);
+            }
+        }
+        if rand::next(5) < dmg {
+            self.harm_part(if rand::next(2) == 0 { "TireRearLeft" } else { "TireRearRight" }, 1, 3);
+        }
+        for light in ["HeadlightRearLeft", "HeadlightRearRight"] {
+            if rand::next(7) < dmg {
+                self.harm_light(light);
+            }
+        }
+        if rand::next(6) < dmg {
+            self.harm_part("GasTank", 1, 3);
+        }
+        self.bloody("Rear");
+    }
+
+    fn bloody(&self, side: &str) {
+        self.set_blood_intensity(side, self.blood_intensity(side) + 0.01);
         self.st_mut().do_damage_overlay = true;
     }
 
-    /// How many wheels are on a body lying from `head` to `feet`
-    /// (`testCollisionWithProneCharacter`).
-    pub fn wheels_over(&self, head: (f32, f32), feet: (f32, f32)) -> usize {
-        let Some(script) = self.script() else { return 0 };
-        let (wheels, offset): (Vec<(f32, f32, f32, f32)>, _) = {
+    /// `testCollisionWithProneCharacter`: the wheels that are on a body
+    /// lying at `(x, y)` along `(fx, fy)` jump over it. Where the last of
+    /// them is, and whether one of them is heard.
+    pub fn roll_over(&self, (x, y): (f32, f32), (fx, fy): (f32, f32)) -> Option<((f32, f32), bool)> {
+        let kmh = self.current_absolute_speed_kmh();
+        if !self.has_controller() || kmh < 3.0 {
+            return None;
+        }
+        let script = self.script()?;
+        let wheels: Vec<(Vector3f, f32)> = {
             let s = script.borrow();
-            let mo = s.model_offset().unwrap_or_default();
-            (
-                (0..s.wheel_count())
-                    .map(|i| {
-                        let w = s.wheel(i);
-                        (w.offset.x, w.offset.z, w.radius, w.width)
-                    })
-                    .collect(),
-                (mo.x, mo.z),
-            )
+            let ext = s.extents();
+            let reach = (ext.x / 2.0).max(ext.z / 2.0) + 1.3;
+            let (dx, dy) = (x - self.x(), y - self.y());
+            if dx * dx + dy * dy > reach * reach {
+                return None;
+            }
+            (0..s.wheel_count()).map(|i| (Vector3f::new(s.wheel(i).offset.x, s.wheel(i).offset.y, s.wheel(i).offset.z), s.wheel(i).radius)).collect()
         };
-        wheels
-            .iter()
-            .filter(|&&(wx, wz, radius, width)| {
-                let at = self.world_pos(wx + offset.0, 0.0, wz + offset.1);
-                let reach = radius.max(width / 2.0) + 0.1;
-                dist_to_segment_sq((at.x, at.y), head, feet) <= reach * reach
-            })
-            .count()
-    }
-
-    /// The jolt of the wheels going over a body.
-    pub fn bump_over_body(&self, x: f32, y: f32, wheels: usize) {
-        self.apply_impulse_from(x, y, self.fudged_mass() * 0.15 * wheels as f32 * self.speed_2d().min(5.0) / 5.0);
+        let (head, feet) = ((x + fx * 0.65, y + fy * 0.65), (x - fx * 0.65, y - fy * 0.65));
+        let mut hit: Option<((f32, f32), bool)> = None;
+        for (i, (offset, radius)) in wheels.iter().enumerate().take(4) {
+            let hangs = self.st().wheel_info[i].suspension_length;
+            if self.world_pos(offset.x, offset.y - hangs, offset.z).z > radius + 0.05 {
+                continue;
+            }
+            let at = self.world_pos(offset.x, offset.y, offset.z);
+            if dist_to_segment_sq((at.x, at.y), head, feet) > radius * radius {
+                continue;
+            }
+            let up = 0.065 * self.fudged_mass() * (kmh.max(10.0) / 10.0);
+            let rel_pos = Vector3f::new(at.x - self.x(), 0.0, at.y - self.y());
+            self.st_mut().impulses_from_squished_bodies[i] =
+                Some(VehicleImpulse { impulse: Vector3f::new(0.0, up, 0.0), rel_pos, enable: true, applied: false });
+            let heard = kmh > 10.0 && self.st_mut().contacts.bump_sounds(i);
+            hit = Some(((at.x, at.y), heard || hit.is_some_and(|(_, heard)| heard)));
+        }
+        hit
     }
 
     /// The window of a door part, or the part itself if it is a window.
@@ -244,35 +418,37 @@ impl BaseVehicle {
         }
     }
 
-    /// A zombie at `(x, y)` strikes at who is in `seat`
-    /// (`AttackVehicleState`'s `AttackCollisionCheck`).
-    pub fn attack_from(&self, seat: i32, x: f32, y: f32, strength: i32) -> AttackHit {
+    /// A zombie at `(x, y)` strikes at what is between it and who is in
+    /// `seat` (`AttackVehicleState`'s `ThumpFrame`): whether it was a
+    /// window, and what side of the vehicle.
+    pub fn attack_from(&self, seat: i32, x: f32, y: f32, strength: i32) -> (bool, i32) {
         let target = if self.at_seat(seat, x, y) {
-            match self.seat_barrier(seat) {
-                Err(()) => return AttackHit::Passenger,
-                Ok(p) => p,
-            }
+            self.seat_barrier(seat).ok()
         } else {
-            let Some(p) = self.nearest_bodywork_part(x, y) else { return AttackHit::Nothing };
-            match self.window_of(&p).filter(|w| w.window_is_hittable()) {
-                Some(w) => w,
-                None => p,
-            }
+            self.nearest_bodywork_part(x, y).map(|p| self.window_of(&p).filter(|w| w.window_is_hittable()).unwrap_or(p))
         };
         self.set_add_thump_world_sound(true);
-        let strength = strength.max(1);
+        let place = self.hit_location(x, y);
+        let Some(target) = target else { return (false, place) };
         if target.st().window.is_some() {
             target.window_damage(strength);
-            return AttackHit::Window { smashed: target.condition() <= 0 };
+            if let Some(id) = target.id() {
+                self.set_blood_intensity(&id, self.blood_intensity(&id) + 0.025);
+            }
+            return (true, place);
         }
-        target.set_condition((target.condition() - strength).max(0));
-        AttackHit::Bodywork
+        if target.condition() > 0 {
+            target.set_condition(target.condition() - strength);
+            let item = target.st().item.clone();
+            target.do_inventory_item_stats(item.as_ref(), 0);
+        }
+        (false, place)
     }
 
-    /// The sum of what broke in a crash, for the glass in the wounds of who
-    /// sits inside.
+    /// How many windows are broken or nearly, for the glass in the wounds of
+    /// who sits inside.
     pub fn broken_windows(&self) -> usize {
-        self.parts().iter().filter(|p| p.st().window.is_some() && p.condition() <= 0).count()
+        self.parts().iter().filter(|p| p.st().window.is_some() && p.condition() < 15).count()
     }
 }
 
@@ -301,21 +477,32 @@ mod tests {
         let v = BaseVehicle::new();
         v.set_position(10.0, 10.0, 0.0);
         assert!(!v.should_collide_with_characters());
-        assert_eq!(v.hit_character(11.0, 10.0), None);
+        assert_eq!(v.hit_character(1, (11.0, 10.5), false, 1.0), None);
         assert!(v.st().impulses_from_hit_objects.is_empty());
     }
 
     #[test]
-    fn a_moving_car_throws_who_is_in_front_and_not_who_is_behind() {
+    fn a_body_is_thrown_away_from_the_car_and_hit_once() {
         let v = BaseVehicle::new();
         v.set_position(10.0, 10.0, 0.0);
-        v.st_mut().jni_linear_velocity = Vector3f::new(10.0, 0.0, 0.0);
-        let hit = v.hit_character(12.0, 10.0).expect("straight ahead");
-        assert!((hit.speed - 10.0).abs() < 1e-4);
-        assert!(hit.dir.0 > 0.99);
-        assert_eq!(v.hit_character(8.0, 10.0), None);
-        assert_eq!(v.hit_character(10.0, 12.0), None, "beside the car");
-        assert!(v.blood_intensity("Front") > 0.0 || v.blood_intensity("Rear") > 0.0);
+        v.st_mut().jni_linear_velocity = Vector3f::new(20.0, 0.0, 0.0);
+        let hit = v.hit_character(7, (13.0, 14.0), false, 1.0).expect("it moves");
+        // No faster than the cap, and away from the middle of the car.
+        assert!((hit.speed - 15.0).abs() < 1e-4 && hit.first);
+        assert!((hit.dir.0 - 1.8).abs() < 1e-4 && (hit.dir.1 - 2.4).abs() < 1e-4);
+        // It weighs on the car against the way it goes.
+        let push = v.st().impulses_from_hit_objects[0].impulse;
+        assert!((push.length() - 0.6 * 100.0 * 0.8 * 20.0).abs() < 0.1 && push.x < 0.0);
+        v.end_contacts(0.1);
+        assert!(!v.hit_character(7, (13.0, 14.0), false, 1.0).unwrap().first, "it is pushed along");
+        assert!(v.hit_character(8, (13.0, 14.0), false, 1.0).unwrap().first);
+        v.end_contacts(0.1);
+        v.end_contacts(3.6);
+        assert!(v.hit_character(7, (13.0, 14.0), false, 1.0).unwrap().first);
+        // Behind the car nobody slows it down.
+        let before = v.st().impulses_from_hit_objects.len();
+        assert!(v.hit_character(9, (7.0, 6.0), false, 1.0).is_some());
+        assert_eq!(v.st().impulses_from_hit_objects.len(), before);
     }
 
     #[test]

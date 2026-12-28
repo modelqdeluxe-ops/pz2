@@ -137,6 +137,10 @@ impl IsoWorld {
             let w = pz_world::chunk::CHUNK_WIDTH;
             let Some(z) = levels.map(|(min, max)| (min + next.done / (w * w), max)).filter(|(z, max)| z <= max).map(|l| l.0) else {
                 self.unfilled.pop_front();
+                if levels.is_some() {
+                    let rules = pz_lua_api::loot_respawn::LootRespawn::current();
+                    pz_lua_api::loot_respawn::check_chunk(&mut lua.thread, (wx, wy), &rules);
+                }
                 continue;
             };
             let (x, y) = (wx * w + next.done / w % w, wy * w + next.done % w);

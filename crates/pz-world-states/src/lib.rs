@@ -82,7 +82,7 @@ use std::collections::HashMap;
 use pz_characters::character::state::cx::{BlowLanded, ObjectBlow};
 use pz_characters::character::state::{
     CorpseInfo, EatTarget, Forceable, Ladder, SheetRopeExit, SheetRopeSquare, SquareInfo, StateWorld, ThumpInfo,
-    ThumpTarget, VehicleAttackHit, VehicleAttackView, WindowInfo,
+    ThumpTarget, VehicleAttackView, WindowInfo,
 };
 use pz_characters::character::player::context::{ContextQuery, ContextSpecial};
 use pz_characters::character::player::ContextualAction;
@@ -1577,12 +1577,14 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         // The other things of a player's base are heard as any noise is.
         source.is_player_base
     }
-    fn vehicle_test_collide_animal(&mut self, vehicle: i16, animal: &mut GameCharacter<I>) -> bool {
-        let v = &animal.vars;
-        let Some(kmh) = self.vehicle_hits(vehicle, (v.next_x, v.next_y), (v.x, v.y)) else { return false };
-        let driver = self.engine.vehicle_driver(vehicle);
-        animal.on_animal_hit_by_vehicle(kmh, driver);
-        true
+    fn vehicle_test_collide_animal(&mut self, vehicle: i16, animal: &mut GameCharacter<I>, ctx: &dyn pz_characters::character::SimContext) -> bool {
+        let falling = animal.current_state_id() == Some(pz_characters::character::states::ids::ANIMAL_FALLDOWN);
+        let Some((touches, hit)) = self.vehicle_hits(vehicle, animal, falling) else { return false };
+        if let Some(hit) = hit {
+            let driver = self.engine.vehicle_driver(vehicle);
+            animal.on_animal_hit_by_vehicle(hit.speed, hit.dir, driver, ctx);
+        }
+        touches
     }
     fn vehicle_animals(&self, vehicle: i16) -> Vec<i32> {
         self.engine.vehicle_animals(vehicle)
@@ -1601,10 +1603,13 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         count
     }
     fn animal_hit_player(&mut self, player: i32, animal: &mut GameCharacter<I>, damage: f32) {
+        let adef = animal.animal_fields().and_then(|f| f.def.as_ref()).map(|d| &d.adef);
         self.engine.animal_hit_player(player, pz_characters::character::animal::hurt::AnimalAttack {
             damage,
             from: (animal.vars.x, animal.vars.y),
             attacker: animal.id,
+            knocks_down: adef.is_some_and(|d| d.knockdown_attack),
+            lacerates: adef.is_some_and(|d| d.can_do_laceration),
         });
     }
     fn thumpable_animal_hit(&mut self, obj: ObjectRef, animal: i32) -> (bool, bool) {
@@ -2177,15 +2182,15 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         v.choose_best_attack_position(&v, &z, zombie.is_animal()).map(|(x, y, _)| (x, y))
     }
 
-    fn vehicle_attack(&mut self, vehicle: i16, seat: i32, at: (f32, f32), strength: i32) -> VehicleAttackHit {
-        use pz_vehicles::contact::AttackHit;
-        let Some(v) = pz_vehicles::manager::vehicle_by_id(vehicle) else { return VehicleAttackHit::Nothing };
-        match v.attack_from(seat, at.0, at.1, strength) {
-            AttackHit::Passenger => VehicleAttackHit::Passenger,
-            AttackHit::Window { .. } => VehicleAttackHit::Window,
-            AttackHit::Bodywork => VehicleAttackHit::Bodywork,
-            AttackHit::Nothing => VehicleAttackHit::Nothing,
-        }
+    fn vehicle_attack(&mut self, vehicle: i16, seat: i32, at: (f32, f32), strength: i32) -> (bool, i32) {
+        pz_vehicles::manager::vehicle_by_id(vehicle).map_or((false, 0), |v| v.attack_from(seat, at.0, at.1, strength))
+    }
+
+    fn vehicle_speed_and_distance(&self, vehicle: i16, at: (f32, f32)) -> (f32, f32) {
+        pz_vehicles::manager::vehicle_by_id(vehicle).map_or((0.0, 0.0), |v| {
+            let (dx, dy) = (v.x() - at.0, v.y() - at.1);
+            (v.current_speed_kmh(), dx * dx + dy * dy)
+        })
     }
 
     fn vehicle_near(&self, at: (f32, f32, f32), dist: f32) -> bool {

@@ -132,8 +132,6 @@ pub struct CharacterVars {
     pub grapple_throw_into_container: bool,
     pub editing_ragdoll: bool,
     pub vehicle_collision: bool,
-    /// Seconds until a vehicle can hit this character again.
-    pub vehicle_hit_pause: f32,
     pub use_physic_hit_reaction: bool,
     /// `isHeadLookAround()`, `getHeadLookHorizontal()`,
     /// `getHeadLookVertical()`.
@@ -397,7 +395,6 @@ impl Default for CharacterVars {
             grapple_throw_into_container: false,
             editing_ragdoll: false,
             vehicle_collision: false,
-            vehicle_hit_pause: 0.0,
             use_physic_hit_reaction: false,
             head_look_around: false,
             head_look_horizontal: 0.0,
@@ -944,7 +941,9 @@ impl CharVar {
             CharVar::CanRagdoll => B(c.ragdoll.can_ragdoll),
             CharVar::IsRagdoll => B(c.ragdoll.is_ragdolling),
             CharVar::IsSimulationActive => B(v.ragdoll_simulation_active),
-            CharVar::IsUpright | CharVar::IsOnBack | CharVar::UseRagdollVehicleCollision => B(false),
+            CharVar::IsUpright => B(c.ragdoll.can_ragdoll && c.ragdoll.upright),
+            CharVar::IsOnBack => B(c.ragdoll.on_back),
+            CharVar::UseRagdollVehicleCollision => B(c.ragdoll.can_ragdoll && v.vehicle_collision),
             CharVar::IsEditingRagdoll => B(v.editing_ragdoll),
             CharVar::IsRagdollFall => B(v.ragdoll_fall),
             CharVar::IsVehicleCollision => B(v.vehicle_collision),

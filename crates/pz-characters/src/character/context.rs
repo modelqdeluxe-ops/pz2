@@ -15,6 +15,7 @@ use std::rc::Rc;
 use pz_core::weather::{AirTemperatureQuery, ClimateManager, HeatSource};
 use pz_scripts::registry::RegistryKey;
 
+use super::rules::SandboxRules;
 use crate::skills::PerkRef;
 
 /// `WorldSoundManager.instance.addSound(source, x, y, z, radius, volume,
@@ -377,6 +378,10 @@ pub enum SimEvent {
 /// The singletons the simulation reads. Every method has the default a
 /// fresh single-player game has.
 pub trait SimContext {
+    /// `SandboxOptions.instance`.
+    fn rules(&self) -> &SandboxRules {
+        &SandboxRules::DEFAULT
+    }
     /// `ZomboidGlobals`.
     fn zomboid_globals(&self) -> &ZomboidGlobals {
         &ZomboidGlobals::INITIAL
@@ -466,7 +471,7 @@ pub trait SimContext {
     }
     /// `SandboxOptions.instance.getTimeSinceApo()`.
     fn time_since_apo(&self) -> i32 {
-        1
+        self.rules().time_since_apo
     }
     /// The animal sandbox and server options (`SandboxOptions.animal*`,
     /// `ServerOptions.ultraSpeedDoesnotAffectToAnimals`).
@@ -479,20 +484,20 @@ pub trait SimContext {
     }
     /// `SandboxOptions.instance.getStatsDecreaseMultiplier()`.
     fn stats_decrease_multiplier(&self) -> f64 {
-        1.0
+        self.rules().stats_decrease_multiplier()
     }
     /// `SandboxOptions.instance.getEnduranceRegenMultiplier()`.
     fn endurance_regen_multiplier(&self) -> f64 {
-        1.0
+        self.rules().endurance_regen_multiplier()
     }
     /// `SandboxOptions.instance.decayingCorpseHealthImpact.getValue()`.
     fn decaying_corpse_health_impact(&self) -> i32 {
-        3
+        self.rules().decaying_corpse_health_impact
     }
     /// `SandboxOptions.instance.nutrition.getValue()` (the option's
     /// default is `false`; the presets turn it on).
     fn nutrition_enabled(&self) -> bool {
-        false
+        self.rules().nutrition_enabled
     }
     /// `SystemDisabler.doCharacterStats`.
     fn do_character_stats(&self) -> bool {
@@ -518,11 +523,11 @@ pub trait SimContext {
     }
     /// `multipliersConfig.xpMultiplierGlobalToggle.getValue()`.
     fn xp_multiplier_global_toggle(&self) -> bool {
-        true
+        self.rules().xp_multiplier_global_toggle
     }
     /// `multipliersConfig.xpMultiplierGlobal.getValue()`.
     fn xp_multiplier_global(&self) -> f64 {
-        1.0
+        self.rules().xp_multiplier_global
     }
     /// `Float.parseFloat(getOptionByName("MultiplierConfig." + perk)
     /// .asConfigOption().getValueAsString())`.
@@ -565,23 +570,23 @@ pub trait SimContext {
     }
     /// `SandboxOptions.instance.lore.transmission.getValue()`.
     fn lore_transmission(&self) -> i32 {
-        1
+        self.rules().lore_transmission
     }
     /// `SandboxOptions.instance.lore.mortality.getValue()`.
     fn lore_mortality(&self) -> i32 {
-        5
+        self.rules().lore_mortality
     }
     /// `SandboxOptions.instance.lore.strength.getValue()`.
     fn lore_strength(&self) -> i32 {
-        2
+        self.rules().lore_strength
     }
     /// `SandboxOptions.instance.lore.zombiesDragDown.getValue()`.
     fn lore_zombies_drag_down(&self) -> bool {
-        true
+        self.rules().lore_zombies_drag_down
     }
     /// `SandboxOptions.instance.lore.zombiesCrawlersDragDown.getValue()`.
     fn lore_zombies_crawlers_drag_down(&self) -> bool {
-        false
+        self.rules().lore_zombies_crawlers_drag_down
     }
     /// `Core.getInstance().isOptionAutoProneAtk()`.
     fn option_auto_prone_attack(&self) -> bool {
@@ -589,40 +594,40 @@ pub trait SimContext {
     }
     /// `SandboxOptions.instance.multiHitZombies.getValue()`.
     fn multi_hit_zombies(&self) -> bool {
-        false
+        self.rules().multi_hit_zombies
     }
     /// `SandboxOptions.instance.attackBlockMovements.getValue()`.
     fn attack_block_movements(&self) -> bool {
-        true
+        self.rules().attack_block_movements
     }
     /// `SandboxOptions.instance.lore.toughness.getValue()`.
     fn lore_toughness(&self) -> i32 {
-        2
+        self.rules().lore_toughness
     }
     /// `SandboxOptions.instance.lore.zombiesArmorFactor.getValue()`.
     fn lore_zombies_armor_factor(&self) -> f64 {
-        2.0
+        self.rules().lore_zombies_armor_factor
     }
     /// `SandboxOptions.instance.lore.zombiesMaxDefense.getValue()`.
     fn lore_zombies_max_defense(&self) -> i32 {
-        85
+        self.rules().lore_zombies_max_defense
     }
     /// `SandboxOptions.instance.injurySeverity.getValue()` (1 low, 2
     /// normal, 3 high).
     fn injury_severity(&self) -> i32 {
-        2
+        self.rules().injury_severity
     }
     /// `SandboxOptions.instance.boneFracture.getValue()`.
     fn bone_fracture(&self) -> bool {
-        true
+        self.rules().bone_fracture
     }
     /// `SandboxOptions.instance.woundInfectionFactor.getValue()`.
     fn wound_infection_factor(&self) -> f64 {
-        0.0
+        self.rules().wound_infection_factor
     }
     /// `SandboxOptions.instance.rearVulnerability.getValue()`.
     fn rear_vulnerability(&self) -> i32 {
-        3
+        self.rules().rear_vulnerability
     }
     /// `ServerOptions.instance.pvpMeleeDamageModifier.getValue()`.
     fn pvp_melee_damage_modifier(&self) -> f64 {
@@ -634,7 +639,7 @@ pub trait SimContext {
     }
     /// `SandboxOptions.instance.muscleStrainFactor.getValue()`.
     fn muscle_strain_factor(&self) -> f64 {
-        1.0
+        self.rules().muscle_strain_factor
     }
     /// `GameServer.fastForward`.
     fn server_fast_forward(&self) -> bool {
@@ -655,75 +660,75 @@ pub trait SimContext {
     // ---- zombie lore (`SandboxOptions.instance.lore`) and the clock ----
     /// `lore.speed` (1 sprinters, 2 fast shamblers, 3 shamblers, 4 random).
     fn lore_speed(&self) -> i32 {
-        2
+        self.rules().lore_speed
     }
     /// `lore.sprinterPercentage`.
     fn lore_sprinter_percentage(&self) -> i32 {
-        33
+        self.rules().lore_sprinter_percentage
     }
     /// `lore.cognition` (1 navigate and use doors, 2 navigate, 3 basic
     /// navigation, 4 random).
     fn lore_cognition(&self) -> i32 {
-        3
+        self.rules().lore_cognition
     }
     /// `lore.doorOpeningPercentage`.
     fn lore_door_opening_percentage(&self) -> i32 {
-        33
+        self.rules().lore_door_opening_percentage
     }
     /// `lore.crawlUnderVehicle` (1 never .. 7 always).
     fn lore_crawl_under_vehicle(&self) -> i32 {
-        5
+        self.rules().lore_crawl_under_vehicle
     }
     /// `lore.memory` (1 long .. 4 none, 5 random, 6 random between normal
     /// and none).
     fn lore_memory(&self) -> i32 {
-        2
+        self.rules().lore_memory
     }
     /// `lore.sight` (1 eagle, 2 normal, 3 poor, 4 random, 5 random between
     /// normal and poor).
     fn lore_sight(&self) -> i32 {
-        2
+        self.rules().lore_sight
     }
     /// `lore.hearing` (1 pinpoint, 2 normal, 3 poor, 4 random, 5 random
     /// between normal and poor).
     fn lore_hearing(&self) -> i32 {
-        2
+        self.rules().lore_hearing
     }
     /// `lore.reanimate`.
     fn lore_reanimate(&self) -> i32 {
-        3
+        self.rules().lore_reanimate
     }
     /// `lore.spottedLogic`.
     fn lore_spotted_logic(&self) -> bool {
-        true
+        self.rules().lore_spotted_logic
     }
     /// `lore.thumpNoChasing`.
     fn lore_thump_no_chasing(&self) -> bool {
-        false
+        self.rules().lore_thump_no_chasing
     }
     /// `lore.thumpOnConstruction`.
     fn lore_thump_on_construction(&self) -> bool {
-        true
+        self.rules().lore_thump_on_construction
     }
     /// `lore.activeOnly` (1 both, 2 night, 3 day).
     fn lore_active_only(&self) -> i32 {
-        1
+        self.rules().lore_active_only
     }
     /// `lore.zombiesFenceLunge`.
     fn lore_zombies_fence_lunge(&self) -> bool {
-        true
+        self.rules().lore_zombies_fence_lunge
     }
     /// `lore.zombiesFallDamage`.
     fn lore_zombies_fall_damage(&self) -> f64 {
-        1.0
+        self.rules().lore_zombies_fall_damage
     }
     /// `SandboxOptions.easyClimbing`.
     fn easy_climbing(&self) -> bool {
-        false
+        self.rules().easy_climbing
     }
     /// `lore.disableFakeDead` (1 world zombies, 2 world and combat, 3 never).
     fn lore_disable_fake_dead(&self) -> i32 {
-        1
+        self.rules().lore_disable_fake_dead
     }
     /// `GameTime.isNight()` (for `activeOnly`).
     fn is_night(&self) -> bool {
@@ -796,7 +801,7 @@ pub trait SimContext {
     }
     /// `SandboxOptions.clothingDegradation` (1 none .. 4; default 3).
     fn clothing_degradation(&self) -> i32 {
-        3
+        self.rules().clothing_degradation
     }
     /// `IsoPuddles.getInstance().getWetGroundFinalValue()`.
     fn wet_ground_final_value(&self) -> f32 {
@@ -804,27 +809,27 @@ pub trait SimContext {
     }
     /// `SandboxOptions.firearmUseDamageChance` (1 none, 2 zombies, 3 all).
     fn firearm_use_damage_chance(&self) -> i32 {
-        2
+        self.rules().firearm_use_damage_chance
     }
     /// `SandboxOptions.firearmMoodleMultiplier`.
     fn firearm_moodle_multiplier(&self) -> f64 {
-        1.0
+        self.rules().firearm_moodle_multiplier
     }
     /// `SandboxOptions.firearmWeatherMultiplier`.
     fn firearm_weather_multiplier(&self) -> f64 {
-        1.0
+        self.rules().firearm_weather_multiplier
     }
     /// `SandboxOptions.firearmHeadGearEffect`.
     fn firearm_head_gear_effect(&self) -> bool {
-        true
+        self.rules().firearm_head_gear_effect
     }
     /// `SandboxOptions.firearmJamMultiplier` (0: no jams).
     fn firearm_jam_multiplier(&self) -> f64 {
-        0.0
+        self.rules().firearm_jam_multiplier
     }
     /// `SandboxOptions.bloodLevel` (1 none .. 5 ultra gore).
     fn blood_level(&self) -> i32 {
-        3
+        self.rules().blood_level
     }
     /// `Core.getOptionUsePhysicsHitReaction()` (false in multiplayer).
     fn option_use_physics_hit_reaction(&self) -> bool {

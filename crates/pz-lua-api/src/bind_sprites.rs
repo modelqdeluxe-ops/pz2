@@ -41,7 +41,7 @@ pub fn install_sprite_manager(m: Option<Rc<RefCell<IsoSpriteManager>>>) {
     });
 }
 
-pub(crate) fn manager() -> LuaResult<Rc<RefCell<IsoSpriteManager>>> {
+pub fn manager() -> LuaResult<Rc<RefCell<IsoSpriteManager>>> {
     SPRITES
         .with_borrow(|s| s.as_ref().map(|owner| owner.manager.clone()))
         .ok_or_else(|| LuaError::runtime("IsoSpriteManager: tile definitions are not loaded"))

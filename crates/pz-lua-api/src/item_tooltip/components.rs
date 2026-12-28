@@ -293,11 +293,21 @@ pub fn set_sharpness(item: &ItemRef, value: f32) -> pz_entity::runtime_load::Hos
 
 /// `setHeadCondition(value)`, for an item that has a head.
 pub fn set_head_condition(item: &ItemRef, value: i32) -> pz_entity::runtime_load::HostResult<()> {
+    set_number(item, "HeadCondition", value)
+}
+
+/// `setTimesHeadRepaired(times)`, for an item that counts them.
+pub fn set_times_head_repaired(item: &ItemRef, times: i32) -> pz_entity::runtime_load::HostResult<()> {
+    set_number(item, "TimesHeadRepaired", times)
+}
+
+/// Writes an attribute the item has.
+fn set_number(item: &ItemRef, name: &'static str, value: i32) -> pz_entity::runtime_load::HostResult<()> {
     use pz_entity::runtime_load::RuntimeHostError;
     let env = item_env();
     let Some(context) = env.entity() else { return Ok(()) };
     let mut notices = Vec::new();
-    let result = actual_attribute_ref(item, context, "HeadCondition").and_then(|instance| {
+    let result = actual_attribute_ref(item, context, name).and_then(|instance| {
         let Some(instance) = instance else { return Ok(()) };
         let mut instance = instance
             .try_borrow_mut()

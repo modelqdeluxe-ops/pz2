@@ -3,10 +3,6 @@
 //! crafting window reads from it (the craft count, the input amounts, can
 //! perform), the craft action and `performCurrentRecipe`, and the
 //! `CraftRecipeData` and `CraftRecipeData.InputScriptData` Lua objects.
-//!
-//! Where the arithmetic is not public (how fast a kept tool wears, how long
-//! the crafting history is) the behaviour is Cuarentena's own, and the
-//! function's comment says so.
 
 use super::super::handcraft::{DataState, OnTest, OutputItem, RecipeData, EPSILON};
 use super::super::item_status::CraftItem;
@@ -629,7 +625,7 @@ fn create_output_items(thread: &mut Thread, o: &Rc<dyn LuaObject>) -> LuaResult<
     let sources = with_data(thread, o, &[], |d, _, _| Ok(d.inherit_sources()))?;
     let known = known_items(o);
     for entry in entries {
-        let OutputItem::Create(script, flags) = entry else {
+        let OutputItem::Create(script, flags, split) = entry else {
             out.push(entry);
             continue;
         };
@@ -640,17 +636,17 @@ fn create_output_items(thread: &mut Thread, o: &Rc<dyn LuaObject>) -> LuaResult<
             continue;
         };
         crate::bind_items::initialise_item(thread, &item);
+        for flag in &flags {
+            crate::bind_items::takes_after::as_made(thread, &player, &item, *flag)?;
+        }
         let own_condition = flags.contains(&OutputFlag::DontInheritCondition);
         for (flag, from) in &sources {
             if own_condition && *flag == InputFlag::InheritCondition {
                 continue;
             }
             if let Some(from) = known.iter().find(|i| key(i) == *from) {
-                crate::bind_items::deeds::inherit(thread, &player, &item, from, *flag)?;
+                crate::bind_items::takes_after::inherit(thread, &player, &item, from, *flag, split)?;
             }
-        }
-        for flag in flags {
-            crate::bind_items::deeds::as_made(thread, &player, &item, flag)?;
         }
         out.push(OutputItem::Created(key(&item)));
         created.push(item);
@@ -661,7 +657,10 @@ fn create_output_items(thread: &mut Thread, o: &Rc<dyn LuaObject>) -> LuaResult<
     Ok(())
 }
 
-const CRAFT_HISTORY: usize = 200;
+/// The most recipes the history holds, and how many of the most made it
+/// keeps when it is tidied (with the last one made).
+const CRAFT_HISTORY: usize = 20;
+const CRAFT_HISTORY_KEPT: usize = 10;
 
 /// `PlayerCraftHistory.addCraftHistoryCraftedEvent(name)`.
 fn add_craft_history_crafted_event(o: &Rc<dyn LuaObject>, name: &str) -> LuaResult<()> {
@@ -689,18 +688,17 @@ fn crafted(character: &LuaGameCharacterRef, name: &str) -> LuaResult<()> {
     let entry = history.get_mut(name).ok_or_else(npe)?;
     entry.craft_count += 1;
     entry.last_craft_time = hours;
-    // The history is what the recipe list sorts by: past this many recipes
-    // the one made longest ago is forgotten. (How many the original keeps
-    // is not public.)
-    while history.len() > CRAFT_HISTORY {
-        let oldest = history
-            .iter()
-            .min_by(|a, b| a.1.last_craft_time.total_cmp(&b.1.last_craft_time))
-            .map(|(k, _)| k.to_string());
-        match oldest {
-            Some(name) => history.remove(&name),
-            None => break,
-        };
+    // `cleanupHistory()`.
+    if history.len() > CRAFT_HISTORY {
+        let mut all: Vec<(String, CraftHistoryEntry)> = history.iter().map(|(k, e)| (k.to_string(), *e)).collect();
+        all.sort_by(|a, b| a.1.last_craft_time.total_cmp(&b.1.last_craft_time));
+        let last = all.last().cloned();
+        all.sort_by_key(|(_, e)| std::cmp::Reverse(e.craft_count));
+        let mut kept = pz_scripts::java::JHashMap::new();
+        for (k, e) in all.into_iter().take(CRAFT_HISTORY_KEPT).chain(last) {
+            kept.insert(k, e);
+        }
+        *history = kept;
     }
     Ok(())
 }
@@ -744,9 +742,10 @@ fn perform_current_recipe(thread: &mut Thread, o: &Rc<dyn LuaObject>) -> LuaResu
     };
     add_xp(thread, o, &awards)?;
     // What was handed over to be studied teaches its recipes.
-    if let Some(k) = with_data(thread, o, &[], |d, _, _| Ok(d.researched_item()))? {
+    let studied = with_data(thread, o, &[], |d, _, _| Ok(d.researched_items()))?;
+    if !studied.is_empty() {
         let player = state(o).borrow().player.clone();
-        for item in items_for_keys(o, &[k]) {
+        for item in items_for_keys(o, &studied) {
             let v = crate::bind_items::try_item_value(&item)?;
             crate::item_tooltip::chr::call_or(thread, &v, "researchRecipes", &[player.clone()], Value::Nil)?;
         }
@@ -774,38 +773,49 @@ fn add_xp(thread: &mut Thread, o: &Rc<dyn LuaObject>, awards: &[(String, i32)]) 
     Ok(())
 }
 
-/// `processKeepInputItem`: a tool the recipe keeps may wear. The flags say
-/// how readily: one chance in the tool's own `conditionLowerChance` (and the
-/// maker's maintenance), stretched by the multiplier. How much each flag
-/// stretches it is not public: these are Cuarentena's.
-fn wear_kept_item(thread: &mut Thread, player: &Value, item: &ItemRef, input: &InputScript) -> LuaResult<()> {
-    use crate::item_tooltip::chr::call_or;
-    let multiplier = [
-        (InputFlag::MayDegradeHeavy, 0.5),
-        (InputFlag::MayDegrade, 1.0),
-        (InputFlag::MayDegradeLight, 2.0),
-        (InputFlag::MayDegradeVeryLight, 4.0),
-    ]
-    .into_iter()
-    .find(|(f, _)| input.has_flag(*f))
-    .map(|(_, m)| m);
-    if multiplier.is_none() && !input.has_flag(InputFlag::SharpnessCheck) {
-        return Ok(());
+/// `processKeepInputItem`: a tool the recipe keeps may wear, the less the
+/// better its maker knows the trade and cares for tools.
+fn wear_kept_item(
+    thread: &mut Thread,
+    player: &Value,
+    item: &ItemRef,
+    input: &InputScript,
+    recipe: &CraftRecipe,
+) -> LuaResult<()> {
+    use crate::bind_items::outcomes::{damage_check, maintenance, sharpness_check};
+    use crate::item_tooltip::chr::{call_or, static_field};
+    let skill = if player.is_nil() {
+        0
+    } else {
+        crate::bind_scripts::crafting::highest_relevant_skill(thread, recipe, player)?
+            + maintenance(thread, item, false, player)?
+    };
+    let times = [
+        (InputFlag::MayDegradeHeavy, 1.0),
+        (InputFlag::MayDegrade, 2.0),
+        (InputFlag::MayDegradeLight, 3.0),
+        (InputFlag::MayDegradeVeryLight, 6.0),
+    ];
+    if let Some((_, times)) = times.into_iter().find(|(f, _)| input.has_flag(*f)) {
+        damage_check(thread, item, skill, times, false, true, &Value::Nil)?;
     }
-    let perks = thread.globals().get_str("Perks");
-    let maintenance = thread.table_get(&perks, &Value::str("Maintenance")).unwrap_or(Value::Nil);
-    let level = call_or(thread, player, "getPerkLevel", &[maintenance], Value::Num(0.0))?;
-    let v = crate::bind_items::try_item_value(item)?;
-    if input.has_flag(InputFlag::SharpnessCheck) && crate::item_tooltip::components::has_sharpness(&item.borrow()) {
-        let now = crate::item_tooltip::components::sharpness(&item.borrow());
-        let bound = 5 + number(&level).unwrap_or(0.0) as i32;
-        if pz_core::random::next(bound) == 0 {
-            crate::item_tooltip::components::set_sharpness(item, (now - 0.05).max(0.0))
-                .map_err(crate::bind_world_object::host_error)?;
+    if input.has_flag(InputFlag::SharpnessCheck) {
+        if crate::item_tooltip::components::has_sharpness(&item.borrow()) {
+            sharpness_check(thread, item, skill, 1.0, false, true, &Value::Nil)?;
+        } else {
+            damage_check(thread, item, skill, 6.0, false, true, &Value::Nil)?;
         }
     }
-    if let Some(m) = multiplier {
-        call_or(thread, &v, "damageCheck", &[level, Value::Num(m)], Value::Nil)?;
+    let v = crate::bind_items::try_item_value(item)?;
+    if input.has_flag(InputFlag::Unseal) {
+        let inside = call_or(thread, &v, "getFluidContainer", &[], Value::Nil)?;
+        call_or(thread, &inside, "unseal", &[], Value::Nil)?;
+    }
+    if recipe.is_smithing() {
+        let breaks = static_field(thread, "ItemTag", "BREAK_ON_SMITHING");
+        if call_or(thread, &v, "hasTag", &[breaks], Value::Bool(false))?.truthy() {
+            call_or(thread, &v, "setCondition", &[Value::Num(0.0), Value::Bool(true)], Value::Nil)?;
+        }
     }
     Ok(())
 }
@@ -834,7 +844,7 @@ fn process_destroy_and_used_items(thread: &mut Thread, o: &Rc<dyn LuaObject>) ->
         for item in items_for_keys(o, &data.inputs[i].cache.applied) {
             if !worn.contains(&key(&item)) {
                 worn.push(key(&item));
-                wear_kept_item(thread, &player, &item, input)?;
+                wear_kept_item(thread, &player, &item, input, &recipe)?;
             }
         }
     }

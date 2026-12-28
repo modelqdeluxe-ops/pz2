@@ -1189,7 +1189,6 @@ impl IsoWorld {
         }
         // TODO(port): `WorldSimulation.instance.update()`,
         // `HutchManager.updateAll`,
-        // `helicopter.update`,
         // `metaGrid.getCurrentCellData().checkTriggers()`.
         let emitter_update = pz_lua_api::bind_audio::sound_system().borrow_mut()
             .with_world_emitters(|pool, ctx| pool.update(pz_lua_api::player_db::current_time_millis(), ctx));
@@ -1199,6 +1198,7 @@ impl IsoWorld {
         // `CollisionManager.initUpdate`.
         // `ClimateManager.getInstance().update()` runs with `GameTime.update`
         // in `bind_climate::update_game_time` (`IngameState.UpdateStuff`).
+        crate::guard::part("el helicoptero", || self.update_helicopter(lua, sim));
         self.update_world(lua, sim)?;
         crate::guard::part("los sonidos de los zombis", || self.zombie_sounds.update(&mut self.zombies, sim));
         crate::guard::part("los sonidos de las cosas", || {
@@ -1460,7 +1460,7 @@ impl IsoWorld {
         }
     }
 
-    fn process_iso_objects(&mut self, lua: &mut LuaManager, sim: &FrameSim) {
+    pub(crate) fn process_iso_objects(&mut self, lua: &mut LuaManager, sim: &FrameSim) {
         self.update_gore(lua);
         let lists = with_world(|w| w.cell.as_ref().map(|c| c.process_objects.clone()));
         let Some(lists) = lists else { return };

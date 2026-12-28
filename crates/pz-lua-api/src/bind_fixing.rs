@@ -162,7 +162,7 @@ pub fn use_fixer(t: &mut Thread, chr: &Value, fixer: &Fixer, broken_item: Option
         if class == ItemClass::Weapon {
             strip_weapon(t, chr, &bag, &item)?;
         }
-        call_or(t, &bag, "Remove", &[item], Value::Nil)?;
+        crate::bind_item_container::remove(t, &inv, &it)?;
         left -= 1;
     }
     Ok(())
@@ -489,11 +489,10 @@ mod tests {
         )));
         {
             let inv = chr.borrow().items.inventory.clone();
-            let mut inv = inv.borrow_mut();
-            inv.items.push(axe.clone());
-            inv.items.push(Rc::new(RefCell::new(InventoryItem::create(tape_tpl.clone(), 2))));
-            inv.items.push(Rc::new(RefCell::new(InventoryItem::create(tape_tpl.clone(), 3))));
-            inv.items.push(Rc::new(RefCell::new(InventoryItem::create(tape_tpl, 4))));
+            pz_inventory::shared::add_item(&inv, &axe);
+            for id in 2..5 {
+                pz_inventory::shared::add_item(&inv, &Rc::new(RefCell::new(InventoryItem::create(tape_tpl.clone(), id))));
+            }
         }
 
         // Wrap real CharacterObject with getPerkLevel/hasTrait on IsoGameCharacter.

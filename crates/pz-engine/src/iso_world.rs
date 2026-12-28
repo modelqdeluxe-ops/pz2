@@ -229,6 +229,7 @@ pub struct IsoWorld {
     pub instance_tracker: InstanceTracker,
     pub(crate) ambient_parameters: crate::sound::ambient::AmbientParameters,
     pub(crate) house_alarms: crate::sound::house_alarms::HouseAlarms,
+    pub(crate) helicopter: crate::sound::far::Helicopter,
     /// The voices, steps and blows of the zombies.
     pub(crate) zombie_sounds: crate::zombie_sounds::ZombieSounds,
     pub(crate) object_sounds: crate::object_sounds::ObjectSounds,
@@ -310,8 +311,8 @@ pub struct IsoWorld {
     pub models: Option<crate::world_models::WorldModels>,
     /// Bullet physics, runtime vehicles and vehicle rendering state.
     pub vehicles_runtime: Option<crate::world_vehicles::WorldVehicles>,
-    /// A body was hit by a vehicle a moment ago.
-    pub(crate) vehicle_hits_pending: bool,
+    /// The bodies a vehicle touched on the last tick.
+    pub(crate) vehicle_collisions: Vec<i32>,
     /// A siren drew zombies on the last tick.
     pub(crate) siren_heard: bool,
     /// Bullet ragdoll scripts, builder and active simulation tracking.
@@ -441,6 +442,7 @@ impl IsoWorld {
             instance_tracker: InstanceTracker::default(),
             ambient_parameters: Default::default(),
             house_alarms: Default::default(),
+            helicopter: Default::default(),
             zombie_sounds: Default::default(),
             object_sounds: Default::default(),
             meta_tracker: Default::default(),
@@ -488,7 +490,7 @@ impl IsoWorld {
             floor_session: None,
             models: None,
             vehicles_runtime: None,
-            vehicle_hits_pending: false,
+            vehicle_collisions: Vec::new(),
             siren_heard: false,
             ragdolls: None,
             errors: Vec::new(),
@@ -570,6 +572,20 @@ impl IsoWorld {
         self.save_dir.join(name)
     }
 
+    /// What the sandbox lets last of the blood and of the things left on the
+    /// ground.
+    pub(crate) fn refresh_save_settings(&mut self) {
+        let s = &mut self.save_settings;
+        pz_lua_api::bind_sandbox::with_current(|o| {
+            s.blood_splat_lifespan_days = opt_int(o, "BloodSplatLifespanDays");
+            s.hours_for_world_item_removal = opt_f64(o, "HoursForWorldItemRemoval");
+            s.item_removal_list_blacklist = opt_bool(o, "ItemRemovalListBlacklistToggle");
+            if let Some(list) = o.option_by_name("WorldItemRemovalList") {
+                s.set_world_item_removal_list(&list.config.get_value_as_string());
+            }
+        });
+    }
+
     /// Runs `f` with the chunk streamer, the current cell and a
     /// [`StreamCtx`] over the world's systems.
     pub fn with_stream<R>(
@@ -577,6 +593,11 @@ impl IsoWorld {
         f: impl FnOnce(&mut ChunkStreamer, &mut IsoCell, &mut StreamCtx<'_>) -> R,
     ) -> Option<R> {
         let no_save = pz_lua_api::bind_core::shared_core().borrow().is_no_save();
+        let object_settings = ObjectLoadSettings {
+            locked_houses: pz_lua_api::bind_sandbox::current_int("LockedHouses").unwrap_or(6),
+            tutorial: pz_lua_api::bind_core::shared_core().borrow().is_tutorial().unwrap_or(false),
+            minutes_stamp: pz_lua_api::bind_climate::shared_game_time().try_borrow().map_or(0, |g| g.minutes_stamp),
+        };
         let IsoWorld {
             save_dir,
             sprites,
@@ -595,14 +616,17 @@ impl IsoWorld {
             radio,
             ..
         } = self;
-        // `GameTime.getWorldAgeHours()` as the item loads read it.
-        if let Some(items) = items.as_ref() {
-            items.world_age_hours.set(
-                pz_lua_api::bind_climate::shared_game_time()
-                    .borrow()
-                    .world_age_hours(),
-            );
+        // `GameTime.getWorldAgeHours()` as the loads and the saves read it.
+        {
+            let time = pz_lua_api::bind_climate::shared_game_time();
+            let time = time.borrow();
+            save_settings.world_age_hours = time.world_age_hours();
+            save_settings.calendar_millis = time.calendar_time_in_millis();
+            if let Some(items) = items.as_ref() {
+                items.world_age_hours.set(save_settings.world_age_hours);
+            }
         }
+        let save_settings = &*save_settings;
         let dictionary = items.as_ref().map(|i| &i.dictionary);
         let items: &dyn pz_world::save::items::ItemRegistry = match items.as_deref() {
             Some(i) => i,
@@ -661,7 +685,7 @@ impl IsoWorld {
                     fix2x,
                     rand,
                     object_tables,
-                    object_settings: ObjectLoadSettings::default(),
+                    object_settings,
                     object_hooks: &mut object_hooks,
                     save_tables,
                     save_settings,
@@ -994,9 +1018,11 @@ impl IsoWorld {
         // TODO(port): `WorldConverter.instance.convert` (and its `worldVersionError`).
         // `SandboxOptions.handleOldZombiesFile2()`.
         self.handle_old_zombies_file2(&sb);
+        self.refresh_save_settings();
         // `GameTime.init()` then `GameTime.load()`.
         {
             let gt = pz_lua_api::bind_climate::shared_game_time();
+            pz_lua_api::bind_climate::refresh_settings();
             let mut ctx = pz_lua_api::bind_climate::LuaClimateContext::new();
             let mut g = gt.borrow_mut();
             g.init(&mut ctx);
@@ -1516,6 +1542,10 @@ end
         };
         // `VirtualZombieManager.maxRealZombies`: the `Zombies` switch is
         // overwritten with 1 straight after, the field's initial value.
+        drop(g);
+        drop(s);
+        // What is made while the world loads goes by its rules already.
+        pz_lua_api::bind_character_sim::install_sim_context(Rc::new(crate::sim::FrameSim::capture()));
     }
 
     /// `SandboxOptions.handleOldZombiesFile2()` (never on a server): after

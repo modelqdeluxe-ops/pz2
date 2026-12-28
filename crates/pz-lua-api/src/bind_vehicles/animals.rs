@@ -103,7 +103,11 @@ pub(super) fn register(b: &ClassBuilder) {
         let v = this_vehicle(c)?;
         if let Some(a) = animal(c, 1) {
             let mut a = a.try_borrow_mut().map_err(|_| LuaError::runtime("the animal is in use"))?;
-            a.on_animal_hit_by_vehicle(v.current_speed_kmh().abs(), None);
+            let weight = a.animal_fields().map_or(50.0, |f| f.animal.data.weight);
+            if let Some(hit) = v.hit_animal(a.id, (a.vars.x, a.vars.y), weight) {
+                let ctx = crate::bind_character_sim::current_sim_context();
+                a.on_animal_hit_by_vehicle(hit.speed, hit.dir, None, &*ctx);
+            }
         }
         Ok(0)
     });

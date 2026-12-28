@@ -118,12 +118,26 @@ fn fs_distance(in: DistanceOut) -> @location(0) vec4<f32> {
 @group(2) @binding(0) var world: texture_2d<f32>;
 @group(2) @binding(1) var world_sampler: sampler;
 
+struct CursorOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) col: vec4<f32>,
+    @location(1) uv: vec2<f32>,
+    // The point of the world each pixel of the cursor is over.
+    @location(2) under: vec2<f32>,
+};
+
+@vertex
+fn vs_cursor(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) col: vec4<f32>, @location(3) under: vec2<f32>) -> CursorOut {
+    let p = g.mvp * vec4<f32>(pos.x, pos.y, 0.0, 1.0);
+    return CursorOut(vec4<f32>(p.x, p.y, g.clip_z, p.w), col, uv, under);
+}
+
 // The game's `isocursor`: the opposite colour of what is under it, or white
 // where that would hardly be seen.
 @fragment
-fn fs_cursor(in: DistanceOut) -> @location(0) vec4<f32> {
+fn fs_cursor(in: CursorOut) -> @location(0) vec4<f32> {
     let shape = textureSample(diffuse, diffuse_sampler, in.uv).a;
-    let under = textureSample(world, world_sampler, in.look).rgb;
+    let under = textureSample(world, world_sampler, in.under).rgb;
     if (shape < 0.1) {
         discard;
     }

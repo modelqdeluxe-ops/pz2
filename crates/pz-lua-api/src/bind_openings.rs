@@ -344,6 +344,26 @@ fn register_doors(b: &ClassBuilder) {
         let d = ask(c, |a, r| a.door_edge(r, ignore))?.flatten();
         Ok(c.push(direction(d)))
     });
+    // `getFacingPositionAlt(pos)`: the middle of the side its leaf is at.
+    b.method("getFacingPositionAlt", |c| {
+        let edge = ask(c, |a, r| a.door_edge(r, false).map(|d| (r.x, r.y, d)))?.flatten();
+        let Some((x, y, d)) = edge else { return facing_position(c) };
+        let (dx, dy) = match d {
+            IsoDirections::N => (0.5, 0.0),
+            IsoDirections::S => (0.5, 1.0),
+            IsoDirections::W => (0.0, 0.5),
+            IsoDirections::E => (1.0, 0.5),
+            _ => (0.5, 0.5),
+        };
+        let out = c.arg(1);
+        if let Value::Object(o) = &out {
+            if let Some(v) = o.as_any().downcast_ref::<crate::bind_misc_classes::Vector2>() {
+                v.x.set(x as f32 + dx);
+                v.y.set(y as f32 + dy);
+            }
+        }
+        Ok(c.push(out))
+    });
     b.method("getSoundPrefix", |c| {
         let v = ask(c, |a, r| a.object_ref(r).map(|o| a.sound_prefix(&o.borrow())))?.flatten();
         Ok(c.push(Value::str(&v.unwrap_or_else(|| "WoodDoor".into()))))

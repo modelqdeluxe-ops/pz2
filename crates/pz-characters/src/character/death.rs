@@ -147,43 +147,16 @@ impl<I: 'static> GameCharacter<I> {
         } else if level > 1 && gory {
             ctx.event(SimEvent::BloodSplatterSound { chr: self.id });
             giblet(ctx, GibletKind::A, x, y, z, hx * 1.5, hy * 1.5);
-            let (mut rand, mut rand2, mut repeat) = (3, 0, 1);
-            match level {
-                1 => repeat = 0,
-                2 => {
-                    repeat = 1;
-                    rand = 5;
-                    rand2 = 2;
-                }
-                4 => {
-                    repeat = 3;
-                    rand = 2;
-                }
-                5 => {
-                    repeat = 10;
-                    rand = 0;
-                }
-                _ => {}
-            }
-            let close = self.vars.close_killed;
-            let a = |ctx: &dyn SimContext| ctx.rand_next(if close { 8 } else { rand }) == 0;
-            let b = |ctx: &dyn SimContext| ctx.rand_next(if close { 4 } else { rand2 }) == 0;
-            for _ in 0..repeat {
-                for m in [1.5, 1.5, 1.8, 1.9] {
-                    if a(ctx) {
-                        giblet(ctx, GibletKind::A, x, y, z, hx * m, hy * m);
-                    }
-                }
-                for m in [3.5, 3.8, 3.9, 1.5, 3.8, 3.9] {
-                    if b(ctx) {
-                        giblet(ctx, GibletKind::A, x, y, z, hx * m, hy * m);
-                    }
-                }
-                if ctx.rand_next(if close { 9 } else { 6 }) == 0 {
-                    giblet(ctx, GibletKind::Eye, x, y, z, hx * 0.8, hy * 0.8);
-                }
-            }
+            gibs(ctx, self.vars.close_killed, (x, y, z), (hx, hy), &[1.5, 1.5, 1.8, 1.9], &[3.5, 3.8, 3.9, 1.5, 3.8, 3.9]);
         }
+    }
+
+    /// The pieces a vehicle knocks out of a zombie.
+    pub(crate) fn gib_from_vehicle(&self, ctx: &dyn SimContext) {
+        let at = (self.vars.x, self.vars.y, self.vars.z + 0.6);
+        let (hx, hy) = (self.vars.hit_dir_x, self.vars.hit_dir_y);
+        giblet(ctx, GibletKind::A, at.0, at.1, at.2, hx * 1.5, hy * 1.5);
+        gibs(ctx, self.vars.close_killed, at, (hx, hy), &[1.5, 1.8, 1.9], &[3.9, 3.8]);
     }
 
     /// `playDeadSound()` in single player.
@@ -205,6 +178,35 @@ impl<I: 'static> GameCharacter<I> {
         if self.is_zombie() {
             // `parameterZombieState.setState(Death)`.
             self.zombie.sound_state = "Death";
+        }
+    }
+}
+
+/// Pieces flying along `dir`, as many as the sandbox wants: some at the
+/// speeds in `near`, and more of them at those in `far`, with an eye now
+/// and then.
+fn gibs(ctx: &dyn SimContext, close: bool, (x, y, z): (f32, f32, f32), dir: (f32, f32), near: &[f32], far: &[f32]) {
+    let (one_in, one_in_far, repeat) = match ctx.blood_level() {
+        1 => (3, 0, 0),
+        2 => (5, 2, 1),
+        4 => (2, 0, 3),
+        5 => (0, 0, 10),
+        _ => (3, 0, 1),
+    };
+    let fly = |kind, m: f32| giblet(ctx, kind, x, y, z, dir.0 * m, dir.1 * m);
+    for _ in 0..repeat {
+        for &m in near {
+            if ctx.rand_next(if close { 8 } else { one_in }) == 0 {
+                fly(GibletKind::A, m);
+            }
+        }
+        for &m in far {
+            if ctx.rand_next(if close { 4 } else { one_in_far }) == 0 {
+                fly(GibletKind::A, m);
+            }
+        }
+        if ctx.rand_next(if close { 9 } else { 6 }) == 0 {
+            fly(GibletKind::Eye, 0.8);
         }
     }
 }

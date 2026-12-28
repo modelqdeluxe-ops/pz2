@@ -2,13 +2,14 @@
 //! and containers around it, its firearm's mode, fire, contextual actions,
 //! and what the player marked as unwanted.
 //!
-//! The public API gives the signatures. The formulas of the muscle strain of
-//! a swing and of forcing a door are Cuarentena's own.
+//! Each answers as the original does.
 
 use super::{chr_of, float_arg, LuaGameCharacterRef, ISO_GAME_CHARACTER_CLASS, ISO_PLAYER_CLASS};
 use crate::bind_java_util::{list_value, JavaList};
 use crate::expose::{bool_arg, expose_class, int_arg, str_arg, ClassBuilder};
-use crate::item_tooltip::chr::call_or;
+use crate::bind_misc_classes::Vector2;
+use crate::item_tooltip::chr::{call_or, perk_level, static_field};
+use crate::item_tooltip::tr;
 use pz_kahlua::{LuaResult, Thread, Value};
 use pz_world::square::IsoDirections;
 
@@ -176,15 +177,12 @@ fn hands(b: &ClassBuilder) {
         }
         Ok(0)
     });
-    // `hasAwkwardHands()`: both hands busy with something that is not one
-    // two-handed item, or carrying a body.
+    // `hasAwkwardHands()`: thick gloves, or somebody who is all thumbs.
     b.method("hasAwkwardHands", |c| {
+        let sm = crate::bind_registry::shared_script_manager();
         let chr = chr_of(c)?;
         let o = chr.borrow();
-        let v = o.is_dragging_corpse()
-            || matches!((o.items.primary_hand_item(), o.items.secondary_hand_item()),
-                (Some(a), Some(b)) if !std::rc::Rc::ptr_eq(&a, &b));
-        Ok(c.push(v))
+        Ok(c.push(o.is_wearing_awkward_gloves(&sm) || o.has_trait(&sm, "ALL_THUMBS").unwrap_or(false)))
     });
     // `addCombatMuscleStrain(item[, hitCount[, multiplier]])`.
     b.method("addCombatMuscleStrain", |c| {
@@ -211,23 +209,20 @@ fn getters(b: &ClassBuilder, p: &ClassBuilder) {
             return Ok(c.push(false));
         }
         let wheel = call_or(c.thread, &vehicle, "isDriver", &[this], Value::Bool(false))?.truthy();
-        let speed = call_or(c.thread, &vehicle, "getCurrentSpeedKmHour", &[], Value::Num(0.0))?;
-        Ok(c.push(wheel && speed.as_num().unwrap_or(0.0).abs() > 1.0))
+        let stopped = call_or(c.thread, &vehicle, "isStopped", &[], Value::Bool(true))?.truthy();
+        Ok(c.push(wheel && !stopped))
     });
     p.method("isLookingWhileInVehicle", |c| {
         let chr = chr_of(c)?;
         let o = chr.borrow();
         Ok(c.push(o.path.vehicle.is_some() && o.vars.is_aiming))
     });
-    // `isEnduranceSufficientForAction()`: not at the last levels of
+    // `isEnduranceSufficientForAction()`: not at the last level of
     // tiredness.
     b.method("isEnduranceSufficientForAction", |c| {
-        let this = c.arg(0);
-        let moodles = call_or(c.thread, &this, "getMoodles", &[], Value::Nil)?;
-        let kinds = c.thread.globals().get_str("MoodleType");
-        let kind = if kinds.is_nil() { Value::Nil } else { c.thread.table_get(&kinds, &Value::str("ENDURANCE"))? };
-        let level = call_or(c.thread, &moodles, "getMoodleLevel", &[kind], Value::Num(0.0))?;
-        Ok(c.push(level.as_num().unwrap_or(0.0) < 3.0))
+        let sm = crate::bind_registry::shared_script_manager();
+        let v = chr_of(c)?.borrow().moodle_level(&sm, "ENDURANCE") < 4;
+        Ok(c.push(v))
     });
     b.method("getReadPrintMedia", |c| {
         let chr = chr_of(c)?;
@@ -254,19 +249,40 @@ fn getters(b: &ClassBuilder, p: &ClassBuilder) {
         let v = super::current_sim_context().multiplier() / 60.0;
         Ok(c.push(Value::Num(f64::from(v))))
     });
+    // `getFatigueMod()`: less with the fitness.
     b.method("getFatigueMod", |c| {
         let this = c.arg(0);
-        let stats = call_or(c.thread, &this, "getStats", &[], Value::Nil)?;
-        let kinds = c.thread.globals().get_str("CharacterStat");
-        let kind = if kinds.is_nil() { Value::Nil } else { c.thread.table_get(&kinds, &Value::str("FATIGUE"))? };
-        let tired = call_or(c.thread, &stats, "get", &[kind], Value::Num(0.0))?.as_num().unwrap_or(0.0);
-        Ok(c.push(Value::Num(1.0 - tired * 0.5)))
+        let level = perk_level(c.thread, &this, "Fitness")?;
+        let v = [1.0, 0.95, 0.92, 0.89, 0.87, 0.85, 0.83, 0.81, 0.79, 0.77, 0.75].get(level.max(0) as usize);
+        Ok(c.push(Value::Num(v.copied().unwrap_or(1.0))))
     });
-    for (name, value) in [("getRunSpeedModifier", 1.0)] {
-        b.method(name, move |c| Ok(c.push(Value::Num(value))));
-    }
-    same(b, "calculateBaseSpeed", "getMoveSpeed");
-    same(b, "faceThisObjectAlt", "faceThisObject");
+    b.method("getRunSpeedModifier", |c| {
+        let v = chr_of(c)?.borrow().player.run_speed_modifier;
+        Ok(c.push(Value::Num(f64::from(v))))
+    });
+    b.method("calculateBaseSpeed", |c| {
+        let mut v = 0.8;
+        crate::bind_states::with_state_cx(c, |chr, cx| v = chr.calculate_base_speed(cx))?;
+        Ok(c.push(Value::Num(f64::from(v))))
+    });
+    // `faceThisObjectAlt(object)`: a door is faced where its leaf is now,
+    // which is where its curtain hangs; the rest as always.
+    b.method("faceThisObjectAlt", |c| {
+        let (this, object) = (c.arg(0), c.arg(1));
+        let point = Vector2::new(0.0, 0.0);
+        if !crate::bind_globals::instance_of(&object, "IsoDoor") {
+            call_or(c.thread, &this, "faceThisObject", &[object], Value::Nil)?;
+            return Ok(0);
+        }
+        let point = Value::Object(std::rc::Rc::new(point));
+        call_or(c.thread, &object, "getFacingPositionAlt", &[point.clone()], Value::Nil)?;
+        let (Some(x), Some(y)) = (
+            call_or(c.thread, &point, "getX", &[], Value::Nil)?.as_num(),
+            call_or(c.thread, &point, "getY", &[], Value::Nil)?.as_num(),
+        ) else { return Ok(0) };
+        call_or(c.thread, &this, "faceLocationF", &[Value::Num(x), Value::Num(y)], Value::Nil)?;
+        Ok(0)
+    });
     b.method("getAnimationDebug", |c| Ok(c.push("")));
     b.method("getDebugMonitor", |c| Ok(c.push(Value::Nil)));
     // A development window's recorder: nothing to attach in the game.
@@ -390,25 +406,45 @@ fn deeds(b: &ClassBuilder, p: &ClassBuilder) {
         burn(&chr_of(c)?, on);
         Ok(0)
     });
+    // `Callout()` and, from the wheel of gestures, `Callout(gesture)`.
     b.method("Callout", |c| {
         let this = c.arg(0);
-        let (sound, shout) = {
-            let chr = chr_of(c)?;
-            let female = super::character_gender(&chr) == pz_characters::CharacterGender::Female;
-            (if female { "FemaleShout" } else { "MaleShout" }, chr)
-        };
-        call_or(c.thread, &this, "playSound", &[Value::str(sound)], Value::Nil)?;
-        let request = {
-            let chr = shout.borrow();
-            chr.world_sound_request(30, 30, false).with_source(Some(chr.sound_source()))
-        };
-        crate::bind_zombie::emit_world_sound(c.thread, request, this, crate::bind_zombie::NoiseKind::Once)?;
+        if c.nargs() > 1 && !call_or(c.thread, &this, "isCanShout", &[], Value::Bool(true))?.truthy() {
+            return Ok(0);
+        }
+        let chr = chr_of(c)?;
+        call_out(c.thread, &this, &chr)?;
+        if bool_arg(c, 1) {
+            let hand = call_or(c.thread, &this, "getPrimaryHandItem", &[], Value::Nil)?;
+            let with = noise_maker(c.thread, &this, hand)?.map(|(sound, _, first)| {
+                format!("{}_{}", sound.as_str().unwrap_or_default(), if first { "primary" } else { "secondary" })
+            });
+            chr.borrow_mut().vars.shout_type = with.unwrap_or_default();
+            call_or(c.thread, &this, "playEmote", &[Value::str("shout")], Value::Nil)?;
+        }
         Ok(0)
     });
+    // `ReadLiterature(book)`: the mood it leaves, what it teaches, and one
+    // use of it if it is read only once.
     b.method("ReadLiterature", |c| {
         let (this, book) = (c.arg(0), c.arg(1));
-        let damage = call_or(c.thread, &this, "getBodyDamage", &[], Value::Nil)?;
-        call_or(c.thread, &damage, "JustReadSomething", &[book], Value::Nil)?;
+        if book.is_nil() {
+            return Ok(0);
+        }
+        let t = &mut *c.thread;
+        let stats = call_or(t, &this, "getStats", &[], Value::Nil)?;
+        let change = call_or(t, &book, "getStressChange", &[], Value::Num(0.0))?;
+        let stress = static_field(t, "CharacterStat", "STRESS");
+        call_or(t, &stats, "add", &[stress, change], Value::Nil)?;
+        let damage = call_or(t, &this, "getBodyDamage", &[], Value::Nil)?;
+        call_or(t, &damage, "JustReadSomething", &[book.clone()], Value::Nil)?;
+        for recipe in elements(&call_or(t, &book, "getLearnedRecipes", &[], Value::Nil)?) {
+            call_or(t, &this, "learnRecipe", &[recipe], Value::Nil)?;
+        }
+        let once = static_field(t, "ItemTag", "CONSUME_ON_READ");
+        if !once.is_nil() && call_or(t, &book, "hasTag", &[once], Value::Bool(false))?.truthy() {
+            call_or(t, &book, "Use", &[], Value::Nil)?;
+        }
         Ok(0)
     });
     // `updateEquippedRadioFreq()`: the devices in the hands listen where
@@ -419,6 +455,69 @@ fn deeds(b: &ClassBuilder, p: &ClassBuilder) {
         let v = call_or(c.thread, &this, "getBodyDamage", &[], Value::Nil)?;
         Ok(c.push(v))
     });
+}
+
+/// What somebody shouts: a word and their voice, or whatever they carry to
+/// make noise with. In a low voice if they go crouched.
+fn call_out(t: &mut Thread, this: &Value, chr: &LuaGameCharacterRef) -> LuaResult<()> {
+    let hand = call_or(t, this, "getPrimaryHandItem", &[], Value::Nil)?;
+    let megaphone = static_field(t, "ItemTag", "MEGAPHONE");
+    let loud = !hand.is_nil() && !megaphone.is_nil() && call_or(t, &hand, "hasTag", &[megaphone], Value::Bool(false))?.truthy();
+    let mut radius = if loud { 90 } else { 30 };
+    let mut text = String::new();
+    let mut voice = None;
+    let one = crate::bind_misc::random_below(3);
+    let tutorial = crate::bind_core::shared_core().borrow().is_tutorial().unwrap_or(false);
+    let sneaking = chr.borrow().environment.sneaking;
+    if tutorial {
+        text = tr("IGUI_PlayerText_CalloutTutorial");
+        voice = Some("ShoutHey");
+    } else if sneaking {
+        radius = if loud { 18 } else { 6 };
+        text = tr(["IGUI_PlayerText_Callout1Sneak", "IGUI_PlayerText_Callout2Sneak", "IGUI_PlayerText_Callout3Sneak"][one as usize % 3]);
+        voice = Some(match (one == 2, loud) {
+            (false, false) => "WhisperPsst",
+            (false, true) => "WhisperMegaphonePsst",
+            (true, false) => "WhisperHey",
+            (true, true) => "WhisperMegaphoneHey",
+        });
+    } else if let Some((sound, times, _)) = noise_maker(t, this, hand)? {
+        call_or(t, this, "playSound", &[sound], Value::Nil)?;
+        radius = (radius as f32 * times) as i32;
+    } else {
+        text = tr(["IGUI_PlayerText_Callout1New", "IGUI_PlayerText_Callout2New", "IGUI_PlayerText_Callout3New"][one as usize % 3]);
+        voice = Some(if loud { "ShoutMegaphoneHey" } else { "ShoutHey" });
+    }
+    if let Some(voice) = voice {
+        call_or(t, this, "playerVoiceSound", &[Value::str(voice)], Value::Nil)?;
+    }
+    let request = {
+        let chr = chr.borrow();
+        chr.world_sound_request(radius, radius, false).with_source(Some(chr.sound_source()))
+    };
+    crate::bind_zombie::emit_world_sound(t, request, this.clone(), crate::bind_zombie::NoiseKind::Once)?;
+    call_or(t, this, "SayShout", &[Value::str(&text)], Value::Nil)?;
+    chr.borrow_mut().environment.call_out = true;
+    Ok(())
+}
+
+/// A whistle or the like, in the hands or worn: its sound, how much further
+/// than a voice it carries, and whether it is in the first hand.
+fn noise_maker(t: &mut Thread, this: &Value, hand: Value) -> LuaResult<Option<(Value, f32, bool)>> {
+    let mut candidates = vec![hand, call_or(t, this, "getSecondaryHandItem", &[], Value::Nil)?];
+    let worn = call_or(t, this, "getWornItems", &[], Value::Nil)?;
+    let n = call_or(t, &worn, "size", &[], Value::Num(0.0))?.as_num().unwrap_or(0.0) as i32;
+    for i in 0..n {
+        candidates.push(call_or(t, &worn, "getItemByIndex", &[Value::from(i)], Value::Nil)?);
+    }
+    for (i, item) in candidates.into_iter().enumerate() {
+        let sound = call_or(t, &item, "getShoutType", &[], Value::Nil)?;
+        if !sound.is_nil() {
+            let times = call_or(t, &item, "getShoutMultiplier", &[], Value::Num(1.0))?.as_num().unwrap_or(1.0);
+            return Ok(Some((sound, times as f32, i == 0)));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn burn(chr: &LuaGameCharacterRef, on: bool) {
@@ -484,8 +583,51 @@ fn player(p: &ClassBuilder) {
     });
 }
 
+/// `sendObjectChange(change[, table | key, value, ...])`: with one machine
+/// playing, what is sent comes back to the same character.
+fn changes(b: &ClassBuilder) {
+    b.method("sendObjectChange", |c| {
+        let (this, change) = (c.arg(0), c.arg(1));
+        let name = match &change {
+            Value::Str(s) => s.to_string(),
+            v => call_or(c.thread, v, "getName", &[], Value::Nil)?.as_str().unwrap_or_default().to_string(),
+        };
+        // `{ success = true }`, or the same as pairs of arguments.
+        let given = |key: &str| match c.arg(2) {
+            Value::Table(t) => t.get_str(key),
+            _ => (2..c.nargs()).step_by(2).find(|&i| c.arg(i).as_str() == Some(key)).map_or(Value::Nil, |i| c.arg(i + 1)),
+        };
+        let nothing: &[Value] = &[];
+        match name.as_str() {
+            // The mechanics window waits for it to say how it went.
+            "mechanicActionDone" => {
+                let success = Value::Bool(given("success").truthy());
+                super::fire_event(c.thread, "OnMechanicActionDone", &[this, success]);
+            }
+            "wakeUp" => drop(call_or(c.thread, &this, "forceAwake", nothing, Value::Nil)?),
+            "StopBurning" => drop(call_or(c.thread, &this, "StopBurning", nothing, Value::Nil)?),
+            "Cough" => drop(call_or(c.thread, &this, "triggerCough", nothing, Value::Nil)?),
+            "AddZombieKill" => {
+                let kills = call_or(c.thread, &this, "getZombieKills", nothing, Value::Num(0.0))?.as_num().unwrap_or(0.0);
+                call_or(c.thread, &this, "setZombieKills", &[Value::Num(kills + 1.0)], Value::Nil)?;
+            }
+            "exitVehicle" => {
+                let vehicle = call_or(c.thread, &this, "getVehicle", nothing, Value::Nil)?;
+                call_or(c.thread, &vehicle, "exit", &[this.clone()], Value::Nil)?;
+            }
+            "setHaloNote" => {
+                let args = ["note", "r", "g", "b", "dispTime"].map(given);
+                call_or(c.thread, &this, "setHaloNote", &args, Value::Nil)?;
+            }
+            _ => {}
+        }
+        Ok(0)
+    });
+}
+
 pub(super) fn register(thread: &mut Thread) {
     let b = expose_class(thread, ISO_GAME_CHARACTER_CLASS, None);
+    changes(&b);
     let p = expose_class(thread, ISO_PLAYER_CLASS, Some(ISO_GAME_CHARACTER_CLASS));
     corpses(&b, &p);
     hands(&b);
@@ -493,3 +635,6 @@ pub(super) fn register(thread: &mut Thread) {
     deeds(&b, &p);
     player(&p);
 }
+
+#[cfg(test)]
+mod tests;

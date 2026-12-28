@@ -30,6 +30,8 @@ pub struct FoodState {
     /// `isCooked()`, `isBurnt()` (`Food.isUncooked` is neither).
     pub cooked: bool,
     pub burnt: bool,
+    /// `getAge()`.
+    pub age: f32,
 }
 
 /// A fluid of a `FluidContainer`: `getFluidTypeString()` and the

@@ -214,7 +214,7 @@ fn an_attack_hurts_the_player_once() {
     let id = player.borrow().id;
     let before = player.borrow().health;
     let live = h.world.animals.as_ref().unwrap().live().clone();
-    let attack = AnimalAttack { damage: 1.0, from: (CENTRE + 1.0, CENTRE), attacker: 900 };
+    let attack = AnimalAttack { damage: 1.0, from: (CENTRE + 1.0, CENTRE), attacker: 900, knocks_down: false, lacerates: false };
     live.attacks.borrow_mut().push((id, attack));
     add_goat(&mut h, CENTRE + 5.5, CENTRE + 0.5);
     let mut p = Phases::default();

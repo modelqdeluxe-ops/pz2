@@ -774,7 +774,7 @@ pub trait StateWorld<I> {
     /// `testCollisionWithCharacter(animal, 0.3, pos) != null`, then
     /// `hitAnimal(animal)` and `applyImpulseFromHitObject(animal, 1)`; true
     /// when it hit.
-    fn vehicle_test_collide_animal(&mut self, _vehicle: i16, _animal: &mut GameCharacter<I>) -> bool {
+    fn vehicle_test_collide_animal(&mut self, _vehicle: i16, _animal: &mut GameCharacter<I>, _ctx: &dyn SimContext) -> bool {
         false
     }
     /// `vehicle.getAnimals()` (character ids).
@@ -842,9 +842,16 @@ pub trait StateWorld<I> {
     fn vehicle_attack_position(&mut self, _vehicle: i16, _seat: i32, _target: (f32, f32), _zombie: &GameCharacter<I>) -> Option<(f32, f32)> {
         None
     }
-    /// A zombie at `at` strikes at who sits in `seat`.
-    fn vehicle_attack(&mut self, _vehicle: i16, _seat: i32, _at: (f32, f32), _strength: i32) -> VehicleAttackHit {
-        VehicleAttackHit::Nothing
+    /// A zombie at `at` thumps what is between it and who sits in `seat`:
+    /// whether it was a window, and the side of the vehicle
+    /// (`VehicleHitLocation`).
+    fn vehicle_attack(&mut self, _vehicle: i16, _seat: i32, _at: (f32, f32), _strength: i32) -> (bool, i32) {
+        (false, 0)
+    }
+    /// `vehicle.getCurrentSpeedKmHour()`, and how far (squared) its middle
+    /// is from `at`.
+    fn vehicle_speed_and_distance(&self, _vehicle: i16, _at: (f32, f32)) -> (f32, f32) {
+        (0.0, 0.0)
     }
     /// A vehicle within `dist` squares of a point (its polygon).
     fn vehicle_near(&self, _at: (f32, f32, f32), _dist: f32) -> bool {
@@ -1018,15 +1025,6 @@ pub struct VehicleAttackView {
     pub adjacent: bool,
     pub small: bool,
     pub exposed: bool,
-}
-
-/// What a zombie's blow at an occupied vehicle landed on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VehicleAttackHit {
-    Passenger,
-    Window,
-    Bodywork,
-    Nothing,
 }
 
 /// What a weapon does to things that are not characters.
