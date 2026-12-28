@@ -290,6 +290,18 @@ pub struct IsoTree {
     pub damage: i32,
 }
 
+impl IsoTree {
+    /// `LOGS_PER_SIZE`, from size 1 on.
+    const LOGS: [i32; 8] = [1, 1, 2, 3, 4, 5, 6, 8];
+
+    /// `initTree()` of a tree whose tile says `size`.
+    pub fn of_size(size: i32) -> IsoTree {
+        let size = size.clamp(1, 8);
+        let log_yield = Self::LOGS[size as usize - 1];
+        IsoTree { size, log_yield, damage: ((log_yield - 1) * 80).max(40) }
+    }
+}
+
 pub use pz_inventory::device::{DeviceData, DevicePresets, DevicePresetsRef, PresetEntry};
 
 /// `IsoWorldInventoryObject`: an item lying on the floor.

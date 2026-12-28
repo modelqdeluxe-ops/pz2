@@ -256,6 +256,8 @@ pub enum SimEvent {
     /// `LuaHookManager.TriggerHook(name, …)` of a hook that has callbacks
     /// ([`SimContext::trigger_hook`]), run once the character is free.
     LuaHook { name: &'static str, target: Option<i32>, damage: f32 },
+    /// `ZombieSurprisedPlayer`, as loud as the player wants it.
+    JumpScare,
     /// `autoDrink()`: the character is thirsty and free to drink of the
     /// water it carries.
     AutoDrink,

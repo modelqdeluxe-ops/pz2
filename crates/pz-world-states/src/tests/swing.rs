@@ -74,7 +74,10 @@ fn a_felled_tree_leaves_its_logs() {
     }
     assert_eq!(swing(&mut w, (12.5, 12.5), NORTH, &axe()), BlowLanded::Tree);
     assert!(w.object(r).is_none());
-    assert_eq!(w.engine.items.iter().filter(|i| *i == "Base.Log").count(), 2);
+    // One of the two logs is thinner.
+    for item in ["Base.Log", "Base.Sapling", "Base.Splinters"] {
+        assert_eq!(w.engine.items.iter().filter(|i| *i == item).count(), 1, "{:?}", w.engine.items);
+    }
     assert!(w.engine.played.iter().any(|s| s == "ChopTree"));
 }
 
@@ -96,4 +99,43 @@ fn the_window_in_the_way_of_a_blow() {
     assert_eq!(ahead(&mut w, outside, inside, true), WindowAhead::Shut(win));
     w.barricade(11, 12, IsoDirections::E, &[150, 150, 150]);
     assert_eq!(ahead(&mut w, inside, outside, true), WindowAhead::Boarded);
+}
+
+/// What a vehicle runs over breaks as it did in the original: first it
+/// looks broken, then it is gone; a tree loses a part of what it has left.
+#[test]
+fn a_vehicle_breaks_what_its_tile_says() {
+    use crate::{Plant, VehicleBlow};
+    let mut w = World::new();
+    let post = w.add(12, 12, "post_by_car", ObjectKind::Object, false);
+    let tree = pz_world::objects::IsoTree::of_size(5);
+    let whole = tree.damage;
+    let tree = w.add(13, 12, "tree_a", ObjectKind::Tree(tree), false);
+    let mut near = Vec::new();
+    w.adapter().vehicle_obstacles_on((12, 12, 0), &mut near);
+    assert_eq!((near.len(), near[0].breaks_from_kmh, near[0].stops), (1, Some(20.0), true));
+    near.clear();
+    w.adapter().vehicle_obstacles_on((13, 12, 0), &mut near);
+    assert_eq!((near.len(), near[0].plant, near[0].slow_factor()), (1, Some(Plant::Tree), 0.0));
+    let mut hit = |w: &mut World, r, amount| w.adapter().hit_by_vehicle(r, amount, (10.0, 12.0), VehicleBlow::Contact);
+    assert_eq!(hit(&mut w, tree, 500.0), Some("VehicleHitTree"));
+    let left = |w: &World| w.object(tree).map(|o| match &o.borrow().kind {
+        ObjectKind::Tree(t) => t.damage,
+        _ => 0,
+    });
+    assert_eq!(left(&w), Some(whole - whole / 20));
+    // A light touch, then enough to show.
+    assert_eq!(hit(&mut w, post, 50.0), Some("VehicleHitObject"));
+    assert!(w.object(post).is_some());
+    hit(&mut w, post, 100.0);
+    assert!(w.object(post).is_some(), "broken, but there");
+    // What is left of it is no longer for vehicles to break.
+    hit(&mut w, post, 1000.0);
+    assert!(w.object(post).is_some());
+    let bin = w.add(11, 12, "bin_by_car", ObjectKind::Object, false);
+    hit(&mut w, bin, 500.0);
+    assert!(w.object(bin).is_some());
+    hit(&mut w, bin, 150.0);
+    assert!(w.object(bin).is_none());
+    assert_eq!(hit(&mut w, bin, 150.0), None);
 }

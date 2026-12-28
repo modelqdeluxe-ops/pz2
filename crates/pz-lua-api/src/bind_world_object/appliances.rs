@@ -706,11 +706,7 @@ fn register_tree_and_jukebox(t: &mut Thread) {
     tr.static_fn("getNew", |c| {
         let body = IsoObject::new(
             0,
-            ObjectKind::Tree(IsoTree {
-                size: 4,
-                log_yield: 3,
-                damage: 160,
-            }),
+            ObjectKind::Tree(IsoTree::of_size(4)),
             None,
         );
         Ok(c.push(object_value(pz_world::ObjectSlot::new(body).owner_slot())?))
@@ -723,8 +719,7 @@ fn register_tree_and_jukebox(t: &mut Thread) {
         let obj = receiver_object(c)?;
         let mut body = obj.try_borrow_mut().map_err(|_| borrowed("IsoTree"))?;
         if let ObjectKind::Tree(t) = &mut body.kind {
-            t.size = t.size.clamp(1, 8);
-            t.damage = ((t.log_yield - 1) * 80).max(40);
+            *t = IsoTree::of_size(t.size);
         }
         Ok(0)
     });

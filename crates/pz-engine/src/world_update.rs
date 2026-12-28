@@ -423,7 +423,7 @@ impl StatesEngine for EngineStates<'_> {
     }
 
     fn destroy_farming_plant(&mut self, square: (i32, i32, i32)) {
-        self.raise(SimEvent::GlobalObjectCall { system: "farming", method: "destroyThis", square });
+        self.raise(SimEvent::GlobalObjectCall { system: "farming", method: "destroyPlant", square });
     }
 
     fn has_lit_campfire(&self, square: (i32, i32, i32)) -> bool {
@@ -499,6 +499,10 @@ impl StatesEngine for EngineStates<'_> {
 
     fn broken_fences(&self) -> Option<Rc<RefCell<pz_world_states::BrokenFences>>> {
         Some(pz_lua_api::bind_broken_fences::shared_broken_fences())
+    }
+
+    fn season_name(&self) -> Option<&'static str> {
+        pz_lua_api::bind_climate::shared_game_time().try_borrow().ok()?.climate.get_season_name()
     }
 
     fn is_breakable_fence(&self, sprite_name: &str) -> bool {
@@ -4780,41 +4784,41 @@ fn lit_campfire_at((x, y, z): (i32, i32, i32)) -> bool {
         .is_some_and(|o| matches!(o.mod_data.get_str("isLit"), pz_kahlua::Value::Bool(true)))
 }
 
-/// Calls `method` on the Lua side of the global object of `system` there.
-fn call_global_object(
-    lua: &mut LuaManager,
-    system: &str,
-    method: &str,
-    (x, y, z): (i32, i32, i32),
-) -> Result<(), String> {
+/// `GlobalObject.destroyThisObject()`: the crop on the square is ruined, or
+/// its campfire goes out, by the Lua of its system.
+fn call_global_object(lua: &mut LuaManager, system: &str, method: &str, square: (i32, i32, i32)) -> Result<(), String> {
     use pz_kahlua::Value;
-    use pz_lua_api::global_objects::{system_by_name, Side};
-    let Some(sys) = system_by_name(Side::Server, system) else { return Ok(()) };
-    // The Lua system keeps an object of its own with the methods.
+    let Some(object) = global_object_at(system, square.0, square.1, square.2) else { return Ok(()) };
     let class = match system {
-        "farming" => "SFarmingSystem",
+        "farming" => {
+            if object.mod_data.get_str("state").as_str().is_some_and(|s| &*s == "destroyed") {
+                return Ok(());
+            }
+            let at = [square.0 as f32 + 0.5, square.1 as f32 + 0.5, square.2 as f32];
+            pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip("RemovePlant", at, true);
+            "SFarmingSystem"
+        }
         "campfire" => "SCampfireSystem",
         _ => return Ok(()),
     };
-    if !matches!(sys.get_object_at(x, y, z), Ok(Some(_))) {
-        return Ok(());
-    }
     let Value::Table(class) = lua.thread.globals().get_str(class) else { return Ok(()) };
-    let instance = class.get_str("instance");
-    if matches!(instance, Value::Nil) {
-        return Ok(());
-    }
-    let find = lua.thread.table_get(&instance, &Value::str("getLuaObjectAt")).map_err(|e| format!("{e:?}"))?;
-    let at = [instance, Value::Num(f64::from(x)), Value::Num(f64::from(y)), Value::Num(f64::from(z))];
-    let object = lua.thread.call1(&find, &at).map_err(|e| format!("{e:?}"))?;
-    if matches!(object, Value::Nil) {
-        return Ok(());
-    }
-    let method = lua.thread.table_get(&object, &Value::str(method)).map_err(|e| format!("{e:?}"))?;
+    let method = class.get_str(method);
     if !matches!(method, Value::Nil) {
-        lua.thread.call1(&method, &[object]).map_err(|e| format!("{e:?}"))?;
+        let square = pz_lua_api::bind_world::square_value(square.0, square.1, square.2);
+        lua.thread.call1(&method, &[square]).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
+}
+
+/// Whether there is any crop in the world, ruined or not.
+pub(crate) fn anything_grows() -> bool {
+    use pz_lua_api::global_objects::{system_by_name, Side};
+    system_by_name(Side::Server, "farming").is_some_and(|s| s.object_count() > 0)
+}
+
+/// A crop there that is not ruined yet.
+pub(crate) fn crop_at((x, y, z): (i32, i32, i32)) -> bool {
+    global_object_at("farming", x, y, z).is_some_and(|o| o.mod_data.get_str("state").as_str().is_none_or(|s| &*s != "destroyed"))
 }
 
 fn global_object_at(

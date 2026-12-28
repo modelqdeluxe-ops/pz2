@@ -33,7 +33,7 @@ const PARAMETERS: [&str; 10] = [
 ];
 
 /// The lasting sounds, in order.
-const LOOPS: usize = 5;
+const LOOPS: usize = 6;
 
 type Values = Rc<Cell<[f32; PARAMETERS.len()]>>;
 
@@ -103,8 +103,8 @@ fn loops(v: &BaseVehicle) -> [Option<String>; LOOPS] {
     let s = script.borrow();
     let sounds = s.sounds();
     let st = v.st();
-    let (horn, back, siren, alarm) =
-        (st.sound_horn_on, st.sound_back_move_on, st.lightbar_siren_mode, st.alarm.sound_on);
+    let (horn, back, siren, alarm, scrapes) =
+        (st.sound_horn_on, st.sound_back_move_on, st.lightbar_siren_mode, st.alarm.sound_on, st.hitting_plant);
     drop(st);
     let powered = v.battery_charge() > 0.0;
     let siren = (siren > 0 && powered && !v.siren_shutoff_time_expired())
@@ -120,6 +120,7 @@ fn loops(v: &BaseVehicle) -> [Option<String>; LOOPS] {
         back.then(|| sounds.back_signal.clone()).flatten(),
         siren,
         (alarm && powered).then(|| v.chosen_alarm_sound()).flatten(),
+        (scrapes && v.is_engine_running()).then(|| "VehicleScrapePastPlant".into()),
     ]
     .map(|name| name.filter(|n| !n.is_empty()))
 }

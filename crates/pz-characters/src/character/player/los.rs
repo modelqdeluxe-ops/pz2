@@ -291,9 +291,7 @@ pub fn update_player_los<I: 'static>(id: i32, cx: &mut StateCx<'_, I>) -> Script
         && p.player.time_since_last_stab >= 600.0;
     if surprised {
         p.player.time_since_last_stab = 0.0;
-        // The emitter's volume, Core.getOptionJumpScareVolume() / 10:
-        // TODO(sound).
-        ctx.event(SimEvent::PlaySound("ZombieSurprisedPlayer".into()));
+        ctx.event(SimEvent::JumpScare);
     }
     if n.visible > 0 {
         p.player.time_since_last_stab = 0.0;

@@ -23,7 +23,7 @@ pub struct PassengerPosition {
 }
 
 impl BaseVehicle {
-    fn script_extents(&self) -> Option<(Vector3f, Vector3f)> {
+    pub(crate) fn script_extents(&self) -> Option<(Vector3f, Vector3f)> {
         let s = self.script()?;
         let s = s.borrow();
         Some((v3(s.extents()), v3(s.center_of_mass_offset())))

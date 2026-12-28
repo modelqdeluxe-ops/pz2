@@ -32,6 +32,7 @@ mod broken_fences;
 mod climb;
 mod collide;
 mod crash;
+mod felling;
 mod context;
 pub mod door;
 mod door_hits;
@@ -55,7 +56,7 @@ pub use broken_fences::{
     set_fence_destroyed_in_cell, update_fence_sprite_in_cell, AdjacentDamage, BrokenFences,
     BrokenTile, DebrisItem, FenceRand, FenceWorldHooks, UnknownTile,
 };
-pub use crash::VehicleObstacle;
+pub use crash::{Plant, VehicleBlow, VehicleObstacle};
 pub use collide::{CollideMoverInfo, NewRenderEffect, RenderEffectType, StatesFire, WorldView};
 pub use population::{
     population_host, population_view, real_zombie_on_square, vehicle_can_stand_at, vehicle_line_blocked,
@@ -515,6 +516,10 @@ pub trait StatesEngine {
     fn play_sound(&mut self, _chr: i32, _name: &str, _object: Option<ObjectRef>) {}
     /// `SoundManager.instance.PlayWorldSound(name, square, ...)`.
     fn play_world_sound(&mut self, _name: &str, _sq: (i32, i32, i32)) {}
+    /// `ClimateManager.getSeasonName()`.
+    fn season_name(&self) -> Option<&'static str> {
+        None
+    }
     /// The break sound of a thumpable (`IsoThumpable.getBreakSound()`:
     /// the Lua-set `breakSound`, else `GetBreakFurnitureSound(sprite)`).
     fn thumpable_break_sound(&self, _obj: &IsoObject) -> String {

@@ -481,8 +481,14 @@ impl StatesWorldAdapter<'_> {
 
     /// `isBendableFence(obj)`: bent or unbent.
     pub fn is_bendable_fence(&self, r: ObjectRef) -> bool {
+        self.fence_bend(r).is_some_and(|(stage, more)| stage > 0 || more)
+    }
+
+    /// How far the fence is bent (`getBendStage`), and whether it can
+    /// still bend more (`isUnbentObject`).
+    pub(crate) fn fence_bend(&self, r: ObjectRef) -> Option<(i32, bool)> {
         let (Some(bf), Some(f_owners)) = (self.bf(), self.find(r)) else {
-            return false;
+            return None;
         };
         let f_square = f_owners.0.borrow();
         let f_object = f_owners.1.borrow();
@@ -491,7 +497,7 @@ impl StatesWorldAdapter<'_> {
             .bf_entry_for_object(&bf, (f.0, &f.1), None)
             .map(|i| &bf.entries[i]);
         let stage = self.bf_bend_stage(&f.1, e);
-        stage > 0 || e.is_some_and(|e| stage < e.stage_count() - 1)
+        Some((stage, e.is_some_and(|e| stage < e.stage_count() - 1)))
     }
 
     /// `isUnbentObject(obj, facing)`.
@@ -666,7 +672,7 @@ impl StatesWorldAdapter<'_> {
     }
 
     /// `square.AddTileObject(IsoObject.getNew(square, name), index)`.
-    fn add_tile_object(&mut self, p: (i32, i32, i32), name: &str, index: i32) {
+    pub(crate) fn add_tile_object(&mut self, p: (i32, i32, i32), name: &str, index: i32) {
         let s = self.sprite_named(name);
         let sprites = &*self.sprites;
         let Some(sq_owner) = self.cell.get_grid_square_mut(p.0, p.1, p.2) else {

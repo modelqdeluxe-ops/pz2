@@ -168,6 +168,8 @@ const SPRITES: &[Spec] = &[
         &[("collideW", ""), ("HoppableW", ""), ("TallHoppableW", "")],
     ),
     ("tree_a", "tree", &[]),
+    ("bin_by_car", "normal", &[("HitByCar", "")]),
+    ("post_by_car", "normal", &[("HitByCar", ""), ("MinimumCarSpeedDmg", "20"), ("DamagedSprite", "shrub")]),
     ("shrub", "normal", &[("Bush", "")]),
     (
         "wall_n_metal",

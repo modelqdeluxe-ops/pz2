@@ -143,10 +143,7 @@ fn appliances(t: &mut Thread) {
             let m = manager.try_borrow().map_err(|_| borrowed("IsoSpriteManager"))?;
             size = m.prop(&m.sprites[tile], "tree").and_then(|v| v.parse().ok()).unwrap_or(size).clamp(1, 8);
         }
-        // The table of logs per size belongs to the world; this is near it.
-        let log_yield = (size * 3 / 4).max(1);
-        let kind = pz_world::objects::IsoTree { size, log_yield, damage: ((log_yield - 1) * 80).max(40) };
-        made(c, 0, ObjectKind::Tree(kind), sprite)
+        made(c, 0, ObjectKind::Tree(pz_world::objects::IsoTree::of_size(size)), sprite)
     });
 }
 

@@ -163,27 +163,15 @@ impl StatesWorldAdapter<'_> {
         let left = self.with_object_mut(r, |o| match &mut o.kind {
             ObjectKind::Tree(tree) => {
                 tree.damage -= blow.tree_damage;
-                Some((tree.damage, tree.log_yield))
+                Some(tree.damage)
             }
             _ => None,
         });
-        let Some(Some((damage, logs))) = left else { return false };
+        let Some(Some(damage)) = left else { return false };
         self.engine.play_sound(t.id, "ChopTree", Some(r));
         self.weapon_hit_sound(t.id, r);
         if damage <= 0 {
-            self.engine.play_world_sound("FallingTree", (r.x, r.y, r.z));
-            self.remove_object(r, false);
-            let square = (r.x, r.y, r.z);
-            for _ in 0..logs {
-                self.drop_new_item(square, "Base.Log", 0.0, 0.0, None);
-                if self.engine.rand().next(4) == 0 {
-                    self.drop_new_item(square, "Base.TreeBranch2", 0.0, 0.0, None);
-                }
-                if self.engine.rand().next(4) == 0 {
-                    self.drop_new_item(square, "Base.Twigs", 0.0, 0.0, None);
-                }
-            }
-            self.engine.on_container_update();
+            self.fell_tree(r, true);
         }
         true
     }

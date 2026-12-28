@@ -5,13 +5,13 @@
 
 use pz_characters::character::state::{StateCx, StateResult};
 use pz_characters::character::vehicles::VehicleHit;
-use pz_characters::character::SimEvent;
+use pz_characters::character::{SimContext, SimEvent};
 use pz_lua_api::bind_character_sim::LuaGameCharacter;
 use pz_lua_api::bind_vehicles::seats::{noise, play_at, seated_character};
 use pz_lua_api::LuaManager;
 use pz_vehicles::contact::CharacterHit;
 use pz_vehicles::{manager, VehicleRef};
-use pz_world_states::VehicleObstacle;
+use pz_world_states::{Plant, StatesWorldAdapter, VehicleBlow, VehicleObstacle};
 
 use super::VehicleNews;
 use crate::iso_world::IsoWorld;
@@ -91,6 +91,96 @@ pub(crate) fn driver_of(vehicle: i16) -> Option<i32> {
     driver_id(&manager::vehicle_by_id(vehicle)?)
 }
 
+/// `checkForIntersectingCrops`: the crops under a vehicle are ruined.
+fn crush_crops(sim: &FrameSim) {
+    if !crate::world_update::anything_grows() {
+        return;
+    }
+    let crushed = manager::with_cell_vehicles(|all| {
+        let mut crushed = Vec::new();
+        for v in all.iter().filter(|v| v.script().is_some_and(|s| !s.borrow().not_kill_crops())) {
+            let (x, y, z) = (v.xi(), v.yi(), v.zi());
+            for (x, y) in [(x - 1, y - 1), (x - 1, y), (x, y - 1), (x, y)] {
+                if crate::world_update::crop_at((x, y, z)) && v.is_intersecting_square(x, y, z) {
+                    crushed.push((x, y, z));
+                }
+            }
+        }
+        crushed
+    });
+    for square in crushed {
+        sim.event(SimEvent::GlobalObjectCall { system: "farming", method: "destroyPlant", square });
+    }
+}
+
+/// The noise of a thing that a vehicle hits.
+struct Bang {
+    name: &'static str,
+    at: (i32, i32, i32),
+    kmh: f32,
+}
+
+impl Bang {
+    fn sound(&self) {
+        let sounds = pz_lua_api::bind_audio::sound_system();
+        let mut sounds = sounds.borrow_mut();
+        let (x, y, z) = self.at;
+        let (emitter, sound) = sounds.play_world_clip(self.name, [x as f32 + 0.5, y as f32 + 0.5, z as f32], true);
+        sounds.with_world_emitters(|_, ctx| {
+            emitter.borrow_mut().set_parameter_value_by_name(sound, "VehicleSpeed", self.kmh, ctx);
+        });
+    }
+}
+
+/// `object.Collision(collision, vehicle)` of a thing the vehicle has just
+/// got to, or runs into and does not go through: once for each of the two
+/// properties that call it.
+fn meet(w: &mut StatesWorldAdapter<'_>, v: &VehicleRef, o: &VehicleObstacle, heard: &mut Vec<Bang>) {
+    let times = if o.slow.is_some() { 2 } else { i32::from(o.breaks_from_kmh.is_some()) };
+    for _ in 0..times {
+        let kmh = v.current_speed_kmh();
+        let push = v.fudged_mass() * kmh.abs();
+        if let Some(slow) = o.slow {
+            v.apply_impulse_from(o.at.0, o.at.1, push * slow as f32 / 100.0);
+        }
+        let Some(from) = o.breaks_from_kmh else { continue };
+        if kmh.abs() > from {
+            if let Some(name) = w.hit_by_vehicle(o.object, push / 300.0, (v.x(), v.y()), VehicleBlow::Contact) {
+                music(v, "VehicleHitObject");
+                heard.push(Bang { name, at: (o.object.x, o.object.y, o.object.z), kmh });
+            }
+        } else if o.stops {
+            v.apply_impulse_from(o.at.0, o.at.1, push * 10.0 / 200.0);
+            if kmh > 3.0 {
+                v.apply_impulse_from(o.at.0, o.at.1, push * 10.0 / 150.0);
+            }
+            v.set_speed_kmh(0.0);
+        }
+    }
+}
+
+/// `checkCollisionWithPlant`: whether the vehicle scrapes past the plant.
+fn push_through(v: &VehicleRef, o: &VehicleObstacle) -> bool {
+    let Some(plant) = o.plant else { return false };
+    let kmh = v.current_absolute_speed_kmh();
+    if kmh <= 1.0 {
+        return false;
+    }
+    let Some((x, y)) = v.test_collision_with_point(o.at.0, o.at.1, BODY_RADIUS) else { return false };
+    let mul = match plant {
+        Plant::Small => 0.0,
+        Plant::Sapling => 0.025,
+        // Head on and fast it is felt.
+        _ if !v.is_at_a_side(x, y) && kmh >= 10.0 => 0.1,
+        _ => 0.025,
+    };
+    if mul > 0.0 {
+        v.apply_impulse_from_plant(o.at.0, o.at.1, mul);
+    }
+    v.st_mut().hitting_plant = true;
+    true
+}
+
 impl IsoWorld {
     /// The contacts of this tick.
     pub(crate) fn vehicle_contacts(&mut self, lua: &mut LuaManager, sim: &FrameSim) -> StateResult<()> {
@@ -115,6 +205,7 @@ impl IsoWorld {
         manager::with_cell_vehicles(|all| all.iter().for_each(|v| v.end_contacts(seconds)));
         self.sirens_draw_zombies();
         self.vehicles_break_objects(sim);
+        crush_crops(sim);
         self.vehicle_news(lua, sim)
     }
 
@@ -304,9 +395,13 @@ impl IsoWorld {
         });
         // One that stopped is free of what slowed it.
         manager::with_cell_vehicles(|all| {
-            for v in all.iter().filter(|v| v.st().breaking_slow_factor != 0.0) {
-                if !movers.iter().any(|m| std::rc::Rc::ptr_eq(m, v)) {
-                    v.st_mut().breaking_slow_factor = 0.0;
+            for v in all.iter() {
+                let still = !movers.iter().any(|m| std::rc::Rc::ptr_eq(m, v));
+                let mut st = v.st_mut();
+                if still {
+                    st.hitting_plant = false;
+                    st.breaking_slow_factor = 0.0;
+                    st.objects_touched.clear();
                 }
             }
         });
@@ -315,7 +410,7 @@ impl IsoWorld {
         }
         let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
         let Some(sprites) = sprites.as_mut() else { return };
-        let mut sounds: Vec<(VehicleRef, &'static str)> = Vec::new();
+        let mut heard: Vec<Bang> = Vec::new();
         with_states_and_characters(
             sprites,
             states_runtime,
@@ -327,60 +422,59 @@ impl IsoWorld {
                 let mut near: Vec<VehicleObstacle> = Vec::new();
                 for v in &movers {
                     near.clear();
-                    let (ext, _) = (v.script_extents_xyz(), ());
+                    let ext = v.script_extents_xyz();
                     let r = (ext.0.max(ext.2) / 2.0 + 1.3).ceil() as i32;
                     let (x, y, z) = (v.xi(), v.yi(), v.zi());
-                    for dy in -r..=r {
-                        for dx in -r..=r {
+                    for dy in -r..r {
+                        for dx in -r..r {
                             w.vehicle_obstacles_on((x + dx, y + dy, z), &mut near);
                         }
                     }
-                    let kmh = v.current_absolute_speed_kmh();
-                    let mass = v.fudged_mass();
-                    let mut slow = 0.0f32;
-                    let mut entered = v.st().objects_touched.clone();
-                    let mut touching = Vec::new();
+                    let mut slow = None::<f32>;
+                    let mut touched = std::mem::take(&mut v.st_mut().objects_touched);
+                    let scraped = std::mem::take(&mut v.st_mut().hitting_plant);
+                    let mut hedge = false;
                     for o in &near {
-                        if v.test_collision_with_point(o.at.0, o.at.1, BODY_RADIUS).is_none() {
+                        let key = (o.object.x, o.object.y, o.object.id);
+                        if touched.contains(&key) || v.test_collision_with_point(o.at.0, o.at.1, BODY_RADIUS).is_none() {
                             continue;
                         }
-                        let key = (o.object.x, o.object.y, o.object.id);
-                        touching.push(key);
-                        slow = slow.max(o.slow_factor());
-                        // The bump of touching it is felt once.
-                        let first = !entered.contains(&key);
-                        if first {
-                            entered.push(key);
-                            if let Some(s) = o.slow {
-                                v.apply_impulse_from(o.at.0, o.at.1, mass * kmh * s as f32 / 100.0);
-                            }
+                        meet(w, v, o, &mut heard);
+                        if o.slow.is_some() {
+                            touched.push(key);
                         }
-                        let Some(from) = o.breaks_from_kmh else { continue };
-                        if kmh > from {
-                            let sound = w.vehicle_break_sound(o.object);
-                            if w.hit_by_vehicle(o.object, mass * kmh / 300.0, (v.x(), v.y())) {
-                                sounds.push((v.clone(), sound));
-                            }
-                        } else if first && kmh > 3.0 {
-                            sounds.push((v.clone(), "VehicleHitObject"));
-                        }
+                        hedge |= push_through(v, o) && o.plant == Some(Plant::Bush);
                     }
+                    if hedge && !scraped {
+                        play_at(v, "VehicleHitHedge");
+                    }
+                    // What it goes through is left behind a little later.
+                    touched.retain(|key| {
+                        let here = near.iter().find(|o| (o.object.x, o.object.y, o.object.id) == *key);
+                        let here = here.filter(|o| v.test_collision_with_point(o.at.0, o.at.1, 1.0).is_some());
+                        if let Some(o) = here {
+                            slow = Some(slow.map_or(o.slow_factor(), |s| s.max(o.slow_factor())));
+                        }
+                        here.is_some()
+                    });
                     let mut st = v.st_mut();
-                    st.breaking_slow_factor = slow.clamp(0.0, 34.0);
-                    st.objects_touched = touching;
+                    st.breaking_slow_factor = slow.map_or(0.0, |s| s.clamp(0.0, 34.0));
+                    st.objects_touched = touched;
                 }
             },
         );
-        for (v, name) in sounds {
-            play_at(&v, name);
-        }
+        heard.iter().for_each(Bang::sound);
     }
 
-    /// `damageObjects(damage)`: a crash into doors, windows and built
-    /// things.
+    /// `damageObjects(damage)`: a crash is felt by what is next to it.
     fn crash_into_objects(&mut self, sim: &FrameSim, v: &VehicleRef, damage: f32) {
+        if !v.is_engine_running() {
+            return;
+        }
         let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
         let Some(sprites) = sprites.as_mut() else { return };
+        let kmh = v.current_speed_kmh();
+        let mut heard = Vec::new();
         let ext = v.script_extents_xyz();
         let r = (ext.0.max(ext.2) / 2.0 + 1.3).ceil() as i32;
         let (x, y, z) = (v.xi(), v.yi(), v.zi());
@@ -393,21 +487,28 @@ impl IsoWorld {
             Some(zombies),
             |w| {
                 let mut hit = Vec::new();
-                for dy in -r..=r {
-                    for dx in -r..=r {
+                for dy in -r..r {
+                    for dx in -r..r {
                         let p = (x + dx, y + dy, z);
-                        for object in w.crash_targets_on(p) {
-                            if v.test_collision_with_point(p.0 as f32 + 0.5, p.1 as f32 + 0.5, 1.0).is_some() {
+                        for (object, reach) in w.crash_targets_on(p) {
+                            if v.test_collision_with_point(p.0 as f32 + 0.5, p.1 as f32 + 0.5, reach).is_some() {
                                 hit.push(object);
                             }
                         }
                     }
                 }
                 for object in hit {
-                    w.hit_by_vehicle(object, damage, (v.x(), v.y()));
+                    w.shake_tree(object);
+                    let at = (object.x, object.y, object.z);
+                    let sound = w.hit_by_vehicle(object, damage, (v.x(), v.y()), VehicleBlow::Crash);
+                    heard.extend(sound.map(|name| Bang { name, at, kmh }));
+                }
+                if !heard.is_empty() {
+                    music(v, "VehicleHitObject");
                 }
             },
         );
+        heard.iter().for_each(Bang::sound);
     }
 
     /// What the vehicles reported while they moved.

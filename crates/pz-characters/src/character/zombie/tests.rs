@@ -494,7 +494,7 @@ fn a_player_sees_and_counts_a_zombie_next_to_it() {
     assert_eq!(p.player.last_spotted, vec![1, 7]);
     assert_eq!(p.player.clear_spotted_timer, -2);
     assert!(ctx.events.borrow().iter().any(|e| e == "SetGameSpeed(1)"), "{:?}", ctx.events.borrow());
-    assert!(ctx.events.borrow().iter().any(|e| e.contains("ZombieSurprisedPlayer")));
+    assert!(ctx.events.borrow().iter().any(|e| e == "JumpScare"));
 
     // Seen before: no bonus, and no second surprise.
     ctx.events.borrow_mut().clear();
@@ -503,7 +503,7 @@ fn a_player_sees_and_counts_a_zombie_next_to_it() {
     let p = &world.chars[0];
     assert_eq!(p.stats.num_visible_zombies, 1);
     assert_eq!(p.stats.num_very_close_zombies(), 1);
-    assert!(!ctx.events.borrow().iter().any(|e| e.contains("ZombieSurprisedPlayer")));
+    assert!(!ctx.events.borrow().iter().any(|e| e == "JumpScare"));
 
     // Asleep: the zombie still spots the player, who counts nothing.
     world.chars[0].asleep = true;

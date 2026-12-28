@@ -364,6 +364,8 @@ pub struct VehicleState {
     pub breaking_slow_factor: f32,
     /// The world objects it is on, by square and id (`breakingObjectsList`).
     pub objects_touched: Vec<(i32, i32, u32)>,
+    /// It scrapes past a plant (`hittingPlant`).
+    pub hitting_plant: bool,
     pub key_spawned: i8,
     /// Its key has been left on the ground once, or was not lucky.
     pub attempted_key_drop: bool,
@@ -568,6 +570,7 @@ impl BaseVehicle {
             do_color: true,
             breaking_slow_factor: 0.0,
             objects_touched: Vec::new(),
+            hitting_plant: false,
             key_spawned: 0,
             attempted_key_drop: false,
             brake_between_updates_speed: 0.0,

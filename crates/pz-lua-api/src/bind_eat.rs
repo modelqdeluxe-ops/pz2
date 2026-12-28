@@ -162,6 +162,11 @@ pub fn apply_audio_event(chr: &LuaGameCharacterRef, event: &pz_characters::chara
     match event {
         SimEvent::PlayerFootstep => footsteps::play(chr, "HumanFootstepsCombined")?,
         SimEvent::PlaySound(name) | SimEvent::EmitterPlaySound(name) => { play(chr, name); }
+        SimEvent::JumpScare => {
+            let loud = crate::bind_core::shared_core().try_borrow().map_or(10, |c| c.get_option_jump_scare_volume());
+            let sound = play(chr, "ZombieSurprisedPlayer");
+            with_emitter(chr, |e, _| e.set_volume(sound, loud as f32 / 10.0));
+        }
         SimEvent::PlayerVoiceSound(name) => { voice(chr, name); }
         SimEvent::PlayerVoiceSoundNamed(name) => { voice(chr, name); }
         SimEvent::StopSoundNamed(name) => {

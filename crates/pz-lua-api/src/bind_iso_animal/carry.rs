@@ -205,6 +205,7 @@ pub(crate) fn put_down(item: &ItemRef, (x, y, z): (i32, i32, i32), dx: f32, dy: 
     let Some(live) = live_animals::current() else { return Ok(false) };
     settle::stand(&animal, x as f32 + dx.clamp(0.1, 0.9), y as f32 + dy.clamp(0.1, 0.9), z as f32)?;
     settle::come_to_life(&live, &animal)?;
+    super::act::breed_sound(&animal, "put_down")?;
     // The item is empty from here on: the animal is in one place only.
     with_carried(item, |a| a.set_live(None))?;
     Ok(true)

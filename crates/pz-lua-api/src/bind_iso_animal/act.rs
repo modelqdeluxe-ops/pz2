@@ -42,7 +42,7 @@ fn learn(thread: &mut Thread, chr: &Value, amount: i32) -> LuaResult<()> {
 
 /// The breed's sound `id` (`idle`, `stressed`, `death`…) from where the
 /// animal is.
-fn breed_sound(animal: &LuaGameCharacterRef, id: &str) -> LuaResult<()> {
+pub(super) fn breed_sound(animal: &LuaGameCharacterRef, id: &str) -> LuaResult<()> {
     let (name, at) = {
         let a = animal.try_borrow().map_err(|_| busy())?;
         let name = a

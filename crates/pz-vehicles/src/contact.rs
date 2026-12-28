@@ -134,6 +134,25 @@ impl BaseVehicle {
         });
     }
 
+    /// `applyImpulseFromHitPlant(obj, mul)`: it takes a part of the speed
+    /// away.
+    pub fn apply_impulse_from_plant(&self, x: f32, y: f32, mul: f32) {
+        if self.st().ctrl.is_none() {
+            return;
+        }
+        let mut impulse = self.linear_velocity();
+        impulse.mul(-mul * self.fudged_mass());
+        let rel_pos = Vector3f::new(x - self.x(), 0.0, y - self.y());
+        self.st_mut().impulses_from_hit_objects.push(VehicleImpulse { impulse, rel_pos, enable: true, applied: false });
+    }
+
+    /// `isPositionOnLeftOrRight(x, y)`.
+    pub fn is_at_a_side(&self, x: f32, y: f32) -> bool {
+        let Some((ext, com)) = self.script_extents() else { return false };
+        let x = self.local_pos(x, y, 0.0).x;
+        x < (com.x - ext.x / 2.0) * 0.98 || x > (com.x + ext.x / 2.0) * 0.98
+    }
+
     /// `getImpactVelocity()`.
     pub fn impact_velocity(&self) -> f32 {
         self.speed_2d().min(MAX_IMPACT)
