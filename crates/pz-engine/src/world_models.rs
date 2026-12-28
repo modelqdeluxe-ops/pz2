@@ -544,34 +544,19 @@ impl WorldModels {
             .attachment(Some("muzzle"))
             .or_else(|| inst.attachment(Some("MUZZLE")))?;
         let att = att_rc.borrow();
+        // The bone the weapon hangs from, and the muzzle on it: the barrel
+        // looks along its `z`.
+        let bone = pz_character_model::render::bone_transform(&model.player, inst.parent_bone_name.as_deref().unwrap_or("Bip01_Prop1"));
+        let turned = |[x, y, z]: [f32; 3]| [0, 1, 2].map(|r| bone[0][r] * x + bone[1][r] * y + bone[2][r] * z);
         let angle = model.player.rendered_angle();
-        let hand_bone = pz_ragdoll::skeleton_bone::from_name("Bip01_Prop1")
-            .and_then(|sb| pz_ragdoll::skeleton_bone::find_bone(model.player.skeleton(), sb))
-            .or_else(|| {
-                pz_ragdoll::skeleton_bone::from_name("Bip01_R_Hand").and_then(|sb| {
-                    pz_ragdoll::skeleton_bone::find_bone(model.player.skeleton(), sb)
-                })
-            });
-        let base = match hand_bone {
-            Some(b) => pz_ragdoll::controller::bone_to_world(
-                &model.player,
-                pz_ragdoll::Vec3::new(chr_pos[0], chr_pos[1], chr_pos[2]),
-                None,
-                b,
-            ),
-            None => pz_ragdoll::Vec3::new(chr_pos[0], chr_pos[1], chr_pos[2] + 0.5),
-        };
-        let off = att.offset();
-        let world_off = pz_ragdoll::controller::vector_to_world(
-            base,
-            angle,
-            pz_ragdoll::Vec3::new(off.x, off.y, off.z),
-        );
-        let dir = [angle.cos(), angle.sin(), 0.0];
-        Some(pz_characters::character::firearm::MuzzleAttachment {
-            position: [world_off.x, world_off.y, world_off.z],
-            direction: dir,
-        })
+        let (o, r) = (att.offset(), att.rotate());
+        let (a, b) = (r.x.to_radians(), r.y.to_radians());
+        let at = turned([o.x, o.y, o.z]);
+        let at = pz_ragdoll::Vec3::new(at[0] + bone[3][0], at[1] + bone[3][1], at[2] + bone[3][2]);
+        let at = pz_ragdoll::controller::vector_to_world(pz_ragdoll::Vec3::new(chr_pos[0], chr_pos[1], chr_pos[2]), angle, at);
+        let ahead = turned([b.sin(), -a.sin() * b.cos(), a.cos() * b.cos()]);
+        let ahead = pz_ragdoll::controller::vector_to_world(pz_ragdoll::Vec3::new(0.0, 0.0, 0.0), angle, pz_ragdoll::Vec3::new(ahead[0], ahead[1], ahead[2]));
+        Some(pz_characters::character::firearm::MuzzleAttachment { position: [at.x, at.y, at.z], direction: [ahead.x, ahead.y, ahead.z] })
     }
 
     /// Freezes a dying character's ragdoll pose into `IsoDeadBody.ragdoll`.
