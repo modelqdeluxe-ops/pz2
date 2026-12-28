@@ -80,7 +80,7 @@ pub use animals::AnimalSurroundings;
 
 use std::collections::HashMap;
 
-use pz_characters::character::state::cx::{BlowLanded, ObjectBlow, WindowAhead};
+use pz_characters::character::state::cx::{BlowLanded, ObjectBlow, VehicleInReach, VehicleStrike, VehicleStruck, WindowAhead, WindowInReach};
 use pz_characters::character::state::{
     CorpseInfo, EatTarget, Forceable, Ladder, SheetRopeExit, SheetRopeSquare, SquareInfo, StateWorld, ThumpInfo,
     ThumpTarget, VehicleAttackView, WindowInfo,
@@ -336,6 +336,18 @@ pub trait StatesEngine {
     }
     /// Vehicle aim modifiers for a character inside a vehicle.
     fn vehicle_aim(&self, _chr: i32) -> Option<pz_characters::character::firearm::VehicleAim> {
+        None
+    }
+    /// The vehicles whose middle is within `radius` of a place.
+    fn vehicles_near(&self, _at: [f32; 3], _radius: f32) -> Vec<VehicleInReach> {
+        Vec::new()
+    }
+    /// A blow or a bullet on a vehicle.
+    fn strike_vehicle(&mut self, _vehicle: i16, _strike: &VehicleStrike) -> Option<VehicleStruck> {
+        None
+    }
+    /// Where a straight way enters a vehicle.
+    fn vehicle_on_the_way(&self, _vehicle: i16, _start: [f32; 3], _end: [f32; 3]) -> Option<[f32; 3]> {
         None
     }
     /// Live `RagdollController` pelvis world position, if ragdolling.
@@ -2135,6 +2147,26 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
 
     fn vehicle_aim(&self, chr: i32) -> Option<pz_characters::character::firearm::VehicleAim> {
         self.engine.vehicle_aim(chr)
+    }
+
+    fn vehicles_near(&self, at: [f32; 3], radius: f32) -> Vec<VehicleInReach> {
+        self.engine.vehicles_near(at, radius)
+    }
+
+    fn strike_vehicle(&mut self, vehicle: i16, strike: &VehicleStrike) -> Option<VehicleStruck> {
+        self.engine.strike_vehicle(vehicle, strike)
+    }
+
+    fn vehicle_on_the_way(&self, vehicle: i16, start: [f32; 3], end: [f32; 3]) -> Option<[f32; 3]> {
+        self.engine.vehicle_on_the_way(vehicle, start, end)
+    }
+
+    fn window_in_reach(&self, chr: &GameCharacter<I>, reach: (f32, f32), pierces: bool) -> Option<WindowInReach> {
+        self.window_to_strike(&Thumper::of(chr), reach, pierces)
+    }
+
+    fn strike_window(&mut self, chr: &GameCharacter<I>, window: pz_pathfind::mover::ObjectRef, blow: &ObjectBlow) {
+        self.blow_on_window(window, &Thumper::of(chr), blow);
     }
 
     fn ragdoll_pelvis(&self, chr: i32) -> Option<[f32; 3]> {

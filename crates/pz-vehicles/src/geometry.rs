@@ -532,6 +532,12 @@ impl BaseVehicle {
         Vector2::new(w.x, w.y)
     }
 
+    /// `leftSideFuel()` and `rightSideFuel()`: the sides one fills the tank
+    /// from.
+    pub fn fuel_sides(&self) -> (bool, bool) {
+        self.area("GasTank").map_or((false, false), |a| (!(a.x < 0.0), !(a.x > 0.0)))
+    }
+
     /// `getAreaCenter(areaId)`.
     pub fn area_center(&self, area_id: &str) -> Option<Vector2> {
         let a = self.area(area_id)?;

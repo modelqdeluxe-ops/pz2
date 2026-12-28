@@ -325,7 +325,29 @@ pub trait StateWorld<I> {
     /// A melee swing that met no character: `CheckObjectHit(owner, weapon)`,
     /// the doors, windows, barricades, built walls and trees before `chr`.
     fn swing_at_objects(&mut self, _chr: &GameCharacter<I>, _blow: &ObjectBlow) -> BlowLanded {
-        BlowLanded::Nothing
+        BlowLanded::default()
+    }
+    /// The nearest window that `chr`, who reaches as far as `reach`, would
+    /// strike for itself.
+    fn window_in_reach(&self, _chr: &GameCharacter<I>, _reach: (f32, f32), _pierces: bool) -> Option<WindowInReach> {
+        None
+    }
+    /// A blow at that window: the boards on the near side, the glass, and
+    /// the boards beyond.
+    fn strike_window(&mut self, _chr: &GameCharacter<I>, _window: pz_pathfind::mover::ObjectRef, _blow: &ObjectBlow) {}
+    /// The vehicles whose middle is within `radius` of a place.
+    fn vehicles_near(&self, _at: [f32; 3], _radius: f32) -> Vec<VehicleInReach> {
+        Vec::new()
+    }
+    /// `vehicle.processHit(chr, weapon, damage)`: `None` when the blow
+    /// touched no part of it.
+    fn strike_vehicle(&mut self, _vehicle: i16, _strike: &VehicleStrike) -> Option<VehicleStruck> {
+        None
+    }
+    /// `vehicle.getIntersectPoint(start, end)`: where a straight way enters
+    /// the vehicle.
+    fn vehicle_on_the_way(&self, _vehicle: i16, _start: [f32; 3], _end: [f32; 3]) -> Option<[f32; 3]> {
+        None
     }
     /// The square has a sheet rope (`climbSheet*` flag and `getSheetRope()`).
     fn has_sheet_rope(&self, _sq: (i32, i32, i32)) -> bool {
@@ -1051,14 +1073,29 @@ pub struct VehicleAttackView {
 }
 
 /// What a weapon does to things that are not characters.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ObjectBlow {
-    /// `getDoorDamage()`, for doors, walls and barricades.
+    /// `getDoorDamage()`, for walls, windows and barricades.
     pub door_damage: i32,
-    /// `getTreeDamage()`.
+    /// `getTreeDamage()`, with what the one who strikes adds to it.
     pub tree_damage: i32,
     /// `getDoorHitSound()`.
     pub door_sound: Option<String>,
+    /// `getZombieHitSound()`, which is how it sounds on a tree too.
+    pub tree_sound: Option<String>,
+    /// It is the bare hands: a pane of glass holds.
+    pub bare_hands: bool,
+    /// `canAttackPierceTransparentWall(owner, weapon)`: it goes between the
+    /// boards.
+    pub pierces: bool,
+    /// How much of `door_damage` a door takes, for the striker's strength.
+    pub on_doors: f32,
+}
+
+impl Default for ObjectBlow {
+    fn default() -> ObjectBlow {
+        ObjectBlow { door_damage: 0, tree_damage: 0, door_sound: None, tree_sound: None, bare_hands: false, pierces: false, on_doors: 1.0 }
+    }
 }
 
 impl ObjectBlow {
@@ -1066,9 +1103,27 @@ impl ObjectBlow {
     pub fn of(sm: &pz_scripts::ScriptManager, weapon: &pz_inventory::InventoryItem) -> ObjectBlow {
         crate::character::items::script_item(sm, weapon).map_or_else(ObjectBlow::default, |s| {
             let s = s.borrow();
-            let edged = |damage: i32| (damage as f32 * weapon.edge_multiplier()) as i32;
-            ObjectBlow { door_damage: edged(s.door_damage), tree_damage: edged(s.tree_damage), door_sound: s.door_hit_sound.clone() }
+            let edged = |damage: i32| if damage < 1 { 0 } else { ((damage as f32 * weapon.edge_multiplier()) as i32).max(1) };
+            ObjectBlow {
+                door_damage: edged(s.door_damage),
+                tree_damage: edged(s.tree_damage),
+                door_sound: s.door_hit_sound.clone(),
+                tree_sound: s.hit_sound.clone(),
+                ..ObjectBlow::default()
+            }
         })
+    }
+
+    /// What a door takes from somebody with `strength` levels of Strength.
+    pub fn strength_on_doors(strength: i32) -> f32 {
+        const BY_LEVEL: [f32; 11] = [0.5, 0.63, 0.76, 0.89, 1.02, 1.0, 1.15, 1.27, 1.3, 1.45, 1.7];
+        usize::try_from(strength).ok().and_then(|level| BY_LEVEL.get(level).copied()).unwrap_or(1.0)
+    }
+
+    /// The breath a blow at a door takes, for `fitness` levels of Fitness.
+    pub fn effort_on_doors(fitness: i32) -> f32 {
+        const BY_LEVEL: [f32; 10] = [0.01, 0.007, 0.0065, 0.006, 0.005, 0.004, 0.0035, 0.003, 0.0025, 0.002];
+        usize::try_from(fitness).ok().and_then(|level| BY_LEVEL.get(level).copied()).unwrap_or(0.0)
     }
 }
 
@@ -1084,12 +1139,67 @@ pub enum WindowAhead {
     Boarded,
 }
 
-/// What a swing found in the way.
+/// What a swing found in the way (`CombatManager.CheckObjectHit`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlowLanded {
+    /// `objHit`: something other than a tree.
+    pub object: bool,
+    /// `treeHit`.
+    pub tree: bool,
+    /// How many doors gave way a little.
+    pub doors: i32,
+    /// What is heard, with its `MeleeHitSurface`.
+    pub sounds: Vec<(String, f32)>,
+}
+
+impl BlowLanded {
+    pub fn on_something(&self) -> bool {
+        self.object || self.tree
+    }
+}
+
+/// A vehicle somebody may strike or shoot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VehicleInReach {
+    pub id: i16,
+    pub at: [f32; 3],
+}
+
+/// A blow or a bullet on a vehicle (`BaseVehicle.processHit`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VehicleStrike {
+    /// Where who strikes stands.
+    pub from: [f32; 3],
+    pub damage: f32,
+    pub door_damage: i32,
+    /// The bullet's way: from the muzzle to the end of its range.
+    pub shot: Option<([f32; 3], [f32; 3])>,
+}
+
+/// What a vehicle that was struck sounds like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BlowLanded {
-    Nothing,
-    Thumpable,
-    Tree,
+pub struct VehicleStruck {
+    /// Glass or a light, not the bodywork.
+    pub glass: bool,
+    /// `ParameterVehicleHitLocation`: front, rear or side.
+    pub side: i32,
+}
+
+impl VehicleStruck {
+    /// The sound of it.
+    pub fn sound(&self) -> &'static str {
+        if self.glass { "HitVehicleWindowWithWeapon" } else { "HitVehiclePartWithWeapon" }
+    }
+}
+
+/// A window struck for itself, with nobody behind
+/// (`CombatManager.CalcHitListWindow`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowInReach {
+    pub window: pz_pathfind::mover::ObjectRef,
+    /// Where one stands to use it.
+    pub at: [f32; 3],
+    pub dist_sq: f32,
 }
 
 /// A `Thumpable`: an object on a square or a vehicle.

@@ -22,6 +22,8 @@ use std::cmp::Ordering;
 const MELEE_LOOK: f32 = 3.0;
 /// A zombie that lunges at one is reached this much sooner.
 const LUNGE_REACH: f32 = 0.2;
+/// How straight ahead the middle of a vehicle must be.
+const VEHICLE_AHEAD: f32 = 0.8;
 /// `PolygonalMap2.lineClearCollide` that keeps away from the walls.
 const CLOSE_TO_WALLS: i32 = 2;
 /// How far the head and the feet are from where somebody stands, for not
@@ -96,6 +98,17 @@ impl<I: 'static> GameCharacter<I> {
         [self.vars.x, self.vars.y, self.vars.z]
     }
 
+    /// `canAttackPierceTransparentWall(owner, weapon)`.
+    pub(crate) fn goes_between_boards(&self, sm: &ScriptManager, w: &WeaponStats, item: Option<&pz_inventory::InventoryItem>) -> bool {
+        w.aimed_firearm
+            || !w.bare_hands
+                && match self.weapon_type_of(sm) {
+                    WeaponType::Spear => item.is_some_and(|i| !has_tag(sm, i, "NO_FENCE_STAB")),
+                    WeaponType::Knife => true,
+                    _ => false,
+                }
+    }
+
     /// The rules every target passes, whatever it is hit with.
     fn sees_as_target(&self, id: i32, cx: &mut StateCx<'_, I>) -> Option<Seen> {
         let ctx = cx.ctx;
@@ -150,7 +163,7 @@ impl<I: 'static> GameCharacter<I> {
             }
         }
         let (dist_sq, at) = best.unwrap_or((distance_sq(here, seen.at), seen.at));
-        HitInfo { target: id, dot, dist_sq, x: at[0], y: at[1], z: at[2], chance: 100, window: None }
+        HitInfo { target: id, vehicle: None, dot, dist_sq, x: at[0], y: at[1], z: at[2], chance: 100, window: None }
     }
 
     /// `isMeleeAttackRange(weapon, target, point)`.
@@ -449,12 +462,7 @@ impl<I: 'static> GameCharacter<I> {
         if most <= 0 {
             return Vec::new();
         }
-        // `canAttackPierceTransparentWall`.
-        let pierces = !shove && (w.aimed_firearm || match self.weapon_type_of(sm) {
-            WeaponType::Spear => item.as_ref().is_some_and(|i| !has_tag(sm, i, "NO_FENCE_STAB")),
-            WeaponType::Knife => true,
-            _ => false,
-        });
+        let pierces = !shove && self.goes_between_boards(sm, &w, item.as_ref());
         let range = w.max_range * self.weapon_range_mod(sm, cx.chars, &w);
         let floor = self.attack_vars.aim_at_floor;
         let (here, from) = (self.here(), self.square_xyz());
@@ -493,6 +501,30 @@ impl<I: 'static> GameCharacter<I> {
                 return vec![c.hit];
             }
             list.push(c);
+        }
+        if !shove {
+            let (lx, ly) = self.look_vector();
+            for v in cx.world.vehicles_near(here, MELEE_LOOK) {
+                let dot = self.dot_with_forward_direction(v.at[0], v.at[1]);
+                let square = (v.at[0].floor() as i32, v.at[1].floor() as i32, v.at[2].floor() as i32);
+                let line = cx.world.los_line_clear(from, square, false);
+                if floor || dot < VEHICLE_AHEAD || !passes(line) || !pierces && cx.world.has_spear_wall_to(square, from) {
+                    continue;
+                }
+                let window = match cx.world.window_ahead(from, square, pierces) {
+                    WindowAhead::Nothing => None,
+                    WindowAhead::Shut(window) => Some(window),
+                    WindowAhead::Boarded => continue,
+                };
+                let hit = HitInfo::on_vehicle(&v, dot, distance_sq(here, v.at), window);
+                list.push(Candidate { hit, standing: true, zombie: None });
+            }
+            // A window counts for itself when nobody is to be struck
+            // through it.
+            let window = cx.world.window_in_reach(self, (lx * range, ly * range), pierces);
+            if let Some(w) = window.filter(|w| !list.iter().any(|c| c.hit.window == Some(w.window))) {
+                list.push(Candidate { hit: HitInfo::on_window(&w), standing: true, zombie: None });
+            }
         }
         let mut list: Vec<HitInfo> = in_order(list).into_iter().map(|c| c.hit).collect();
         list.truncate(most as usize);

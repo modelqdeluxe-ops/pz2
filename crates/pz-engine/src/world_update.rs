@@ -489,6 +489,22 @@ impl StatesEngine for EngineStates<'_> {
         self.player_firearms.iter().find(|p| p.id == chr)?.vehicle
     }
 
+    fn vehicles_near(&self, at: [f32; 3], radius: f32) -> Vec<pz_characters::character::state::cx::VehicleInReach> {
+        crate::world_vehicles::struck::near(at, radius)
+    }
+
+    fn strike_vehicle(
+        &mut self,
+        vehicle: i16,
+        strike: &pz_characters::character::state::cx::VehicleStrike,
+    ) -> Option<pz_characters::character::state::cx::VehicleStruck> {
+        crate::world_vehicles::struck::strike(vehicle, strike, &mut self.rand)
+    }
+
+    fn vehicle_on_the_way(&self, vehicle: i16, start: [f32; 3], end: [f32; 3]) -> Option<[f32; 3]> {
+        crate::world_vehicles::struck::enters(vehicle, start, end)
+    }
+
     fn on_window_toggled(&mut self, actor: i32, window: &pz_world::IsoObjectRef) {
         if let Some(sim) = self.sim {
             pz_characters::character::SimContext::event(sim, SimEvent::WindowToggled { actor, window: window.clone() });
@@ -2793,8 +2809,8 @@ impl IsoWorld {
                         );
                     }
                 }
-                SimEvent::WeaponWear { weapon, multiplier, care } => {
-                    let worn = pz_lua_api::bind_items::outcomes::damage_check(&mut lua.thread, &weapon, 0, multiplier, care, true, &cv);
+                SimEvent::WeaponWear { weapon, skill, multiplier, care } => {
+                    let worn = pz_lua_api::bind_items::outcomes::damage_check(&mut lua.thread, &weapon, skill, multiplier, care, true, &cv);
                     if let Err(e) = worn {
                         self.log_update_error(format!("InventoryItem.damageCheck: {e}"));
                     }

@@ -6,8 +6,7 @@
 //! `processHit`, `applyRangeHitLocationDamage`, `splash`) and
 //! `setAimingDelay`.
 //!
-//! Vehicles, windows and barricades as targets are not ported
-//! (TODO(vehicles), TODO(world objects)): the hit list holds characters.
+//! Vehicles are targets too, and a window when there is nobody to shoot at.
 
 use pz_anim::AnimationVariableSource;
 use pz_inventory::shared::ItemRef;
@@ -21,9 +20,9 @@ use super::reaction::HitWeapon;
 use super::weapon::FirearmStats;
 use super::CombatManagerState;
 use crate::character::combat::{config, WeaponStats};
-use crate::character::state::{StateCx, TestResults};
+use crate::character::state::{StateCx, TestResults, WindowAhead};
 use crate::character::states::ids;
-use crate::character::states::swipe::{HitInfo, ATTACKED, LOWER_CONDITION};
+use crate::character::states::swipe::{HitInfo, ATTACKED, LOWER_CONDITION, NOBODY};
 use crate::character::{GameCharacter, SimContext, SimEvent};
 use crate::Characters;
 
@@ -247,11 +246,43 @@ impl<I: 'static> GameCharacter<I> {
                 (self.vars.x, self.vars.y, fastfloor(self.vars.z) as f32 * 3.0),
                 (pos[0], pos[1], fastfloor(t.vars.z) as f32 * 3.0),
             );
-            list.push(HitInfo { window: None, target: id, dot: temp[3], dist_sq, x: pos[0], y: pos[1], z: pos[2], chance: 0 });
+            let window = if line == TestResults::Clear {
+                None
+            } else {
+                match cx.world.window_ahead(from, to, true) {
+                    WindowAhead::Nothing => None,
+                    WindowAhead::Shut(window) => Some(window),
+                    WindowAhead::Boarded => continue,
+                }
+            };
+            list.push(HitInfo { window, target: id, vehicle: None, dot: temp[3], dist_sq, x: pos[0], y: pos[1], z: pos[2], chance: 0 });
         }
         chars.combat.borrow_mut().temp_vector4f = temp;
+        for v in cx.world.vehicles_near([self.vars.x, self.vars.y, self.vars.z], weapon_range) {
+            let to = (fastfloor(v.at[0]), fastfloor(v.at[1]), fastfloor(v.at[2]));
+            let line = cx.world.los_line_clear(from, to, false);
+            if v3_distance(st.ballistics_start_position, v.at) > weapon_range
+                || !self.is_hittable_ballistics_target(&st, threshold, v.at)
+                || line == TestResults::Blocked
+                || line == TestResults::ClearThroughClosedDoor
+            {
+                continue;
+            }
+            let window = match cx.world.window_ahead(from, to, true) {
+                WindowAhead::Nothing => None,
+                WindowAhead::Shut(window) => Some(window),
+                WindowAhead::Boarded => continue,
+            };
+            let dist_sq = iso_dist_sq3((self.vars.x, self.vars.y, fastfloor(self.vars.z) as f32 * 3.0), (v.at[0], v.at[1], to.2 as f32 * 3.0));
+            list.push(HitInfo::on_vehicle(&v, temp[3], dist_sq, window));
+        }
         if !list.is_empty() && w.ranged {
             self.process_ballistics_targets(cx, w, list);
+        } else {
+            let (lx, ly) = self.look_vector();
+            if let Some(window) = cx.world.window_in_reach(self, (lx * weapon_range, ly * weapon_range), true) {
+                list.push(HitInfo::on_window(&window));
+            }
         }
     }
 
@@ -290,6 +321,17 @@ impl<I: 'static> GameCharacter<I> {
         }
         let mut i = 0;
         while i < list.len() {
+            if let Some(vehicle) = list[i].vehicle.map(i32::from) {
+                if !c.is_target(vehicle) && !c.is_spread_target(vehicle) {
+                    list.remove(i);
+                    continue;
+                }
+                if let Some(p) = c.target_hit_location(vehicle) {
+                    (list[i].x, list[i].y, list[i].z) = (p[0], p[1], p[2]);
+                }
+                i += 1;
+                continue;
+            }
             let id = list[i].target;
             if let Some(p) = c.target_hit_location(id) {
                 (list[i].x, list[i].y, list[i].z) = (p[0], p[1], p[2]);
@@ -332,7 +374,7 @@ impl<I: 'static> GameCharacter<I> {
 
     /// `filterTargetsByZ(ownerZ, hitList)`.
     fn filter_targets_by_z(cx: &mut StateCx<'_, I>, owner_z: f32, list: &mut Vec<HitInfo>) {
-        let z_of = |cx: &mut StateCx<'_, I>, h: &HitInfo| cx.world.character_mut(h.target).map_or(h.z, |t| t.vars.z);
+        let z_of = |cx: &mut StateCx<'_, I>, h: &HitInfo| cx.world.character_mut(h.target).map_or(if h.vehicle.is_some() { h.z.floor() } else { h.z }, |t| t.vars.z);
         let mut min = f32::MAX;
         let mut best: Option<usize> = None;
         for (i, h) in list.iter().enumerate() {
@@ -379,12 +421,21 @@ impl<I: 'static> GameCharacter<I> {
         let mut keyed: Vec<(HitInfo, RangeKey)> = list.into_iter().zip(keys).collect();
         keyed.sort_by(|a, b| range_compare((&a.0, a.1), (&b.0, b.1)));
         let list: Vec<HitInfo> = keyed.into_iter().map(|(h, _)| h).collect();
+        // A window with nobody to shoot at.
+        if matches!(&list[..], [h] if h.target == NOBODY && h.vehicle.is_none()) {
+            self.hit_info_list = list;
+            return Ok(());
+        }
         let mut out = Vec::new();
         let mut reference_angle = -1.0f64;
         for h in list {
-            let Some(t) = cx.world.character_mut(h.target) else { continue };
-            let (tx, ty, animal) = (t.vars.x, t.vars.y, t.is_animal());
-            let valid = self.ballistics_controller.as_ref().is_some_and(|c| c.is_valid_target(h.target));
+            let (tx, ty, animal) = match (h.vehicle, cx.world.character_mut(h.target)) {
+                (Some(_), _) => (h.x, h.y, false),
+                (None, Some(t)) => (t.vars.x, t.vars.y, t.is_animal()),
+                (None, None) => continue,
+            };
+            let id = h.vehicle.map_or(h.target, i32::from);
+            let valid = self.ballistics_controller.as_ref().is_some_and(|c| c.is_valid_target(id));
             if !animal && !valid {
                 continue;
             }
@@ -403,7 +454,10 @@ impl<I: 'static> GameCharacter<I> {
         }
         let vehicle = cx.world.vehicle_aim(self.id);
         for h in out.iter_mut() {
-            let info = {
+            let info = if h.vehicle.is_some() {
+                let square = (fastfloor(h.x), fastfloor(h.y), fastfloor(self.vars.z));
+                TargetInfo { x: h.x, y: h.y, square: Some(square), ..TargetInfo::default() }
+            } else {
                 let to = match cx.world.character_mut(h.target) {
                     Some(t) => t.square_xyz(),
                     None => continue,
@@ -462,6 +516,7 @@ impl<I: 'static> GameCharacter<I> {
         let (s, d) = (st.ballistics_start_position, st.ballistics_direction_vector);
         let firing = [s[0] + d[0] * range, s[1] + d[1] * range, s[2] + d[2] * range];
         *chars.combat.borrow_mut() = st.clone();
+        let vehicles: Vec<i16> = self.hit_info_list.iter().filter_map(|h| h.vehicle).collect();
         if w.range_falloff {
             let Some(mut c) = self.ballistics_controller.take() else { return };
             if !c.has_spread_data() {
@@ -481,6 +536,12 @@ impl<I: 'static> GameCharacter<I> {
                 let z = data[i * 4 + 2] / BULLET_Z_SCALE;
                 let y = data[i * 4 + 3];
                 if id == 0.0 {
+                    let on_vehicle = vehicles.iter().find_map(|v| cx.world.vehicle_on_the_way(*v, s, [x, y, z]));
+                    if let Some(p) = on_vehicle {
+                        let p = closest_vector3(s, [x, y, z], [p[0], p[1], z]);
+                        self.tracer(cx.ctx, range, Some(p), None);
+                        continue;
+                    }
                     let from = (fastfloor(s[0]), fastfloor(s[1]), fastfloor(s[2]));
                     let hit = cx.world.first_blocking_square(from, (fastfloor(x), fastfloor(y), fastfloor(z)));
                     if hit.result == TestResults::Clear || hit.result == TestResults::ClearThroughClosedDoor {
@@ -495,6 +556,10 @@ impl<I: 'static> GameCharacter<I> {
             }
         } else if let Some(h) = self.hit_info_list.first() {
             let end = [h.x, h.y, h.z];
+            if !vehicles.is_empty() && !vehicles.iter().any(|v| cx.world.vehicle_on_the_way(*v, s, end).is_some()) {
+                self.missed_shot(cx, &st, range, firing);
+                return;
+            }
             self.tracer(cx.ctx, range, Some(end), None);
         } else {
             self.missed_shot(cx, &st, range, firing);
@@ -715,8 +780,24 @@ impl<I: 'static> GameCharacter<I> {
         }
         let mut shotgun_xp_awarded = false;
         let hit_weapon = HitWeapon::of(sm, weapon_item);
+        // `ignoreTreeWindowHit`: somebody took the shot.
+        let mut somebody = false;
         for h in &hits {
             let mut ignore_hit_count_damage = false;
+            if h.target == NOBODY && h.vehicle.is_none() {
+                self.strike_window_alone(cx, &ws, Some(weapon_item), h);
+                continue;
+            }
+            if let Some(window) = h.window {
+                cx.world.smash_window_ahead(window);
+            }
+            if let Some(vehicle) = h.vehicle {
+                if self.shoot_vehicle(cx, &w, &ws, weapon_item, vehicle, h.chance)? {
+                    process_condition_loss = true;
+                    break;
+                }
+                continue;
+            }
             let Some(t) = cx.world.character_mut(h.target) else { continue };
             let target_zombie = t.is_zombie();
             let target_player = t.is_player();
@@ -861,6 +942,7 @@ impl<I: 'static> GameCharacter<I> {
                     cx.ctx.event(SimEvent::AddBlood { part: -1, scratched: false, bitten: false, all_layers: false });
                 }
                 process_condition_loss = true;
+                somebody = true;
                 dead = target.is_dead();
                 if !dead && !(target_player || self.vars.do_shove && !self.vars.aim_at_floor) {
                     self.splash(cx.ctx, &target, w.splat_number);
@@ -872,15 +954,48 @@ impl<I: 'static> GameCharacter<I> {
             }
             ignore_damage |= ignore_hit_count_damage;
         }
+        if !somebody && self.swing_at_what_is_ahead(cx, &ws, Some(weapon_item))? {
+            process_condition_loss = true;
+        }
         let process = self.check_for_condition_loss(&ws, process_condition_loss);
         if process && !ws.is_melee() {
             if let Some(weapon) = self.items.item(w.id) {
-                cx.ctx.event(SimEvent::WeaponWear { weapon, multiplier: 1.0, care: false });
+                cx.ctx.event(SimEvent::WeaponWear { weapon, skill: 0, multiplier: 1.0, care: false });
             }
         }
         LOWER_CONDITION.set(&mut self.state.params, process);
         ATTACKED.set(&mut self.state.params, true);
         Ok(())
+    }
+}
+
+impl<I: 'static> GameCharacter<I> {
+    /// A bullet for a vehicle. `false` when it was a miss that does nothing.
+    fn shoot_vehicle(
+        &mut self,
+        cx: &mut StateCx<'_, I>,
+        w: &FirearmStats,
+        ws: &WeaponStats,
+        item: &InventoryItem,
+        vehicle: i16,
+        chance: i32,
+    ) -> ScriptResult<bool> {
+        if cx.ctx.rand_next(100) > chance {
+            cx.ctx.event(SimEvent::CombatStatistic { name: "Bullets Chance Missed", value: 1.0 });
+            if !matches!(cx.ctx.firearm_use_damage_chance(), 2 | 3) {
+                return Ok(false);
+            }
+            cx.ctx.event(SimEvent::CombatStatistic { name: "Bullets Damage Ignored", value: 1.0 });
+        }
+        cx.ctx.event(SimEvent::CombatStatistic { name: "Bullets Chance Hit", value: 1.0 });
+        let damage = cx.ctx.rand_next_float(ws.min_damage, ws.max_damage);
+        self.blow_noises(cx.ctx);
+        let range = self.firearm_max_range(cx.chars, w);
+        let muzzle = cx.chars.combat.borrow().ballistics_start_position;
+        let (dx, dy) = self.look_vector();
+        let end = [muzzle[0] + dx * range, muzzle[1] + dy * range, muzzle[2]];
+        self.strike_vehicle(cx, ws, Some(item), vehicle, damage, Some((muzzle, end)))?;
+        Ok(true)
     }
 }
 

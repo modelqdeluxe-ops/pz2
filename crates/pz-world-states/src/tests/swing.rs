@@ -12,7 +12,17 @@ fn someone(x: f32, y: f32) -> Thumper {
 }
 
 fn axe() -> ObjectBlow {
-    ObjectBlow { door_damage: 20, tree_damage: 35, door_sound: Some("AxeHitDoor".into()) }
+    ObjectBlow {
+        door_damage: 10,
+        tree_damage: 35,
+        door_sound: Some("AxeHitDoor".into()),
+        tree_sound: Some("AxeHitTree".into()),
+        ..ObjectBlow::default()
+    }
+}
+
+fn nothing() -> BlowLanded {
+    BlowLanded::default()
 }
 
 fn swing(w: &mut World, at: (f32, f32), look: (f32, f32), blow: &ObjectBlow) -> BlowLanded {
@@ -28,16 +38,18 @@ fn an_axe_opens_a_way_through_a_door() {
         _ => None,
     };
     // Looking at another side, or from too far: nothing.
-    assert_eq!(swing(&mut w, (12.5, 12.5), NORTH, &axe()), BlowLanded::Nothing);
-    assert_eq!(swing(&mut w, (14.5, 12.5), WEST, &axe()), BlowLanded::Nothing);
+    assert_eq!(swing(&mut w, (12.5, 12.5), NORTH, &axe()), nothing());
+    assert_eq!(swing(&mut w, (14.5, 12.5), WEST, &axe()), nothing());
     assert_eq!(health(&w), Some(50));
     // From inside, then from the other side of the edge.
-    assert_eq!(swing(&mut w, (12.5, 12.5), WEST, &axe()), BlowLanded::Thumpable);
-    assert_eq!(health(&w), Some(30));
-    assert_eq!(w.engine.played, ["AxeHitDoor"]);
-    assert_eq!(swing(&mut w, (11.5, 12.5), (1.0, 0.0), &axe()), BlowLanded::Thumpable);
-    assert_eq!(health(&w), Some(10));
-    assert_eq!(swing(&mut w, (12.5, 12.5), WEST, &axe()), BlowLanded::Thumpable);
+    // A door takes twice what the weapon says, and now and then much more.
+    let landed = swing(&mut w, (12.5, 12.5), WEST, &axe());
+    assert_eq!((landed.object, landed.doors, landed.tree), (true, 1, false));
+    assert_eq!(landed.sounds, [("AxeHitDoor".to_string(), 14.0)]);
+    let first = health(&w).unwrap_or(0);
+    assert!(first == 30 || first <= 0, "{first}");
+    assert!(swing(&mut w, (11.5, 12.5), (1.0, 0.0), &axe()).object || first <= 0);
+    swing(&mut w, (12.5, 12.5), WEST, &axe());
     assert_eq!(health(&w), None);
     assert!(w.engine.items.iter().any(|i| i == "Base.UnusableWood"));
 }
@@ -49,15 +61,20 @@ fn a_window_breaks_and_a_barricade_goes_first() {
     let win = w.add(12, 12, "window_w", kind, true);
     w.barricade(12, 12, IsoDirections::W, &[150]);
     let smashed = |w: &World| matches!(&w.object(win).unwrap().borrow().kind, ObjectKind::Window(w) if w.destroyed);
+    let strong = ObjectBlow { door_damage: 20, ..axe() };
     // Two blows for the plank, one for the glass.
     for _ in 0..2 {
-        assert_eq!(swing(&mut w, (12.5, 12.5), WEST, &axe()), BlowLanded::Thumpable);
+        assert!(swing(&mut w, (12.5, 12.5), WEST, &strong).object);
         assert!(!smashed(&w));
     }
-    assert_eq!(swing(&mut w, (12.5, 12.5), WEST, &axe()), BlowLanded::Thumpable);
+    // Bare hands only make noise on the glass.
+    let hands = ObjectBlow { bare_hands: true, door_sound: Some("BareHandsHit".into()), ..ObjectBlow::default() };
+    assert_eq!(swing(&mut w, (12.5, 12.5), WEST, &hands).sounds, [("BareHandsHit".to_string(), 3.0)]);
+    assert!(!smashed(&w));
+    assert!(swing(&mut w, (12.5, 12.5), WEST, &strong).object);
     assert!(smashed(&w));
     // Broken already, a swing passes through it.
-    assert_eq!(swing(&mut w, (12.5, 12.5), WEST, &axe()), BlowLanded::Nothing);
+    assert_eq!(swing(&mut w, (12.5, 12.5), WEST, &axe()), nothing());
 }
 
 #[test]
@@ -65,20 +82,44 @@ fn a_felled_tree_leaves_its_logs() {
     let mut w = World::new();
     let tree = pz_world::objects::IsoTree { size: 3, log_yield: 2, damage: 80 };
     let r = w.add(12, 11, "tree_a", ObjectKind::Tree(tree), false);
-    // A knife does nothing to it.
+    // A knife shakes it and no more.
     let knife = ObjectBlow { door_damage: 1, ..Default::default() };
-    assert_eq!(swing(&mut w, (12.5, 12.5), NORTH, &knife), BlowLanded::Nothing);
+    assert!(swing(&mut w, (12.5, 12.5), NORTH, &knife).tree);
+    assert!(matches!(&w.object(r).unwrap().borrow().kind, ObjectKind::Tree(t) if t.damage == 80));
     for _ in 0..2 {
-        assert_eq!(swing(&mut w, (12.5, 12.5), NORTH, &axe()), BlowLanded::Tree);
+        let landed = swing(&mut w, (12.5, 12.5), NORTH, &axe());
+        assert_eq!((landed.tree, landed.object, landed.sounds), (true, false, vec![("AxeHitTree".to_string(), 16.0)]));
         assert!(w.object(r).is_some());
     }
-    assert_eq!(swing(&mut w, (12.5, 12.5), NORTH, &axe()), BlowLanded::Tree);
+    assert!(swing(&mut w, (12.5, 12.5), NORTH, &axe()).tree);
     assert!(w.object(r).is_none());
     // One of the two logs is thinner.
     for item in ["Base.Log", "Base.Sapling", "Base.Splinters"] {
         assert_eq!(w.engine.items.iter().filter(|i| *i == item).count(), 1, "{:?}", w.engine.items);
     }
-    assert!(w.engine.played.iter().any(|s| s == "ChopTree"));
+}
+
+/// A window counts as a target of its own when the blow reaches it, and
+/// its boards take the blow first.
+#[test]
+fn a_window_is_struck_for_itself() {
+    let mut w = World::new();
+    let kind = window(&w, 50);
+    let win = w.add(12, 12, "window_w", kind, true);
+    let near = someone(12.5, 12.5);
+    let found = |w: &mut World, reach, pierces| w.adapter().window_to_strike(&near, reach, pierces).map(|f| (f.window, f.at));
+    assert_eq!(found(&mut w, (-1.2, 0.0), false), Some((win, [12.0, 12.5, 0.0])));
+    assert_eq!(found(&mut w, (-0.3, 0.0), false), None);
+    assert_eq!(found(&mut w, (0.0, -1.2), false), None);
+    let smashed = |w: &World| matches!(&w.object(win).unwrap().borrow().kind, ObjectKind::Window(w) if w.destroyed);
+    w.barricade(12, 12, IsoDirections::W, &[60]);
+    let strong = ObjectBlow { door_damage: 20, ..axe() };
+    w.adapter().blow_on_window(win, &near, &strong);
+    assert!(!smashed(&w));
+    w.adapter().blow_on_window(win, &near, &strong);
+    assert!(smashed(&w));
+    // Nothing is left to strike.
+    assert_eq!(found(&mut w, (-1.2, 0.0), false), None);
 }
 
 /// The glass on the straight way is found from either side; boards stop

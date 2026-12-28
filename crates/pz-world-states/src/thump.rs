@@ -1610,10 +1610,28 @@ impl StatesWorldAdapter<'_> {
         self.destroy_any(r);
     }
 
-    fn destroy_any(&mut self, r: ObjectRef) {
+    pub(crate) fn destroy_any(&mut self, r: ObjectRef) {
         match self.find(r).map(|(_, o)| Self::kind_of(&o.borrow())) {
             Some(ThumpKind::Door) => self.destroy_door(r),
             Some(ThumpKind::Thumpable) => self.destroy_thumpable(r),
+            _ => {
+                let compost = self.object_ref(r).filter(|o| matches!(o.borrow().kind, ObjectKind::Compost(_)));
+                if let Some(o) = compost {
+                    self.dump_contents((r.x, r.y, r.z), &o);
+                    self.remove_object(r, true);
+                }
+            }
+        }
+    }
+
+    /// What a player's blow has broken falls as under the zombies' ones,
+    /// whatever the rules say about zombies and buildings.
+    pub(crate) fn falls_if_broken(&mut self, r: ObjectRef, t: &Thumper) {
+        let t = Thumper { zombie: false, ..*t };
+        let mut out = None;
+        match self.find(r).map(|(_, o)| Self::kind_of(&o.borrow())) {
+            Some(ThumpKind::Door) => self.thump_door(r, &t, &mut out),
+            Some(ThumpKind::Thumpable) => self.thump_thumpable(r, &t, &mut out),
             _ => {}
         }
     }

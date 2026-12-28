@@ -3,6 +3,7 @@
 //! `SwipeStatePlayer` through `initiateAttack`/`attackStarted`), and the
 //! injury speed modifiers `calculateWalkSpeed` / `calculateCombatSpeed` use.
 
+use crate::character::states::swipe::NOBODY;
 use pz_anim::AnimationVariableSource;
 use pz_scripts::ScriptResult;
 
@@ -352,7 +353,7 @@ impl<I: 'static> GameCharacter<I> {
         // calculateHitInfoList.
         self.calculate_hit_info_list(cx)?;
         let bare = weapon_id.is_none();
-        let closest = self.hit_info_list.first().map(|h| h.target);
+        let closest = self.hit_info_list.first().map(|h| h.target).filter(|t| *t != NOBODY);
         let Some(target) = closest else {
             if self.is_player_aiming() && !self.vars.melee_pressed && !bare {
                 self.vars.do_shove = false;

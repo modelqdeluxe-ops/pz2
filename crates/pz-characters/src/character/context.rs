@@ -363,7 +363,7 @@ pub enum SimEvent {
     ItemFall(pz_inventory::shared::ItemRef),
     /// `item.damageCheck(0, multiplier, care)`: a blow with this weapon,
     /// which may lose its edge, its head or a point of condition, and break.
-    WeaponWear { weapon: pz_inventory::shared::ItemRef, multiplier: f32, care: bool },
+    WeaponWear { weapon: pz_inventory::shared::ItemRef, skill: i32, multiplier: f32, care: bool },
     /// `item.reduceCondition()`.
     WearOut(pz_inventory::shared::ItemRef),
     /// `IsoPlayer.triggerMusicIntensityEvent(name)` (a local player).

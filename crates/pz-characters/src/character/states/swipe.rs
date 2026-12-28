@@ -11,7 +11,7 @@ use super::ids;
 use super::stagger_back::parse_boolean;
 use crate::character::combat::{WeaponStats, WeaponType};
 use crate::character::firearm::FirearmStats;
-use crate::character::state::cx::{BlowLanded, ObjectBlow};
+use crate::character::state::cx::{ObjectBlow, VehicleInReach, VehicleStrike, WindowInReach};
 use crate::character::state::{Param, State, StateCx, StateId, StateRef, SyncFlags};
 use crate::character::{GameCharacter, SimEvent};
 
@@ -33,7 +33,10 @@ pub fn instance<I: 'static>() -> StateRef<I> {
 /// `HitInfo` for a character target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HitInfo {
+    /// The character struck, or [`NOBODY`].
     pub target: i32,
+    /// The vehicle struck instead of a character.
+    pub vehicle: Option<i16>,
     pub dot: f32,
     pub dist_sq: f32,
     pub x: f32,
@@ -41,8 +44,24 @@ pub struct HitInfo {
     pub z: f32,
     /// `chance` (melee: 100).
     pub chance: i32,
-    /// The shut window the blow breaks on its way.
+    /// The shut window the blow breaks on its way, or the one it is for when
+    /// it is for nothing else.
     pub window: Option<pz_pathfind::mover::ObjectRef>,
+}
+
+/// The target of a blow that is not for a character.
+pub const NOBODY: i32 = i32::MIN;
+
+impl HitInfo {
+    /// A vehicle as the target.
+    pub(crate) fn on_vehicle(v: &VehicleInReach, dot: f32, dist_sq: f32, window: Option<pz_pathfind::mover::ObjectRef>) -> HitInfo {
+        HitInfo { target: NOBODY, vehicle: Some(v.id), dot, dist_sq, x: v.at[0], y: v.at[1], z: v.at[2], chance: 100, window }
+    }
+
+    /// A window as the target.
+    pub(crate) fn on_window(w: &WindowInReach) -> HitInfo {
+        HitInfo { target: NOBODY, vehicle: None, dot: 1.0, dist_sq: w.dist_sq, x: w.at[0], y: w.at[1], z: w.at[2], chance: 0, window: Some(w.window) }
+    }
 }
 
 /// `AttackVars` (melee part).
@@ -170,14 +189,29 @@ impl<I: 'static> GameCharacter<I> {
         self.vars.last_hit_count = hit_count;
         let mut split = 1;
         let mut process_condition_loss = false;
+        // `ignoreTreeWindowHit`: somebody took the blow.
+        let mut somebody = false;
         let types = &chars.sim.body_part_types;
         for h in &hits {
+            if h.target == NOBODY && h.vehicle.is_none() {
+                self.strike_window_alone(cx, &w, weapon_item.as_ref(), h);
+                continue;
+            }
             if let Some(window) = h.window {
                 cx.world.smash_window_ahead(window);
             }
             let hit = cx.ctx.rand_next(100) <= h.chance;
             if !hit {
                 continue;
+            }
+            if let Some(vehicle) = h.vehicle {
+                let distance = ((h.x - self.vars.x).powi(2) + (h.y - self.vars.y).powi(2)).sqrt();
+                let (damage, _) = self.melee_damage_split(sm, chars, cx.ctx, &w, split, distance)?;
+                self.blow_noises(cx.ctx);
+                if self.strike_vehicle(cx, &w, weapon_item.as_ref(), vehicle, damage, None)? {
+                    process_condition_loss = true;
+                }
+                break;
             }
             let Some(t) = cx.world.character_mut(h.target) else { continue };
             let (tx, ty) = (t.vars.x, t.vars.y);
@@ -222,12 +256,7 @@ impl<I: 'static> GameCharacter<I> {
                 self.attack_vars.close_kill = true;
             } else {
                 self.attack_vars.close_kill = false;
-                self.add_world_sound_unless_invisible(cx.ctx, 8, 8, false);
-                if cx.ctx.rand_next(3) == 0 || (self.vars.aim_at_floor && self.vars.do_shove) {
-                    self.add_world_sound_unless_invisible(cx.ctx, 10, 10, false);
-                } else if cx.ctx.rand_next(7) == 0 {
-                    self.add_world_sound_unless_invisible(cx.ctx, 16, 16, false);
-                }
+                self.blow_noises(cx.ctx);
             }
             let close_kill = self.attack_vars.close_kill;
             let behind = {
@@ -301,28 +330,108 @@ impl<I: 'static> GameCharacter<I> {
             self.apply_melee_endurance_loss(sm, chars, &w, health, close_killed, damage)?;
             cx.ctx.event(SimEvent::WeaponHitXp { target: h.target, damage: damage_split });
             process_condition_loss = true;
+            somebody = true;
             self.process_maintenance_check(cx, &w, false)?;
             if dead {
                 self.stats.remove(&chars.sim.character_stats.field("STRESS")?, 0.02);
             }
         }
-        // `CheckObjectHit(owner, weapon)`: nobody was in the way.
-        let at_objects = hits.is_empty() && !w.bare_hands && !w.ranged && !self.attack_vars.do_shove && !self.vars.aim_at_floor;
-        if let Some(item) = weapon_item.as_ref().filter(|_| at_objects) {
-            let landed = cx.world.swing_at_objects(self, &ObjectBlow::of(sm, item));
-            if landed != BlowLanded::Nothing {
-                let tree = landed == BlowLanded::Tree;
-                process_condition_loss = true;
-                self.process_maintenance_check(cx, &w, tree)?;
-                if tree {
-                    cx.ctx.event(SimEvent::WeaponHitTree);
-                }
-            }
+        if !somebody && self.swing_at_what_is_ahead(cx, &w, weapon_item.as_ref())? {
+            process_condition_loss = true;
         }
         let process = self.check_for_condition_loss(&w, process_condition_loss);
         LOWER_CONDITION.set(&mut self.state.params, process);
         ATTACKED.set(&mut self.state.params, true);
         Ok(())
+    }
+
+    /// How far a blow is heard.
+    pub(crate) fn blow_noises(&self, ctx: &dyn crate::SimContext) {
+        self.add_world_sound_unless_invisible(ctx, 8, 8, false);
+        if ctx.rand_next(3) == 0 || (self.vars.aim_at_floor && self.vars.do_shove) {
+            self.add_world_sound_unless_invisible(ctx, 10, 10, false);
+        } else if ctx.rand_next(7) == 0 {
+            self.add_world_sound_unless_invisible(ctx, 16, 16, false);
+        }
+    }
+
+    /// What the weapon does to what is not a character, in these hands.
+    fn object_blow(&self, sm: &pz_scripts::ScriptManager, chars: &crate::Characters, w: &WeaponStats, item: &InventoryItem) -> ObjectBlow {
+        let mut blow = ObjectBlow::of(sm, item);
+        blow.bare_hands = w.bare_hands;
+        blow.pierces = self.goes_between_boards(sm, w, Some(item));
+        blow.on_doors = ObjectBlow::strength_on_doors(self.perk_level(chars.perks.constant("Strength").as_ref()));
+        if w.is_of_category(sm, "AXE") && self.has_trait(sm, "AXEMAN").unwrap_or(false) {
+            blow.tree_damage = (blow.tree_damage as f32 * 1.5) as i32;
+        }
+        blow
+    }
+
+    /// `processIsoBarricade`, `processIsoWindow` and
+    /// `processIsoBarricadeOpposite`: a blow for a window and nobody else.
+    pub(crate) fn strike_window_alone(&mut self, cx: &mut StateCx<'_, I>, w: &WeaponStats, item: Option<&InventoryItem>, h: &HitInfo) {
+        let (Some(window), Some(item)) = (h.window, item) else { return };
+        let blow = self.object_blow(cx.sm, cx.chars, w, item);
+        cx.world.strike_window(self, window, &blow);
+    }
+
+    /// `hitVehicle.processHit(owner, weapon, damage)` and what it costs the
+    /// weapon. `false` when no part of the vehicle took it.
+    pub(crate) fn strike_vehicle(
+        &mut self,
+        cx: &mut StateCx<'_, I>,
+        w: &WeaponStats,
+        item: Option<&InventoryItem>,
+        vehicle: i16,
+        damage: f32,
+        shot: Option<([f32; 3], [f32; 3])>,
+    ) -> ScriptResult<bool> {
+        let door_damage = item.map_or(0, |item| ObjectBlow::of(cx.sm, item).door_damage);
+        let from = [self.vars.x, self.vars.y, self.vars.z];
+        let Some(struck) = cx.world.strike_vehicle(vehicle, &VehicleStrike { from, damage, door_damage, shot }) else { return Ok(false) };
+        cx.ctx.event(SimEvent::ObstacleSound {
+            name: struck.sound().into(),
+            parameter: "VehicleHitLocation",
+            value: struck.side as f32,
+            movement_speed: false,
+        });
+        self.process_maintenance_check(cx, w, false)?;
+        Ok(true)
+    }
+
+    /// `processTreeHit` and `CheckObjectHit(owner, weapon)`: nobody was in
+    /// the way of the blow. Whether it landed on anything.
+    pub(crate) fn swing_at_what_is_ahead(&mut self, cx: &mut StateCx<'_, I>, w: &WeaponStats, item: Option<&InventoryItem>) -> ScriptResult<bool> {
+        let Some(item) = item.filter(|_| !self.vars.aim_at_floor) else { return Ok(false) };
+        let blow = self.object_blow(cx.sm, cx.chars, w, item);
+        let landed = cx.world.swing_at_objects(self, &blow);
+        for (name, value) in &landed.sounds {
+            cx.ctx.event(SimEvent::ObstacleSound { name: name.clone(), parameter: "MeleeHitSurface", value: *value, movement_speed: false });
+        }
+        if !landed.on_something() {
+            return Ok(false);
+        }
+        if landed.doors > 0 {
+            let fitness = self.perk_level(cx.chars.perks.constant("Fitness").as_ref());
+            let effort = ObjectBlow::effort_on_doors(fitness) * landed.doors as f32 * cx.ctx.thirty_fps_multiplier();
+            let effort = if self.has_trait(cx.sm, "JOGGER").unwrap_or(false) { effort * 0.9 } else { effort };
+            self.stats.remove(&cx.chars.sim.character_stats.field("ENDURANCE")?, effort);
+        }
+        if landed.tree {
+            if !landed.object {
+                self.process_maintenance_check(cx, w, true)?;
+                cx.ctx.event(SimEvent::WeaponHitTree);
+            }
+            if let Some(weapon) = self.items.item(w.id) {
+                let skill = self.weapon_level(cx.sm, cx.chars);
+                let multiplier = if crate::character::items::has_tag(cx.sm, item, "CHOP_TREE") { 2.0 } else { 1.0 };
+                cx.ctx.event(SimEvent::WeaponWear { weapon, skill, multiplier, care: true });
+            }
+        }
+        if landed.object {
+            self.process_maintenance_check(cx, w, false)?;
+        }
+        Ok(true)
     }
 
     /// `getHitData`'s bone checks for a blow at somebody on the floor: what
@@ -425,7 +534,7 @@ impl<I: 'static> GameCharacter<I> {
         };
         if let Some(weapon) = self.items.item(w.id).filter(|_| wears) {
             let multiplier = if self.vars.attack_type.eq_ignore_ascii_case("charge") { 1.0 / 1.5 } else { 1.0 };
-            cx.ctx.event(SimEvent::WeaponWear { weapon, multiplier, care: true });
+            cx.ctx.event(SimEvent::WeaponWear { weapon, skill: 0, multiplier, care: true });
         }
         let next_bool = |n| crate::character::body_part::next_bool(cx.ctx, n);
         if next_bool(2) && !(self.vars.aim_at_floor && self.vars.do_shove) {

@@ -248,13 +248,19 @@ fn weapon_hit(c: &mut NativeCall<'_>) -> LuaResult<usize> {
         ObjectKind::Tree(_)
     );
     let thumper = crate::world_actions::thumper_of(&actor)?;
-    crate::world_actions::act(c.thread, Some(&actor), |a| {
+    let sounds = crate::world_actions::act(c.thread, Some(&actor), |a| {
+        let mut landed = pz_characters::character::state::cx::BlowLanded::default();
         if tree {
-            a.blow_on_tree(target, &thumper, &blow)
+            a.blow_on_tree(target, &thumper, !thumper.zombie, &blow, &mut landed);
         } else {
-            a.blow_on(target, &thumper, true, &blow)
+            landed = a.blow_on(target, &thumper, !thumper.zombie, &blow);
         }
+        landed.sounds
     })?;
+    for (name, value) in sounds.unwrap_or_default() {
+        let sound = pz_characters::character::SimEvent::ObstacleSound { name, parameter: "MeleeHitSurface", value, movement_speed: false };
+        crate::bind_eat::apply_audio_event(&actor, &sound)?;
+    }
     if tree {
         fire_event(c.thread, "OnWeaponHitTree", &[owner, weapon]);
     }

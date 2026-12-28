@@ -2069,6 +2069,7 @@ impl IsoWorld {
 
 pub(crate) mod contact;
 mod sounds;
+pub(crate) mod struck;
 mod thump;
 pub(crate) use thump::{aim_of, thump, thump_info};
 #[cfg(test)]
