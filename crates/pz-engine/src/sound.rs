@@ -69,13 +69,8 @@ impl OptionVolumes {
     }
 }
 
-/// Build the studio, start output and install the shared sound system.
-/// Returns the output stream, which plays for as long as it is kept.
-/// On failure the sound system stays silent and the error is returned.
-pub fn install(game_dir: &Path, cache_dir: &Path, fs: Rc<RefCell<pz_fs::GameFs>>, core: &pz_core::core::Core) -> Result<Sound, String> {
-    if core.sound_disabled {
-        return Err("sound disabled".into());
-    }
+/// A studio with the game's sound banks.
+fn studio_with_banks(game_dir: &Path) -> Arc<Mutex<pz_audio::studio::Studio>> {
     let mut studio = pz_audio::studio::Studio::new(Default::default());
     for path in pz_audio::startup_bank_paths(game_dir) {
         // A single bank failure does not disable the other native banks.
@@ -93,7 +88,17 @@ pub fn install(game_dir: &Path, cache_dir: &Path, fs: Rc<RefCell<pz_fs::GameFs>>
         println!("music: {line}");
     }
     println!("audio: not read: {:?}", studio.unread());
-    let studio = Arc::new(Mutex::new(studio));
+    Arc::new(Mutex::new(studio))
+}
+
+/// Build the studio, start output and install the shared sound system.
+/// Returns the output stream, which plays for as long as it is kept.
+/// On failure the sound system stays silent and the error is returned.
+pub fn install(game_dir: &Path, cache_dir: &Path, fs: Rc<RefCell<pz_fs::GameFs>>, core: &pz_core::core::Core) -> Result<Sound, String> {
+    if core.sound_disabled {
+        return Err("sound disabled".into());
+    }
+    let studio = studio_with_banks(game_dir);
     let output = pz_audio::output::Output::start(studio.clone(), pz_jobs::raise_priority)?;
     println!("audio: playing on {:?}, {} Hz, {} channels, {:?}", output.device_name, output.device_rate, output.device_channels, output.device_format);
     let sound = Sound { output, studio: studio.clone(), said: Instant::now(), times: 0 };
@@ -101,6 +106,16 @@ pub fn install(game_dir: &Path, cache_dir: &Path, fs: Rc<RefCell<pz_fs::GameFs>>
     let count = backend.parameter_count();
     install_system(Box::new(backend), count, cache_dir, fs, core);
     Ok(sound)
+}
+
+/// Records in `file` what would be heard, in place of playing it.
+pub fn install_recording(file: &Path, game_dir: &Path, cache_dir: &Path, fs: Rc<RefCell<pz_fs::GameFs>>, core: &pz_core::core::Core) -> std::io::Result<pz_audio::output::Recorder> {
+    let studio = studio_with_banks(game_dir);
+    let recorder = pz_audio::output::Recorder::start(studio.clone(), file)?;
+    let backend = backend_with_game_fs(studio, fs.clone());
+    let count = backend.parameter_count();
+    install_system(Box::new(backend), count, cache_dir, fs, core);
+    Ok(recorder)
 }
 
 /// Writes in `file` every sound the game asks for, in place of playing it.

@@ -115,6 +115,70 @@ fn mix_ahead(studio: &Mutex<Studio>, ring: &Ring) {
     }
 }
 
+/// The mix written in a `.wav` as the game goes on, without a device: what
+/// would be heard, to look at it.
+pub struct Recorder {
+    studio: Arc<Mutex<Studio>>,
+    limiter: Limiter,
+    file: std::io::BufWriter<std::fs::File>,
+    /// Seconds asked for and not mixed yet.
+    owed: f64,
+    frames: u32,
+}
+
+impl Recorder {
+    pub fn start(studio: Arc<Mutex<Studio>>, path: &std::path::Path) -> std::io::Result<Recorder> {
+        let mut r = Recorder {
+            studio,
+            limiter: Limiter::new(80.0, -0.3, 0.0, true),
+            file: std::io::BufWriter::new(std::fs::File::create(path)?),
+            owed: 0.0,
+            frames: 0,
+        };
+        r.header()?;
+        Ok(r)
+    }
+
+    /// 48 kHz stereo in 32-bit floats: nothing is cut on its way.
+    fn header(&mut self) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom, Write};
+        let data = self.frames.saturating_mul(8);
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(b"RIFF")?;
+        self.file.write_all(&data.saturating_add(36).to_le_bytes())?;
+        self.file.write_all(b"WAVEfmt ")?;
+        self.file.write_all(&16u32.to_le_bytes())?;
+        self.file.write_all(&3u16.to_le_bytes())?;
+        self.file.write_all(&2u16.to_le_bytes())?;
+        self.file.write_all(&SAMPLE_RATE.to_le_bytes())?;
+        self.file.write_all(&(SAMPLE_RATE * 8).to_le_bytes())?;
+        self.file.write_all(&8u16.to_le_bytes())?;
+        self.file.write_all(&32u16.to_le_bytes())?;
+        self.file.write_all(b"data")?;
+        self.file.write_all(&data.to_le_bytes())?;
+        self.file.seek(SeekFrom::End(0))?;
+        Ok(())
+    }
+
+    /// Mixes what is heard in the next `seconds`.
+    pub fn advance(&mut self, seconds: f64) -> std::io::Result<()> {
+        use std::io::Write;
+        self.owed += seconds.clamp(0.0, 1.0);
+        let block_seconds = BLOCK as f64 / f64::from(SAMPLE_RATE);
+        let mut block = vec![0f32; BLOCK * 2];
+        while self.owed >= block_seconds {
+            self.owed -= block_seconds;
+            block.fill(0.0);
+            hold(&self.studio).mix(&mut block);
+            self.limiter.process(&mut block, 2);
+            for s in &block { self.file.write_all(&s.to_le_bytes())?; }
+            self.frames += BLOCK as u32;
+        }
+        // The file is good at any moment, however the game ends.
+        self.header()
+    }
+}
+
 /// How the output has done since it was last asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Health {

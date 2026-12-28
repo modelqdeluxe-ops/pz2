@@ -168,6 +168,8 @@ struct App {
     gamepads: Option<pz_input::gamepads::Gamepads>,
     /// The audio device stream (windowed runs only).
     audio: Option<crate::sound::Sound>,
+    /// What is heard goes to a file (`PZ_SOUND_WAV`).
+    recording: Option<pz_audio::output::Recorder>,
     option_volumes: crate::sound::OptionVolumes,
     /// `UI3DModel` avatars (installed at boot).
     ui_models: Option<Rc<RefCell<crate::ui_models::UiModels>>>,
@@ -240,6 +242,7 @@ pub fn run(launch: Launch, display: Display) -> crate::failure::EngineResult<()>
         stats: FrameStats::new(Instant::now()),
         gamepads: None,
         audio: None,
+        recording: None,
         option_volumes: Default::default(),
         ui_models: None,
     };
@@ -368,6 +371,11 @@ impl App {
         if let Some(file) = std::env::var_os("PZ_SOUND_TRACE") {
             if let Err(e) = crate::sound::install_trace(file.as_ref(), &self.launch.cache_dir, fs.clone(), &self.core.borrow()) {
                 eprintln!("sound: {e}");
+            }
+        } else if let Some(file) = std::env::var_os("PZ_SOUND_WAV") {
+            match crate::sound::install_recording(file.as_ref(), &self.launch.game_dir, &self.launch.cache_dir, fs.clone(), &self.core.borrow()) {
+                Ok(r) => self.recording = Some(r),
+                Err(e) => eprintln!("sound: {e}"),
             }
         } else if self.window.is_some() {
             match crate::sound::install(
@@ -1033,6 +1041,7 @@ fn headless_app(launch: Launch) -> crate::failure::EngineResult<App> {
         stats: FrameStats::new(Instant::now()),
         gamepads: None,
         audio: None,
+        recording: None,
         option_volumes: Default::default(),
         ui_models: None,
     })
@@ -1101,6 +1110,10 @@ fn run_frames(app: &mut App, frames: u32) -> bool {
         app.last_frame = Instant::now() - Duration::from_millis(step);
         if !app.advance_frame() {
             return false;
+        }
+        if let Some(Err(error)) = app.recording.as_mut().map(|r| r.advance(step as f64 / 1000.0)) {
+            eprintln!("PZ_SOUND_WAV: {error}");
+            app.recording = None;
         }
         if timed.is_some() {
             // A software graphics card would take the cores of the next frame.
