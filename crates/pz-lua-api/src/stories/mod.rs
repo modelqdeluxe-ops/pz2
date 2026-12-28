@@ -12,6 +12,7 @@ mod rats;
 mod roads;
 mod rooms;
 mod stage;
+pub(crate) use stage::{is_for_kids, MANY_ROOMS};
 mod stash;
 mod tables;
 #[cfg(test)]

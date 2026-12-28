@@ -291,47 +291,7 @@ pub fn register(thread: &mut Thread) {
     register_tracks_type(thread);
 }
 
-/// Restores `meta.__index` to its method table before a repeat `expose_class`
-/// call (e.g. when `register_all` runs more than once on the same thread).
-fn prepare_field_class(thread: &Thread, fqn: &str) {
-    if let Value::Table(meta) = thread.class_metatables.get_str(fqn) {
-        if let Value::Table(methods) = meta.get_str("__pz_methods") {
-            meta.set_str("__index", methods);
-        }
-    }
-}
-
-fn install_field_index(
-    thread: &Thread,
-    fqn: &str,
-    methods: TableRef,
-    lookup: impl Fn(&mut NativeCall<'_>, &str) -> LuaResult<Value> + 'static,
-) {
-    if let Value::Table(meta) = thread.class_metatables.get_str(fqn) {
-        meta.set_str("__pz_methods", methods.clone());
-        meta.set_str(
-            "__index",
-            Value::Native(pz_kahlua::NativeFunction::new(
-                "__index",
-                move |c: &mut NativeCall<'_>| {
-                    let key = c.arg(1);
-                    let found = methods.rawget(&key);
-                    if !found.is_nil() {
-                        return Ok(c.push(found));
-                    }
-                    let Some(name) = key.as_str() else {
-                        return Ok(c.push(Value::Nil));
-                    };
-                    let val = lookup(c, name)?;
-                    Ok(c.push(val))
-                },
-            )),
-        );
-    }
-}
-
 fn register_animal_definitions(thread: &mut Thread) {
-    prepare_field_class(thread, ANIMAL_DEFINITIONS_CLASS);
     let b = expose_class(thread, ANIMAL_DEFINITIONS_CLASS, None);
     b.ctor(|c| Ok(c.push(def_value(AnimalDefinitions::default()))));
     b.static_fn("loadAnimalDefinitions", |c| {
@@ -461,8 +421,7 @@ fn register_animal_definitions(thread: &mut Thread) {
     });
 
     // Public Java field access via __index fallback after method lookup.
-    let methods = b.methods.clone();
-    install_field_index(thread, ANIMAL_DEFINITIONS_CLASS, methods, |c, name| {
+    b.fields(|c, name| {
         let o = this::<LuaAnimalDefinitions>(c)?;
         let d = &o.as_any().downcast_ref::<LuaAnimalDefinitions>().unwrap().0;
         Ok(animal_def_field(d, name))
@@ -554,7 +513,6 @@ fn animal_def_field(d: &AnimalDefinitions, name: &str) -> Value {
 }
 
 fn register_animal_breed(thread: &mut Thread) {
-    prepare_field_class(thread, ANIMAL_BREED_CLASS);
     let b = expose_class(thread, ANIMAL_BREED_CLASS, None);
     b.ctor(|c| Ok(c.push(breed_value(AnimalBreed::default()))));
     b.method("getName", |c| {
@@ -630,8 +588,7 @@ fn register_animal_breed(thread: &mut Thread) {
         Ok(0)
     });
 
-    let methods = b.methods.clone();
-    install_field_index(thread, ANIMAL_BREED_CLASS, methods, |c, name| {
+    b.fields(|c, name| {
         let o = this::<LuaAnimalBreed>(c)?;
         let br = o.as_any().downcast_ref::<LuaAnimalBreed>().unwrap().0.borrow();
         let val = match name {
@@ -664,7 +621,6 @@ fn register_animal_breed(thread: &mut Thread) {
 }
 
 fn register_breed_sound(thread: &mut Thread) {
-    prepare_field_class(thread, ANIMAL_BREED_SOUND_CLASS);
     let b = expose_class(thread, ANIMAL_BREED_SOUND_CLASS, None);
     b.ctor(|c| Ok(c.push(sound_value(BreedSound::default()))));
     b.method("isIntervalValid", |c| {
@@ -672,8 +628,7 @@ fn register_breed_sound(thread: &mut Thread) {
         let s = &o.as_any().downcast_ref::<LuaBreedSound>().unwrap().0;
         Ok(c.push(Value::Bool(s.is_interval_valid())))
     });
-    let methods = b.methods.clone();
-    install_field_index(thread, ANIMAL_BREED_SOUND_CLASS, methods, |c, name| {
+    b.fields(|c, name| {
         let o = this::<LuaBreedSound>(c)?;
         let s = &o.as_any().downcast_ref::<LuaBreedSound>().unwrap().0;
         let val = match name {
@@ -690,7 +645,6 @@ fn register_breed_sound(thread: &mut Thread) {
 }
 
 fn register_grow_stage(thread: &mut Thread) {
-    prepare_field_class(thread, ANIMAL_GROW_STAGE_CLASS);
     let b = expose_class(thread, ANIMAL_GROW_STAGE_CLASS, None);
     b.ctor(|c| Ok(c.push(stage_value(AnimalGrowStage::default()))));
     b.method("getAgeToGrow", |c| {
@@ -699,8 +653,7 @@ fn register_grow_stage(thread: &mut Thread) {
         let gene = age_to_grow_gene_from_arg(&c.arg(1));
         Ok(c.push(Value::Num(st.age_to_grow_for(gene) as f64)))
     });
-    let methods = b.methods.clone();
-    install_field_index(thread, ANIMAL_GROW_STAGE_CLASS, methods, |c, name| {
+    b.fields(|c, name| {
         let o = this::<LuaAnimalGrowStage>(c)?;
         let st = &o.as_any().downcast_ref::<LuaAnimalGrowStage>().unwrap().0;
         let val = match name {
@@ -793,11 +746,9 @@ fn register_tracks_definitions(thread: &mut Thread) {
 }
 
 fn register_tracks_type(thread: &mut Thread) {
-    prepare_field_class(thread, ANIMAL_TRACKS_TYPE_CLASS);
     let b = expose_class(thread, ANIMAL_TRACKS_TYPE_CLASS, None);
     b.ctor(|c| Ok(c.push(tracks_type_value(AnimalTracksType::default()))));
-    let methods = b.methods.clone();
-    install_field_index(thread, ANIMAL_TRACKS_TYPE_CLASS, methods, |c, name| {
+    b.fields(|c, name| {
         let o = this::<LuaAnimalTracksType>(c)?;
         let t = &o.as_any().downcast_ref::<LuaAnimalTracksType>().unwrap().0;
         let val = match name {

@@ -288,6 +288,8 @@ impl<'a> RecipeData<'a> {
                 if self.st.used_items.contains(&k) || used.contains(&k) {
                     continue;
                 }
+                let litres = |item: &dyn CraftItem| -> LuaResult<f32> { Ok(item.fluid_container()?.map_or(0.0, |f| f.amount)) };
+                let before = if from_fluid && !test { litres(item)? } else { 0.0 };
                 if !self.consume_input_item(input, k, on_test, with_cache, test)? {
                     continue;
                 }
@@ -310,14 +312,13 @@ impl<'a> RecipeData<'a> {
                 }
                 let mut uses = (uses - queued).max(0.0);
                 let mut scaled = uses / script.relative_scale(&item.full_type());
-                // A fluid `ConsumeFromItem` line counts the item's fluid
-                // over the queued amount. (Consuming one is not ported:
-                // `consume_input_item` has failed for it.)
+                // Of a line that takes a fluid, what counts is the fluid: what
+                // there is over the queued amount or, when it is really made,
+                // what was poured.
                 if from_fluid {
-                    let Some(fc) = item.fluid_container()? else {
-                        return Err(LuaError::runtime("java.lang.NullPointerException"));
-                    };
-                    uses = (fc.amount - queued).max(0.0);
+                    let now = litres(item)?;
+                    let kept = from.is_some_and(|f| f.is_keep());
+                    uses = if test { (now - queued).max(0.0) } else if kept { now } else { before - now };
                     scaled = uses;
                 }
                 let uses = scaled.min(uses);

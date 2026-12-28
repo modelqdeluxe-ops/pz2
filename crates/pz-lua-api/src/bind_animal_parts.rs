@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use pz_characters::pz_animals::parts::{self, AnimalPart};
 use pz_kahlua::value::LuaObject;
-use pz_kahlua::{LuaError, NativeFunction, Thread, Value};
+use pz_kahlua::{LuaError, Thread, Value};
 
 use crate::bind_java_util::list_value;
 use crate::expose::{expose_class, str_arg, with_this};
@@ -35,18 +35,6 @@ fn parts_list(v: Vec<AnimalPart>) -> Value {
 }
 
 pub fn register(thread: &mut Thread) {
-    // Repeat-register_all safe guard when replacing __index with a native lookup fn.
-    if let Some(meta) = thread
-        .class_metatables
-        .get_str(ANIMAL_PART_CLASS)
-        .as_table()
-        .cloned()
-    {
-        if let Value::Table(methods) = meta.get_str("__pz_methods") {
-            meta.set_str("__index", methods);
-        }
-    }
-
     let part = expose_class(thread, ANIMAL_PART_CLASS, Some("java.lang.Object"));
     part.static_fn("new", |c| {
         let p = match c.arg(0) {
@@ -72,38 +60,15 @@ pub fn register(thread: &mut Thread) {
         Ok(c.push(v as f64))
     });
 
-    // Public Java fields (`item`, `minNb`, `maxNb`, `nb`) via __index fallback.
-    if let Some(meta) = thread
-        .class_metatables
-        .get_str(ANIMAL_PART_CLASS)
-        .as_table()
-        .cloned()
-    {
-        if let Some(methods) = meta.get_str("__index").as_table().cloned() {
-            meta.set_str("__pz_methods", methods.clone());
-            meta.set_str(
-                "__index",
-                Value::Native(NativeFunction::new("__index", move |c| {
-                    let key = c.arg(1);
-                    let m = methods.rawget(&key);
-                    if !m.is_nil() {
-                        return Ok(c.push(m));
-                    }
-                    let Some(name) = key.as_str() else {
-                        return Ok(c.push(Value::Nil));
-                    };
-                    let val = with_this::<LuaAnimalPart, _>(c, |p| match name {
-                        "item" => p.0.item.as_deref().map_or(Value::Nil, Value::str),
-                        "minNb" => Value::Num(p.0.min_nb as f64),
-                        "maxNb" => Value::Num(p.0.max_nb as f64),
-                        "nb" => Value::Num(p.0.nb as f64),
-                        _ => Value::Nil,
-                    })?;
-                    Ok(c.push(val))
-                })),
-            );
-        }
-    }
+    part.fields(|c, name| {
+        with_this::<LuaAnimalPart, _>(c, |p| match name {
+            "item" => p.0.item.as_deref().map_or(Value::Nil, Value::str),
+            "minNb" => Value::Num(p.0.min_nb as f64),
+            "maxNb" => Value::Num(p.0.max_nb as f64),
+            "nb" => Value::Num(p.0.nb as f64),
+            _ => Value::Nil,
+        })
+    });
 
     let defs = expose_class(thread, ANIMAL_PARTS_DEFS_CLASS, Some("java.lang.Object"));
     defs.static_fn("getLeather", |c| {

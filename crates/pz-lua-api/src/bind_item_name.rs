@@ -38,17 +38,26 @@ pub fn blood_level(item: &InventoryItem, assets: Option<&ItemAssets>) -> f32 {
     match &item.kind {
         ItemKind::Weapon(w) => w.blood_level,
         ItemKind::Clothing(c) | ItemKind::AlarmClockClothing(c, _) => c.blood_level,
-        ItemKind::Container(_) => {
-            let (Some(names), Some(a)) = (item.get_blood_clothing_type(), assets) else {
-                return 0.0;
-            };
-            let parts = a.blood_clothing_types.covered_parts_of(names);
-            parts.iter().fold(0.0f32, |t, &p| {
-                t + item.visual.as_ref().map_or(0.0, |v| v.get_blood(p))
-            })
-        }
+        ItemKind::Container(_) => stains_of_bag(item, assets, |v, p| v.get_blood(p)),
         _ => 0.0,
     }
+}
+
+/// `InventoryContainer.getDirtiness()`.
+pub fn dirt_of_bag(item: &InventoryItem, assets: Option<&ItemAssets>) -> f32 {
+    stains_of_bag(item, assets, |v, p| v.get_dirt(p))
+}
+
+/// What the parts of the body that a bag covers add up to.
+fn stains_of_bag(
+    item: &InventoryItem,
+    assets: Option<&ItemAssets>,
+    of: impl Fn(&pz_inventory::visual::ItemVisual, usize) -> f32,
+) -> f32 {
+    let (Some(names), Some(a), Some(looks)) = (item.get_blood_clothing_type(), assets, &item.visual) else {
+        return 0.0;
+    };
+    a.blood_clothing_types.covered_parts_of(names).iter().map(|&p| of(looks, p)).sum()
 }
 
 fn attribute_f32(v: &AttributeValue) -> Option<f32> {

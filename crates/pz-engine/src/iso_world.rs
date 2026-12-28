@@ -922,13 +922,14 @@ impl IsoWorld {
                     return Some(SquareLighting {
                         light_level: pz_lighting::jni::light_level2(0),
                         mean: pz_lighting::jni::light_level2(0),
+                        rgb: [pz_lighting::jni::light_level2(0); 3],
                         vis: 0,
                     });
                 }
                 let render = render.upgrade()?;
                 let render = render.try_borrow().ok()?;
                 let light = render.as_ref()?.lighting.square_light(player, x, y, z)?;
-                Some(SquareLighting { light_level: light.light_level_value(), mean: light.light_mean(), vis: light.vis })
+                Some(SquareLighting { light_level: light.light_level_value(), mean: light.light_mean(), rgb: light.rgb(), vis: light.vis })
             },
         )));
         let render = Rc::downgrade(&self.render);

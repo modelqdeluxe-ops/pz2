@@ -377,6 +377,45 @@ pub fn register(thread: &mut Thread) {
         })?;
         Ok(c.push(r))
     });
+    p.method("getPropertyNames", |c| {
+        let names = with_props(c, |_, alias, props| {
+            Ok(props.property_pairs(alias).into_iter().map(|(name, _)| Value::str(name)).collect())
+        })?;
+        Ok(c.push(crate::bind_java_util::list_value(names)))
+    });
+    p.method("getFlagsList", |c| {
+        let flags = with_props(c, |tables, _, props| {
+            let names = props.flags_list(tables).into_iter().map(|f| tables.flag_name(f).to_string());
+            Ok(names.collect::<Vec<_>>())
+        })?;
+        let flags = flags.iter().map(|n| crate::expose::enum_value(crate::bind_iso_enums::ISO_FLAG_TYPE, n)).collect();
+        Ok(c.push(crate::bind_java_util::list_value(flags)))
+    });
+    // What its surface is like, for whoever puts something on it.
+    type Surface = fn(&pz_world::sprite::SurfaceInfo) -> Value;
+    const SURFACE: [(&str, Surface); 8] = [
+        ("getSurface", |s| s.surface.into()),
+        ("isSurfaceOffset", |s| s.is_surface_offset.into()),
+        ("isTable", |s| s.is_table.into()),
+        ("isTableTop", |s| s.is_table_top.into()),
+        ("getStackReplaceTileOffset", |s| s.stack_replace_tile_offset.into()),
+        ("getItemHeight", |s| s.item_height.into()),
+        ("getSlopedSurfaceHeightMin", |s| s.sloped_surface_height_min.into()),
+        ("getSlopedSurfaceHeightMax", |s| s.sloped_surface_height_max.into()),
+    ];
+    for (name, of) in SURFACE {
+        p.method(name, move |c| {
+            let v = with_props(c, |_, alias, props| Ok(of(&props.surface_info(alias))))?;
+            Ok(c.push(v))
+        });
+    }
+    p.method("Clear", |c| {
+        self_sprite(c, true)?.edit(|_, _, s| {
+            s.properties = PropertyContainer::default();
+            Ok(())
+        })?;
+        Ok(0)
+    });
     // `get(String)` / `get(IsoPropertyType)`.
     p.method("get", |c| {
         let v = with_props(c, |_, alias, props| {

@@ -525,19 +525,25 @@ fn consume_item_tests(
         if !ok {
             return Ok(false);
         }
-        let mut sample = None;
+        let mut sample = Vec::new();
         // Really made: the uses or the litres leave the item, unless the
         // line only needs them there.
         if !test && !from.is_keep() {
             match from.resource_type() {
-                ResourceType::Fluid => sample = Some(item.take_fluid(poured - already)?),
+                ResourceType::Fluid => sample = item.take_fluid(poured - already)?,
                 ResourceType::Item | ResourceType::Energy => item.take_uses((from.amount() as i32).max(1)),
                 ResourceType::Any => {}
             }
         }
         if let Some(c) = cache {
             c.fluid_consumed = poured;
-            c.fluid_sample = sample.unwrap_or_default();
+            // `combineWith`: what each item of the line gave.
+            for one in sample {
+                match c.fluid_sample.iter_mut().find(|s| s.fluid == one.fluid) {
+                    Some(same) => same.amount += one.amount,
+                    None => c.fluid_sample.push(one),
+                }
+            }
         }
     }
     if input.has_create_to_item() {

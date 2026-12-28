@@ -41,14 +41,14 @@ pub(crate) fn set_room_light((x, y, z): (i32, i32, i32), on: bool) {
     }
 }
 
-fn room_arg(c: &NativeCall<'_>) -> LuaResult<RoomIdx> {
+pub(super) fn room_arg(c: &NativeCall<'_>) -> LuaResult<RoomIdx> {
     match key_of(&c.arg(0))? {
         Key::IsoRoom(room) => Ok(room),
         _ => Err(wrong(c, 0, "zombie.iso.areas.IsoRoom")),
     }
 }
 
-fn building_arg(c: &NativeCall<'_>) -> LuaResult<BuildingIdx> {
+pub(super) fn building_arg(c: &NativeCall<'_>) -> LuaResult<BuildingIdx> {
     match key_of(&c.arg(0))? {
         Key::IsoBuilding(building) => Ok(building),
         _ => Err(wrong(c, 0, "zombie.iso.areas.IsoBuilding")),

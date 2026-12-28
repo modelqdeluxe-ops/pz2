@@ -179,6 +179,11 @@ impl SquareLight {
         self.light_info.mean_rgb()
     }
 
+    /// `lightInfo()`.
+    pub fn rgb(&self) -> [f32; 3] {
+        [self.light_info.r, self.light_info.g, self.light_info.b]
+    }
+
     /// `IsoGridSquare.getLightLevel(playerIndex)` for a player index
     /// (`PZMath.max(r, g, b)` of `lightInfo()`).
     pub fn light_level_value(&self) -> f32 {

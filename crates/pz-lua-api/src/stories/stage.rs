@@ -954,7 +954,7 @@ impl<'t> Stage<'t> {
 /// Buildings with more rooms than this have no story of their own.
 pub(crate) const MANY_ROOMS: usize = 500;
 
-fn is_for_kids(sprite: &str) -> bool {
+pub(crate) fn is_for_kids(sprite: &str) -> bool {
     let Some((sheet, n)) = sprite.rsplit_once('_') else { return false };
     let Ok(n) = n.parse::<i32>() else { return false };
     match sheet {

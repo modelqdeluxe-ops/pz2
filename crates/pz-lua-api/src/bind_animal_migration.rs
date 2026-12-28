@@ -169,11 +169,6 @@ pub fn register(thread: &mut Thread) {
 }
 
 fn register_migration_group_defs(thread: &mut Thread) {
-    if let Value::Table(meta) = thread.class_metatables.get_str(MIGRATION_GROUP_DEFS_CLASS) {
-        if let Value::Table(methods) = meta.get_str("__pz_methods") {
-            meta.set_str("__index", methods);
-        }
-    }
     let b = expose_class(thread, MIGRATION_GROUP_DEFS_CLASS, None);
     b.static_fn("loadMigrationsDefinitions", |c| {
         let env = c.thread.globals().clone();
@@ -233,40 +228,24 @@ fn register_migration_group_defs(thread: &mut Thread) {
         Ok(c.push(Value::str(&s)))
     });
 
-    let methods = b.methods.clone();
-    if let Value::Table(meta) = thread.class_metatables.get_str(MIGRATION_GROUP_DEFS_CLASS) {
-        meta.set_str("__pz_methods", methods.clone());
-        meta.set_str(
-            "__index",
-            Value::Native(pz_kahlua::NativeFunction::new("__index", move |c| {
-                let key = c.arg(1);
-                let found = methods.rawget(&key);
-                if !found.is_nil() {
-                    return Ok(c.push(found));
-                }
-                let Some(name) = key.as_str() else {
-                    return Ok(c.push(Value::Nil));
-                };
-                let o = this::<LuaMigrationGroupDef>(c)?;
-                let d = &o.as_any().downcast_ref::<LuaMigrationGroupDef>().unwrap().0;
-                let val = match name {
-                    "type" => opt_str(&d.type_),
-                    "minTimeBeforeSleep" => Value::Num(d.min_time_before_sleep as f64),
-                    "maxTimeBeforeSleep" => Value::Num(d.max_time_before_sleep as f64),
-                    "minTimeBeforeEat" => Value::Num(d.min_time_before_eat as f64),
-                    "maxTimeBeforeEat" => Value::Num(d.max_time_before_eat as f64),
-                    "timeToEat" => Value::Num(d.time_to_eat as f64),
-                    "timeToSleep" => Value::Num(d.time_to_sleep as f64),
-                    "minAnimal" => Value::Num(d.min_animal as f64),
-                    "maxAnimal" => Value::Num(d.max_animal as f64),
-                    "babyChance" => Value::Num(d.baby_chance as f64),
-                    "speed" => Value::Num(d.speed as f64),
-                    _ => Value::Nil,
-                };
-                Ok(c.push(val))
-            })),
-        );
-    }
+    b.fields(|c, name| {
+        let o = this::<LuaMigrationGroupDef>(c)?;
+        let d = &o.as_any().downcast_ref::<LuaMigrationGroupDef>().unwrap().0;
+        Ok(match name {
+            "type" => opt_str(&d.type_),
+            "minTimeBeforeSleep" => Value::Num(d.min_time_before_sleep as f64),
+            "maxTimeBeforeSleep" => Value::Num(d.max_time_before_sleep as f64),
+            "minTimeBeforeEat" => Value::Num(d.min_time_before_eat as f64),
+            "maxTimeBeforeEat" => Value::Num(d.max_time_before_eat as f64),
+            "timeToEat" => Value::Num(d.time_to_eat as f64),
+            "timeToSleep" => Value::Num(d.time_to_sleep as f64),
+            "minAnimal" => Value::Num(d.min_animal as f64),
+            "maxAnimal" => Value::Num(d.max_animal as f64),
+            "babyChance" => Value::Num(d.baby_chance as f64),
+            "speed" => Value::Num(d.speed as f64),
+            _ => Value::Nil,
+        })
+    });
 }
 
 fn register_animal_zone(thread: &mut Thread) {

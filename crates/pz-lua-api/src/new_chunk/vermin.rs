@@ -80,7 +80,7 @@ fn place(t: &mut Thread, at: At) -> LuaResult<Place> {
 }
 
 /// `canSpawnVermin()`. It asks for the region too, which every square has.
-fn can_live(t: &mut Thread, at: At) -> LuaResult<bool> {
+pub(crate) fn can_live(t: &mut Thread, at: At) -> LuaResult<bool> {
     Ok(!is(t, at, "isVehicleIntersecting")?
         && !is(t, at, "isWaterSquare")?
         && is(t, at, "isSolidFloor")?

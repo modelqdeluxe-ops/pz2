@@ -274,6 +274,99 @@ pub fn register_shared(thread: &mut Thread) {
         Ok(0)
     });
 
+    // What it does to all its voices at once.
+    type Each = fn(&mut pz_sound::emitter::FmodSoundEmitter, i64, &mut pz_sound::emitter::Ctx);
+    const EACH: [(&str, Each); 5] = [
+        ("stopSound", |e, h, ctx| { e.stop_sound(h, ctx); }),
+        ("stopSoundDelayRelease", |e, h, ctx| { e.stop_sound_delay_release(h, ctx); }),
+        ("stopSoundLocal", |e, h, ctx| { e.stop_sound_local(h, ctx); }),
+        ("stopOrTriggerSoundLocal", |e, h, ctx| { e.stop_or_trigger_sound_local(h, ctx); }),
+        ("triggerCue", |e, h, ctx| { e.trigger_cue(h, ctx); }),
+    ];
+    for (name, f) in EACH {
+        e.method(name, move |c| {
+            let chr = emitter_chr(c)?;
+            let h = handle_arg(c, 1);
+            for_emitters(&chr, |e, ctx| if e.is_playing(h) { f(e, h, ctx) });
+            Ok(c.push(0.0))
+        });
+    }
+    e.method("stopSoundByName", |c| {
+        let chr = emitter_chr(c)?;
+        let name = str_arg(c, 1).unwrap_or_default();
+        for_emitters(&chr, |e, ctx| { e.stop_sound_by_name(&name, ctx); });
+        Ok(c.push(0.0))
+    });
+    e.method("stopOrTriggerSoundByName", |c| {
+        let chr = emitter_chr(c)?;
+        let name = str_arg(c, 1).unwrap_or_default();
+        for_emitters(&chr, |e, ctx| e.stop_or_trigger_sound_by_name(&name, ctx));
+        Ok(0)
+    });
+    for (name, pitch) in [("setVolume", false), ("setPitch", true)] {
+        e.method(name, move |c| {
+            let chr = emitter_chr(c)?;
+            let (h, v) = (handle_arg(c, 1), num_arg(c, 2) as f32);
+            for_emitters(&chr, |e, _| if pitch { e.set_pitch(h, v) } else { e.set_volume(h, v) });
+            Ok(0)
+        });
+    }
+    e.method("setParameterValueByName", |c| {
+        let chr = emitter_chr(c)?;
+        let (h, name, v) = (handle_arg(c, 1), str_arg(c, 2).unwrap_or_default(), num_arg(c, 3) as f32);
+        for_emitters(&chr, |e, ctx| if e.is_playing(h) { e.set_parameter_value_by_name(h, &name, v, ctx); });
+        Ok(0)
+    });
+    for name in ["set", "setPos"] {
+        e.method(name, |c| {
+            let chr = emitter_chr(c)?;
+            let (x, y, z) = (num_arg(c, 1) as f32, num_arg(c, 2) as f32, num_arg(c, 3) as f32);
+            for_emitters(&chr, |e, _| e.set_pos(x, y, z));
+            Ok(0)
+        });
+    }
+    e.method("tick", |c| {
+        let chr = emitter_chr(c)?;
+        for_emitters(&chr, |e, ctx| e.tick(ctx));
+        Ok(0)
+    });
+    e.method("hasSustainPoints", |c| {
+        let chr = emitter_chr(c)?;
+        let (h, mut v) = (handle_arg(c, 1), false);
+        for_emitters(&chr, |e, ctx| v |= e.is_playing(h) && e.has_sustain_points(h, ctx.sounds));
+        Ok(c.push(v))
+    });
+    e.method("hasSoundsToStart", |c| {
+        let chr = emitter_chr(c)?;
+        let mut v = false;
+        for_emitters(&chr, |e, _| v |= e.has_sounds_to_start());
+        Ok(c.push(v))
+    });
+    for name in ["isClear", "isEmpty"] {
+        e.method(name, |c| {
+            let chr = emitter_chr(c)?;
+            let mut v = true;
+            for_emitters(&chr, |e, _| v &= e.is_empty());
+            Ok(c.push(v))
+        });
+    }
+    // Neither draws zombies nor falls silent for a ghost the player runs.
+    for name in ["playSoundImpl", "playVocals"] {
+        e.method(name, |c| {
+            let chr = emitter_chr(c)?;
+            let name = str_arg(c, 1).unwrap_or_default();
+            let (x, y, z) = {
+                let c = chr.borrow();
+                (c.vars.x, c.vars.y, c.vars.z)
+            };
+            let h = with_emitter(&chr, |e, ctx| {
+                e.set_pos(x, y, z);
+                e.play_sound_impl(&name, pz_sound::emitter::ParentObject::None, ctx)
+            });
+            Ok(c.push(h as f64))
+        });
+    }
+
     e.method("playFootsteps", |c| {
         let chr = emitter_chr(c)?;
         let name = str_arg(c, 1).unwrap_or_default();

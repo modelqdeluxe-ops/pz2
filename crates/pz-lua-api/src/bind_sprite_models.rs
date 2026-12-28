@@ -447,32 +447,15 @@ pub fn register(thread: &mut Thread, fs: Rc<RefCell<GameFs>>) {
     let sm_cls = expose_class(thread, SPRITE_MODEL_CLASS, None);
     sm_cls.ctor(|c| Ok(c.push(script_value(Some(&ScriptRef::new(SpriteModel::new()))))));
 
-    if let Value::Table(meta) = thread.class_metatables.get_str(TILE_CLASS) {
-        if let Value::Table(methods) = meta.get_str("__pz_methods") {
-            meta.set_str("__index", methods);
-        }
-    }
     let tile_b = expose_class(thread, TILE_CLASS, None);
-    let tile_methods = tile_b.methods.clone();
-    if let Value::Table(meta) = thread.class_metatables.get_str(TILE_CLASS) {
-        meta.set_str("__pz_methods", tile_methods.clone());
-        meta.set_str(
-            "__index",
-            Value::Native(pz_kahlua::NativeFunction::new("__index", move |c| {
-                let key = c.arg(1);
-                let found = tile_methods.rawget(&key);
-                if !found.is_nil() {
-                    return Ok(c.push(found));
-                }
-                if key.as_str() == Some("spriteModel") {
-                    let o = this::<LuaTile>(c)?;
-                    let t = o.as_any().downcast_ref::<LuaTile>().unwrap();
-                    return Ok(c.push(script_value(Some(&t.0.sprite_model))));
-                }
-                Ok(c.push(Value::Nil))
-            })),
-        );
-    }
+    tile_b.fields(|c, name| {
+        if name != "spriteModel" {
+            return Ok(Value::Nil);
+        }
+        let o = this::<LuaTile>(c)?;
+        let t = o.as_any().downcast_ref::<LuaTile>().unwrap();
+        Ok(script_value(Some(&t.0.sprite_model)))
+    });
 
     let ts_b = expose_class(thread, TILESET_CLASS, None);
     ts_b.method("getName", |c| {

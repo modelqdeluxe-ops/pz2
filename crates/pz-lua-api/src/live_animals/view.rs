@@ -746,7 +746,7 @@ impl AnimalView<'_> {
 }
 
 /// `AnimalEggHatch` of the sandbox: how long an egg takes, of what it would.
-fn hatching() -> f32 {
+pub(crate) fn hatching() -> f32 {
     match crate::bind_sandbox::current_int("AnimalEggHatch") {
         Some(1) => 0.1,
         Some(2) => 0.5,

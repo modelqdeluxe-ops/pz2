@@ -11,13 +11,15 @@ pub struct SquareLighting {
     pub light_level: f32,
     /// The mean of `lightInfo()`'s red, green and blue.
     pub mean: f32,
+    /// `lightInfo()`.
+    pub rgb: [f32; 3],
     /// Visibility bits: 1 seen, 2 canSee, 4 couldSee.
     pub vis: u8,
 }
 
 /// A square no lighting frame has decoded keeps its constructor's
 /// `ColorInfo` (white) and no visibility bits.
-const UNDECODED: SquareLighting = SquareLighting { light_level: 1.0, mean: 1.0, vis: 0 };
+const UNDECODED: SquareLighting = SquareLighting { light_level: 1.0, mean: 1.0, rgb: [1.0; 3], vis: 0 };
 
 pub type SquareLightSource = Box<dyn Fn(i32, i32, i32, i32) -> Option<SquareLighting>>;
 

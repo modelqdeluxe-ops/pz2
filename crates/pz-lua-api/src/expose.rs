@@ -165,6 +165,23 @@ pub fn expose_class(
 }
 
 impl ClassBuilder {
+    /// The public fields of the class' objects: what `obj.name` gives when
+    /// `name` is no method. It hangs behind the method table, so that a mod
+    /// can still reach that one through `__classmetatables`.
+    pub fn fields(&self, lookup: impl Fn(&mut NativeCall<'_>, &str) -> LuaResult<Value> + 'static) -> &Self {
+        let behind = TableRef::new();
+        let index = NativeFunction::new("__index", move |c: &mut NativeCall<'_>| {
+            let value = match (c.arg(0), c.arg(1)) {
+                (Value::Object(_), Value::Str(name)) => lookup(c, &name)?,
+                _ => Value::Nil,
+            };
+            Ok(c.push(value))
+        });
+        behind.set_str("__index", Value::Native(index));
+        self.methods.set_metatable(Some(behind));
+        self
+    }
+
     /// Instance method, called as `obj:name(...)`; argument 0 is `self`.
     pub fn method(
         &self,

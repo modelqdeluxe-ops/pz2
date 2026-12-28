@@ -49,6 +49,28 @@ thread_local! {
     static PROC_SPAWNED: RefCell<HashMap<i64, JavaHashMap>> = RefCell::new(HashMap::new());
 }
 
+/// `RoomDef.getProceduralSpawnedContainer()`: Lua only empties it.
+pub(crate) fn spawned_in_room(id: i64) -> Value {
+    let read = move || {
+        PROC_SPAWNED.with(|p| {
+            let p = p.borrow();
+            let map = p.get(&id).map(|m| m.iter_order().into_iter().map(|(k, n)| (Value::from(k), Value::from(n))).collect());
+            map.unwrap_or_default()
+        })
+    };
+    let write: crate::bind_java_util::MapWrite = Box::new(move |entries| {
+        let mut map = JavaHashMap::default();
+        for (k, n) in entries {
+            if let (Some(k), Some(n)) = (k.as_str(), n.as_num()) {
+                map.put(k, n as i32);
+            }
+        }
+        PROC_SPAWNED.with(|p| p.borrow_mut().insert(id, map));
+        Ok(())
+    });
+    Value::Object(Rc::new(crate::bind_java_util::JavaMap::live(read, Some(write))))
+}
+
 /// `ItemPickerJava.Parse()` from Lua's globals, then
 /// `InitSandboxLootSettings()` from `sb` (kept for the loot multiplier).
 pub fn parse(thread: &Thread, sb: Rc<RefCell<SandboxOptions>>) {

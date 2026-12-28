@@ -207,7 +207,7 @@ fn places(t: &mut Thread) {
     }
 }
 
-fn elements(v: &Value) -> Vec<Value> {
+pub(crate) fn elements(v: &Value) -> Vec<Value> {
     match v {
         Value::Object(o) => {
             o.as_any().downcast_ref::<crate::bind_java_util::JavaList>().map(|l| l.snapshot()).unwrap_or_default()

@@ -12,6 +12,9 @@ use pz_kahlua::{Thread, Value};
 
 const CLOTHING: &str = "zombie.inventory.types.Clothing";
 const WEAPON: &str = "zombie.inventory.types.HandWeapon";
+const FOOD: &str = "zombie.inventory.types.Food";
+const BAG: &str = "zombie.inventory.types.InventoryContainer";
+const ALARM_CLOCK: &str = "zombie.inventory.types.AlarmClock";
 const LITERATURE: &str = "zombie.inventory.types.Literature";
 
 /// The getters that hand back what the script says.
@@ -98,7 +101,7 @@ pub(super) fn register(t: &mut Thread) {
     // The stains by part of the body, which the garment's looks keep.
     let k = &expose_class(t, CLOTHING, Some(INVENTORY_ITEM_CLASS));
     for (name, dirt) in [("getBlood", false), ("getDirt", true)] {
-        k.method(name, move |c| {
+        b.method(name, move |c| {
             let part = part_arg(c, 1);
             let item = this(c)?;
             let item = item.borrow();
@@ -106,7 +109,7 @@ pub(super) fn register(t: &mut Thread) {
             Ok(c.push(f64::from(v)))
         });
     }
-    k.method("setDirt", |c| {
+    b.method("setDirt", |c| {
         let (part, v) = (part_arg(c, 1), num_arg(c, 2) as f32);
         if let Some(looks) = &mut this(c)?.borrow_mut().visual {
             looks.set_dirt(part, v, super::deeds::PARTS);
@@ -161,6 +164,101 @@ pub(super) fn register(t: &mut Thread) {
             w.max_range = num_arg(c, 1) as f32;
         }
     });
+    read(w, "getHitChance", |i| match &i.kind {
+        ItemKind::Weapon(w) => Value::Num(f64::from(w.hit_chance)),
+        _ => Value::Num(0.0),
+    });
+    register_rest(t);
     // `getFatigueMod(character)`: swinging tires everybody the same.
     w.method("getFatigueMod", |c| Ok(c.push(1.0)));
+}
+
+/// Bags, food, clocks: the few that only one kind of item has.
+fn register_rest(t: &mut Thread) {
+    let b = &expose_class(t, INVENTORY_ITEM_CLASS, Some(GAME_ENTITY_CLASS));
+    b.method("getTooltip", |c| {
+        let item = this(c)?;
+        let v = match crate::item_tooltip::mod_value(&item, "Tooltip")? {
+            Some(own @ Value::Str(_)) => own,
+            _ => super::as_loot::script(&item, |s| s.tooltip.clone()).flatten().map_or(Value::Nil, |s| Value::str(&s)),
+        };
+        Ok(c.push(v))
+    });
+    b.method("getOwner", |c| {
+        let held = c.arg(0);
+        let inside = call_or(c.thread, &held, "getContainer", &[], Value::Nil)?;
+        let v = if inside.is_nil() { Value::Nil } else { call_or(c.thread, &inside, "getParent", &[], Value::Nil)? };
+        let v = if crate::item_tooltip::chr::instance_of(&v, "zombie.characters.IsoGameCharacter") { v } else { Value::Nil };
+        Ok(c.push(v))
+    });
+    b.method("getMaxMilk", |c| {
+        let item = this(c)?;
+        let v = super::as_loot::script(&item, |s| s.max_milk).unwrap_or(0);
+        Ok(c.push(v))
+    });
+    // What is left of it when it is used up (`ISDumpContentsAction`).
+    for (name, deplete) in [("setReplaceOnUse", false), ("setReplaceOnDeplete", true)] {
+        b.method(name, move |c| {
+            let with = str_arg(c, 1).map(|s| s.to_string());
+            let item = this(c)?;
+            let mut item = item.borrow_mut();
+            let template = std::rc::Rc::make_mut(&mut item.template);
+            if deplete {
+                template.replace_on_deplete = with;
+            } else {
+                template.replace_on_use = with;
+            }
+            Ok(0)
+        });
+    }
+
+    let f = &expose_class(t, FOOD, Some(INVENTORY_ITEM_CLASS));
+    read(f, "isFertilized", |i| Value::Bool(matches!(&i.kind, ItemKind::Food(f) if f.fertilized)));
+    read(f, "getMilkType", |i| match &i.kind {
+        ItemKind::Food(f) => f.milk_type.as_deref().map_or(Value::Nil, Value::str),
+        _ => Value::Nil,
+    });
+    write(f, "setFertilized", |i, c| {
+        if let ItemKind::Food(f) = &mut i.kind {
+            f.fertilized = bool_arg(c, 1);
+        }
+    });
+    type Egg = fn(&pz_inventory::item::EggData) -> Value;
+    const EGG: [(&str, Egg); 4] = [
+        ("getTimeToHatch", |e| Value::Num(f64::from(e.time_to_hatch))),
+        ("getFertilizedTime", |e| Value::Num(f64::from(e.fertilized_time))),
+        ("getAnimalHatch", |e| Value::str(&e.animal_hatch)),
+        ("getAnimalHatchBreed", |e| Value::str(&e.animal_hatch_breed)),
+    ];
+    for (name, of) in EGG {
+        f.method(name, move |c| {
+            let v = match &this(c)?.borrow().kind {
+                ItemKind::Food(food) => food.egg.as_ref().map_or(Value::Nil, of),
+                _ => Value::Nil,
+            };
+            Ok(c.push(v))
+        });
+    }
+    write(f, "setTimeToHatch", |i, c| {
+        if let ItemKind::Food(food) = &mut i.kind {
+            if let Some(egg) = &mut food.egg {
+                egg.time_to_hatch = (int_arg(c, 1) as f32 * crate::live_animals::view::hatching()) as i32;
+            }
+        }
+    });
+
+    let bag = &expose_class(t, BAG, Some(INVENTORY_ITEM_CLASS));
+    bag.method("getDirtiness", |c| {
+        let env = super::item_env();
+        let item = this(c)?;
+        let item = item.borrow();
+        let v = crate::bind_item_name::dirt_of_bag(&item, env.context().assets());
+        Ok(c.push(f64::from(v)))
+    });
+    let clock = &expose_class(t, ALARM_CLOCK, Some(INVENTORY_ITEM_CLASS));
+    clock.method("getSoundRadius", |c| {
+        let item = this(c)?;
+        let v = super::as_loot::script(&item, |s| s.sound_radius).unwrap_or(0);
+        Ok(c.push(v))
+    });
 }

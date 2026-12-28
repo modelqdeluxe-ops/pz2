@@ -97,7 +97,7 @@ struct It {
     equipped: bool,
     condition: i32,
     condition_max: i32,
-    fluid: Option<item_status::FluidState>,
+    fluid: RefCell<Option<item_status::FluidState>>,
 }
 
 fn it(sm: &ScriptManager, key: usize, name: &str) -> It {
@@ -117,7 +117,7 @@ fn it(sm: &ScriptManager, key: usize, name: &str) -> It {
         equipped: false,
         condition: 10,
         condition_max: 10,
-        fluid: None,
+        fluid: RefCell::default(),
     }
 }
 
@@ -189,10 +189,19 @@ impl CraftItem for It {
         true
     }
     fn is_fluid_container(&self) -> LuaResult<bool> {
-        Ok(self.fluid.is_some())
+        Ok(self.fluid.borrow().is_some())
     }
     fn fluid_container(&self) -> LuaResult<Option<item_status::FluidState>> {
-        Ok(self.fluid.clone())
+        Ok(self.fluid.borrow().clone())
+    }
+    fn take_fluid(&self, litres: f32) -> LuaResult<Vec<pz_entity::fluids::FluidInstance>> {
+        let mut all = self.fluid.borrow_mut();
+        let fluid = all.as_mut().unwrap();
+        fluid.amount -= litres;
+        if fluid.amount <= 0.0 {
+            fluid.fluids.clear();
+        }
+        Ok(vec![pz_entity::fluids::FluidInstance::new(pz_entity::FluidRef::named("Water"), litres)])
     }
 }
 
@@ -606,7 +615,7 @@ fn with_fluid(item: It, fluids: &[(&str, f32)], capacity: f32) -> It {
         .map(|(n, a)| (Some(item_status::FluidId { name: n.to_string(), categories: Vec::new() }), *a))
         .collect();
     let amount = fluids.iter().map(|f| f.1).sum();
-    It { fluid: Some(item_status::FluidState { amount, capacity, fluids }), ..item }
+    It { fluid: RefCell::new(Some(item_status::FluidState { amount, capacity, fluids })), ..item }
 }
 
 #[test]
@@ -629,6 +638,25 @@ fn consume_from_item_fluids_count_the_fluid_of_each_item() {
     let a = with_fluid(apple(1), &[("Water", 0.3)], 1.0);
     let b = with_fluid(apple(2), &[("Water", 0.3)], 1.0);
     assert!(perform(&sm, "Fill", &a, &[a.clone(), b], &chr).unwrap());
+
+    // Really made, what counts is what was poured: a bottle with just the
+    // half litre is left empty, and two add up.
+    let r = recipe(&sm, "Fill");
+    let r = r.borrow();
+    for amounts in [&[0.5][..], &[0.3, 0.2], &[0.3, 0.3]] {
+        let bottles: Vec<It> =
+            amounts.iter().enumerate().map(|(k, &n)| with_fluid(apple(k + 1), &[("Water", n)], 1.0)).collect();
+        let refs: Vec<&dyn CraftItem> = bottles.iter().map(|i| i as &dyn CraftItem).collect();
+        let all: Vec<usize> = bottles.iter().map(|i| i.key).collect();
+        let t = &mut |_: &str, _: usize| true;
+        let mut d = handcraft::RecipeData::new(&r, &refs, &chr);
+        assert!(d.consume_inputs_internal(false, Some(&all), false, false, t).unwrap(), "{amounts:?}");
+        let left: f32 = bottles.iter().map(|b| b.fluid.borrow().as_ref().unwrap().amount).sum();
+        assert!((left - (amounts.iter().sum::<f32>() - 0.5)).abs() < 1e-5, "{amounts:?}: {left} left");
+        let sample = &d.st.inputs[0].cache.fluid_sample;
+        assert_eq!(sample.len(), 1);
+        assert!((sample[0].amount - 0.5).abs() < 1e-5, "all that was poured");
+    }
 }
 
 /// The crafting window's path through `CraftRecipeData`: `setRecipe`'s

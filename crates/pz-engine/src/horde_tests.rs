@@ -341,7 +341,7 @@ impl Horde {
         install_square_light(Some(Box::new(|_, x, y, _| {
             let (dx, dy) = (x as f32 - CENTRE, y as f32 - CENTRE);
             let seen = dx * dx + dy * dy < 40.0 * 40.0;
-            Some(SquareLighting { light_level: 1.0, mean: 1.0, vis: if seen { 7 } else { 0 } })
+            Some(SquareLighting { light_level: 1.0, mean: 1.0, rgb: [1.0; 3], vis: if seen { 7 } else { 0 } })
         })));
         let fs = Rc::new(RefCell::new(pz_fs::GameFs::new(&dir)));
         fs.borrow_mut().set_cache_dir(&dir);

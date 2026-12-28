@@ -39,6 +39,7 @@ mod square_walk;
 mod cell_everyday;
 pub(crate) mod everyday_squares;
 mod more_squares;
+mod ground_and_rooms;
 pub mod square_queries;
 pub mod power;
 
@@ -714,6 +715,8 @@ fn register_world(thread: &mut Thread, drag_event: Option<Rc<RefCell<crate::even
     register_array_list(thread);
     register_room_def(thread);
     runtime_rooms::register(thread);
+    ground_and_rooms::areas(thread);
+    ground_and_rooms::room_defs(thread);
     register_room_rect(thread);
     register_meta_object(thread);
     register_building_def(thread);
@@ -2187,6 +2190,7 @@ fn register_grid_square(thread: &mut Thread) {
     square_queries::register(&b);
     everyday_squares::register(&b);
     more_squares::register(&b);
+    ground_and_rooms::squares(&b);
     power::register(&b);
     void(&b, "startWaterSplash", |c| {
         let (x, y, z) = self_square(c)?;
