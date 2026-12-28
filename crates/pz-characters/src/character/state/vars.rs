@@ -536,6 +536,8 @@ enum Scope {
     Living,
     /// `IsoPlayer` (players and animals).
     Player,
+    /// `IsoAnimal` (after its `IsoPlayer`).
+    Animal,
     /// `IsoZombie` (registered last, so it replaces the others).
     Zombie,
 }
@@ -715,6 +717,11 @@ char_vars! {
     AttackVariationX = "AttackVariationX", Player, Float;
     AttackVariationY = "AttackVariationY", Player, Float;
     SneakLimpSpeedScale = "sneakLimpSpeedScale", Player, Float;
+    AnimalEating = "isAnimalEating", Animal, Boolean;
+    AnimalAttacking = "isAnimalAttacking", Animal, Boolean;
+    HasAnimalZone = "hasAnimalZone", Animal, Boolean;
+    AnimalAlerted = "isAlerted", Animal, Boolean;
+    ShouldFollowWall = "shouldFollowWall", Animal, Boolean;
     ZClient = "bClient", Zombie, Boolean;
     ZMultiplayer = "bMultiplayer", Zombie, Boolean;
     ZMovingNetwork = "bMovingNetwork", Zombie, Boolean;
@@ -763,11 +770,11 @@ char_vars! {
 }
 
 /// Per handle index: the slot for (non-living characters, living
-/// non-players, players). Later registrations replace earlier ones, as
+/// non-players, players, animals). Later registrations replace earlier ones, as
 /// `setVariable(slot)` does.
 /// By handle index: the action states ask for dozens of variables of every
 /// zombie of a horde.
-type SlotTable = Vec<[Option<CharVar>; 3]>;
+type SlotTable = Vec<[Option<CharVar>; 4]>;
 
 thread_local! {
     static TABLE: RefCell<Option<SlotTable>> = const { RefCell::new(None) };
@@ -777,7 +784,8 @@ fn slot_index(kind: CharacterKind) -> usize {
     match kind {
         CharacterKind::Zombie => 0,
         CharacterKind::Survivor => 1,
-        CharacterKind::Player | CharacterKind::Animal => 2,
+        CharacterKind::Player => 2,
+        CharacterKind::Animal => 3,
     }
 }
 
@@ -792,20 +800,14 @@ impl CharVar {
                     let h = AnimationVariableHandle::alloc(name).expect("named");
                     let i = h.index() as usize;
                     if m.len() <= i {
-                        m.resize(i + 1, [None; 3]);
+                        m.resize(i + 1, [None; 4]);
                     }
                     let e = &mut m[i];
                     match scope {
-                        Scope::Character => {
-                            e[0] = Some(var);
-                            e[1] = Some(var);
-                            e[2] = Some(var);
-                        }
-                        Scope::Living => {
-                            e[1] = Some(var);
-                            e[2] = Some(var);
-                        }
-                        Scope::Player => e[2] = Some(var),
+                        Scope::Character => *e = [Some(var); 4],
+                        Scope::Living => e[1..].fill(Some(var)),
+                        Scope::Player => e[2..].fill(Some(var)),
+                        Scope::Animal => e[3] = Some(var),
                         Scope::Zombie => e[0] = Some(var),
                     }
                 }
@@ -1010,6 +1012,13 @@ impl CharVar {
             CharVar::AttackVariationX => F(v.attack_variation_x),
             CharVar::AttackVariationY => F(v.attack_variation_y),
             CharVar::SneakLimpSpeedScale => F(v.sneak_limp_speed_scale),
+            CharVar::AnimalEating => B(c.variable_string("idleAction") == "eat"),
+            CharVar::AnimalAttacking => B(c.animal.as_ref().is_some_and(|f| {
+                f.atk_target.is_some() || f.thump_target.is_some() && f.def.as_ref().is_some_and(|d| d.adef.can_thump)
+            })),
+            CharVar::HasAnimalZone => B(c.animal.as_ref().is_some_and(|f| f.animal.animal_zone.is_some())),
+            CharVar::AnimalAlerted => B(c.animal.as_ref().is_some_and(|f| f.animal.alerted)),
+            CharVar::ShouldFollowWall => B(c.animal.as_ref().is_some_and(|f| f.animal.should_follow_wall)),
             _ => B(false),
         }
     }
@@ -1145,6 +1154,11 @@ impl CharVar {
                 | CharVar::ShoutType
                 | CharVar::ShoutItemModel
                 | CharVar::DoGrapple
+                | CharVar::AnimalEating
+                | CharVar::AnimalAttacking
+                | CharVar::HasAnimalZone
+                | CharVar::AnimalAlerted
+                | CharVar::ShouldFollowWall
                 | CharVar::DoContinueGrapple
                 | CharVar::IsGrappling
                 | CharVar::SharedGrappleType

@@ -1811,14 +1811,14 @@ impl<I: 'static> GameCharacter<I> {
             let running = cx
                 .world
                 .character_mut(other)
-                .is_some_and(|c| c.is_running(cx.sm));
+                .is_some_and(|c| c.vars.is_player_moving && (c.is_running(cx.sm) || c.is_sprinting(cx.sm, cx.ctx)));
             let a = &mut self.af_mut().animal;
             let mut level = a.acceptance_level(o.online_id, &mut CtxRand(cx.ctx));
             level +=
                 cx.ctx.rand_next_float(5.0e-4, 6.0e-4) * ((100.0 - a.stress_level) / 100.0) * m;
             level = level.min(100.0);
             a.set_debug_acceptance(o.online_id, level);
-            if running {
+            if running && level < 70.0 {
                 a.change_stress(m / 1000.0);
             }
             let stress = self.af().animal.stress_level;

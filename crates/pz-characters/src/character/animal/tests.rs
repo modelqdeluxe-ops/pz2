@@ -507,3 +507,25 @@ fn missing_stage_stops_both_ground_and_vehicle_eat_decisions() {
         assert!(c.animal_fields().unwrap().animal.behavior.behavior_action.is_none());
     }
 }
+
+/// Its action states ask for these: without them it never eats, attacks,
+/// goes round a wall nor looks up.
+#[test]
+fn its_own_variables_reach_the_action_states() {
+    let (_, _, mut c) = animal(3);
+    c.animal_fields_mut().unwrap().def = Some(defs());
+    let names = ["isAnimalEating", "isAnimalAttacking", "hasAnimalZone", "isAlerted", "shouldFollowWall"];
+    let seen = |c: &Chr| names.map(|n| c.variable_boolean(n));
+    assert_eq!(seen(&c), [false; 5]);
+    c.set_var_str("idleAction", "eat");
+    let f = c.animal_fields_mut().unwrap();
+    f.atk_target = Some(8);
+    f.animal.animal_zone = Some((1, 2));
+    f.animal.alerted = true;
+    f.animal.should_follow_wall = true;
+    assert_eq!(seen(&c), [true; 5]);
+    // They cannot be written.
+    c.set_var_bool("shouldFollowWall", false);
+    assert!(c.variable_boolean("shouldFollowWall"));
+    assert_eq!(c.kind, CharacterKind::Animal);
+}

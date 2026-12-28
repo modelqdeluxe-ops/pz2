@@ -247,3 +247,26 @@ fn a_fault_with_everybody_lent_leaves_everybody_where_they_were() {
     assert_eq!(live.list().len(), 1);
     assert!(live.list()[0].borrow().is_animal());
 }
+
+/// An animal walks as far as its clip takes it, no more, and does not
+/// change its mind in every frame.
+#[test]
+fn a_goat_goes_at_the_pace_of_its_walk() {
+    let mut h = farm();
+    let goat = add_goat(&mut h, CENTRE + 5.5, CENTRE + 0.5);
+    let mut p = Phases::default();
+    let (mut furthest, mut changes, mut state) = (0.0f32, 0, String::new());
+    for _ in 0..900 {
+        let before = (goat.borrow().vars.x, goat.borrow().vars.y);
+        h.frame(&mut p);
+        let g = goat.borrow();
+        furthest = furthest.max((g.vars.x - before.0).hypot(g.vars.y - before.1));
+        let now = g.state.action_context.current_state_name();
+        changes += i32::from(now != state);
+        state = now;
+    }
+    assert!(furthest > 0.005, "it never walked");
+    // Its clip goes 1 a second, the world 1.6 times that.
+    assert!(furthest < 1.6 / 60.0 * 1.3, "{furthest} in a frame");
+    assert!(changes < 20, "{changes} changes of state in 15 seconds");
+}
