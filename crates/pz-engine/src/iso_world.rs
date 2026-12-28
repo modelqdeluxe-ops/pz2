@@ -1092,13 +1092,8 @@ impl IsoWorld {
         pz_lua_api::machines::install_items(self.items.clone().map(|items| items as Rc<dyn pz_inventory::ItemEnv>));
         pz_lua_api::hud::world_markers::with_markers(|m| m.init());
         pz_lua_api::ghost_tiles::set_draw_world(true);
-        // TODO(port): `FishSchoolManager.init`;
-        // `GameEntityManager.Init`.
-        let fish_seed = self.rand.next(i32::MAX);
-        let fish_age = pz_lua_api::bind_climate::shared_game_time()
-            .borrow()
-            .world_age_hours();
-        pz_lua_api::bind_fish_school::init(fish_seed, fish_age);
+        let fish = std::fs::read(self.file_in_save("fishingData.bin")).ok();
+        pz_lua_api::bind_fish_school::init(&lua.thread, fish.as_deref());
         // TODO(port): `WorldMarkers.instance.init`; `GameEntityManager.Init`.
         // `PersistentOutfits.instance.init()`.
         self.outfit_names = pz_lua_api::bind_zombie_outfits::init_persistent_outfits(

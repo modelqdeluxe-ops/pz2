@@ -13,14 +13,13 @@
 use crate::bind_character_sim::character_value;
 use crate::bind_characters::desc_arg;
 use crate::bind_dead_body::dead_body_value;
-use crate::bind_world::{square_coords, with_cell_square_mut};
+use crate::bind_world::square_coords;
 use crate::expose::{bool_arg, expose_class, global, int_arg, num_arg, str_arg, JavaEnum};
 use crate::lua_zombies::{self, Order};
 use pz_kahlua::value::LuaObject;
 use pz_kahlua::{TableRef, Thread, Value};
 use pz_vehicles::lua::vehicle_value;
 use pz_vehicles::vehicle::{BaseVehicle, VehicleRef};
-use pz_world::save::visual::{CorpseVisual, HumanVisual, IsoDeadBody, MovingBase};
 use pz_world::IsoDirections;
 use std::any::Any;
 use std::cell::RefCell;
@@ -33,7 +32,6 @@ pub const LUA_CALL_FRAME_CLASS: &str = "se.krka.kahlua.vm.LuaCallFrame";
 
 #[derive(Default)]
 struct SpawnDebuggerState {
-    next_body_id: i16,
     write_breakpoints: HashMap<usize, HashSet<String>>,
     read_breakpoints: HashMap<usize, HashSet<String>>,
 }
@@ -280,53 +278,10 @@ pub fn register(thread: &mut Thread) {
             }
             None => return Ok(c.push(Value::Nil)),
         };
-        let id = STATE.with(|s| {
-            let mut st = s.borrow_mut();
-            st.next_body_id = st.next_body_id.wrapping_add(1).max(1);
-            st.next_body_id
-        });
-        let body = IsoDeadBody {
-            base: MovingBase {
-                offset_x: 0.0,
-                offset_y: 0.0,
-                x: sx as f32 + 0.5,
-                y: sy as f32 + 0.5,
-                z: sz as f32,
-                dir: 0,
-                mod_data: None,
-            },
-            female: (id & 1) == 0,
-            was_zombie: true,
-            animal: None,
-            object_id: (id, 0),
-            persistent_outfit_id: 0,
-            desc: None,
-            visual: CorpseVisual::Human(Box::new(HumanVisual::new(0))),
-            container: None,
-            worn_items: Vec::new(),
-            attached_items: Vec::new(),
-            death_time: 0.0,
-            reanimate_time: -1.0,
-            fall_on_front: false,
-            killed_by_fall: false,
-            was_skeleton: false,
-            angle: 0.0,
-            zombie_rot_stage_at_death: 0,
-            animal_rot_stage_at_death: 0,
-            rotten_texture: String::new(),
-            skel_inv_icon: String::new(),
-            crawling: false,
-            fake_dead: false,
-            ragdoll: None,
-            burn_timer: 0.0,
-            runtime_mod_data: None,
-            runtime: None,
-        };
-        let body_ref = Rc::new(RefCell::new(body));
-        with_cell_square_mut(sx, sy, sz, |sq| {
-            sq.push_corpse(body_ref.clone());
-        });
-        Ok(c.push(dead_body_value(&body_ref)))
+        // `(square, blood)`: somebody dressed and with what they carried.
+        let blood = if c.nargs() > 3 { int_arg(c, 4) } else { int_arg(c, 1) };
+        let body = crate::new_chunk::stranger(c.thread, (sx, sy, sz), blood)?;
+        Ok(c.push(body.map_or(Value::Nil, |b| dead_body_value(&b))))
     });
 
     // `createZombie(x, y, z, descriptor, palette, dir)`.
@@ -656,7 +611,7 @@ mod tests {
             local body = createRandomDeadBody(10, 20, 0)
             assert(body ~= nil)
             assert(body:isZombie() == true)
-            assert(body:getX() == 10.5 and body:getY() == 20.5 and body:getZ() == 0)
+            assert(body:getX() > 10 and body:getX() < 11 and body:getY() > 20 and body:getY() < 21 and body:getZ() == 0)
 
             -- What Lua keeps in a corpse stays in it
             assert(body:hasModData() == false)

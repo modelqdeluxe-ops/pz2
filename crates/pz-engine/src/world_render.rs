@@ -1425,6 +1425,9 @@ impl WorldRender {
             .try_borrow()
             .map_or(0.0, |t| t.realworld_seconds_since_last_update());
         self.splashes.advance_frame(v.tick, paused, realworld_seconds);
+        for s in pz_lua_api::bind_world::seen_water_splashes() {
+            self.splashes.start_fish_splash(s.x, s.y, s.z, s.big, s.offset, true);
+        }
         let surfaces = Surfaces {
             settings,
             climate: crate::world_surfaces::surface_climate_inputs(target, winter),

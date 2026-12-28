@@ -39,6 +39,9 @@ pub type Dresser = fn(&Thread, &mut LuaGameCharacter, Dress<'_>) -> Result<(), S
 struct Waiting {
     made: Vec<LuaGameCharacterRef>,
     gone: Vec<LuaGameCharacterRef>,
+    /// Those that come in with their mouth full, and the corpse
+    /// (`corpse_id`) they eat.
+    eating: Vec<(LuaGameCharacterRef, i64)>,
     dresser: Option<Dresser>,
 }
 
@@ -55,7 +58,22 @@ pub(crate) fn reset_session_handles() {
         let mut w = w.borrow_mut();
         w.made.clear();
         w.gone.clear();
+        w.eating.clear();
     });
+}
+
+/// Who came in eating since the last time, and which corpse.
+pub fn take_eating() -> Vec<(LuaGameCharacterRef, i64)> {
+    WAITING.with(|w| std::mem::take(&mut w.borrow_mut().eating))
+}
+
+/// `setEatBodyTarget(body, true)` of one that has just been made.
+pub(crate) fn eats(zombie: &LuaGameCharacterRef, corpse: i64) {
+    let mut z = zombie.borrow_mut();
+    z.zombie.eat_body_target = Some(pz_characters::character::state::EatTarget::Body(corpse));
+    z.zombie.eat_speed = pz_core::random::next_float(0.64, 0.96);
+    drop(z);
+    WAITING.with(|w| w.borrow_mut().eating.push((zombie.clone(), corpse)));
 }
 
 /// What Lua did since the last time: the zombies it made and the ids of the
@@ -80,7 +98,7 @@ fn leave(chr: LuaGameCharacterRef) {
     });
 }
 
-fn dress(thread: &Thread, chr: &LuaGameCharacterRef, what: Dress<'_>) {
+pub(crate) fn dress(thread: &Thread, chr: &LuaGameCharacterRef, what: Dress<'_>) {
     let Some(dresser) = WAITING.with(|w| w.borrow().dresser) else { return };
     let done = match chr.try_borrow_mut() {
         Ok(mut chr) => dresser(thread, &mut chr, what),

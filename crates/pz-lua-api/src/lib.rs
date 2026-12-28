@@ -7,6 +7,7 @@
 //! Each exposed class gets a global table (statics, `new`, `class`) and a
 //! metatable in `Thread::class_metatables` keyed by its Java class name.
 
+mod bare_grass;
 pub mod animal_tracks;
 pub mod bind_animals;
 pub mod bind_animal_parts;
@@ -75,6 +76,7 @@ pub mod item_picker;
 pub mod item_tooltip;
 pub mod live_animals;
 pub mod loot_respawn;
+pub mod new_chunk;
 /// The furniture that makes things by itself: the drying racks.
 pub mod machines {
     pub use crate::bind_craft_recipe_manager::machine::{install_items, reset, step};

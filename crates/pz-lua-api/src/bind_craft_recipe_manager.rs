@@ -805,6 +805,15 @@ pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>, chars: Rc<RefCell<Ch
         let list = query_recipes(&query_sm, &query)?;
         Ok(c.push(script_list(&list)))
     });
+    // `hasPlayerLearnedRecipe(recipe, chr)`.
+    b.static_fn("hasPlayerLearnedRecipe", |c| {
+        use crate::item_tooltip::chr::call_or;
+        let (recipe, chr) = (c.arg(0), c.arg(1));
+        let learned = !chr.is_nil()
+            && (!call_or(c.thread, &recipe, "needToBeLearn", &[], Value::Bool(false))?.truthy()
+                || call_or(c.thread, &chr, "isRecipeKnown", &[recipe], Value::Bool(false))?.truthy());
+        Ok(c.push(learned))
+    });
     // `hasPlayerRequiredSkill(requiredSkill, chr)` is registered with
     // `RequiredSkill` in `bind_scripts::crafting`.
     b.static_fn("getUniqueRecipeItems", move |c| {

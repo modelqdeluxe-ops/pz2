@@ -163,7 +163,21 @@ pub fn register(thread: &mut Thread) {
         Ok(0)
     });
 
-    global(thread, "addBloodSplat", |_c| Ok(0));
+    // `addBloodSplat(square, n[, dx, dy])`.
+    global(thread, "addBloodSplat", |c| {
+        let Some((x, y, z)) = crate::bind_world::square_coords(&c.arg(0)) else { return Ok(0) };
+        let offset = c.arg(2).as_num().zip(c.arg(3).as_num());
+        let drops: Vec<_> = (0..int_arg(c, 1))
+            .map(|_| {
+                let near = || f64::from(pz_core::random::next_float(-0.5, 0.5));
+                let (dx, dy) = offset.unwrap_or_else(|| (near(), near()));
+                let kind = pz_core::random::next(if offset.is_some() { 20 } else { 8 });
+                (x as f32 + dx as f32, y as f32 + dy as f32, z as f32, kind)
+            })
+            .collect();
+        crate::new_chunk::splat(&drops)?;
+        Ok(0)
+    });
 
     global(thread, "stopFire", |c| {
         let obj = c.arg(0);

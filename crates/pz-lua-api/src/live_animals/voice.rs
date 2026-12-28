@@ -53,6 +53,7 @@ fn pause(s: &BreedSound) -> f32 {
 pub fn update(live: &LiveAnimals, players: &[(f32, f32)]) {
     let mut voices = live.voices.borrow_mut();
     let passed = voices.passed();
+    let attract = crate::bind_sandbox::current_bool("AnimalSoundAttractZombies").unwrap_or(false);
     let mut now = Vec::new();
     let mut left = HashMap::with_capacity(voices.left.len());
     for a in live.list() {
@@ -71,11 +72,22 @@ pub fn update(live: &LiveAnimals, players: &[(f32, f32)]) {
             continue;
         }
         left.insert(a.id, pause(sound));
-        now.extend(sound.sound_name.clone().map(|name| (name, [x, y, a.vars.z])));
+        let calls = a.animal_fields().and_then(|f| live.defs.def(f.animal.animal_type.as_deref()?)).filter(|_| attract);
+        let calls = calls.filter(|d| d.idle_sound_radius > 0.0 && d.idle_sound_volume > 0.0);
+        let calls = calls.map(|d| {
+            let noise = a.world_sound_request(d.idle_sound_radius as i32, d.idle_sound_volume as i32, false);
+            noise.with_source(Some(a.sound_source()))
+        });
+        now.extend(sound.sound_name.clone().map(|name| (name, [x, y, a.vars.z], calls)));
     }
     voices.left = left;
     drop(voices);
-    for (name, at) in now {
+    for (name, at, calls) in now {
         crate::bind_audio::sound_system().borrow_mut().play_world_clip(&name, at, true);
+        if let Some(noise) = calls {
+            if let Err(e) = crate::bind_zombie::register_world_sound(noise, crate::bind_zombie::NoiseKind::Once) {
+                eprintln!("The noise of an animal: {e}");
+            }
+        }
     }
 }

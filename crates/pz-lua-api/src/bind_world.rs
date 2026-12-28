@@ -630,6 +630,57 @@ thread_local! {
     static WATER_SPLASHES: RefCell<Vec<WaterSplashRequest>> = const { RefCell::new(Vec::new()) };
 }
 
+/// `square.startWaterSplash(big, dx, dy)`: the renderer starts it if the
+/// square is seen.
+pub fn start_water_splash(x: i32, y: i32, z: i32, big: bool, offset: Option<(f32, f32)>) {
+    WATER_SPLASHES.with(|q| {
+        let mut q = q.borrow_mut();
+        // Nobody takes them when nothing is drawn.
+        if q.len() < 256 {
+            q.push(WaterSplashRequest { x, y, z, big, offset });
+        }
+    });
+}
+
+/// The splashes that somebody sees, which are heard too if they are near:
+/// six at most every three seconds (`FishSplashSoundManager`).
+pub fn seen_water_splashes() -> Vec<WaterSplashRequest> {
+    const NEAR: f32 = 20.0;
+    thread_local! {
+        static HEARD: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
+    }
+    let players: Vec<_> = (0..4usize)
+        .filter_map(|n| {
+            let p = crate::bind_players::player(n)?;
+            let p = p.try_borrow().ok()?;
+            Some((n as i32, p.vars.x, p.vars.y))
+        })
+        .collect();
+    if players.is_empty() {
+        return Vec::new();
+    }
+    let mut seen = drain_water_splashes();
+    seen.retain(|s| players.iter().any(|p| square_queries::square_lighting(p.0, s.x, s.y, s.z).vis & 1 != 0));
+    let away = |s: &WaterSplashRequest| {
+        let to = |p: &(i32, f32, f32)| (p.1 - s.x as f32 - 0.5).hypot(p.2 - s.y as f32 - 0.5);
+        players.iter().map(to).fold(f32::MAX, f32::min)
+    };
+    let mut near: Vec<_> = seen.iter().filter(|s| away(s) <= NEAR).collect();
+    near.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    HEARD.with(|heard| {
+        let mut heard = heard.borrow_mut();
+        heard.retain(|at| at.elapsed().as_secs() < 3);
+        let free = 6usize.saturating_sub(heard.len());
+        let system = crate::bind_audio::sound_system();
+        let Ok(mut system) = system.try_borrow_mut() else { return };
+        for s in near.into_iter().take(free) {
+            system.play_world_clip("FishBreath", [s.x as f32 + 0.5, s.y as f32 + 0.5, s.z as f32 + 0.5], true);
+            heard.push(std::time::Instant::now());
+        }
+    });
+    seen
+}
+
 /// Drain queued water splash requests since the previous frame.
 pub fn drain_water_splashes() -> Vec<WaterSplashRequest> {
     WATER_SPLASHES.with(|q| std::mem::take(&mut *q.borrow_mut()))
@@ -2121,15 +2172,7 @@ fn register_grid_square(thread: &mut Thread) {
             (Some(dx), Some(dy)) => Some((dx as f32, dy as f32)),
             _ => None,
         };
-        WATER_SPLASHES.with(|q| {
-            q.borrow_mut().push(WaterSplashRequest {
-                x,
-                y,
-                z,
-                big,
-                offset,
-            });
-        });
+        start_water_splash(x, y, z, big, offset);
         Ok(())
     });
     for (method, local) in [("playSound", false), ("playSoundLocal", true)] {

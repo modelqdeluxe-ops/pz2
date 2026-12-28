@@ -323,7 +323,7 @@ impl AnimalWorld for AnimalView<'_> {
         food.base_hunger = hatch.base_hunger;
         food.hung_change = hatch.hung_change;
         food.egg = Some(EggData {
-            time_to_hatch: hatch.time_to_hatch,
+            time_to_hatch: (hatch.time_to_hatch as f32 * hatching()) as i32,
             fertilized_time: 0,
             animal_hatch: hatch.animal_hatch.unwrap_or_default(),
             animal_hatch_breed: hatch.animal_hatch_breed.unwrap_or_default(),
@@ -507,18 +507,9 @@ impl AnimalWorld for AnimalView<'_> {
             .is_some_and(|s| s.try_borrow().is_ok_and(|s| s.has(f.exterior) && s.has(f.solidfloor) && !s.has(f.water)))
     }
     fn square_has_grass_floor(&self, square: ObjectRef) -> bool {
-        let Some(sq) = self.square(square) else { return false };
-        let Ok(sq) = sq.try_borrow() else { return false };
-        let named = |prefixes: &[&str]| {
-            sq.objects.iter().any(|o| {
-                let Ok(o) = o.try_borrow() else { return false };
-                let sprite = o.sprite.tile_projection();
-                sprite.and_then(|s| self.around.sprites.sprites.get(s)).and_then(|s| s.name.as_deref()).is_some_and(
-                    |name| prefixes.iter().any(|p| name.starts_with(p)),
-                )
-            })
-        };
-        named(&["blends_natural_01"]) && named(&["e_newgrass_", "blends_grassoverlays_"])
+        self.square(square).is_some_and(|sq| {
+            sq.try_borrow().is_ok_and(|sq| crate::bare_grass::floor_with_grass(&sq, self.around.sprites).is_some())
+        })
     }
     fn add_blood_splat(&mut self, square: ObjectRef, x: f32, y: f32, z: f32, kind: i32) {
         if square_ref_xyz(square).is_none() {
@@ -751,5 +742,17 @@ impl AnimalView<'_> {
         let farm = self.live.farm.borrow();
         let found = farm.food().find(|o| holds(o)).cloned();
         found
+    }
+}
+
+/// `AnimalEggHatch` of the sandbox: how long an egg takes, of what it would.
+fn hatching() -> f32 {
+    match crate::bind_sandbox::current_int("AnimalEggHatch") {
+        Some(1) => 0.1,
+        Some(2) => 0.5,
+        Some(3) => 0.7,
+        Some(5) => 2.5,
+        Some(6) => 10.0,
+        _ => 1.0,
     }
 }

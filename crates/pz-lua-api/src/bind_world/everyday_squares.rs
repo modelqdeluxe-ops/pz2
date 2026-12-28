@@ -454,9 +454,11 @@ pub(super) fn register(b: &ClassBuilder) {
     ask(b, "hasFlies", |_, s| s.has_flies);
     ask(b, "hasBush", |w, s| first_that(w, s, is_bush).is_some());
     ask(b, "hasGrassLike", |w, s| first_that(w, s, is_grass).is_some());
-    ask(b, "checkHaveGrass", |w, s| first_that(w, s, is_grass).is_some());
+    ask(b, "checkHaveGrass", |w, s| crate::bare_grass::floor_with_grass(s, w.sprites).is_some());
     ask(b, "hasTrashReceptacle", |w, s| first_that(w, s, is_trash_can).is_some());
-    ask(b, "hasTrash", |w, s| first_that(w, s, |w, o| drawn_as(w, o, &["trash_", "overlay_trash"])).is_some());
+    ask(b, "hasTrash", |w, s| {
+        first_that(w, s, |w, o| w.env().sprite_name(o).is_some_and(|n| n.contains("trash")) || is_trash_can(w, o)).is_some()
+    });
     ask(b, "hasSand", |w, s| first_that(w, s, |w, o| drawn_as(w, o, &["blends_natural_01_0", "blends_natural_01_5", "blends_natural_01_6", "blends_natural_01_7", "floors_exterior_natural_01_24"])).is_some());
     ask(b, "hasNaturalFloor", |w, s| {
         first_that(w, s, |w, o| {
@@ -638,15 +640,7 @@ pub(super) fn register(b: &ClassBuilder) {
     });
     get(b, "removeGrass", |c| {
         let pos = self_square(c)?;
-        let grass = on(c, |w, s| {
-            s.objects.iter().filter(|o| is_grass(w, &o.borrow())).map(|o| o.ref_handle()).collect::<Vec<_>>()
-        })?
-        .unwrap_or_default();
-        for object in &grass {
-            let gone = crate::bind_map_objects::PlacedTile::Remove { object: object.clone(), transmit: false, safe: Some(false) };
-            crate::bind_map_objects::apply_tile(c.thread, pos, gone)?;
-        }
-        Ok((!grass.is_empty()).into())
+        Ok(crate::bare_grass::remove(c.thread, pos)?.into())
     });
     void(b, "disableErosion", |c| {
         let (x, y, z) = self_square(c)?;

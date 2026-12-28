@@ -6,6 +6,7 @@ use super::*;
 use crate::bind_java_util::list_value;
 use crate::expose::{enum_value, num_arg};
 use pz_scripts::objects::definitions::FluidType;
+use std::cell::Cell;
 
 const FLUID_TYPE: &str = "zombie.entity.components.fluids.FluidType";
 
@@ -13,6 +14,10 @@ pub(super) fn register(t: &mut Thread) {
     items(t);
     places(t);
     fluids(t);
+    points(t);
+    // `IsoChunkMap.isGridSquareOutOfRangeZ(z)`: the floors a map can have.
+    expose_class(t, "zombie.iso.IsoChunkMap", None)
+        .static_fn("isGridSquareOutOfRangeZ", |c| Ok(c.push(!(-32..=31).contains(&int_arg(c, 0)))));
     // Without a server's speed limit there is nothing to disguise.
     expose_class(t, "zombie.vehicles.BaseVehicle", None).static_fn("getFakeSpeedModifier", |c| Ok(c.push(1.0)));
     expose_class(t, "zombie.iso.IsoWorld", None).static_fn("getWorldVersion", |c| Ok(c.push(pz_world::save::WORLD_VERSION)));
@@ -22,6 +27,42 @@ pub(super) fn register(t: &mut Thread) {
         let text = str_arg(c, 0).unwrap_or_default();
         Ok(c.push(Value::str(&plain(&text))))
     });
+}
+
+const POSITION: &str = "zombie.characters.Position3D";
+
+/// `Position3D`: a point that is not the corner of a square, such as where
+/// one stands to go down a ladder.
+struct Point(Cell<[f32; 3]>);
+
+impl LuaObject for Point {
+    fn class_name(&self) -> &str {
+        POSITION
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn points(t: &mut Thread) {
+    let b = &expose_class(t, POSITION, None);
+    let three = |c: &NativeCall<'_>, first: usize| [0, 1, 2].map(|i| num_arg(c, first + i) as f32);
+    b.ctor(move |c| {
+        let point = Point(Cell::new(three(c, 0)));
+        Ok(c.push(Value::Object(Rc::new(point))))
+    });
+    b.method("set", move |c| {
+        let point = this::<Point>(c)?;
+        point.as_any().downcast_ref::<Point>().unwrap().0.set(three(c, 1));
+        Ok(c.push(c.arg(0)))
+    });
+    for (i, name) in ["x", "y", "z"].into_iter().enumerate() {
+        b.method(name, move |c| {
+            let point = this::<Point>(c)?;
+            let v = point.as_any().downcast_ref::<Point>().unwrap().0.get()[i];
+            Ok(c.push(f64::from(v)))
+        });
+    }
 }
 
 /// The letters without their accents; what is not ASCII then is left out.

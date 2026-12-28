@@ -764,6 +764,7 @@ impl GameState for IngameState {
         }
         pz_lua_api::bind_stash::reset();
         pz_lua_api::loot_respawn::reset();
+        pz_lua_api::new_chunk::reset();
         pz_lua_api::bind_halo_text::reset();
         // `VehicleCache.Reset()`, `VehicleIDMap.instance.Reset()`.
         pz_lua_api::bind_vehicle_manager::reset_vehicle_cache();

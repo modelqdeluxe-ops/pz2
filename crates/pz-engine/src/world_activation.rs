@@ -86,6 +86,8 @@ pub(crate) struct Unfilled {
     chunk: (i32, i32),
     /// How many of its squares have it, levels then x then y.
     done: i32,
+    /// Nobody had been here before.
+    new: bool,
 }
 
 /// A chunk this near a player gets its loot at once.
@@ -128,7 +130,7 @@ impl IsoWorld {
     pub(crate) fn fill_new_chunks(&mut self, lua: &mut LuaManager, time: Option<std::time::Duration>) {
         let start = std::time::Instant::now();
         while let Some(next) = self.unfilled.front_mut() {
-            let (wx, wy) = next.chunk;
+            let ((wx, wy), new) = (next.chunk, next.new);
             // One that has left the map gets it when it comes back.
             let levels = with_world(|w| {
                 let chunk = w.cell.as_ref()?.chunks.get(&(wx, wy))?;
@@ -140,6 +142,7 @@ impl IsoWorld {
                 if levels.is_some() {
                     let rules = pz_lua_api::loot_respawn::LootRespawn::current();
                     pz_lua_api::loot_respawn::check_chunk(&mut lua.thread, (wx, wy), &rules);
+                    pz_lua_api::new_chunk::arrives(&mut lua.thread, (wx, wy), new);
                 }
                 continue;
             };
@@ -461,7 +464,11 @@ impl IsoWorld {
                             // each square, levels then x then y; it logs an
                             // exception and goes on.
                             let (wx, wy) = (cursor.wx, cursor.wy);
-                            self.unfilled.push_back(Unfilled { chunk: (wx, wy), done: 0 });
+                            let new = with_world(|w| {
+                                let chunk = w.cell.as_ref().and_then(|cell| cell.chunks.get(&(wx, wy)));
+                                chunk.is_some_and(|chunk| chunk.add_zombies)
+                            });
+                            self.unfilled.push_back(Unfilled { chunk: (wx, wy), done: 0, new });
                             if self.streamer_time.is_none() {
                                 self.fill_new_chunks(lua, None);
                             }

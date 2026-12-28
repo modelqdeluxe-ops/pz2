@@ -1306,7 +1306,8 @@ impl IsoWorld {
             self.corpses_updated_at = minutes;
             self.update_dead_bodies(lua, sim);
         }
-        pz_lua_api::bind_fish_school::update(sim.world_age_hours);
+        let frames = pz_lua_api::bind_climate::shared_game_time().borrow().realworld_seconds_since_last_update() * 60.0;
+        pz_lua_api::bind_fish_school::update(frames);
         // TODO(port): `ObjectDeletionAddition` and the rain scroll.
         self.update_weather_fx();
     }
@@ -2947,9 +2948,16 @@ impl IsoWorld {
             self.flies_sound.corpse_removed(x, y, z);
         }
         let (made, gone) = pz_lua_api::lua_zombies::take();
+        let mut made_ids = Vec::new();
         for cell in made {
             self.next_object_id = self.next_object_id.wrapping_add(1);
             self.zombies.extend(pz_lua_api::zombies_at_hand::adopt(&cell, self.next_object_id));
+            made_ids.push((cell, self.next_object_id));
+        }
+        for (cell, corpse) in pz_lua_api::lua_zombies::take_eating() {
+            if let Some((_, id)) = made_ids.iter().find(|(made, _)| Rc::ptr_eq(made, &cell)) {
+                self.states_runtime.eating.entry(corpse).or_default().push(*id);
+            }
         }
         for id in gone {
             self.take_zombie_out(id);
@@ -5319,6 +5327,12 @@ impl IsoWorld {
                         pz_lua_api::bind_global_moddata::save_file(&self.save_dir, no_save)
                     {
                         report.errors.push(e);
+                    }
+                    if !no_save {
+                        let fish = pz_lua_api::bind_fish_school::save();
+                        if let Err(e) = std::fs::write(self.file_in_save("fishingData.bin"), fish) {
+                            self.log_exception(format!("fishingData.bin: {e}"));
+                        }
                     }
                     with_save_game(self, sandbox, can_save_players, None, |g| {
                         save_game_finish(g, &mut hooks, &mut report)
