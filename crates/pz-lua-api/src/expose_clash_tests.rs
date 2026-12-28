@@ -55,6 +55,73 @@ fn the_erosion_season_answers_beside_the_climate_one() {
     assert!(matches!(r[1], Value::Bool(true)));
 }
 
+/// What our own code asks of an object by name is there to be asked: a name
+/// nobody answers to is passed over in silence, and the dead of the stories
+/// had nothing in their pockets.
+#[test]
+fn what_the_engine_calls_by_name_exists() {
+    let lua = all_bindings();
+    let mut known = std::collections::HashSet::new();
+    let mut learn = |t: &pz_kahlua::TableRef| {
+        for k in t.keys() {
+            known.extend(k.as_str().map(str::to_string));
+        }
+    };
+    learn(lua.thread.globals());
+    for k in lua.thread.class_metatables.keys() {
+        let Value::Table(meta) = lua.thread.class_metatables.get_own(&k) else { continue };
+        if let Value::Table(methods) = meta.get_str("__index") {
+            learn(&methods);
+        }
+        let mut statics = lua.thread.globals().clone();
+        for part in k.as_str().unwrap_or_default().replace('$', ".").split('.') {
+            match statics.get_own(&Value::str(part)) {
+                Value::Table(t) => statics = t,
+                _ => break,
+            }
+        }
+        learn(&statics);
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![src.join("rooms_seen.rs"), src.join("new_chunk.rs"), src.join("keys.rs"), src.join("bind_item_picker/after.rs"), src.join("bind_items/as_loot.rs")];
+    let mut folders = vec![src.join("stories"), src.join("new_chunk")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    let mut missing = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for call in ["call(", "call_or(", "square(", "square_is(", ".of(", "statics(", "global("] {
+            for (at, _) in text.match_indices(call) {
+                // `..of(` is not a call of a method, nor `square_of(` one of `of`.
+                let before = text[..at].chars().next_back().unwrap_or(' ');
+                let part_of_another = before.is_alphanumeric() || "_:".contains(before);
+                if (part_of_another && !call.starts_with('.')) || (before == '.' && call.starts_with('.')) {
+                    continue;
+                }
+                // The first text among the arguments that come before a list.
+                let args: String = text[at + call.len()..].chars().take(160).collect();
+                let Some(args) = args.split(['[', ';', '{', '|']).next() else { continue };
+                let Some(name) = args.split('"').nth(1) else { continue };
+                let is_name = name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(char::is_alphanumeric);
+                if is_name && args.matches('"').count() % 2 == 0 && !known.contains(name) {
+                    missing.push(format!("{}: {name}", file.strip_prefix(&src).unwrap().display()));
+                }
+            }
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    assert!(missing.is_empty(), "nobody answers to:\n{}", missing.join("\n"));
+}
+
 /// Writes everything Lua can reach to the file named by `PZ_API_DUMP`:
 /// `global NAME`, `class FQN SUPER`, `method FQN NAME`, `static FQN NAME`.
 /// Compared by hand with a public listing of the game's API to find what

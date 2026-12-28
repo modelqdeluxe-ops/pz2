@@ -129,6 +129,11 @@ fn new_vehicle(thread: &mut Thread, script: &str) -> Option<VehicleRef> {
 /// the vehicle can be there: outside or on a parking space, and not on top of
 /// another one. If it can, it enters the world.
 fn enters_the_world(v: &VehicleRef) -> bool {
+    enters(v, false)
+}
+
+/// The same; `crashed`, nobody left its key in a drawer.
+pub(crate) fn enters(v: &VehicleRef, crashed: bool) -> bool {
     let (x, y, z) = (v.x().floor() as i32, v.y().floor() as i32, v.z().floor() as i32);
     let parking = || crate::bind_world::read_world(|w| w.meta_grid.as_ref().is_some_and(|m| m.vehicle_zone_at(x, y, z).is_some())) == Some(true);
     let outside = crate::bind_world::square_queries::square_is_outside(x, y, z);
@@ -137,7 +142,7 @@ fn enters_the_world(v: &VehicleRef) -> bool {
     if !(outside || parking()) || !pz_vehicles::spawn::fits(v) {
         return false;
     }
-    pz_vehicles::manager::add_to_world(v);
+    pz_vehicles::manager::add_crashed_to_world(v, crashed);
     true
 }
 

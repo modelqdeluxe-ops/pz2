@@ -27,7 +27,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::{Rc, Weak};
 
 mod cell_drag;
-mod runtime_rooms;
+pub(crate) mod runtime_rooms;
 pub(crate) use runtime_rooms::{building_index, set_room_light};
 pub mod lua_world;
 pub mod snow;

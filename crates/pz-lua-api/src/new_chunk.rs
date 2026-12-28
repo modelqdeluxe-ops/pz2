@@ -15,8 +15,8 @@ use pz_world::IsoDirections;
 use std::cell::Cell;
 use std::rc::Rc;
 
-mod ranch;
-mod vermin;
+pub(crate) mod ranch;
+pub(crate) mod vermin;
 #[cfg(test)]
 mod tests;
 
@@ -92,6 +92,8 @@ pub fn arrives(t: &mut Thread, chunk: (i32, i32), new: bool) {
     };
     tell("The ranches", ranch::fill(t, chunk));
     tell("The grass", crate::bare_grass::grow_again(chunk));
+    crate::stories::chunk_arrives(chunk, new);
+    crate::rooms_seen::chunk_arrives(chunk);
     if !new {
         return;
     }
@@ -296,6 +298,12 @@ fn corpse(t: &mut Thread, at: At, skeleton: bool) -> LuaResult<Option<DeadBodyRe
     lua_zombies::dead_body(t, &who, true, true)
 }
 
+/// Somebody who has been dead for some time (`IsoGridSquare.addCorpse()`).
+pub(crate) fn somebody_dead(t: &mut Thread, at: At) -> LuaResult<Option<DeadBodyRef>> {
+    let skeleton = one_in(15 - time_since_apo());
+    corpse(t, at, skeleton)
+}
+
 /// `createRandomDeadBody(square, blood)`: somebody dead, dressed, with what
 /// they had on them.
 pub(crate) fn stranger(t: &mut Thread, at: At, blood: i32) -> LuaResult<Option<DeadBodyRef>> {
@@ -333,20 +341,23 @@ fn corpses(t: &mut Thread, chunk: (i32, i32)) -> LuaResult<()> {
     vermin::around_body(t, at)
 }
 
-/// `VirtualZombieManager.createEatingZombies(body, n)`.
-fn fed_on(t: &mut Thread, at: At, body: &DeadBodyRef, n: i32) -> LuaResult<()> {
-    let (x, y, z) = {
-        let b = body.borrow();
-        (b.base.x, b.base.y, b.base.z)
-    };
-    let Some(corpse) = look_at_world(|w| {
+/// The id of a body that lies on a square.
+pub(crate) fn corpse_on(at: At, body: &DeadBodyRef) -> Option<i64> {
+    look_at_world(|w| {
         let square = w.cell.as_ref()?.get_grid_square(at.0, at.1, at.2)?;
         let square = square.borrow();
         let i = square.static_moving.iter().position(|b| Rc::ptr_eq(b, body))?;
         Some(pz_world_states::corpse_id(at.0, at.1, at.2, i))
-    }) else {
-        return Ok(());
+    })
+}
+
+/// `VirtualZombieManager.createEatingZombies(body, n)`.
+pub(crate) fn fed_on(t: &mut Thread, at: At, body: &DeadBodyRef, n: i32) -> LuaResult<()> {
+    let (x, y, z) = {
+        let b = body.borrow();
+        (b.base.x, b.base.y, b.base.z)
     };
+    let Some(corpse) = corpse_on(at, body) else { return Ok(()) };
     use IsoDirections::{E, N, S, W};
     // Each on a side, looking at it.
     let sides = [(-0.5, 0.0, E), (0.5, 0.0, W), (0.0, -0.5, S), (0.0, 0.5, N)];

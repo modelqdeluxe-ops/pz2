@@ -8,7 +8,7 @@ use pz_core::random::{next, next_float, next_range};
 use pz_kahlua::{LuaResult, Thread, Value};
 
 /// `SandboxOptions.getCurrentRatIndex()`.
-fn index() -> i32 {
+pub(crate) fn index() -> i32 {
     let days = crate::bind_climate::world_age_days_since_begin();
     crate::bind_sandbox::with_current(|s| s.current_rat_index(f64::from(days as f32))).unwrap_or(0)
 }

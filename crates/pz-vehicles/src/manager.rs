@@ -200,7 +200,12 @@ pub fn reset() {
 /// (`IsoChunk` vehicle list + `addToWorld`), then makes it part of the
 /// cell.
 pub fn add_to_world(v: &VehicleRef) {
-    v.add_to_world();
+    add_crashed_to_world(v, false);
+}
+
+/// The same; `crashed`, nobody left its key in a drawer.
+pub fn add_crashed_to_world(v: &VehicleRef, crashed: bool) {
+    v.arrive(crashed);
     cell_add(v);
     process_add_vehicles();
 }

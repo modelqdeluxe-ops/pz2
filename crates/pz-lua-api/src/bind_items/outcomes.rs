@@ -422,7 +422,7 @@ pub(super) fn register(thread: &mut Thread) {
 }
 
 /// `setConditionNoSound(value)`.
-pub(super) fn quietly(t: &mut Thread, item: &ItemRef, value: i32) -> LuaResult<()> {
+pub(crate) fn quietly(t: &mut Thread, item: &ItemRef, value: i32) -> LuaResult<()> {
     let e = env();
     let owner = e.owner(item);
     let out = item.borrow_mut().set_condition_no_sound(value, owner.as_ref(), e.context());

@@ -877,7 +877,7 @@ pub(crate) fn has_component(value: &Value, kind: pz_entity::ComponentType) -> Lu
     ))
 }
 
-mod everyday;
+pub(crate) mod everyday;
 mod position;
 
 mod master_object;

@@ -657,6 +657,7 @@ impl GameState for IngameState {
                 w.errors.push(error);
             }
             w.fill_new_chunks(cx.lua, None);
+            pz_lua_api::stories::tell(&mut cx.lua.thread, None);
             w.hand_off_events();
             w.process_pending_vehicle_chunks(cx.lua);
             w.load_vehicles_in_meta(cx.lua);
@@ -756,6 +757,8 @@ impl GameState for IngameState {
         pz_lua_api::bind_stash::reset();
         pz_lua_api::loot_respawn::reset();
         pz_lua_api::new_chunk::reset();
+        pz_lua_api::stories::reset();
+        pz_lua_api::rooms_seen::reset();
         pz_lua_api::keys::reset();
         pz_lua_api::bind_halo_text::reset();
         // `VehicleCache.Reset()`, `VehicleIDMap.instance.Reset()`.

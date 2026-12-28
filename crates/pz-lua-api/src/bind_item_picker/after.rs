@@ -231,7 +231,7 @@ fn filled(t: &mut Thread, bag: &ItemRef) {
 
 /// A bag that has just been made, with what its kind usually carries
 /// (`ItemSpawner.spawnItem`).
-pub(super) fn usual_contents(t: &mut Thread, d: &Distributions, bag: &ItemRef) -> LuaResult<()> {
+pub(crate) fn usual_contents(t: &mut Thread, d: &Distributions, bag: &ItemRef) -> LuaResult<()> {
     if !matches!(bag.borrow().kind, ItemKind::Container(_)) {
         return Ok(());
     }

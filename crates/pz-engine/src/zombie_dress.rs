@@ -81,6 +81,14 @@ pub fn dress_as_told(thread: &Thread, chr: &mut LuaGameCharacter, what: Dress<'_
             chr.zombie.dress_in_random_outfit = false;
             chr.zzd_dress_in_random_outfit(cx)
         }
+        Dress::Hurt => {
+            chr.add_random_visual_damages(cx);
+            Ok(())
+        }
+        Dress::Bandaged => {
+            chr.add_visual_bandage(cx);
+            Ok(())
+        }
     })
 }
 

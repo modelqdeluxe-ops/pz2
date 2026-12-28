@@ -74,7 +74,7 @@ pub(crate) fn is_drainable(item: &ItemRef) -> bool {
     item.borrow().template.class == pz_inventory::ItemClass::Drainable
 }
 
-fn is_clothing(item: &InventoryItem) -> bool {
+pub(crate) fn is_clothing(item: &InventoryItem) -> bool {
     matches!(item.kind, ItemKind::Clothing(_) | ItemKind::AlarmClockClothing(..))
 }
 

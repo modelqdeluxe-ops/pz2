@@ -76,6 +76,8 @@ pub mod item_picker;
 pub mod item_tooltip;
 pub mod live_animals;
 pub mod keys;
+pub mod rooms_seen;
+pub mod stories;
 pub mod loot_respawn;
 pub mod new_chunk;
 /// The furniture that makes things by itself: the drying racks.

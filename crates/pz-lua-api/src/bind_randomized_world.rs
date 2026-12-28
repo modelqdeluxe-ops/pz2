@@ -62,6 +62,15 @@ pub fn clear_unique_rds_spawned() {
     UNIQUE_RDS_ACTIVE.with(|a| a.set(true));
 }
 
+/// Whether a story that happens once has already happened in this world.
+pub(crate) fn already_told(name: &str) -> bool {
+    UNIQUE_RDS_SPAWNED.with(|l| l.items.borrow().iter().any(|v| v.as_str() == Some(name)))
+}
+
+pub(crate) fn note_told(name: &str) {
+    UNIQUE_RDS_SPAWNED.with(|l| l.items.borrow_mut().push(Value::str(name)));
+}
+
 /// Release `RBBasic.uniqueRDSSpawned` tracking on `IngameState.exit`.
 pub fn reset_unique_rds_spawned() {
     UNIQUE_RDS_SPAWNED.with(|l| l.items.borrow_mut().clear());

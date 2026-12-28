@@ -265,6 +265,23 @@ fn fill_corpse(t: &mut Thread, d: &Distributions, tg: &Target) -> LuaResult<()> 
     Ok(())
 }
 
+/// Empties a container and fills it as if it were in another kind of place.
+/// `false`, and as it was, if there would be none of its kind there.
+pub(crate) fn refill(t: &mut Thread, c: &ContainerRef, place: &str) -> LuaResult<bool> {
+    let d = item_picker::shared();
+    let kind = c.borrow().kind.clone();
+    if !d.rooms.get(place).is_some_and(|r| r.containers.contains_key(&kind)) {
+        return Ok(false);
+    }
+    {
+        let mut c = c.borrow_mut();
+        c.items.clear();
+        c.explored = true;
+    }
+    fill_container_type(t, &d, d.rooms.get(place), &Target::new(c), "", &Value::Nil)?;
+    Ok(true)
+}
+
 /// `fillContainerType(room, container, roomName, chr)`.
 fn fill_container_type(
     t: &mut Thread,

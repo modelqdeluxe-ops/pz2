@@ -30,6 +30,10 @@ pub enum Dress<'a> {
     Named(&'a str),
     /// `dressInRandomOutfit()`: what people wore where it stands.
     Random,
+    /// Nothing else, but a bloody bandage somewhere (`addVisualBandage`).
+    Bandaged,
+    /// Nothing else, but some wounds (`addRandomVisualDamages`).
+    Hurt,
 }
 
 /// The engine's wardrobe: it knows the zones of the map and the sandbox.
@@ -324,12 +328,14 @@ pub(crate) fn register(thread: &mut Thread) {
         dress(c.thread, &zombie(c, 0)?, Dress::Random);
         Ok(0)
     });
-    b.method("DoZombieInventory", |c| {
-        let z = zombie(c, 0)?;
-        let mut z = z.try_borrow_mut().map_err(|_| crate::bind_world_object::borrowed("IsoZombie"))?;
-        crate::zombie_inventory::do_zombie_inventory(c.thread, &mut z).map_err(|e| LuaError::runtime(e.to_string()))?;
-        Ok(0)
-    });
+    for name in ["DoZombieInventory", "DoCorpseInventory"] {
+        b.method(name, |c| {
+            let z = zombie(c, 0)?;
+            let mut z = z.try_borrow_mut().map_err(|_| crate::bind_world_object::borrowed("IsoZombie"))?;
+            crate::zombie_inventory::do_zombie_inventory(c.thread, &mut z).map_err(|e| LuaError::runtime(e.to_string()))?;
+            Ok(0)
+        });
+    }
     let b = expose_class(thread, crate::bind_dead_body::ISO_DEAD_BODY, Some(crate::bind_dead_body::ISO_MOVING_OBJECT));
     b.static_fn("new", new_dead_body);
 }

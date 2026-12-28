@@ -163,6 +163,26 @@ pub fn take_burns() -> Vec<(i32, i32, i32)> {
     BURNS.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }
 
+thread_local! {
+    static OLD_BURNS: RefCell<std::collections::VecDeque<(i32, i32, i32)>> = RefCell::default();
+}
+
+/// A square that burnt before anybody came (`Burn(false)`): nothing goes off
+/// and nobody is told.
+pub(crate) fn burnt_before(at: (i32, i32, i32)) {
+    OLD_BURNS.with(|b| b.borrow_mut().push_back(at));
+}
+
+/// The next of them.
+pub fn next_old_burn() -> Option<(i32, i32, i32)> {
+    OLD_BURNS.with(|b| b.borrow_mut().pop_front())
+}
+
+/// How many wait: a burnt house is a few hundred.
+pub fn old_burns() -> usize {
+    OLD_BURNS.with(|b| b.borrow().len())
+}
+
 /// Runs `f` on the smoke of a square, if there is any.
 fn with_smoke<R>((x, y, z): (i32, i32, i32), f: impl FnOnce(&mut IsoFire) -> R) -> Option<R> {
     with_world(|w| {

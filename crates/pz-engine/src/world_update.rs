@@ -1326,6 +1326,13 @@ impl IsoWorld {
             self.log_update_error(error);
         }
         self.fill_new_chunks_in_time(lua);
+        crate::guard::part("las historias", || {
+            pz_lua_api::stories::tell(&mut lua.thread, Some(std::time::Duration::from_micros(500)));
+            pz_lua_api::rooms_seen::update(&mut lua.thread);
+        });
+        for bit in pz_lua_api::stories::take_bits() {
+            self.bit_flies(bit.at, bit.speed, bit.unseen, pz_characters::character::context::GibletKind::A);
+        }
         self.hand_off_events();
         self.process_remove_items();
         for error in pz_lua_api::bind_process_items::process_items(&mut lua.thread, sim.multiplier) {
@@ -3875,6 +3882,14 @@ impl IsoWorld {
             };
             for at in pz_lua_api::bind_fire::take_burns() {
                 if let Err(e) = pz_world::fire::burn::burn(fire, &mut fw, rand, at) {
+                    eprintln!("ERROR: IsoGridSquare.Burn: {e}");
+                }
+            }
+            // The houses that burnt before anybody came are far away and
+            // come a few squares at a time.
+            for _ in 0..8 {
+                let Some(at) = pz_lua_api::bind_fire::next_old_burn() else { break };
+                if let Err(e) = pz_world::fire::burn::burn_explode(fire, &mut fw, rand, at, false) {
                     eprintln!("ERROR: IsoGridSquare.Burn: {e}");
                 }
             }

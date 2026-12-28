@@ -219,6 +219,12 @@ pub(super) fn register(b: &ClassBuilder) {
             v.update_damage_overlay_later();
         }
     });
+    b.method("setSmashed", |c| {
+        let v = this_vehicle(c)?;
+        let side = str_arg(c, 1).unwrap_or_default().to_string();
+        let wreck = smashed(c.thread, &v, &side)?;
+        Ok(c.push(vlua::vehicle_value(&wreck)))
+    });
     for name in [
         "transmitBlood",
         "transmitRust",
@@ -627,4 +633,39 @@ pub fn tick_emitters() {
             });
         });
     });
+}
+
+/// `setSmashed(location)`: the wreck Lua names for a vehicle hit on one side
+/// takes its place. Without one it stays as it is.
+fn smashed(t: &mut Thread, v: &VehicleRef, side: &str) -> LuaResult<VehicleRef> {
+    let field = |of: &Value, key: &str| match of {
+        Value::Table(of) => of.get_str(key),
+        _ => Value::Nil,
+    };
+    let definitions = t.globals().get_str("SmashedCarDefinitions");
+    let car = field(&field(&definitions, "cars"), &v.script_name());
+    let Some(kind) = field(&car, &side.to_lowercase()).as_str().map(str::to_string) else { return Ok(v.clone()) };
+    let skin = field(&car, "skin").as_num().map_or(-1, |n| n as i32);
+    let skin = if skin == -1 { v.st().skin_index } else { skin };
+    let key = v.key_id();
+    v.permanently_remove();
+    let wreck = BaseVehicle::new();
+    wreck.set_script_name(&kind);
+    wreck.set_script(&kind);
+    wreck.set_skin_index(skin);
+    pz_vehicles::spawn::like(&wreck, v);
+    crate::bind_spawn_debugger::enters(&wreck, true);
+    let value = vlua::vehicle_value(&wreck);
+    crate::item_tooltip::chr::call_or(t, &value, "setGeneralPartCondition", &[Value::from(0.5), Value::from(60.0)], Value::Nil)?;
+    if let Some(engine) = wreck.part_by_id("Engine") {
+        engine.set_condition(0);
+    }
+    if let Some(glove_box) = wreck.part_by_id("GloveBox") {
+        let part = vlua::part_value(&glove_box);
+        crate::item_tooltip::chr::call_or(t, &part, "setInventoryItem", &[Value::Nil], Value::Nil)?;
+        glove_box.set_condition(0);
+    }
+    wreck.set_engine_feature(0, wreck.engine_loudness(), wreck.engine_power());
+    wreck.set_key_id(key);
+    Ok(wreck)
 }

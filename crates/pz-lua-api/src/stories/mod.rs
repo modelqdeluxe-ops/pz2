@@ -1,0 +1,86 @@
+//! What happened to people before anybody came to look: a table still laid,
+//! somebody who did not get out of the bathroom, a road with cars across it,
+//! a camp in the woods. The first time a stretch of map is loaded each
+//! building, road and clearing may have its story.
+
+mod buildings;
+mod cars;
+mod choose;
+mod dead;
+mod ground;
+mod rats;
+mod roads;
+mod rooms;
+mod stage;
+mod tables;
+#[cfg(test)]
+mod tests;
+mod zones;
+
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use pz_kahlua::Thread;
+
+/// A bit of somebody on its way to the ground.
+#[derive(Clone, Copy, Debug)]
+pub struct Bit {
+    pub at: [f32; 3],
+    pub speed: (f32, f32),
+    /// Only its blood is seen.
+    pub unseen: bool,
+}
+
+/// `PZ_HEADLESS_STORY`: the only story there is, everywhere it fits, to look
+/// at it.
+fn asked() -> Option<&'static str> {
+    static ASKED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| std::env::var("PZ_HEADLESS_STORY").ok()).as_deref()
+}
+
+/// Says which story is told and where, when one has been asked for.
+fn note(name: &str, (x, y): (i32, i32)) {
+    if asked().is_some() {
+        println!("STORY {name} at {x},{y}");
+    }
+}
+
+thread_local! {
+    static BITS: RefCell<Vec<Bit>> = const { RefCell::new(Vec::new()) };
+}
+
+fn bit_flies(bit: Bit) {
+    BITS.with(|b| b.borrow_mut().push(bit));
+}
+
+/// The ones since the last time, for the engine to throw them.
+pub fn take_bits() -> Vec<Bit> {
+    BITS.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
+/// A chunk is on the map with everything it has. `new`: nobody had been
+/// there before.
+pub(crate) fn chunk_arrives(chunk: (i32, i32), new: bool) {
+    choose::chunk_arrives(chunk, new);
+    roads::chunk_arrives(chunk, new);
+    zones::chunk_arrives(chunk, new);
+}
+
+/// Tells those that wait, one after another, until `time` is over.
+pub fn tell(t: &mut Thread, time: Option<Duration>) {
+    let start = Instant::now();
+    while (choose::next(t) || roads::next(t) || zones::next(t)) && time.is_none_or(|time| start.elapsed() < time) {}
+}
+
+/// Another world.
+pub fn reset() {
+    choose::reset();
+    roads::reset();
+    zones::reset();
+    take_bits();
+}
+
+/// The same hands, for what is not a story.
+pub(crate) fn stage_for(t: &mut Thread) -> stage::Stage<'_> {
+    stage::Stage::new(t)
+}

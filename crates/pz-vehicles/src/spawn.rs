@@ -157,6 +157,41 @@ pub fn put(v: &BaseVehicle, (x, y, z): (f32, f32, f32), dir: Option<IsoDirection
     set_origin(v);
 }
 
+/// Puts a vehicle that is not in the world yet at a spot, its front exactly
+/// along `direction` (0 is east), on its wheels or on its roof.
+pub fn lay(v: &BaseVehicle, (x, y, z): (f32, f32, f32), direction: f32, on_its_roof: bool) {
+    let angle = wrap_angle(direction - std::f32::consts::FRAC_PI_2);
+    if !on_its_roof {
+        set_rotation(v, -angle);
+        v.set_position(x, y, z);
+        set_origin(v);
+        return;
+    }
+    let tall = v.script().map_or(0.0, |s| s.borrow().extents().y);
+    let height = (z * 3.0 * 0.816_496_7).max(z.floor() + tall + 0.1);
+    let q = Quaternionf::rotation_xyz(0.0, -angle, std::f32::consts::PI);
+    v.set_position(x, y, height / 2.44949);
+    set_origin(v);
+    let mut st = v.st_mut();
+    st.saved_rot = q;
+    st.jni_transform.set_rotation(&q);
+    st.jni_transform.origin.y = height;
+    st.saved_physics_z = height;
+}
+
+/// Puts a vehicle that is not in the world yet just as another one is.
+pub fn like(v: &BaseVehicle, other: &BaseVehicle) {
+    v.set_position(other.x(), other.y(), other.z());
+    let (rot, transform, height) = {
+        let st = other.st();
+        (st.saved_rot, st.jni_transform.clone(), st.saved_physics_z)
+    };
+    let mut st = v.st_mut();
+    st.saved_rot = rot;
+    st.jni_transform = transform;
+    st.saved_physics_z = height;
+}
+
 /// `IsoChunk.Reset()`.
 pub fn reset_checked_vehicles() {
     CHECKED.with(|c| c.borrow_mut().clear());
@@ -221,6 +256,34 @@ fn set_z(v: &BaseVehicle, z: f32) {
 
 fn skin_count(v: &BaseVehicle) -> i32 {
     v.script().map_or(0, |s| s.borrow().skin_count() as i32)
+}
+
+/// `RandomizeModel(v, type)`: one of the models of the type, and its colours.
+pub fn randomize_model(v: &BaseVehicle, t: &VehicleType) -> bool {
+    if t.vehicles_definition.is_empty() {
+        return false;
+    }
+    let r = rand::next_float(0.0, 100.0);
+    let mut current = 0.0f32;
+    let mut def = &t.vehicles_definition[0];
+    for d in &t.vehicles_definition {
+        def = d;
+        current += d.spawn_chance;
+        if r < current {
+            break;
+        }
+    }
+    if crate::vehicle::find_vehicle_script(&def.vehicle_type).is_none() {
+        return false;
+    }
+    v.set_script_name(&def.vehicle_type);
+    v.set_script(&def.vehicle_type);
+    if def.index > -1 {
+        v.set_skin_index(def.index);
+    } else {
+        v.set_skin_index(rand::next(skin_count(v)));
+    }
+    true
 }
 
 /// One chunk being populated.
@@ -335,30 +398,7 @@ impl<'a> ChunkSpawner<'a> {
 
     /// `RandomizeModel(v, zone, name, type)`.
     pub fn randomize_model(&self, v: &BaseVehicle, t: &VehicleType) -> bool {
-        if t.vehicles_definition.is_empty() {
-            return false;
-        }
-        let r = rand::next_float(0.0, 100.0);
-        let mut current = 0.0f32;
-        let mut def = &t.vehicles_definition[0];
-        for d in &t.vehicles_definition {
-            def = d;
-            current += d.spawn_chance;
-            if r < current {
-                break;
-            }
-        }
-        if crate::vehicle::find_vehicle_script(&def.vehicle_type).is_none() {
-            return false;
-        }
-        v.set_script_name(&def.vehicle_type);
-        v.set_script(&def.vehicle_type);
-        if def.index > -1 {
-            v.set_skin_index(def.index);
-        } else {
-            v.set_skin_index(rand::next(skin_count(v)));
-        }
-        true
+        randomize_model(v, t)
     }
 
     /// `doSpawnedVehiclesInInvalidPosition(v)`.

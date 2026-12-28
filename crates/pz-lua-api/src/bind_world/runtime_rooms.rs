@@ -18,6 +18,11 @@ pub(super) fn building_value(index: BuildingIdx) -> LuaResult<Value> {
     Ok(opt(Some(Key::IsoBuilding(index))))
 }
 
+/// The Lua object of a room.
+pub(crate) fn room_value(index: usize) -> LuaResult<Value> {
+    grid(|g| Ok(opt(g.runtime_room_index(g.room_defs[index].id, pz_core::random::next).map(Key::IsoRoom))))
+}
+
 /// The building of a Lua `IsoBuilding`.
 pub(crate) fn building_index(v: &Value) -> Option<u64> {
     match key_of(v) {

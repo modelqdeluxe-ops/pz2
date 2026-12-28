@@ -171,7 +171,7 @@ fn starved(until: i32) -> bool {
 }
 
 /// `new IsoAnimal(...)`, `addToWorld()` and `randomizeAge()`.
-pub(super) fn animal(t: &mut Thread, (x, y, z): At, kind: &str, breed: Option<&str>) -> LuaResult<Value> {
+pub(crate) fn animal(t: &mut Thread, (x, y, z): At, kind: &str, breed: Option<&str>) -> LuaResult<Value> {
     let add = t.table_get(&Value::Table(t.globals().clone()), &Value::str("addAnimal"))?;
     let breed = breed.map_or(Value::Nil, Value::str);
     let args = [Value::Nil, Value::from(x), Value::from(y), Value::from(z), Value::str(kind), breed];

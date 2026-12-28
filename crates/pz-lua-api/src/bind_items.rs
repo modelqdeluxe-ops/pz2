@@ -1778,6 +1778,7 @@ fn register_weapon(thread: &mut Thread) {
     get!(b, "getMagazineType", |i| opt_str(
         i.template.magazine_type.as_deref()
     ));
+    get!(b, "usesExternalMagazine", |i| Value::Bool(i.template.magazine_type.is_some()));
     get!(b, "isRoundChambered", |i| weapon(&i, |x| Value::from(
         x.round_chambered
     )));

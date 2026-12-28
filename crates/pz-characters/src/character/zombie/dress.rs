@@ -524,9 +524,14 @@ impl<I: 'static> GameCharacter<I> {
             if outfit_rng::next(10) != 0 {
                 continue;
             }
-            let part = outfit_rng::next_range(0, BANDAGE_MODELS.len() as i32) as usize;
-            self.add_body_visual_from_item_type(&format!("{}_Blood", BANDAGE_MODELS[part]), cx);
+            self.add_visual_bandage(cx);
         }
+    }
+
+    /// A bloody bandage on some part of the body.
+    pub fn add_visual_bandage(&mut self, cx: &mut ZombieDressCx<'_>) {
+        let part = outfit_rng::next_range(0, BANDAGE_MODELS.len() as i32) as usize;
+        self.add_body_visual_from_item_type(&format!("{}_Blood", BANDAGE_MODELS[part]), cx);
     }
 
     /// `IsoGameCharacter.addBodyVisualFromItemType(itemType)`: the item's
