@@ -150,6 +150,11 @@ pub struct PlayerControl {
     pub authorize_hand_to_hand: bool,
     /// The key that strikes at the floor is also the one for sprinting.
     pub floor_key_sprints: bool,
+    /// `DoAttack(chargeDelta, clickSound)` from Lua, for the next time the
+    /// player updates (still this frame when a hook asked).
+    pub asked_to_attack: Option<Option<String>>,
+    /// `aimingWeaponAnimation`: the weapon was brought to bear.
+    pub weapon_brought_to_bear: bool,
     /// The seat is gone, or somebody else sits on it.
     pub seat_lost: bool,
     /// `deathFinished`.
@@ -264,6 +269,8 @@ impl Default for PlayerControl {
             authorize_hand_to_hand: true,
             floor_key_sprints: false,
             seat_lost: false,
+            asked_to_attack: None,
+            weapon_brought_to_bear: false,
             death_finished: false,
             collidable: true,
             seen_this_frame: false,
@@ -309,6 +316,9 @@ pub enum PlayerEvent {
     PressWalkTo,
     /// `triggerEvent("OnPressReloadButton"/"OnPressRackButton", ...)`.
     PressReload { rack: bool, shift: bool },
+    /// The `Attack` hook, with `useChargeTime`: the game's own Lua fires
+    /// the weapon there and calls `DoAttack`.
+    AttackHook { charge_delta: f32 },
     /// `performContextualAction(action)`: the world or Lua performs it.
     ContextualAction(ContextualAction),
     /// `addDirt(null, count, allLayers)` (its `OutfitRNG` draws are the

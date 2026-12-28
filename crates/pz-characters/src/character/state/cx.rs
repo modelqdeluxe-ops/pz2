@@ -775,6 +775,10 @@ pub trait StateWorld<I> {
     fn square_have_roof(&self, _sq: (i32, i32, i32)) -> bool {
         false
     }
+    /// `square.isSolid()`.
+    fn square_is_solid(&self, _sq: (i32, i32, i32)) -> bool {
+        false
+    }
     /// `square.has(IsoFlagType.solidtrans)`.
     fn square_has_solid_trans(&self, _sq: (i32, i32, i32)) -> bool {
         false

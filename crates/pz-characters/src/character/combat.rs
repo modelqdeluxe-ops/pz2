@@ -780,6 +780,7 @@ impl<I: 'static> GameCharacter<I> {
         ctx.event(SimEvent::WeaponHitCharacter { wielder: wielder.id, target: self.id, damage: damage_split });
         ctx.event(SimEvent::PlayerGetDamage { kind: "WEAPONHIT", amount: damage_split });
         if ctx.trigger_hook("WeaponHitCharacter") {
+            ctx.event(SimEvent::LuaHook { name: "WeaponHitCharacter", target: Some(self.id), damage: damage_split });
             return Ok(0.0);
         }
         if self.vars.avoid_damage {

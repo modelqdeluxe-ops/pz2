@@ -9,7 +9,6 @@
 //!
 //! TODO(IsoPlayer.updateEndurance): the movement-based endurance update
 //! (needs movement speed, pacing and hyperthermia modifiers).
-//! TODO(autoDrink): needs the inventory and fluid containers.
 
 use pz_scripts::{ScriptError, ScriptManager, ScriptResult};
 
@@ -35,6 +34,7 @@ impl<I: 'static> GameCharacter<I> {
             self.stats.reset(&Self::stat_ref(chars, "FATIGUE")?);
         }
         if ctx.trigger_hook("CalculateStats") {
+            ctx.event(SimEvent::LuaHook { name: "CalculateStats", target: None, damage: 0.0 });
             return Ok(());
         }
         self.update_endurance_base(chars, ctx)?;
@@ -72,7 +72,7 @@ impl<I: 'static> GameCharacter<I> {
         }
     }
 
-    /// `updateThirst` (without `autoDrink`).
+    /// `updateThirst`.
     fn update_thirst(&mut self, sm: &ScriptManager, chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
         let g = ctx.zomboid_globals();
         let mut trait_mod = 1.0f32;
@@ -101,6 +101,25 @@ impl<I: 'static> GameCharacter<I> {
                     * self.thirst_multiplier();
                 self.stats.add(&thirst, v as f32);
             }
+        }
+        self.auto_drink(chars, ctx)
+    }
+
+    /// `autoDrink()`: the drink itself needs what the character carries
+    /// ([`SimEvent::AutoDrink`]).
+    fn auto_drink(&mut self, chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
+        if !self.is_player() || ctx.is_client() || !ctx.option_auto_drink() {
+            return Ok(());
+        }
+        let v = &self.vars;
+        let busy = self.asleep || v.knocked_down || v.falling || v.climbing || self.is_aiming() || self.is_grappling();
+        if busy {
+            return Ok(());
+        }
+        if ctx.trigger_hook("AutoDrink") {
+            ctx.event(SimEvent::LuaHook { name: "AutoDrink", target: None, damage: 0.0 });
+        } else if self.stat(chars, "THIRST")? > 0.1 {
+            ctx.event(SimEvent::AutoDrink);
         }
         Ok(())
     }

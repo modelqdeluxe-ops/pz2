@@ -41,6 +41,11 @@ pub(crate) fn install_hooks(hooks: crate::events::EventManager) {
     HOOKS.with(|h| *h.borrow_mut() = Some(hooks));
 }
 
+/// Whether `Hook.<name>` has callbacks.
+pub fn is_hooked(name: &str) -> bool {
+    HOOKS.with(|h| h.borrow().as_ref().is_some_and(|h| h.callbacks(name) > 0))
+}
+
 /// `triggerContextualAction` called by Lua: `args` is the action, the
 /// character and what the action is about.
 pub(crate) fn trigger_from_lua(thread: &mut pz_kahlua::Thread, args: &[Value]) {

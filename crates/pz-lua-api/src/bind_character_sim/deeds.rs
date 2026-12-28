@@ -558,7 +558,7 @@ fn player(p: &ClassBuilder) {
         chr_of(c)?.borrow_mut().player.authorize_hand_to_hand = v;
         Ok(0)
     });
-    for name in ["isSaveFileInUse", "isSeeNonPvpZone", "checkZonesInterception", "isPlayingAttackLoopSound"] {
+    for name in ["isSaveFileInUse", "isSeeNonPvpZone", "checkZonesInterception"] {
         p.method(name, |c| Ok(c.push(false)));
     }
     p.method("getRole", |c| Ok(c.push(Value::Nil)));
@@ -569,17 +569,30 @@ fn player(p: &ClassBuilder) {
     ] {
         p.method(name, |_| Ok(0));
     }
-    same(p, "playRangedWeaponShootSound", "playSound");
-    same(p, "startAttackLoopSound", "playSound");
+    p.method("playRangedWeaponShootSound", |c| {
+        let shot = str_arg(c, 1).map_or(Ok(0), |name| chr_of(c).map(|chr| crate::bind_eat::shot(&chr, &name)))?;
+        Ok(c.push(shot as f64))
+    });
+    p.method("isPlayingAttackLoopSound", |c| {
+        let name = str_arg(c, 1).unwrap_or_default();
+        let v = crate::bind_eat::burst_goes_on(&chr_of(c)?, &name);
+        Ok(c.push(v))
+    });
+    p.method("startAttackLoopSound", |c| {
+        if let Some(name) = str_arg(c, 1) {
+            crate::bind_eat::start_burst(&chr_of(c)?, &name);
+        }
+        Ok(0)
+    });
     p.method("stopPlayerVoiceSound", |c| {
         let line = str_arg(c, 1).unwrap_or_default();
         crate::bind_eat::stop_voice(&chr_of(c)?, &line);
         Ok(0)
     });
     p.method("DoAttack", |c| {
-        let this = c.arg(0);
-        call_or(c.thread, &this, "setInitiateAttack", &[Value::Bool(true)], Value::Nil)?;
-        Ok(c.push(true))
+        let click_sound = str_arg(c, 2).map(|s| s.to_string());
+        chr_of(c)?.borrow_mut().player.asked_to_attack = Some(click_sound);
+        Ok(c.push(false))
     });
 }
 

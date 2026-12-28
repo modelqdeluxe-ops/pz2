@@ -1206,6 +1206,10 @@ impl IsoWorld {
         // `metaGrid.getCurrentCellData().checkTriggers()`.
         let emitter_update = pz_lua_api::bind_audio::sound_system().borrow_mut()
             .with_world_emitters(|pool, ctx| pool.update(pz_lua_api::player_db::current_time_millis(), ctx));
+        let usual_speed = sim.game_time.borrow().multiplier == 1.0;
+        for p in local_players().into_iter().flatten() {
+            pz_lua_api::bind_eat::player_sounds::update(&p, sim.player_input(), sim.multiplier / 1.6, usual_speed);
+        }
         pz_lua_api::bind_eat::update_emitters(emitter_update);
         // TODO(port): `WorldSoundManager.instance.initFrame()`,
         // `ZombieGroupManager.preupdate`, `OnceEvery.update`,
@@ -2293,8 +2297,23 @@ impl IsoWorld {
         }
         if let Some(a) = live_animals::current().and_then(|live| live.by_id(id)) {
             let at = [a.borrow().vars.x, a.borrow().vars.y, a.borrow().vars.z];
-            pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip(name, at, true);
+            let (emitter, sound) = pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip(name, at, true);
+            self.animal_sounds.retain(|s| s.emitter.borrow().is_playing(s.sound));
+            self.animal_sounds.push(crate::iso_world::AnimalSound { animal: id, name: name.into(), emitter, sound });
         }
+    }
+
+    /// An animal is done with what it was heard doing.
+    fn character_sound_end(&mut self, id: i32, name: &str) {
+        self.animal_sounds.retain(|s| {
+            let over = s.animal == id && s.name == name;
+            if over {
+                pz_lua_api::bind_audio::sound_system()
+                    .borrow_mut()
+                    .with_world_emitters(|_, ctx| s.emitter.borrow_mut().stop_or_trigger_sound(s.sound, ctx));
+            }
+            !over
+        });
     }
 
     /// What Lua hears of a thing that left its square while nothing of it
@@ -2495,6 +2514,7 @@ impl IsoWorld {
                     lua.trigger_event("OnContainerUpdate", &[]);
                 }
                 SimEvent::CharacterSound { chr: id, name } => self.character_sound(chr, id, &name),
+                SimEvent::CharacterSoundEnd { chr: id, name } => self.character_sound_end(id, name),
                 SimEvent::ObjectRemoved { square, object, destroyed } => {
                     self.object_left_square(lua, square, &object, destroyed);
                 }
@@ -2544,6 +2564,21 @@ impl IsoWorld {
                 // `OnWeaponHitCharacter(wielder, target, weapon, damage)` and
                 // `OnWeaponHitXp(wielder, weapon, target, damage, 1)`: the
                 // second is what gives combat experience.
+                SimEvent::AutoDrink if chr.is_some() => {
+                    if let Err(e) = pz_lua_api::bind_fluid_container::auto_drink(&mut lua.thread, chr.unwrap()) {
+                        self.log_update_error(format!("autoDrink: {e:?}"));
+                    }
+                }
+                SimEvent::LuaHook { name, target, damage } if chr.is_some() => {
+                    let weapon = weapon_in_hands(chr.unwrap());
+                    match (name, target) {
+                        ("WeaponHitCharacter", Some(target)) => self.with_character_value(target, |target| {
+                            lua.trigger_hook(name, &[cv, target, weapon, Value::Num(f64::from(damage))]);
+                        }),
+                        ("WeaponSwing", _) => drop(lua.trigger_hook(name, &[cv, weapon])),
+                        _ => drop(lua.trigger_hook(name, &[cv])),
+                    }
+                }
                 SimEvent::WeaponHitCharacter { target, damage, .. } if chr.is_some() => {
                     let weapon = weapon_in_hands(chr.unwrap());
                     self.with_character_value(target, |target| {
@@ -4991,9 +5026,28 @@ fn fire_player_events(
                     (lua.thread.log)(&format!("IsoPlayer.performContextualAction: {e}"));
                 }
             }
-            // TODO(port): reload/rack, the reticle mode, dirt and the
-            // cursor.
-            _ => {}
+            PlayerEvent::AttackHook { charge_delta } => {
+                let weapon = weapon_in_hands(p);
+                lua.trigger_hook("Attack", &[pv.clone(), Value::Num(f64::from(charge_delta)), weapon]);
+            }
+            PlayerEvent::PressReload { rack, shift } => {
+                let weapon = weapon_in_hands(p);
+                if rack {
+                    lua.trigger_event("OnPressRackButton", &[pv.clone(), weapon, Value::Bool(shift)]);
+                } else {
+                    lua.trigger_event("OnPressReloadButton", &[pv.clone(), weapon]);
+                }
+            }
+            PlayerEvent::HideCursor => {
+                let wanted = pz_lua_api::bind_core::shared_core().try_borrow().is_ok_and(|c| {
+                    c.get_option_show_cursor_while_aiming() || c.get_iso_cursor_visibility() == 0
+                });
+                if !wanted {
+                    pz_lua_api::bind_input::hide_cursor();
+                }
+            }
+            // The dirt is on already (`add_dirt`).
+            PlayerEvent::AddDirt { .. } => {}
         }
     }
 }

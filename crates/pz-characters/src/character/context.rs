@@ -253,6 +253,12 @@ pub enum SimEvent {
     StopSoundNamed(String),
     /// `stopPlayerVoiceSound(name)` and `playerVoiceSound(name)`.
     PlayerVoiceSoundAnew(String),
+    /// `LuaHookManager.TriggerHook(name, …)` of a hook that has callbacks
+    /// ([`SimContext::trigger_hook`]), run once the character is free.
+    LuaHook { name: &'static str, target: Option<i32>, damage: f32 },
+    /// `autoDrink()`: the character is thirsty and free to drink of the
+    /// water it carries.
+    AutoDrink,
     /// The player sits down on `sitOnFurnitureObject`: right beside it and
     /// looking where the animation starts (`SeatingManager`).
     SitDown,
@@ -335,6 +341,8 @@ pub enum SimEvent {
     WindowToggled { actor: i32, window: pz_world::IsoObjectRef },
     /// `chr.getEmitter().playSound(name)` of a character by id.
     CharacterSound { chr: i32, name: String },
+    /// `chr.getEmitter().stopOrTriggerSoundByName(name)` of one of those.
+    CharacterSoundEnd { chr: i32, name: &'static str },
     /// A thing left its square: `OnTileRemoved`, and
     /// `OnDestroyIsoThumpable` for a built one that was destroyed.
     ObjectRemoved { square: (i32, i32, i32), object: pz_world::IsoObjectRef, destroyed: bool },
@@ -551,7 +559,8 @@ pub trait SimContext {
     fn server_sleep_allowed_and_needed(&self) -> bool {
         false
     }
-    /// `LuaHookManager.TriggerHook(name, chr)`: true when a hook took over.
+    /// `LuaHookManager.TriggerHook(name, …)`: whether a hook takes over.
+    /// Whoever asks raises [`SimEvent::LuaHook`] then.
     fn trigger_hook(&self, _name: &str) -> bool {
         false
     }
@@ -601,6 +610,10 @@ pub trait SimContext {
         self.rules().lore_zombies_crawlers_drag_down
     }
     /// `Core.getInstance().isOptionAutoProneAtk()`.
+    /// `Core.getOptionAutoDrink()`.
+    fn option_auto_drink(&self) -> bool {
+        false
+    }
     fn option_auto_prone_attack(&self) -> bool {
         true
     }

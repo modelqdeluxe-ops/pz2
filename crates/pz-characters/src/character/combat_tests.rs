@@ -530,3 +530,108 @@ fn the_weapon_points_at_the_floor_when_nobody_stands() {
     p.update_aiming_stance(&mut StateCx::new(&sm, &chars, &ctx, &mut street));
     assert!(!p.vars.aim_at_floor);
 }
+
+/// A game with its Lua: hooks are taken, and dice are never lucky.
+#[derive(Default)]
+struct Hooked {
+    rec: Recorder,
+    auto_drink: bool,
+    hooks: &'static [&'static str],
+    luck: f32,
+}
+
+impl SimContext for Hooked {
+    fn trigger_hook(&self, name: &str) -> bool {
+        self.hooks.contains(&name)
+    }
+    fn option_auto_drink(&self) -> bool {
+        self.auto_drink
+    }
+    fn zomboid_globals(&self) -> &crate::character::ZomboidGlobals {
+        &self.rec.globals
+    }
+    fn lore_zombies_fall_damage(&self) -> f64 {
+        1.0
+    }
+    fn rand_next(&self, max: i32) -> i32 {
+        (max - 1).max(0)
+    }
+    fn rand_next_range(&self, min: i32, _max: i32) -> i32 {
+        min
+    }
+    fn rand_next_float(&self, _min: f32, _max: f32) -> f32 {
+        self.luck
+    }
+    fn event(&self, e: SimEvent) {
+        self.rec.event(e)
+    }
+}
+
+/// The game's Lua decides what a pressed attack does, and what it asks for
+/// is done the next time the player updates.
+#[test]
+fn an_attack_goes_through_the_hook() {
+    use crate::character::player::{PlayerEvent, PlayerUpdate};
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    p.id = 1;
+    bat(&sm, &mut p, 5);
+    p.player.authorize_hand_to_hand_action = true;
+    let mut world = World(vec![]);
+    let ctx = Hooked { hooks: &["Attack"], ..Default::default() };
+    let mut cx = StateCx::new(&sm, &chars, &ctx, &mut world);
+    let mut out = PlayerUpdate::default();
+    p.attempt_attack(0.5, &mut out, &mut cx).unwrap();
+    assert_eq!(out.events, [PlayerEvent::AttackHook { charge_delta: 0.5 }]);
+    assert!(!p.vars.initiate_attack && p.vars.click_sound.is_none(), "the hook does it");
+    p.player.asked_to_attack = Some(Some("Click".into()));
+    p.attack_as_asked(&mut out, &mut cx).unwrap();
+    assert_eq!(p.vars.click_sound.as_deref(), Some("Click"));
+    assert_eq!(p.player.asked_to_attack, None, "only once");
+}
+
+/// Thirst is told of when there is nothing better to do, and the hook of
+/// the game's Lua goes first.
+#[test]
+fn a_thirsty_player_drinks_by_itself() {
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    let thirst = chars.sim.character_stats.field("THIRST").unwrap();
+    let mut heard = |p: &mut GameCharacter<()>, ctx: Hooked| {
+        p.stats.set(&thirst, 0.5);
+        p.calculate_stats(&sm, &chars, &ctx).unwrap();
+        let events = ctx.rec.events.borrow();
+        events.iter().filter(|e| e.contains("AutoDrink")).cloned().collect::<Vec<_>>()
+    };
+    assert!(heard(&mut p, Hooked::default()).is_empty(), "the option is off");
+    assert_eq!(heard(&mut p, Hooked { auto_drink: true, ..Default::default() }), ["AutoDrink"]);
+    let hooked = heard(&mut p, Hooked { auto_drink: true, hooks: &["AutoDrink"], ..Default::default() });
+    assert!(hooked.len() == 1 && hooked[0].starts_with("LuaHook"), "{hooked:?}");
+    p.asleep = true;
+    assert!(heard(&mut p, Hooked { auto_drink: true, ..Default::default() }).is_empty());
+}
+
+/// A zombie that falls from high up breaks its legs, or worse.
+#[test]
+fn a_zombie_that_falls_far_crawls() {
+    let (sm, chars) = body_fixture();
+    let fall = |levels: f32, luck: f32| {
+        let ctx = Hooked { luck, ..Default::default() };
+        let mut world = World(vec![]);
+        let mut z = zombie_ahead(&sm);
+        z.environment.square_has_chunk = true;
+        let mut cx = StateCx::new(&sm, &chars, &ctx, &mut world);
+        z.do_land(super::fall::iso_impact_speed_from_height(levels), &mut cx);
+        let events = ctx.rec.events.borrow().join(" ");
+        (z, events)
+    };
+    let (z, events) = fall(1.0, 0.1);
+    assert!(events.contains("LandLight") && !events.contains("LandHeavy"), "{events}");
+    assert!(z.health < 10.0 && !z.vars.become_crawler);
+    // Half a chance of staying down, as if dead.
+    let (z, events) = fall(2.0, 0.9);
+    assert!(events.contains("LandHeavy") && z.zombie.fake_dead && z.environment.fall_on_front);
+    let (z, events) = fall(12.0, 0.1);
+    assert!(events.contains("FirstAidFracture"), "{events}");
+    assert!(z.vars.become_crawler && !z.zombie.can_walk && z.zombie.crawler_type == 1 && !z.zombie.fake_dead);
+}

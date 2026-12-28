@@ -163,6 +163,7 @@ impl<I: 'static> GameCharacter<I> {
         cx: &mut StateCx<'_, I>,
     ) -> ScriptResult<PlayerUpdateStep> {
         if cx.has_host_error() { return Ok(PlayerUpdateStep::Done); }
+        self.attack_as_asked(out, cx)?;
         let step = match phase {
             PlayerUpdatePhase::Start => {
                 if self.is_animal() {
@@ -342,6 +343,7 @@ impl<I: 'static> GameCharacter<I> {
         }
         self.check_action_group(registry, groups);
         self.check_reloading(input, out, cx);
+        self.update_bring_to_bear_sound(cx);
         if self.check_walk_to(input) {
             out.events.push(PlayerEvent::PressWalkTo);
         }
@@ -1415,6 +1417,7 @@ impl<I: 'static> GameCharacter<I> {
         // (`climbOverFence`, `climbThroughWindow`, `climbOverWall`).
         self.run_path_requests(cx);
         if cx.has_host_error() { return Ok(()); }
+        self.attack_as_asked(out, cx)?;
         let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
         let fps = ctx.thirty_fps_multiplier();
         if ctx.do_character_stats() {

@@ -307,6 +307,9 @@ impl<I: 'static> State<I> for AnimalPathFindState {
 
 // ---- AnimalEatState ----
 
+const EATS_GRASS: &str = "AnimalFoleyEatGrass";
+const SUCKS: &str = "AnimalFoleyFeedFromMother";
+
 impl<I: 'static> State<I> for AnimalEatState {
     fn id(&self) -> StateId {
         Self::ID
@@ -314,7 +317,22 @@ impl<I: 'static> State<I> for AnimalEatState {
     fn sync_flags(&self) -> SyncFlags {
         NONE
     }
-    // enter / exit: the eating and feeding sounds (FMOD).
+    fn enter(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
+        let a = &owner.af().animal;
+        let eats = a.data.eating_grass || a.eat_from_ground.is_some() || a.eat_from_trough.is_some();
+        let sucks = a.drink_from_trough.is_none() && pz_anim::AnimationVariableSource::get_variable_string(owner, "eatingAnim").eq_ignore_ascii_case("feed");
+        let name = match (eats, sucks) {
+            (true, _) => EATS_GRASS,
+            (_, true) => SUCKS,
+            _ => return,
+        };
+        cx.ctx.event(crate::character::SimEvent::CharacterSound { chr: owner.id, name: name.into() });
+    }
+    fn exit(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
+        for name in [EATS_GRASS, SUCKS] {
+            cx.ctx.event(crate::character::SimEvent::CharacterSoundEnd { chr: owner.id, name });
+        }
+    }
     fn execute(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
         owner.vars.state_event_delay_timer = 300.0;
         let a = &owner.af().animal;

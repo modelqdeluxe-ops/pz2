@@ -123,6 +123,8 @@ impl FrameSim {
 pub(crate) struct PlayerSim<'a>(&'a FrameSim);
 
 impl SimContext for PlayerSim<'_> {
+    fn option_auto_drink(&self) -> bool { self.0.option_auto_drink() }
+    fn trigger_hook(&self, name: &str) -> bool { self.0.trigger_hook(name) }
     fn rules(&self) -> &pz_characters::character::SandboxRules { &self.0.rules }
     fn xp_multiplier_for(&self, perk: &str) -> f32 { self.0.xp_multiplier_for(perk) }
     fn is_night(&self) -> bool { self.0.is_night }
@@ -236,6 +238,12 @@ impl SimContext for PlayerSim<'_> {
 }
 
 impl SimContext for FrameSim {
+    fn option_auto_drink(&self) -> bool {
+        pz_lua_api::bind_core::shared_core().try_borrow().is_ok_and(|c| c.get_option_auto_drink())
+    }
+    fn trigger_hook(&self, name: &str) -> bool {
+        pz_lua_api::contextual_action::is_hooked(name)
+    }
     fn rules(&self) -> &pz_characters::character::SandboxRules {
         &self.rules
     }

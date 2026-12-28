@@ -510,6 +510,7 @@ impl<I: 'static> State<I> for SwipeStatePlayer {
         let mut stomp = false;
         cx.ctx.event(SimEvent::WeaponSwing);
         if cx.ctx.trigger_hook("WeaponSwing") {
+            cx.ctx.event(SimEvent::LuaHook { name: "WeaponSwing", target: None, damage: 0.0 });
             owner.revert_to_previous_state(instance(), cx);
         }
         cx.ctx.event(SimEvent::StopAllActionQueue);
@@ -608,6 +609,15 @@ impl<I: 'static> State<I> for SwipeStatePlayer {
                 if owner.is_player() {
                     cx.ctx.event(SimEvent::PlayerVoiceSoundNamed(e.event.parameter_value.clone().unwrap_or_default()));
                 }
+            }
+        } else if is("playRackSound") || is("playClickSound") {
+            let script = owner.attacking_weapon(cx.sm).1.and_then(|w| crate::character::items::script_item(cx.sm, &w));
+            let sound = script.and_then(|s| {
+                let s = s.borrow();
+                if is("playRackSound") { s.rack_sound.clone() } else { s.click_sound.clone() }
+            });
+            if let Some(sound) = sound.filter(|_| owner.is_player()) {
+                cx.ctx.event(SimEvent::SwingSound(sound));
             }
         } else if is("PistolWhipAnim") {
             let v = pz_anim::vars::try_parse_boolean(e.event.parameter_value.as_deref().unwrap_or(""));

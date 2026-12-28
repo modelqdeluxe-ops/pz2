@@ -1579,6 +1579,10 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
     fn square_have_roof(&self, sq: (i32, i32, i32)) -> bool {
         self.has_roof(sq)
     }
+    fn square_is_solid(&self, sq: (i32, i32, i32)) -> bool {
+        let flag = self.sprites.tables.flag.solid;
+        self.at(sq).is_some_and(|s| s.borrow().has(flag))
+    }
     fn square_has_solid_trans(&self, sq: (i32, i32, i32)) -> bool {
         self.has_solid_trans(sq)
     }

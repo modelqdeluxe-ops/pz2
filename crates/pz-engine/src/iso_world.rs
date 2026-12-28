@@ -146,6 +146,14 @@ pub(crate) struct HotSaved {
     pub wanted: bool,
 }
 
+/// A sound of an animal that has to end when what it does ends.
+pub(crate) struct AnimalSound {
+    pub animal: i32,
+    pub name: String,
+    pub emitter: pz_sound::world_emitters::EmitterRef,
+    pub sound: i64,
+}
+
 /// `IsoWorld.instance` and the world singletons `IsoWorld.init` creates.
 pub struct IsoWorld {
     pub game_dir: PathBuf,
@@ -232,6 +240,8 @@ pub struct IsoWorld {
     pub(crate) helicopter: crate::sound::far::Helicopter,
     /// The voices, steps and blows of the zombies.
     pub(crate) zombie_sounds: crate::zombie_sounds::ZombieSounds,
+    /// What each animal is heard doing now.
+    pub(crate) animal_sounds: Vec<AnimalSound>,
     pub(crate) object_sounds: crate::object_sounds::ObjectSounds,
     pub meta_tracker: Rc<RefCell<MetaTracker>>,
     pub statistics: Statistics,
@@ -444,6 +454,7 @@ impl IsoWorld {
             house_alarms: Default::default(),
             helicopter: Default::default(),
             zombie_sounds: Default::default(),
+            animal_sounds: Vec::new(),
             object_sounds: Default::default(),
             meta_tracker: Default::default(),
             statistics: Statistics::default(),

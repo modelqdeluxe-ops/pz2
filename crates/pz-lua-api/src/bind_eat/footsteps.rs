@@ -58,6 +58,11 @@ fn materials(chr: &LuaGameCharacterRef) -> LuaResult<(usize, u8)> {
     materials_of(current_square(chr)?, upstairs(chr)?)
 }
 
+/// `ParameterDragMaterial`: what a body is dragged over.
+pub(super) fn material(chr: &LuaGameCharacterRef) -> f32 {
+    materials(chr).map_or(2.0, |(material, _)| material as f32)
+}
+
 /// What the step of a zombie at `at` sounds on, for `players` to hear.
 pub fn step_parameters(at: [f32; 3], players: &[[f32; 3]], speed: f32) -> Vec<(&'static str, f32)> {
     let above = matches!(players, [p] if pz_world::java::fastfloor(p[2]) < pz_world::java::fastfloor(at[2]));

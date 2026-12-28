@@ -11,6 +11,7 @@
 //! on the world's emitter clock and stops when the owner leaves the world.
 
 mod footsteps;
+pub mod player_sounds;
 
 pub use footsteps::step_parameters;
 
@@ -39,6 +40,8 @@ impl LuaObject for CharacterEmitterObject {
         self
     }
 }
+
+pub(crate) use player_sounds::{burst_goes_on, shot, start_burst};
 
 struct CharacterAudio {
     owner: Weak<RefCell<crate::bind_character_sim::LuaGameCharacter>>,
@@ -101,6 +104,7 @@ pub fn update_emitters(due: bool) {
 }
 
 pub fn reset_emitters() {
+    player_sounds::reset();
     let retired = EMITTERS.with(|all| all.take());
     crate::bind_audio::sound_system().borrow_mut().with_world_emitters(|_, ctx| {
         for entry in &retired {

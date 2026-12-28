@@ -230,23 +230,53 @@ impl<I: 'static> GameCharacter<I> {
     /// `IsoLivingCharacter.AttemptAttack(chargeDelta)` then
     /// `IsoPlayer.DoAttack(chargeDelta)`.
     pub fn attempt_attack(&mut self, charge_delta: f32, out: &mut PlayerUpdate, cx: &mut StateCx<'_, I>) -> ScriptResult<bool> {
-        let _ = charge_delta;
         if self.items.primary_hand_item().is_some_and(|i| crate::character::items::is_hand_weapon(&i.borrow())) {
             self.calculate_attack_vars(cx);
             self.vars.do_shove = self.attack_vars.do_shove;
             // TODO(grappling): attackVars.doGrapple.
             self.set_do_grapple(false);
             if cx.ctx.trigger_hook("Attack") {
+                out.events.push(super::PlayerEvent::AttackHook { charge_delta });
                 return Ok(false);
             }
         }
-        // DoAttack(chargeDelta, null).
-        if !self.player.authorize_hand_to_hand_action {
-            return Ok(false);
-        }
-        self.vars.click_sound = None;
-        self.pressed_attack(out, cx)?;
+        self.do_attack(None, out, cx)?;
         Ok(false)
+    }
+
+    /// `IsoPlayer.DoAttack(chargeDelta, clickSound)`.
+    fn do_attack(&mut self, click_sound: Option<String>, out: &mut PlayerUpdate, cx: &mut StateCx<'_, I>) -> ScriptResult {
+        if self.player.authorize_hand_to_hand_action {
+            self.vars.click_sound = click_sound;
+            self.pressed_attack(out, cx)?;
+        }
+        Ok(())
+    }
+
+    /// The attack Lua asked for since the last time.
+    pub fn attack_as_asked(&mut self, out: &mut PlayerUpdate, cx: &mut StateCx<'_, I>) -> ScriptResult {
+        match self.player.asked_to_attack.take() {
+            Some(click_sound) => self.do_attack(click_sound, out, cx),
+            None => Ok(()),
+        }
+    }
+
+    /// `updateBringToBearSound()`: the weapon is raised, or let down.
+    pub(super) fn update_bring_to_bear_sound(&mut self, cx: &StateCx<'_, I>) {
+        let raised = self.is_aiming() && self.is_weapon_ready(cx);
+        if raised == self.player.weapon_brought_to_bear {
+            return;
+        }
+        self.player.weapon_brought_to_bear = raised;
+        let Some(weapon) = self.items.primary_hand_item() else { return };
+        let script = crate::character::items::script_item(cx.sm, &weapon.borrow());
+        let sound = script.and_then(|s| {
+            let s = s.borrow();
+            if raised { s.bring_to_bear_sound.clone() } else { s.aim_release_sound.clone() }
+        });
+        if let Some(sound) = sound {
+            cx.ctx.event(crate::character::SimEvent::PlaySound(sound));
+        }
     }
 
     /// `CombatManager.pressedAttack(player)` (local player).

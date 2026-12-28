@@ -339,7 +339,7 @@ impl<I: 'static> State<I> for PlayerGetUpState {
             owner.set_forward_direction(dx, dy);
         }
     }
-    fn exit(&self, owner: &mut GameCharacter<I>, _cx: &mut StateCx<'_, I>) {
+    fn exit(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
         owner.clear_variable("getUpWalk");
         owner.clear_variable("forceGetUp");
         if owner.vars.on_bed {
@@ -353,8 +353,9 @@ impl<I: 'static> State<I> for PlayerGetUpState {
         owner.environment.fall_on_front = false;
         owner.vars.on_floor = false;
         owner.vars.block_movement = false;
-        // TODO(world): the chair's `setSatChair(false)` and the eject from
-        // solid furniture.
+        if owner.sit_on_furniture_object.take().is_some() || owner.sitting_on_furniture {
+            step_off_solid_furniture(owner, cx);
+        }
         owner.vars.on_bed = false;
         owner.sitting_on_furniture = false;
         owner.path.sit_on_furniture_direction = None;
@@ -366,6 +367,28 @@ impl<I: 'static> State<I> for PlayerGetUpState {
     }
     fn is_processed_on_exit(&self) -> bool {
         true
+    }
+}
+
+/// `ejectFromSolidFurniture(owner, object)`: from a seat nobody can walk
+/// on, to just past its edge.
+fn step_off_solid_furniture<I: 'static>(owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
+    const PAST: f32 = 0.05;
+    let Some(seat) = owner.path.current_square else { return };
+    if !cx.world.square_is_solid(seat) && !cx.world.square_has_solid_trans(seat) {
+        return;
+    }
+    let (dx, dy) = owner.vars.dir.delta();
+    let beside = (seat.0 + dx, seat.1 + dy, seat.2);
+    if cx.world.square(beside.0, beside.1, beside.2).is_none() || cx.world.test_collide_adjacent(owner.mover_id_of(), seat, dx, dy, 0) {
+        return;
+    }
+    match (dx, dy) {
+        (0, -1) => owner.vars.y = seat.1 as f32 - PAST,
+        (0, 1) => owner.vars.y = beside.1 as f32 + PAST,
+        (-1, 0) => owner.vars.x = seat.0 as f32 - PAST,
+        (1, 0) => owner.vars.x = beside.0 as f32 + PAST,
+        _ => {}
     }
 }
 

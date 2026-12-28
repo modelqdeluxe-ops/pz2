@@ -444,7 +444,7 @@ pub(super) fn register(thread: &mut Thread, b: &ClassBuilder) {
     yes(b, "isTainted", |f, _| holds(f, FluidType::TaintedWater));
     yes(b, "isPoisonous", |f, _| f.fluids.iter().filter_map(|f| f.fluid.as_ref()).any(is_poisonous));
     yes(b, "isWaterSource", |f, ctx| f.all_of(FluidCategory::Water, ctx));
-    yes(b, "isWaterOnlySource", |f, _| f.fluids.len() == 1 && holds(f, FluidType::Water));
+    yes(b, "isWaterOnlySource", |f, ctx| f.all_of(FluidCategory::Water, ctx));
     yes(b, "isFilledWithCleanWater", |f, _| f.fills_with_clean_water);
     yes(b, "isInputLocked", |f, _| f.input_locked);
     yes(b, "canPlayerEmpty", |f, _| f.can_player_empty);
@@ -640,6 +640,42 @@ pub(super) fn register(thread: &mut Thread, b: &ClassBuilder) {
         with_ctx(c, &v, |ctx| chr.borrow_mut().drink_fluid(&sm, &chars, ctx, &drunk))?;
         Ok(c.push(true))
     });
+}
+
+/// Less than this in a bottle is not worth a drink.
+const A_SIP: f64 = 0.12;
+
+/// The drink of `IsoGameCharacter.autoDrink`: from the first water the
+/// character carries, as much as its thirst asks for.
+pub fn auto_drink(thread: &mut pz_kahlua::Thread, chr: &crate::bind_character_sim::LuaGameCharacterRef) -> LuaResult<()> {
+    let wary = crate::bind_sandbox::current_bool("EnableTaintedWaterText").unwrap_or(false);
+    let carried: Vec<_> = {
+        let c = chr.borrow();
+        let inventory = c.items.inventory.borrow();
+        inventory.items.to_vec()
+    };
+    for item in carried {
+        let item = crate::bind_items::item_value(&item);
+        if !crate::item_tooltip::chr::call_or(thread, &item, "isWaterOnlySource", &[], Value::Bool(false))?.truthy() {
+            continue;
+        }
+        let get = thread.table_get(&item, &Value::str("getFluidContainer"))?;
+        let fluid = thread.call1(&get, &[item])?;
+        let Some(held) = component_of(&fluid) else { continue };
+        let bad = wary && look(&held, |f, ctx| f.any_of(FluidCategory::Hazardous, ctx))?;
+        let there = f64::from(amount(&held)?);
+        if bad || there < A_SIP {
+            continue;
+        }
+        let sm = crate::bind_registry::shared_script_manager();
+        let chars = crate::bind_characters::shared_characters();
+        let chars = chars.borrow();
+        let wanted = chr.borrow().stat(&chars, "THIRST").unwrap_or(0.0) * 2.0;
+        let drunk = drink_from(&held, wanted.min(there as f32))?;
+        let sim = crate::bind_character_sim::current_sim_context();
+        return chr.borrow_mut().drink_fluid(&sm, &chars, &*sim, &drunk).map(|_| ()).map_err(crate::bind_registry::java_error);
+    }
+    Ok(())
 }
 
 /// Whether the fluid is registered; a context without a registry takes any.

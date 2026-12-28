@@ -64,6 +64,10 @@ pub fn severe_fall_threshold() -> f32 {
 pub fn lethal_fall_threshold() -> f32 {
     iso_impact_speed_from_height(3.5)
 }
+/// `FallingConstants.zombieLethalFallThreshold`: from twenty levels.
+fn zombie_lethal_fall_threshold() -> f32 {
+    iso_impact_speed_from_height(20.0)
+}
 
 /// `FallingConstants.getFallSeverity(isoFallSpeed)`.
 pub fn fall_severity(speed: f32) -> FallSeverity {
@@ -304,6 +308,9 @@ impl<I: 'static> GameCharacter<I> {
     /// `DeathFall` voice stops, a hard landing resets the boredom).
     pub fn handle_landing_impact(&mut self, cx: &mut StateCx<'_, I>) {
     if cx.has_host_error() { return; }
+        if self.is_zombie() {
+            return self.zombie_lands(cx);
+        }
         if self.is_player() {
             let f = self.fall_damage;
             if f.is_damaging_fall() {
@@ -319,6 +326,46 @@ impl<I: 'static> GameCharacter<I> {
             }
         }
         self.handle_landing_impact_character(cx);
+    }
+
+    /// `IsoZombie.handleLandingImpact(fallDamage)`.
+    fn zombie_lands(&mut self, cx: &mut StateCx<'_, I>) {
+        let f = self.fall_damage;
+        if !f.is_damaging_fall() || self.vars.climbing {
+            return;
+        }
+        (self.vars.hit_dir_x, self.vars.hit_dir_y) = (0.0, 0.0);
+        let hurt = self.zombie.hurt_sound.clone();
+        cx.ctx.event(SimEvent::PlaySound(hurt));
+        let part = f.impact_iso_speed / zombie_lethal_fall_threshold();
+        let luck = part * cx.ctx.rand_next_float(-0.25, 0.25);
+        let hit = 1.05 * part;
+        let damage = (hit * hit + luck) * cx.ctx.lore_zombies_fall_damage() as f32;
+        self.apply_damage_checked(cx.ctx, damage);
+        self.vars.attacked_by = None;
+        let high = f.is_more_than_light_fall();
+        self.helmet_fall(high, cx);
+        let sound = |name: &str| SimEvent::PlaySound(name.into());
+        if !high {
+            return cx.ctx.event(sound("LandLight"));
+        }
+        if f.is_more_than_hard_fall() && cx.ctx.rand_next_float(0.0, 1.0) < damage {
+            if !self.is_dead() {
+                self.vars.become_crawler = true;
+                self.zombie.can_walk = false;
+                self.zombie.crawler_type = 1;
+            }
+            self.environment.fall_on_front = true;
+            cx.ctx.event(sound("FirstAidFracture"));
+            self.splat_blood_floor_big(cx.ctx);
+        }
+        if !self.is_dead() && !self.vars.become_crawler && cx.ctx.rand_next_float(0.0, 1.0) > 0.5 {
+            let stairs = self.path.current_square.is_some_and(|(x, y, z)| cx.world.square(x, y, z).is_some_and(|s| s.has_stairs));
+            self.set_fake_dead_on(cx.ctx, true, stairs);
+            self.environment.fall_on_front = true;
+        }
+        self.splat_blood_floor_big(cx.ctx);
+        cx.ctx.event(sound("LandHeavy"));
     }
 
     /// `IsoGameCharacter.handleLandingImpact(fallDamage)`.
