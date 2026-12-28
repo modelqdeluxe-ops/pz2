@@ -140,11 +140,19 @@ fn a_bush_slows_the_car_and_breaks_when_the_car_is_fast() {
     h.world.vehicle_contacts(&mut h.lua, &sim).unwrap();
     assert_eq!(v.st().breaking_slow_factor, 31.0);
     assert!(there(), "too slow to break it");
+    // One it is in already is not hit again, however fast it goes.
     drive(&v, 60.0);
-    for _ in 0..3 {
+    h.world.vehicle_contacts(&mut h.lua, &sim).unwrap();
+    assert!(there(), "it is in it");
+    // A blow at 60 takes off a third of it: the second one ends it.
+    for stands in [true, false] {
+        drive(&v, 0.0);
         h.world.vehicle_contacts(&mut h.lua, &sim).unwrap();
+        assert_eq!(v.st().breaking_slow_factor, 0.0, "still, nothing holds it");
+        drive(&v, 60.0);
+        h.world.vehicle_contacts(&mut h.lua, &sim).unwrap();
+        assert_eq!(there(), stands);
     }
-    assert!(!there(), "it breaks at 60");
     h.world.vehicle_contacts(&mut h.lua, &sim).unwrap();
     assert_eq!(v.st().breaking_slow_factor, 0.0, "and slows nobody any more");
 }
@@ -180,18 +188,61 @@ fn the_player_goes_where_the_car_goes() {
     assert!(h.world.errors.is_empty(), "{:?}", h.world.errors);
 }
 
+const DRY: sounds::Around = sounds::Around { rain: 0.0, indoors: &|_| false, ground: &|_| 7 };
+
 #[test]
 fn the_engine_and_the_horn_sound_while_they_are_on() {
     let (_h, v) = street(1, true);
     let mut sounds = sounds::VehicleSounds::default();
     v.st_mut().sound_horn_on = true;
     let ears = [(v.x(), v.y())];
-    let heard = sounds.update(&[v.clone()], &ears, 0.1);
+    let heard = sounds.update(&[v.clone()], &ears, vec![], &DRY, 0.1);
     assert_eq!(heard.len(), 1, "the zombies hear the horn");
     assert_eq!(sounds.playing_on(v.id()), ["VehicleEngineDefault", "VehicleHornTest"]);
-    assert!(sounds.update(&[v.clone()], &ears, 0.1).is_empty(), "once a second");
-    assert!(sounds.update(&[v.clone()], &[(v.x() + 500.0, v.y())], 0.1).is_empty());
+    assert!(sounds.update(&[v.clone()], &ears, vec![], &DRY, 0.1).is_empty(), "once a second");
+    // The horn is heard from farther than the engine.
+    sounds.update(&[v.clone()], &[(v.x() + 300.0, v.y())], vec![], &DRY, 0.1);
+    assert_eq!(sounds.playing_on(v.id()), ["VehicleHornTest"]);
+    assert!(sounds.update(&[v.clone()], &[(v.x() + 600.0, v.y())], vec![], &DRY, 0.1).is_empty());
     assert!(sounds.playing_on(v.id()).is_empty(), "far away nothing plays");
+}
+
+/// The start of an engine is in its own sound, in most: a second one over
+/// it never ended.
+#[test]
+fn an_engine_that_starts_is_not_heard_twice() {
+    let (_h, v) = street(1, true);
+    assert_eq!(sounds::engine(&v, "engineSound start").unwrap().plays.as_deref(), Some("VehicleStarted"));
+    super::tests::add_test_car(&pz_lua_api::bind_registry::shared_script_manager(), "TestCoupe", "engine = Car, engineStart = Car, engineTurnOff = Car,");
+    v.set_script("Base.TestCoupe");
+    for what in ["engineSound start", "engineSound turnOff"] {
+        assert_eq!(sounds::engine(&v, what).unwrap().plays, None, "{what}");
+    }
+    assert_eq!(sounds::engine(&v, "engineSound fail noPower").unwrap().plays.as_deref(), Some("VehicleIgnitionFailDefault"));
+    assert_eq!(sounds::engine(&v, "engineSound broken").unwrap().plays.as_deref(), Some("VehicleEngineFailureDamage"));
+    assert_eq!(sounds::engine(&v, "worldSound 8"), None);
+    // While it starts, its sound plays already.
+    v.engine_do_starting_success();
+    let mut sounds = sounds::VehicleSounds::default();
+    sounds.update(&[v.clone()], &[(v.x(), v.y())], vec![], &DRY, 0.1);
+    assert_eq!(sounds.playing_on(v.id()), ["Car"]);
+}
+
+#[test]
+fn an_engine_sounds_as_good_as_it_is() {
+    let (_h, v) = street(1, true);
+    let of = |v: &VehicleRef| sounds::values(v, &[0.0, 0.0, 0.0, 0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0], &DRY);
+    if let Some(engine) = v.engine_part() {
+        engine.set_condition(85);
+        assert_eq!(of(&v)[1], 85.0);
+    } else {
+        assert_eq!(of(&v)[1], 0.0, "without an engine it is the worst");
+    }
+    v.st_mut().wheel_info.iter_mut().for_each(|w| w.skid_info = 1.0);
+    assert_eq!((of(&v)[4], of(&v)[6]), (7.0, 0.0));
+    v.st_mut().wheel_info[0].skid_info = 0.754;
+    v.st_mut().wheel_info[1].steering = -0.337;
+    assert_eq!((of(&v)[6], of(&v)[8]), (0.25, 0.33));
 }
 
 /// Opening the inventory asks for the car nearby while the map is being

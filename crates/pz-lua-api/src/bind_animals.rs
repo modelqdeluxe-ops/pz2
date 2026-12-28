@@ -23,7 +23,7 @@ use pz_characters::pz_animals::{
     AnimalTracksDefinitions, AnimalTracksType, BreedSound,
 };
 use pz_kahlua::value::LuaObject;
-use pz_kahlua::{LuaError, LuaResult, NativeCall, TableRef, Thread, Value};
+use pz_kahlua::{LuaError, LuaResult, TableRef, Thread, Value};
 
 use crate::bind_character_sim::CharacterObject;
 use crate::bind_java_util::{list_value, JavaMap};

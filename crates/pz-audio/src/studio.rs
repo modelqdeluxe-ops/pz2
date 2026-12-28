@@ -3408,6 +3408,40 @@ mod music_tests {
         s
     }
 
+    /// One that is turned down sends less to the reverb: all that is heard
+    /// of it goes down alike.
+    #[test]
+    fn what_is_turned_down_sends_less_too() {
+        let peak = |volume: f32| {
+            let mut model = BankModel::default();
+            let bus = |id: u32, to: u32, after: Vec<Guid>| {
+                let output = Output { target: g(to), speaker_mode: 0, unknown: 0 };
+                (g(id), (BusKind::Group, Bus { id: g(id), output, body: BusBody { effects_2: after, ..Default::default() } }))
+            };
+            model.events.extend([event(10, 0, &[], 11)]);
+            model.instruments.extend([wave(12, 3, -1, &[])]);
+            model.timelines.insert(g(11), Timeline {
+                id: g(11), instruments: vec![Placement { instrument: g(12), start: 0, length: 1 << 30 }], instruments_2: vec![], sustain: vec![], markers: vec![], tempos: vec![],
+            });
+            model.sends.insert(g(13), crate::bank::Send { id: g(13), return_bus: g(OUT), level_db: 6.0, bypass: false });
+            model.buses.extend([bus(9010, 0, vec![g(13)])]);
+            let mut s = studio("sent", 30_000, model);
+            s.wire();
+            let i = s.create_instance(g(10)).unwrap();
+            s.set_volume(i, volume);
+            s.start(i);
+            let mut loudest = 0f32;
+            for _ in 0..40 {
+                let mut block = vec![0.0; 1024];
+                s.mix(&mut block);
+                loudest = block.iter().fold(loudest, |m, s| m.max(s.abs()));
+            }
+            loudest
+        };
+        let (whole, tenth) = (peak(0.5), peak(0.05));
+        assert!(whole > 0.01 && (whole / tenth - 10.0).abs() < 0.2, "{whole} {tenth}");
+    }
+
     /// What one event sends to a channel in the air comes out of the bus of
     /// another that listens to it, and out of no one else's.
     #[test]

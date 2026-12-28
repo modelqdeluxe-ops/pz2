@@ -21,7 +21,7 @@ use pz_render::{Texture, TextureManager};
 use crate::data::{Rgb, WHITE};
 use crate::items::ItemTextureInit;
 use crate::model_tree::{ModelSlot, TextureSource};
-use crate::texture_creator::{SmartTexture, SmartTextureJob, TexRef};
+use crate::texture_creator::{SmartTexture, SmartTextureJob};
 
 /// `media/textures/FullAlpha.png`, the tint and fluid masks' mask.
 pub const FULL_ALPHA: &str = "media/textures/FullAlpha.png";

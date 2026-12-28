@@ -4,7 +4,6 @@
 //! when it does, with the game holding the studio, is heard as crackle.
 
 use crate::dsp::dynamics::Ceiling;
-use crate::dsp::Dsp;
 use crate::studio::{hold, Studio, SAMPLE_RATE};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};

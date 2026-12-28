@@ -75,8 +75,6 @@ scripts and their output outside the repository.
   `MAP` GUID, array of curve GUIDs, array of modulator GUIDs.
 * `CTRO` beside `PMLB` (and `TLNB`): the controllers that parameter sheet
   (timeline) drives. A curve's x axis is that parameter's value.
-* Runtime (current approximation): automated value = map(sum of the
-  property's active curves), replacing the base value.
 
 ## Effects
 
@@ -118,10 +116,63 @@ elevation and gain smoothing are approximated (see `src/dsp/pan.rs`).
 
 ### Measured behaviour (core DSPs driven through the oracle)
 
-* Fader: exact dB gain.
-* Compressor, limiter, multiband EQ and reverb are not implemented in this
-  tree yet; they pass the signal through, so levels through the master bus
-  differ from FMOD's.
+* Fader: exact dB gain. The compressor listens to the sum of the powers of
+  the channels, the limiter to the loudest of them.
+* The game asks for 5.1 at 32 kHz. Its master bus is +5 dB, a compressor
+  (-20 dB, 3.1, 500 ms, 3000 ms, +5 dB) and a linked limiter (10 ms, -0.5 dB,
+  +10 dB), over the five speakers; the fold to stereo comes after it, so it
+  may go over full scale. The original leaves that to the limiter of the
+  sound driver; here it is `dsp::dynamics::Ceiling`.
+* A bus applies its first list of effects, its volume and its second list.
+* The pairs of speakers around the listener are C 0, FR 30, SR 110, SL 250
+  and FL 330 degrees. Each plays the part of the arc it covers, from its
+  middle, as 2D VBAP times (part / width of the pair); all of it is added and
+  its power made one. Extent: max(least, 360 r^2 / (d^2 + r^2)). A stereo
+  sound is two halves of the circle shrunk to the arc.
+* A bus in 5.1 before the spatializer turns one channel into FL and FR at
+  -3 dB each, and two into FL and FR. The spatializer then moves each channel
+  as a point at its speaker's angle towards the middle of the arc by
+  extent / 360, without spreading it.
+* The volume of an instance comes before what its event sends to other buses:
+  one that is turned down reverberates less as well.
+* Samples of four channels fold to stereo as L = c0 + c2/sqrt 2 and
+  R = c1 + c3/sqrt 2; of six, with the centre in both.
+
+### Curves and what moves with them
+
+* p(t) = (e^(kt) - 1) / (e^k - 1) with k = 6.9522 x shape. Kind 3 is a step;
+  kind 1 is 2t^2 and then 1 - 2(1 - t)^2.
+* Several over one property: 1 the largest (on the scale of the interface),
+  2 added once turned into the value, 3 their average and then turned, 4
+  multiplied. Automation replaces the base value; modulators add to it.
+* Properties: 0 volume, 1 pitch (1 is 24 semitones), 2 the value of a
+  parameter, 3 the intensity of a snapshot, 4 fade, 5 to 7 scatter, 8 chance,
+  11 where it starts in %, 22 how often it spawns, 29 the length of a
+  silence, 1000 + i a parameter of an effect.
+* In curves over the timeline x is a frame, a u32 in the bits of the float.
+* `MODB`: 0 AHDSR, 1 random, 3 LFO, 4 seek (a part of the range each second;
+  0 is at once; discrete parameters go in whole steps and their goal is
+  rounded down).
+* The mixer moves with the global parameters too. Side chains are in `SCEF`.
+* Polyphony: `stealing` 0 to 4, `cooldown` in seconds, silences in ms.
+* VCAs have a volume in the bank: `Mix_*` +3 dB, `Mix_Zombie_Thump` -6 dB.
+* `TRTL`: u32 length, u32 0x00010001, u16 1, u32 out, u32 in, and two lists
+  of (track, curve), where from and where to. What it comes from goes on
+  while it goes out, what it goes to begins at length - in; the position
+  stands still meanwhile, and no other transition is taken until the end.
+* Transceiver (34): whether it sends, dB, channel (0 to 31, common to all)
+  and speakers (-1, those that come). Who sends still passes its signal on;
+  who listens adds the channel to its own. `World/Ambiance` sends rain, wind,
+  birds and so on, and doors and windows listen: that is the outdoors coming
+  in. Here the block before is heard, whole.
+
+## Sample banks (FSB5)
+
+Chunk 14 of a Vorbis sample header is a u32 with how many layers its stream
+has: its channels are those of the header times them. The 124 samples of the
+ambience (wind, rain, insects, forest, lake, town, room tones) are one
+channel in four layers, in one Vorbis stream of four channels. Read as one
+channel they are loud broken noise at a quarter of the speed.
 
 ## Timelines, commands and playlists (bank version 146)
 
@@ -142,4 +193,3 @@ Field names and order as FModBankParser 1.2.0 (Apache-2.0) has them; no code of 
   pitch at the minimum, conditions.
 * `PLST`: u32 play mode (0 and 4 in order for each instance, 1 random, 2 shuffled, 3 in order for all), u32
   selection mode, entries {GUID, f32 weight}.
-* `MODB` (modulators) and `SNAB` (snapshots) are listed in the log and not applied.

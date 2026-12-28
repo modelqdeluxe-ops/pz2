@@ -1990,28 +1990,45 @@ impl BaseVehicle {
         &self,
         _old: EngineState,
         new: EngineState,
-        _reason: Option<EngineReason>,
+        reason: Option<EngineReason>,
     ) {
+        use EngineReason::{EngineConditionLow, EngineNotWorking, EngineQualityLow, NoPower, OutOfFuel};
+        let events = env::events();
+        let sounds = |what: &str| events.vehicle_event(self, &format!("engineSound {what}"));
+        // The key stays where it is, for who wants that.
+        let key_out = || {
+            if !events.leaves_key_in_ignition() {
+                self.set_keys_in_ignition(false);
+            }
+        };
         match new {
             EngineState::Starting => {
                 self.set_keys_in_ignition(true);
                 self.set_previously_moved(true);
             }
-            EngineState::RetryingStarting | EngineState::StartingFailed => {
-                env::events().vehicle_event(self, "engineSound fail");
-            }
+            EngineState::RetryingStarting => sounds("fail"),
+            EngineState::StartingFailed => sounds(match reason {
+                Some(EngineConditionLow | EngineQualityLow) => "fail broken",
+                Some(NoPower) => "fail noPower",
+                Some(OutOfFuel) => "fail outOfGas",
+                _ => "fail",
+            }),
             EngineState::StartingSuccess => {
-                env::events().vehicle_event(self, "engineSound start");
+                sounds("start");
                 self.set_keys_in_ignition(true);
             }
             EngineState::Running => self.set_need_parts_update(true),
             EngineState::Stalling => {
-                env::events().vehicle_event(self, "engineSound outOfGas");
-                self.set_keys_in_ignition(false);
+                sounds("outOfGas");
+                key_out();
             }
             EngineState::ShuttingDown => {
-                env::events().vehicle_event(self, "engineSound turnOff");
-                self.set_keys_in_ignition(false);
+                sounds(match reason {
+                    Some(EngineConditionLow | EngineNotWorking) => "broken",
+                    Some(OutOfFuel) => "outOfGas",
+                    _ => "turnOff",
+                });
+                key_out();
                 if let Some(h) = self.heater() {
                     h.mod_data()
                         .set_str("active", pz_kahlua::Value::Bool(false));

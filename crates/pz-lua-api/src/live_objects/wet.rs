@@ -4,7 +4,6 @@
 use super::*;
 use crate::bind_items::item_arg_value;
 use crate::expose::{expose_class, num_arg};
-use pz_inventory::item::ItemKind;
 
 const ITEM: &str = "zombie.inventory.InventoryItem";
 pub(crate) fn is_wet(item: &pz_inventory::InventoryItem) -> bool {

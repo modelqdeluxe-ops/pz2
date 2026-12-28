@@ -32,9 +32,14 @@ pub(super) fn minimal_vehicle_script_manager() -> Rc<ScriptManager> {
 
 /// `Base.TestSedan`.
 pub(super) fn add_test_sedan(sm: &ScriptManager) {
+    add_test_car(sm, "TestSedan", "");
+}
+
+/// A car like `Base.TestSedan` with these sounds besides its horn.
+pub(super) fn add_test_car(sm: &ScriptManager, name: &str, sounds: &str) {
     sm.parse_script(
         pz_scripts::script_type::ScriptLoadMode::Init,
-        r#"
+        &r#"
         module Base {
             vehicle TestSedan {
                 mechanicType = 1,
@@ -117,7 +122,9 @@ pub(super) fn add_test_sedan(sm: &ScriptManager) {
                 }
             }
         }
-        "#,
+        "#
+        .replace("TestSedan", name)
+        .replace("horn = VehicleHornTest,", &format!("horn = VehicleHornTest, {sounds}")),
     )
     .unwrap();
     sm.get_module("Base")

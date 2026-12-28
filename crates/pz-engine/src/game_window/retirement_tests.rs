@@ -32,6 +32,7 @@ fn queue_owner(enclosing_owner: &Rc<RefCell<()>>) -> Rc<Cell<bool>> {
 
 fn unbooted_app() -> App {
     App {
+        recording: None,
         display: Default::default(),
         launch: Launch {
             game_dir: PathBuf::new(),

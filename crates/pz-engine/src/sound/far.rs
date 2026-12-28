@@ -170,7 +170,7 @@ impl Helicopter {
         }
         let Some(target) = self.target.clone().filter(alive) else { return Some(LEAVING) };
         let arrived = distance_squared(from, self.goal) < 1.0;
-        let mut look_about = |this: &mut Self, reach: i32| {
+        let look_about = |this: &mut Self, reach: i32| {
             if arrived {
                 let near = at(&target);
                 let goal = (near.0 + (next(reach * 2) - reach) as f32, near.1 + (next(reach * 2) - reach) as f32);

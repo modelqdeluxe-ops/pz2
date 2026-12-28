@@ -86,6 +86,7 @@ impl Fixture {
         }));
         let world = IsoWorld::new(&dir, &dir, dir.clone());
         let app = App {
+            recording: None,
             display: Default::default(),
             launch: Launch {
                 game_dir: dir.clone(),

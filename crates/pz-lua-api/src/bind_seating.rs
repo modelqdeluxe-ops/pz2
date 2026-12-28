@@ -16,8 +16,7 @@ use pz_fs::GameFs;
 use pz_kahlua::{LuaObject, Thread, Value};
 
 use crate::bind_misc_classes::{vector3f_value, Vector3f};
-use crate::bind_world::square_coords;
-use crate::bind_world_object::{object_from_value, object_square};
+use crate::bind_world_object::object_from_value;
 use crate::expose::{expose_class, int_arg, str_arg};
 
 pub const SEATING_MANAGER_CLASS: &str = "zombie.seating.SeatingManager";

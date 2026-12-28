@@ -29,7 +29,7 @@ use super::animals::BodyModel;
 use pz_scripts::objects::items::ItemBodyLocation;
 use pz_scripts::objects::models::{AnimationsMesh, ModelScript};
 use pz_scripts::registry::ResourceLocation;
-use pz_scripts::{ScriptManager, ScriptType};
+use pz_scripts::ScriptManager;
 use pz_world::save::visual::{CorpseVisual, HumanVisual, IsoDeadBody};
 
 use super::{retire_slot, WorldModels};

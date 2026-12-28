@@ -240,6 +240,10 @@ pub trait VehicleEvents {
     fn play_sound(&self, _name: &str) -> i64 {
         1
     }
+    /// `Core.getOptionLeaveKeyInIgnition()`.
+    fn leaves_key_in_ignition(&self) -> bool {
+        false
+    }
 }
 
 struct NoEvents;

@@ -13,7 +13,7 @@
 mod footsteps;
 pub mod player_sounds;
 
-pub use footsteps::step_parameters;
+pub use footsteps::{road_material, step_parameters};
 
 use crate::bind_character_sim::{character_value, chr_of, with_ctx, LuaGameCharacterRef, ISO_GAME_CHARACTER_CLASS};
 use crate::bind_characters::shared_characters;

@@ -8,7 +8,6 @@ use std::cell::Cell;
 use pz_characters::character::player::PlayerInput;
 use pz_sound::emitter::ParentObject;
 use pz_sound::params::FmodParameter;
-use pz_world::java::fastfloor;
 
 use super::*;
 

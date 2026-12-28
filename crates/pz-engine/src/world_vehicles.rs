@@ -453,6 +453,8 @@ pub(crate) enum VehicleNews {
 struct VehicleEventsState {
     pending_db_removes: Vec<i32>,
     news: Vec<VehicleNews>,
+    /// What the engines sound like once, until they are next looked over.
+    sounds: Vec<(i16, sounds::Once)>,
     /// The vehicles with containers to fill, in the order they appeared.
     to_fill: std::collections::VecDeque<i16>,
     lightbars: HashMap<usize, (Weak<BaseVehicle>, LightbarWorldLights)>,
@@ -464,6 +466,7 @@ impl VehicleEventsState {
         Self {
             pending_db_removes: Vec::new(),
             news: Vec::new(),
+            sounds: Vec::new(),
             to_fill: Default::default(),
             lightbars: HashMap::new(),
             render,
@@ -734,8 +737,14 @@ impl EngineVehicleEvents {
 impl VehicleEvents for EngineVehicleEvents {
     fn vehicle_event(&self, v: &BaseVehicle, what: &str) {
         let vehicle = v.id();
-        if let Some(name) = sounds::once(v, what) {
-            self.sound_at(v, &name);
+        if let Some(once) = sounds::engine(v, what) {
+            if let Ok(mut st) = self.state.try_borrow_mut() {
+                st.sounds.push((vehicle, once));
+            }
+            return;
+        }
+        if let Some(name) = sounds::once(what) {
+            self.sound_at(v, name);
             return;
         }
         let (kind, value) = what.split_once(' ').unwrap_or((what, ""));
@@ -769,6 +778,10 @@ impl VehicleEvents for EngineVehicleEvents {
             "randomizeContainers" => self.tell(VehicleNews::FillContainers { vehicle }),
             _ => {}
         }
+    }
+
+    fn leaves_key_in_ignition(&self) -> bool {
+        pz_lua_api::bind_core::shared_core().try_borrow().is_ok_and(|c| c.get_option_leave_key_in_ignition())
     }
 
     fn crash_injury(&self, v: &BaseVehicle, seat: i32, damage: f32) {
@@ -1702,7 +1715,29 @@ impl WorldVehicles {
             .filter_map(|p| p.try_borrow().ok().map(|p| (p.vars.x, p.vars.y)))
             .collect();
         pz_lua_api::bind_vehicles::workshop::tick_emitters();
-        for v in self.sounds.update(&manager::cell_vehicles(), &ears, seconds) {
+        let once = self.events_state.try_borrow_mut().map(|mut e| std::mem::take(&mut e.sounds)).unwrap_or_default();
+        let around = sounds::Around {
+            rain: {
+                let time = pz_lua_api::bind_climate::shared_game_time();
+                let time = time.try_borrow();
+                time.map_or(0.0, |t| if t.climate.is_raining() { t.climate.get_precipitation_intensity() } else { 0.0 })
+            },
+            indoors: &|(x, y, z)| look_at_world(|w| {
+                Some(w.cell.as_ref()?.get_grid_square(x, y, z)?.try_borrow().ok()?.room_id != -1)
+            }).unwrap_or(false),
+            ground: &pz_lua_api::bind_eat::road_material,
+        };
+        let vehicles = manager::cell_vehicles();
+        for (id, music) in once.iter().filter_map(|(id, o)| Some((*id, o.music?))) {
+            let Some(v) = vehicles.iter().find(|v| v.id() == id) else { continue };
+            for chr in (0..v.max_passengers()).filter_map(|seat| pz_lua_api::bind_vehicles::seats::seated_character(&v.character(seat)?)) {
+                let Ok(chr) = chr.try_borrow() else { continue };
+                if chr.is_player() && chr.stats.music_zombies_targeting_nearby_moving + chr.stats.music_zombies_targeting_nearby_not_moving > 0 {
+                    pz_lua_api::bind_audio::intensity_config().borrow().trigger(Some(music), &chr.player.music_intensity_events);
+                }
+            }
+        }
+        for v in self.sounds.update(&vehicles, &ears, once, &around, seconds) {
             pz_lua_api::bind_vehicles::seats::horn_noise(&v);
         }
     }

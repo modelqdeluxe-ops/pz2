@@ -73,6 +73,58 @@ pub fn step_parameters(at: [f32; 3], players: &[[f32; 3]], speed: f32) -> Vec<(&
     vec![("FootstepMaterial", material as f32), ("FootstepMaterial2", f32::from(overlay)), ("ShoeType", 3.0), ("CharacterMovementSpeed", speed)]
 }
 
+/// `ParameterVehicleRoadMaterial.getMaterial`: what the wheels of a vehicle
+/// at `at` are on.
+pub fn road_material(at: (i32, i32, i32)) -> u8 {
+    const PUDDLE: u8 = 3;
+    const SNOW: u8 = 4;
+    let ground = || -> LuaResult<u8> {
+        let (x, y, z) = at;
+        let square = crate::bind_world::try_with_world_read(|w| Ok(w.cell.as_ref().and_then(|c| c.get_grid_square(x, y, z)))).map_err(host_error)?;
+        let Some(square) = square else { return Ok(0) };
+        if crate::bind_world::snow::square_is_snow(x, y, z)? {
+            return Ok(SNOW);
+        }
+        let manager = crate::bind_sprites::manager()?;
+        let manager = manager.try_borrow().map_err(|_| borrowed("IsoSpriteManager"))?;
+        let square = square.try_borrow().map_err(|_| borrowed("IsoGridSquare"))?;
+        let mut floor = None;
+        for slot in &square.objects {
+            let body = slot.try_borrow().map_err(|_| borrowed("IsoObject"))?;
+            let Some(sprite) = body.sprite.try_read(&manager).map_err(host_error)? else { continue };
+            if floor.is_none() && sprite.properties.has(manager.tables.flag.solidfloor) {
+                floor = Some(sprite.name.as_deref().map_or(0, ground_of));
+            }
+            if sprite.name.as_deref().is_some_and(|n| n.starts_with("industry_railroad_")) {
+                return Ok(9);
+            }
+        }
+        drop((square, manager));
+        Ok(match floor {
+            Some(0) if crate::bind_puddles::ground_level(at)? > 0.1 => PUDDLE,
+            Some(ground) => ground,
+            None => 0,
+        })
+    };
+    ground().unwrap_or(0)
+}
+
+/// Grass, gravel, wood, carpet, earth or sand; 0 for what is as hard as
+/// concrete.
+fn ground_of(floor: &str) -> u8 {
+    let number = |of: &str| floor.strip_prefix(of).and_then(|n| n.parse::<u32>().ok());
+    match (number("blends_natural_01_"), number("blends_street_01_"), number("floors_interior_tilesandwood_01_")) {
+        (Some(0 | 5..=7), ..) => 8,
+        (Some(64 | 69..=71), ..) => 7,
+        (_, Some(48 | 53..=55), _) => 2,
+        (.., Some(41..=47)) => 5,
+        _ if floor.starts_with("blends_natural_01") => 1,
+        _ if floor.starts_with("carpentry_02_") => 5,
+        _ if floor.contains("interior_carpet_") => 6,
+        _ => 0,
+    }
+}
+
 fn materials_of(square: Option<pz_world::SquareRef>, above: bool) -> LuaResult<(usize, u8)> {
     let Some(square) = square else {
         return Ok((if above { 0 } else { 2 }, 0));
