@@ -100,6 +100,7 @@ pub fn save(
             mod_data: None,
         });
         base.z = st.z;
+        base.mod_data = st.mod_data.as_ref().filter(|t| !t.is_empty()).map(crate::save::lua_to_mod_data);
         let (mut x, mut y) = (st.x, st.y);
         if let Some((sx, sy, _)) = st.square {
             let d = 5.0e-4f32;

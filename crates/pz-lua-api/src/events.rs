@@ -427,7 +427,9 @@ impl EventManager {
     /// `triggerEvent(name, params...)`. Unknown events are added (with a
     /// log line) like the original's `checkEvent`.
     pub fn trigger(&self, thread: &mut Thread, name: &str, params: &[Value]) -> bool {
-        let e = match self.inner.borrow().map.get(name).cloned() {
+        // Out of the `match`: its borrow would last until `add_event`.
+        let known = self.inner.borrow().map.get(name).cloned();
+        let e = match known {
             Some(e) => e,
             None => {
                 (thread.out)(&format!("LuaEventManager: adding unknown event \"{name}\""));
@@ -549,5 +551,22 @@ mod electricity_tests {
         assert_eq!(events.callbacks("OnElectricityChanged"), 0);
         assert!(!events.trigger(&mut thread, "OnElectricityChanged", &[Value::Num(3.0)]));
         assert_eq!(env.get_str("calls").as_num(), Some(3.0));
+    }
+}
+
+#[cfg(test)]
+mod unknown_event_tests {
+    use super::*;
+
+    /// A mod can trigger an event nobody registered: it is added, and those
+    /// who listen to it from then on are called.
+    #[test]
+    fn an_unknown_event_is_added_the_first_time_it_is_triggered() {
+        let env = TableRef::new();
+        let mut thread = Thread::new(env.clone());
+        let events = EventManager::register(&env, "Events", &[]);
+        assert!(!events.trigger(&mut thread, "OnSomethingNew", &[]));
+        assert!(matches!(events.table.get_str("OnSomethingNew"), Value::Table(_)));
+        assert_eq!(events.callbacks("OnSomethingNew"), 0);
     }
 }

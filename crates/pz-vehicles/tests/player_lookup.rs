@@ -331,3 +331,17 @@ fn saved_vehicle() -> pz_world::save::vehicle::BaseVehicle {
     };
     pz_vehicles::save::to_save(&BaseVehicle::new(), &base)
 }
+
+/// What a mod keeps in a vehicle goes with it into the save and comes back.
+#[test]
+fn what_lua_keeps_in_a_vehicle_is_saved_with_it() {
+    let base = saved_vehicle().base;
+    let v = BaseVehicle::new();
+    assert!(pz_vehicles::save::to_save(&v, &base).base.mod_data.is_none());
+    let kept = pz_kahlua::TableRef::new();
+    kept.set_str("owner", pz_kahlua::Value::str("Kate"));
+    v.st_mut().mod_data = Some(kept);
+    let back = pz_vehicles::save::from_save(&pz_vehicles::save::to_save(&v, &base));
+    let back = back.st().mod_data.clone().expect("mod data");
+    assert_eq!(back.get_str("owner").as_str(), Some("Kate"));
+}

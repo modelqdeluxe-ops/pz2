@@ -106,6 +106,7 @@ pub fn from_save_with(s: &saved::BaseVehicle, loading: impl FnOnce()) -> Vehicle
         st.sound_back_move_on = s.sound_back_move_on;
         st.lightbar_lights_mode.set(s.lightbar_lights_mode);
         st.lightbar_siren_mode = s.lightbar_siren_mode;
+        st.mod_data = s.base.mod_data.as_ref().map(mod_data_to_lua);
         st.iso_object = Some(s.base.clone());
     }
     for p in &s.parts {
@@ -255,6 +256,7 @@ pub fn to_save(v: &BaseVehicle, base: &pz_world::save::visual::MovingBase) -> sa
     base.x = st.x;
     base.y = st.y;
     base.z = st.z;
+    base.mod_data = st.mod_data.as_ref().filter(|t| !t.is_empty()).map(lua_to_mod_data);
     saved::BaseVehicle {
         base,
         saved_physics_z: st.jni_transform.origin.y,

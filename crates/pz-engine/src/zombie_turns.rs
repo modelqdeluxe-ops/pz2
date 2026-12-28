@@ -10,8 +10,9 @@
 //! A horde of thousands does not fit in a frame even so. The world gives
 //! the zombies a time ([`HordeTime`]) and, when they need more, they wait
 //! longer: first the ones out of sight, the most those that only stand
-//! there, and if that is not enough the ones in sight. The ones at arm's
-//! length never do.
+//! there, then the ones on the screen that the player has behind (with the
+//! full view), and if that is not enough the ones in sight. The ones at
+//! arm's length never do.
 
 use std::time::Duration;
 
@@ -44,45 +45,54 @@ struct Pace {
     /// time: seconds or frames, whichever is longer. On a slow computer the
     /// seconds alone would be every frame, which makes it slower.
     longest: (f32, f32),
-    /// They wait longer only once the others already wait their longest.
-    seen: bool,
+    /// They wait longer only once those of the groups before already wait
+    /// their longest: [`UNSHOWN`], [`BEHIND`] and [`IN_SIGHT`].
+    group: usize,
 }
 
-const fn pace(wait: f32, longest: (f32, f32), seen: bool) -> Pace {
-    Pace { wait, longest, seen }
+const UNSHOWN: usize = 0;
+const BEHIND: usize = 1;
+const IN_SIGHT: usize = 2;
+const GROUPS: usize = 3;
+
+const fn pace(wait: f32, longest: (f32, f32), group: usize) -> Pace {
+    Pace { wait, longest, group }
 }
 
 /// The kinds, by [`kind`].
-const PACES: [Pace; 12] = [
-    pace(0.0, (0.0, 0.0), true),
+const PACES: [Pace; 14] = [
+    pace(0.0, (0.0, 0.0), IN_SIGHT),
     // In sight, or close.
-    pace(0.0, (1.0 / 20.0, 3.0), true),
-    pace(SEEN_FAR, (1.0 / 12.0, 4.0), true),
+    pace(0.0, (1.0 / 20.0, 3.0), IN_SIGHT),
+    pace(SEEN_FAR, (1.0 / 12.0, 4.0), IN_SIGHT),
+    // On the screen, where the player is not looking.
+    pace(0.0, (1.0 / 12.0, 4.0), BEHIND),
+    pace(SEEN_FAR, (1.0 / 10.0, 5.0), BEHIND),
     // Out of sight, on their way somewhere, by distance. A step has to be
     // short of a square: the game takes none longer.
-    pace(UNSEEN[0].1, (0.4, 8.0), false),
-    pace(UNSEEN[1].1, (0.8, 14.0), false),
-    pace(UNSEEN[2].1, (1.0, 20.0), false),
+    pace(UNSEEN[0].1, (0.4, 8.0), UNSHOWN),
+    pace(UNSEEN[1].1, (0.8, 14.0), UNSHOWN),
+    pace(UNSEEN[2].1, (1.0, 20.0), UNSHOWN),
     // The same, running.
-    pace(UNSEEN[0].1, (1.0 / 10.0, 4.0), false),
-    pace(UNSEEN[1].1, (1.0 / 8.0, 6.0), false),
-    pace(UNSEEN[2].1, (1.0 / 8.0, 8.0), false),
+    pace(UNSEEN[0].1, (1.0 / 10.0, 4.0), UNSHOWN),
+    pace(UNSEEN[1].1, (1.0 / 8.0, 6.0), UNSHOWN),
+    pace(UNSEEN[2].1, (1.0 / 8.0, 8.0), UNSHOWN),
     // Out of sight and standing still, after nobody.
-    pace(UNSEEN[0].1, (2.0 / 3.0, 12.0), false),
-    pace(UNSEEN[1].1, (1.5, 24.0), false),
-    pace(UNSEEN[2].1, (2.0, 32.0), false),
+    pace(UNSEEN[0].1, (2.0 / 3.0, 12.0), UNSHOWN),
+    pace(UNSEEN[1].1, (1.5, 24.0), UNSHOWN),
+    pace(UNSEEN[2].1, (2.0, 32.0), UNSHOWN),
 ];
 const ALWAYS: usize = 0;
 /// From this one on they stand there.
-const RESTING: usize = 9;
+const RESTING: usize = 11;
 /// One that rests goes through a whole turn at least one time in this many.
 /// The others it only thinks: see and hear, and whether to move.
 const WHOLE: u8 = 4;
 
 /// Those that walk out of sight.
-const WALKING: std::ops::Range<usize> = 3..6;
+const WALKING: std::ops::Range<usize> = 5..8;
 /// The first of those out of sight.
-const HIDDEN: usize = 3;
+const HIDDEN: usize = 5;
 /// How long one of them walks on without going through its animation, near
 /// (its steps are heard) and far.
 const STRIDES: [f32; 2] = [0.9, 1.8];
@@ -92,22 +102,25 @@ const STRIDES: [f32; 2] = [0.9, 1.8];
 const OUT_OF_SCREEN: f32 = 6.0;
 
 /// Which of [`PACES`] is a zombie's, at `distance` of the closest player.
-/// `seen` is that it can be seen, and is on a screen.
-fn kind(distance: f32, touching: f32, seen: bool, runs: bool, still: bool) -> usize {
+/// `shown` is [`UNSHOWN`] if it is on no screen, and otherwise whether the
+/// player sees it.
+fn kind(distance: f32, touching: f32, shown: usize, runs: bool, still: bool) -> usize {
     if distance < touching {
         ALWAYS
-    } else if distance < CLOSE || seen && distance < SEEN {
+    } else if distance < CLOSE || shown == IN_SIGHT && distance < SEEN {
         1
-    } else if seen {
+    } else if shown == IN_SIGHT {
         2
+    } else if shown == BEHIND {
+        3 + usize::from(distance >= SEEN)
     } else {
         let far = UNSEEN.iter().position(|(d, _)| distance < *d).unwrap_or(UNSEEN.len() - 1);
         far + if still {
             RESTING
         } else if runs {
-            6
+            WALKING.end
         } else {
-            3
+            HIDDEN
         }
     }
 }
@@ -129,21 +142,13 @@ fn wait(kind: usize, step: f32, notch: u8) -> f32 {
     (wait * NOTCH.powi(i32::from(notch))).min(longest)
 }
 
-/// How much longer than usual the zombies wait: the ones out of sight and
-/// the ones in sight, in notches.
+/// How much longer than usual the zombies wait, by group, in notches.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Stretch {
-    unseen: u8,
-    seen: u8,
-}
+struct Stretch([u8; GROUPS]);
 
 impl Stretch {
     fn of(self, kind: usize) -> u8 {
-        if PACES[kind].seen {
-            self.seen
-        } else {
-            self.unseen
-        }
+        self.0[PACES[kind].group]
     }
 
     /// The least that leaves `counts` zombies of each kind in `most` turns a
@@ -160,16 +165,16 @@ impl Stretch {
                 })
                 .sum()
         };
-        for unseen in 0..=NOTCHES {
-            let s = Stretch { unseen, seen: 0 };
-            if turns(s) <= most {
-                return s;
+        let mut s = Stretch::default();
+        for group in 0..GROUPS {
+            for notch in 0..=NOTCHES {
+                s.0[group] = notch;
+                if turns(s) <= most {
+                    return s;
+                }
             }
         }
-        (0..=NOTCHES)
-            .map(|seen| Stretch { unseen: NOTCHES, seen })
-            .find(|s| turns(*s) <= most)
-            .unwrap_or(Stretch { unseen: NOTCHES, seen: NOTCHES })
+        s
     }
 
     /// Longer at once, shorter a notch at a time and only when there is room
@@ -184,7 +189,7 @@ impl Stretch {
                 from
             }
         };
-        Stretch { unseen: one(self.unseen, to.unseen), seen: one(self.seen, to.seen) }
+        Stretch(std::array::from_fn(|g| one(self.0[g], to.0[g])))
     }
 }
 
@@ -438,13 +443,13 @@ impl IsoWorld {
             players.iter().map(|p| r.shows.get(p.0 as usize).copied().flatten()).collect()
         });
         let mut waits: [f32; PACES.len()] = std::array::from_fn(|k| wait(k, step, stretch.of(k)));
-        if stretch.unseen == NOTCHES {
+        if stretch.0[UNSHOWN] == NOTCHES {
             // Not even so: those that only walk go in longer steps.
             let more = 1.0 + 0.5 * crate::effort::short_of_time();
             waits[WALKING].iter_mut().for_each(|w| *w *= more);
         }
-        if stretch.seen == NOTCHES {
-            // Nor so: four frames for those in sight instead of three.
+        if stretch.0[IN_SIGHT] == NOTCHES {
+            // Nor so: four frames for those on the screen instead of three.
             waits[1..HIDDEN].iter_mut().for_each(|w| *w *= 1.0 + 0.34 * crate::effort::short_of_time());
         }
         // The ones out of sight are on the screen too.
@@ -469,10 +474,15 @@ impl IsoWorld {
                             let at = (x.floor() as i32, y.floor() as i32, (*z).vars.z.floor() as i32);
                             turn.seen = sights.iter().map(|s| s.sees(at)).any(|(can, could)| can || could);
                         }
-                        let seen = distance >= CLOSE
+                        let shown = distance >= CLOSE
                             && (turn.seen || full)
                             && shows.as_ref().is_none_or(|s| s.iter().any(|f| f.sees(x, y, (*z).vars.z, OUT_OF_SCREEN)));
-                        k = kind(distance, touching, seen, turn.runs, turn.still);
+                        let shown = match (shown, turn.seen) {
+                            (false, _) => UNSHOWN,
+                            (true, false) => BEHIND,
+                            (true, true) => IN_SIGHT,
+                        };
+                        k = kind(distance, touching, shown, turn.runs, turn.still);
                         turn.resting = k >= RESTING;
                         if k >= HIDDEN {
                             turn.strides = STRIDES[usize::from(distance >= UNSEEN[0].0)];
@@ -504,7 +514,7 @@ impl IsoWorld {
         use crate::guard::times::count;
         count("zombis", self.zombies.len());
         count("turnos", self.horde.turns as usize);
-        for (name, kinds) in [("al lado", 0..1), ("a la vista", 1..3), ("fuera de vista", 3..9), ("quietos", 9..12)] {
+        for (name, kinds) in [("al lado", 0..1), ("a la vista", 1..3), ("detras", 3..HIDDEN), ("fuera de vista", HIDDEN..RESTING), ("quietos", RESTING..PACES.len())] {
             count(name, counts[kinds].iter().sum::<u32>() as usize);
         }
     }
@@ -572,35 +582,40 @@ mod tests {
 
     #[test]
     fn close_or_visible_zombies_always_update() {
-        let usual = |distance, seen| wait(kind(distance, TOUCHING, seen, false, false), 1.0 / 60.0, 0);
-        assert_eq!(usual(3.0, false), 0.0);
-        assert_eq!(usual(11.0, false), 0.0);
-        assert_eq!(usual(29.0, true), 0.0);
-        assert!(usual(31.0, true) > 0.0);
-        assert!(usual(20.0, false) < usual(50.0, false) && usual(50.0, false) < usual(500.0, false));
+        let usual = |distance, shown| wait(kind(distance, TOUCHING, shown, false, false), 1.0 / 60.0, 0);
+        assert_eq!(usual(3.0, UNSHOWN), 0.0);
+        assert_eq!(usual(11.0, UNSHOWN), 0.0);
+        for shown in [BEHIND, IN_SIGHT] {
+            assert_eq!(usual(29.0, shown), 0.0);
+            assert!(usual(31.0, shown) > 0.0);
+        }
+        assert!(usual(20.0, UNSHOWN) < usual(50.0, UNSHOWN) && usual(50.0, UNSHOWN) < usual(500.0, UNSHOWN));
         // Standing still or running, no different while there is time.
         for d in [20.0, 50.0, 500.0] {
             for (runs, still) in [(true, false), (false, true)] {
-                assert_eq!(wait(kind(d, TOUCHING, false, runs, still), 1.0 / 60.0, 0), usual(d, false));
+                assert_eq!(wait(kind(d, TOUCHING, UNSHOWN, runs, still), 1.0 / 60.0, 0), usual(d, UNSHOWN));
             }
         }
     }
 
     /// A horde: how many of each kind, most of them where nobody looks.
-    const CROWD: [u32; PACES.len()] = [120, 600, 300, 900, 2500, 1500, 0, 100, 100, 2000, 6000, 5880];
+    const CROWD: [u32; PACES.len()] = [120, 350, 200, 250, 100, 900, 2500, 1500, 0, 100, 100, 2000, 6000, 5880];
 
     #[test]
     fn a_horde_that_fits_waits_as_usual() {
-        assert_eq!(Stretch::to_fit(&[10, 50, 20, 60, 100, 0, 0, 0, 0, 40, 0, 0], 1.0 / 60.0, 400.0), Stretch::default());
+        assert_eq!(Stretch::to_fit(&[10, 40, 10, 10, 10, 60, 100, 0, 0, 0, 0, 40, 0, 0], 1.0 / 60.0, 400.0), Stretch::default());
     }
 
     #[test]
     fn those_out_of_sight_wait_first() {
         let step = 1.0 / 60.0;
         let some = Stretch::to_fit(&CROWD, step, 2500.0);
-        assert!(some.unseen > 0 && some.seen == 0, "{some:?}");
+        assert!(some.0[UNSHOWN] > 0 && some.0[BEHIND..] == [0, 0], "{some:?}");
+        // Then those the player has behind, and last the ones in front.
+        let more = Stretch::to_fit(&CROWD, step, 1100.0);
+        assert!(more.0[UNSHOWN] == NOTCHES && more.0[BEHIND] > 0 && more.0[IN_SIGHT] == 0, "{more:?}");
         let all = Stretch::to_fit(&CROWD, step, 100.0);
-        assert_eq!(all, Stretch { unseen: NOTCHES, seen: NOTCHES });
+        assert_eq!(all, Stretch([NOTCHES; GROUPS]));
         // However many there are, those at arm's length never do.
         assert_eq!(wait(ALWAYS, step, NOTCHES), 0.0);
         for (k, p) in PACES.iter().enumerate().skip(1) {
@@ -694,7 +709,7 @@ mod tests {
 
     #[test]
     fn waits_grow_at_once_and_shrink_slowly() {
-        let s = |unseen, seen| Stretch { unseen, seen };
+        let s = |unshown, seen| Stretch([unshown, 0, seen]);
         assert_eq!(s(2, 0).towards(s(9, 3)), s(9, 3));
         assert_eq!(s(9, 3).towards(s(4, 0)), s(8, 2));
         // One notch less is not worth it, except to go back to the usual.

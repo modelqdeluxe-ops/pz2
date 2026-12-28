@@ -228,7 +228,7 @@ fn electricity_uses_live_exterior_flag_and_negative_coordinate_level_ranges() {
 }
 
 #[test]
-fn electricity_reports_real_owner_conflicts_and_null_stale_unloaded_receivers() {
+fn electricity_reports_real_owner_conflicts_and_an_unloaded_square_has_none() {
     let mut f = Fixture::new();
     f.run("local ok,err=pcall(function() query(nil) end); assert(not ok and string.find(tostring(err),'NullPointerException',1,true))");
     {
@@ -270,7 +270,8 @@ fn electricity_reports_real_owner_conflicts_and_null_stale_unloaded_receivers() 
             .unwrap()
             .set_square(1, 1, 0, None)
     });
-    f.run("local ok,err=pcall(function() a:haveElectricity() end); assert(not ok and string.find(tostring(err),'no longer loaded',1,true))");
+    // It left with its part of the map: Lua may still hold it, and asks each frame.
+    f.run("assert(a:haveElectricity() == false)");
     set_cell(Some(cell_with_generators()));
     f.run("local ok,err=pcall(function() a:haveElectricity() end); assert(not ok and string.find(tostring(err),'stale',1,true)); assert(getCell():getGridSquare(1,1,0):haveElectricity())");
 }

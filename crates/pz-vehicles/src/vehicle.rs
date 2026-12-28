@@ -21,6 +21,7 @@ use crate::poly::VehiclePoly;
 use crate::rand;
 use pz_inventory::shared::SharedContainer;
 use pz_inventory::ItemContainer;
+use pz_kahlua::TableRef;
 use pz_scripts::manager::ScriptManager;
 use pz_scripts::objects::vehicles::{Model, VehicleScript};
 use pz_scripts::script_type::ScriptType;
@@ -255,6 +256,8 @@ pub struct VehicleState {
     /// `square` / `current` (the square coordinates).
     pub square: Option<(i32, i32, i32)>,
     pub current: Option<(i32, i32, i32)>,
+    /// `IsoObject.table`: what Lua, a mod's above all, keeps in the vehicle.
+    pub mod_data: Option<TableRef>,
     pub key_id: i32,
     /// `chunk` (wx, wy).
     pub chunk: Option<(i32, i32)>,
@@ -457,6 +460,7 @@ impl BaseVehicle {
             z: 0.0,
             square: None,
             current: None,
+            mod_data: None,
             key_id: -1,
             chunk: None,
             poly_dirty: true,

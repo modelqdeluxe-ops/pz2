@@ -513,12 +513,25 @@ impl StatesWorldAdapter<'_> {
 
     // ---- sheet ropes ----
 
+    /// The edge a rope can be tied to: an opening's, or that of a railing.
+    /// A door has to be a gate one can climb over.
+    fn rope_edge(&self, r: ObjectRef) -> Option<bool> {
+        let o = self.object_ref(r)?;
+        let o = o.borrow();
+        match &o.kind {
+            ObjectKind::Curtain(_) => None,
+            ObjectKind::Window(_) | ObjectKind::WindowFrame { .. } | ObjectKind::Thumpable(_) => self.opening_north(r),
+            _ => o.is_hoppable(self.sprites).then(|| o.is_north_hoppable(self.sprites)),
+        }
+    }
+
     /// Where the rope of an opening hangs and the edge it is tied to: the
     /// side without a floor. `None` when neither or both sides drop.
     fn rope_side(&self, r: ObjectRef) -> Option<(Pos, IsoDirections)> {
-        let north = self.opening_north(r)?;
+        let north = self.rope_edge(r)?;
         let own = (r.x, r.y, r.z);
-        let across = self.opposite_square(r);
+        let across = if north { (r.x, r.y - 1, r.z) } else { (r.x - 1, r.y, r.z) };
+        let across = self.at(across).map(|_| across);
         let floor = |p: Pos| self.at(p).is_some_and(|s| s.borrow().treat_as_solid_floor(self.sprites));
         if floor(own) {
             let across = across?;
@@ -567,7 +580,7 @@ impl StatesWorldAdapter<'_> {
 
     /// The square and the edge a rope is tied to.
     fn tied_rope(&self, r: ObjectRef) -> Option<(Pos, IsoDirections)> {
-        let north = self.opening_north(r)?;
+        let north = self.rope_edge(r)?;
         let has = |p: Pos, flag: &str| self.at(p).is_some_and(|s| self.env().sq_has(&s.borrow(), flag));
         let own = (r.x, r.y, r.z);
         let across = if north { (r.x, r.y - 1, r.z) } else { (r.x - 1, r.y, r.z) };

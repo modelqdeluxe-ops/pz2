@@ -237,7 +237,8 @@ fn facing_position(c: &mut NativeCall<'_>) -> LuaResult<usize> {
 }
 
 /// `canAddSheetRope`, `countAddSheetRope`, `haveSheetRope`, `addSheetRope`
-/// and `removeSheetRope` of a window, a frame or a thumpable window.
+/// and `removeSheetRope` of a window, a frame, a thumpable window, a gate or
+/// a railing.
 fn register_ropes(b: &ClassBuilder) {
     b.method("canAddSheetRope", |c| {
         let v = ask(c, |a, r| a.can_add_sheet_rope(r))?.unwrap_or(false);
@@ -741,9 +742,12 @@ fn register_barricade(b: &ClassBuilder) {
 }
 
 pub(crate) fn register(thread: &mut Thread) {
+    // Railings are plain objects.
+    register_ropes(&expose_class(thread, ISO_OBJECT, None));
     let door = expose_class(thread, DOOR, Some(ISO_OBJECT));
     register_barricadeable(&door);
     register_doors(&door);
+    register_ropes(&door);
     register_iso_door(&door);
     let thumpable = expose_class(thread, THUMPABLE, Some(ISO_OBJECT));
     register_barricadeable(&thumpable);

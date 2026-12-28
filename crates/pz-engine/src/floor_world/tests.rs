@@ -123,10 +123,11 @@ fn actual_name_item(class: ItemClass) -> (ItemRef, Rc<RefCell<pz_scripts::object
 fn an_item_on_the_floor_is_called_what_it_is_in_the_bag() {
     let (item, _script) = actual_name_item(ItemClass::Normal);
     assert_eq!(floor_item_name(&item).unwrap(), "Retained name");
-    // Without the texts the key stands for the word.
+    // Broken it is called otherwise. There are no texts here, so what comes
+    // out is the key of the one that joins the word and the name.
     item.borrow_mut().broken = true;
-    assert!(floor_item_name(&item).unwrap().contains("Retained name"));
-    assert_ne!(floor_item_name(&item).unwrap(), "Retained name");
+    assert_eq!(floor_item_name(&item).unwrap(), pz_lua_api::bind_item_name::item_name(&item.borrow(), pz_lua_api::bind_items::item_env().as_ref()));
+    assert!(floor_item_name(&item).unwrap().starts_with("IGUI_"));
     for class in [ItemClass::Weapon, ItemClass::Clothing, ItemClass::Food, ItemClass::Container, ItemClass::Drainable] {
         let (item, _script) = actual_name_item(class);
         assert!(floor_item_name(&item).unwrap().contains("Retained name"));

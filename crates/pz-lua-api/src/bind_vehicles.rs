@@ -234,6 +234,18 @@ fn register_vehicle(thread: &mut Thread) {
     for name in ["getName", "getSprite", "getProperties", "getTextureName", "getSpriteName"] {
         b.method(name, |c| Ok(c.push(Value::Nil)));
     }
+    // Nor water, nor fuel to pump, nor containers other than its parts'.
+    b.method("getAttachedAnimSprite", |c| Ok(c.push(Value::Nil)));
+    for name in ["hasFluid", "hasComponent", "isGrave"] {
+        b.method(name, |c| Ok(c.push(false)));
+    }
+    for name in ["getPipedFuelAmount", "getContainerCount"] {
+        b.method(name, |c| Ok(c.push(0)));
+    }
+    vmethod!(b, "getModData", |v, c| Value::Table(v.st_mut().mod_data.get_or_insert_with(TableRef::new).clone()));
+    vmethod!(b, "hasModData", |v, c| Value::Bool(v.st().mod_data.as_ref().is_some_and(|t| !t.is_empty())));
+    // With one player there is nobody to tell.
+    b.method("transmitModData", |_| Ok(0));
     vmethod!(b, "getPartByIndex", |v, c| v
         .part_by_index(int_arg(c, 1))
         .map_or(Value::Nil, |p| vlua::part_value(&p)));

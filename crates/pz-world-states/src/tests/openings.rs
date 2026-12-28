@@ -260,3 +260,26 @@ fn a_sheet_rope_goes_down_to_the_ground_and_is_taken_in_again() {
     assert!(!w.adapter().have_sheet_rope(frame));
     assert!(w.adapter().can_add_sheet_rope(frame));
 }
+
+#[test]
+fn a_rope_is_tied_to_a_railing_but_not_to_a_wall_or_a_door() {
+    let mut w = World::new();
+    storey(&mut w, 12, 10, 1, true);
+    storey(&mut w, 11, 10, 1, false);
+    let mut put = |kind: ObjectKind, sprite: Option<&str>| {
+        let sprite = sprite.map(|s| w.m.named_map[s]);
+        let sq = w.cell.get_grid_square(12, 10, 1).unwrap();
+        let mut sq = sq.borrow_mut();
+        let id = sq.new_object_id();
+        sq.objects.push(pz_world::ObjectSlot::new(IsoObject::new(id, kind, sprite)));
+        ObjectRef { x: 12, y: 10, z: 1, id }
+    };
+    let railing = put(ObjectKind::Object, Some("tall_fence_w"));
+    let plain = put(ObjectKind::Object, None);
+    assert!(!w.adapter().can_add_sheet_rope(plain));
+    assert_eq!(w.adapter().count_add_sheet_rope(plain), 0);
+    assert_eq!(w.adapter().count_add_sheet_rope(railing), 2);
+    assert_eq!(w.adapter().add_sheet_rope(railing, "SheetRope"), 2);
+    assert!(w.adapter().have_sheet_rope(railing) && !w.adapter().have_sheet_rope(plain));
+    assert_eq!(w.adapter().remove_sheet_rope(railing), vec!["SheetRope"; 2]);
+}

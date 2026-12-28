@@ -29,6 +29,12 @@ thread_local! {
     static CALLED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
+/// `PZ_HEADLESS_NO_STAND_INS=1`: Lua sees `nil` where a member is missing, so
+/// a test script can ask an object for each of its members and list them.
+fn hidden() -> bool {
+    std::env::var_os("PZ_HEADLESS_NO_STAND_INS").is_some()
+}
+
 /// The missing methods called so far.
 pub fn called() -> Vec<String> {
     CALLED.with(|c| c.borrow().iter().cloned().collect())
@@ -232,6 +238,9 @@ pub fn install(thread: &mut Thread, jar: Jar) {
     // turns the first off while the game is being played.
     thread.forgive.on = true;
     thread.forgive.name_missing = true;
+    if hidden() {
+        return;
+    }
     let game = Rc::new(RefCell::new(Game { jar, classes: HashMap::new() }));
 
     let globals = game.borrow_mut().members(GLOBALS);
