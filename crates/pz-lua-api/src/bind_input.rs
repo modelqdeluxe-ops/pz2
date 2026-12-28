@@ -481,6 +481,11 @@ fn mouse_update(seconds: f32) {
         }
         m.prev = m.down.clone().unwrap();
         for (i, &b) in buttons.iter().enumerate() {
+            // What a window took is over with the button up, whoever asks:
+            // the player's own controls read a copy of this.
+            if !b {
+                if let Some(c) = m.ui_captured.get_mut(i) { *c = false; }
+            }
             if m.prev[i] != b {
                 activity = true;
             }
@@ -912,6 +917,22 @@ mod tests {
         mouse_update(0.1);
         assert!(!mouse_is_button_down_ui_check(1));
         assert!(!MS.with(|m| m.borrow().ui_captured[1]), "released clears the capture");
+    }
+
+    /// A right click on the inventory does not keep the player from aiming
+    /// later: nobody else asks for the button in between.
+    #[test]
+    fn a_click_on_a_window_is_over_when_the_button_is_up() {
+        with_input(|i| i.mouse_button(1, true));
+        mouse_update(0.1);
+        MS.with(|m| m.borrow_mut().ui_captured[1] = true);
+        assert!(mouse_snapshot().ui_captured[1]);
+        with_input(|i| i.mouse_button(1, false));
+        mouse_update(0.1);
+        with_input(|i| i.mouse_button(1, true));
+        mouse_update(0.2);
+        assert!(!mouse_snapshot().ui_captured[1]);
+        assert!(mouse_is_right_delay());
     }
 
     #[test]
