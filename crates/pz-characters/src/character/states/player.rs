@@ -296,7 +296,7 @@ impl<I: 'static> State<I> for PlayerGetUpState {
             let (dx, dy) = crate::character::combat::direction_vector(dir);
             owner.set_forward_direction(dx, dy);
             owner.vars.dir = dir;
-            cx.ctx.event(SimEvent::PlaySound("StandUpFabric".into()));
+            cx.ctx.event(SimEvent::SeatSound { down: false });
         } else {
             cx.ctx.event(SimEvent::PlaySound("SurfaceStandUp".into()));
         }

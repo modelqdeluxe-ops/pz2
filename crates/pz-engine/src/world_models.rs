@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use pz_anim::{AdvancedAnimator, AnimEventRecord, AnimationPlayer};
+use pz_anim::{AdvancedAnimator, AnimEventRecord, AnimationPlayer, AnimationSet};
 use pz_character_model::combine::run_jobs;
 use pz_character_model::data::{HumanModel, HumanVisual, ResolvedItemVisual};
 use pz_character_model::items::{ActionHandModels, AttachedModel, EquippedModels, HeldItem};
@@ -150,6 +150,22 @@ pub struct WorldModels {
     animal_defs_loaded: bool,
     world_items: world_items::WorldItems,
     retired_textures: Vec<Texture>,
+}
+
+/// `SeatingManager.getTotalDeferredMovement` of the animations that sit
+/// down, for whoever has to stand in the right place before.
+fn steps_into_a_seat(set: &AnimationSet, player: &mut AnimationPlayer) {
+    use pz_lua_api::bind_seating::seat::{set_steps, SIDES};
+    let state = set.get_state("sitonfurniture");
+    let steps = SIDES.map(|(side, _)| {
+        let name = format!("SitOnFurniture{side}");
+        let node = state.nodes.iter().find(|n| n.name.eq_ignore_ascii_case(&name))?;
+        let step = player.clip(&node.anim_name)?.total_translation(node.get_deferred_bone_name(), node.deferred_bone_axis);
+        Some((step.x, step.y))
+    });
+    if let [Some(front), Some(left), Some(right)] = steps {
+        set_steps([front, left, right]);
+    }
 }
 
 impl WorldModels {
@@ -354,6 +370,9 @@ impl WorldModels {
                 player.pose_when_asked();
             }
             player.set_target_and_current_direction(chr.vars.forward_x, chr.vars.forward_y);
+            if !zombie {
+                steps_into_a_seat(&set, &mut player);
+            }
             let mut animator = AdvancedAnimator::new();
             animator.set_anim_set(Some(set));
             let old = self.characters.remove(&chr.id);

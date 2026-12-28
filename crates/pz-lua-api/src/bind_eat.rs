@@ -160,6 +160,13 @@ pub fn apply_audio_event(chr: &LuaGameCharacterRef, event: &pz_characters::chara
         SimEvent::PlaySound(name) | SimEvent::EmitterPlaySound(name) => { play(chr, name); }
         SimEvent::PlayerVoiceSound(name) => { voice(chr, name); }
         SimEvent::PlayerVoiceSoundNamed(name) => { voice(chr, name); }
+        SimEvent::StopSoundNamed(name) => {
+            for_emitters(chr, |e, ctx| e.stop_or_trigger_sound_by_name(name, ctx));
+        }
+        SimEvent::PlayerVoiceSoundAnew(name) => {
+            stop_voice(chr, name);
+            voice(chr, name);
+        }
         SimEvent::StopPlayerVoiceSound(name) => stop_voice(chr, name),
         SimEvent::StopSound(name) => {
             for_emitters(chr, |e, ctx| e.stop_or_trigger_sound_by_name(name, ctx));

@@ -165,6 +165,26 @@ impl<I: 'static> GameCharacter<I> {
         self.vars.fall_impact_severity = f.severity.name();
     }
 
+    /// `getHeightAboveFloor()`: over the stairs, the slope or the first
+    /// floor below.
+    pub fn height_above_floor(&self, cx: &StateCx<'_, I>) -> f32 {
+        let Some((x, y, z)) = self.path.current_square else { return 1.0 };
+        let (dx, dy) = (self.vars.x - self.vars.x.floor(), self.vars.y - self.vars.y.floor());
+        for level in (0..=z).rev() {
+            let Some(square) = cx.world.square(x, y, level) else { continue };
+            if square.has_stairs || square.sloped_surface {
+                let over = self.vars.z - square.apparent_z(dx, dy, |dx, dy| cx.world.sloped_surface_height((x, y, level), dx, dy));
+                if level < z || over >= 0.0 {
+                    return over;
+                }
+            }
+            if square.solid_floor || z == 0 {
+                return self.vars.z - level as f32;
+            }
+        }
+        1.0
+    }
+
     /// `clearFallDamage()`.
     pub fn clear_fall_damage(&mut self) {
         self.fall_damage.reset();

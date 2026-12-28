@@ -3,6 +3,9 @@
 //! `ISGetOnBedAction.lua`, `ISWorldObjectContextMenu.lua`, and
 //! `TileGeometryEditor_EditMode.lua`).
 
+pub mod seat;
+pub(crate) use seat::beside;
+
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -418,7 +421,7 @@ impl SeatingManager {
             .get_tile(tileset, tile_id % 8, tile_id / 8)?;
         tile.position_by_id(facing)
             .or_else(|| tile.positions.first())
-            .map(|p| p.translate)
+            .map(|p| [p.translate[0], p.translate[2], p.translate[1]])
     }
 }
 
@@ -471,24 +474,6 @@ fn object_sprite_name(val: &Value) -> Option<String> {
         }
     }
     None
-}
-
-fn facing_side_offset(facing: &str, side: &str) -> (f32, f32) {
-    // Base forward vector for the furniture facing direction (in ISO world XY).
-    let (fx, fy) = match facing {
-        "N" => (0.0f32, -1.0f32),
-        "S" => (0.0, 1.0),
-        "W" => (-1.0, 0.0),
-        "E" => (1.0, 0.0),
-        _ => (0.0, 1.0),
-    };
-    // Rotate relative to facing: Front = +forward, Left = +90° CCW, Right = -90° CW.
-    let (dx, dy) = match side {
-        "Left" => (fy, -fx),
-        "Right" => (-fy, fx),
-        _ => (fx, fy),
-    };
-    (dx * 0.7, dy * 0.7)
 }
 
 pub fn register(thread: &mut Thread, fs: Option<&Rc<RefCell<GameFs>>>) {
@@ -819,31 +804,6 @@ pub fn register(thread: &mut Thread, fs: Option<&Rc<RefCell<GameFs>>>) {
     });
 }
 
-/// Where to stand to sit down on `furniture` looking to `direction`, from
-/// its `side`; none when it is off the map or `seating.txt` closes the side.
-pub(crate) fn beside(furniture: &Value, direction: &str, side: &str) -> pz_kahlua::LuaResult<Option<[f32; 3]>> {
-    let Some(wo) = object_from_value(furniture) else { return Ok(None) };
-    let sq_val = object_square(wo)?;
-    let Some((sx, sy, sz)) = square_coords(&sq_val) else { return Ok(None) };
-    if let Some(name) = object_sprite_name(furniture) {
-        if let Some((ts, col, row)) = split_sprite_name(&name) {
-            let mgr = shared_seating_manager();
-            let mgr = mgr.borrow();
-            let position = mgr.merged.get_tile(ts, col, row).and_then(|t| t.position_by_id(direction).or_else(|| t.positions.first()));
-            let closed = match side {
-                "Left" => "BlockLeft",
-                "Right" => "BlockRight",
-                _ => "",
-            };
-            if position.and_then(|p| p.properties.get(closed)).is_some_and(|v| v.eq_ignore_ascii_case("true")) {
-                return Ok(None);
-            }
-        }
-    }
-    let (dx, dy) = facing_side_offset(direction, side);
-    Ok(Some([sx as f32 + 0.5 + dx, sy as f32 + 0.5 + dy, sz as f32]))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -936,7 +896,7 @@ mod tests {
             local wp = Vector3f.new()
             assert(not sm:getAdjacentPosition(nil, chair, "E", "Left", "sitonfurniture", "SitOnFurnitureLeft", wp))
             assert(sm:getAdjacentPosition(nil, chair, "E", "Front", "sitonfurniture", "SitOnFurnitureFront", wp))
-            assert(wp:x() > 11.0 and math.abs(wp:y() - 20.5) < 0.01)
+            assert(math.abs(wp:x() - 11.45) < 0.01 and math.abs(wp:y() - 20.75) < 0.01)
 
             -- Edit & merge
             local idx = sm:addTilePosition("game", "furniture_seating_indoor_02", 1, 0, "S")

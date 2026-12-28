@@ -1708,6 +1708,11 @@ impl IsoWorld {
             // .setCharacter(this)` for the local player.
             pz_lua_api::hud::set_moodles_character(i, Some(i));
             pz_lua_api::timed_actions::sync_flags(&p);
+            if p.borrow().sitting_on_furniture {
+                let everybody: Vec<_> = local_players().into_iter().flatten().collect();
+                let lost = pz_lua_api::bind_seating::seat::lost(&p, &everybody);
+                p.borrow_mut().player.seat_lost = lost;
+            }
             let mut phase = pz_characters::character::player::PlayerUpdatePhase::Start;
             let mut u = pz_characters::character::player::PlayerUpdate::default();
             let mut first_phase = true;
@@ -2693,6 +2698,28 @@ impl IsoWorld {
                         };
                         if let Err(e) = self.splat_blood_floor_kind(current, x, y, zz, kind) {
                             self.log_update_error(format!("IsoGameCharacter.splatBloodFloor: {e:?}"));
+                        }
+                    }
+                }
+                SimEvent::SitDown => {
+                    if let Some(actor) = chr {
+                        match pz_lua_api::bind_seating::seat::sit_down(actor) {
+                            Ok(Some(looks)) => {
+                                let (dx, dy) = pz_characters::character::combat::direction_vector(looks);
+                                let id = actor.borrow().id;
+                                if let Some((player, _)) = self.models.as_mut().and_then(|m| m.animation_mut(id)) {
+                                    player.set_target_and_current_direction(dx, dy);
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(e) => self.log_update_error(format!("PlayerSitOnFurnitureState.enter: {e}")),
+                        }
+                    }
+                }
+                SimEvent::SeatSound { down } => {
+                    if let Some(actor) = chr {
+                        if let Some(name) = pz_lua_api::bind_seating::seat::sound(actor, down) {
+                            pz_lua_api::bind_eat::play(actor, &name);
                         }
                     }
                 }

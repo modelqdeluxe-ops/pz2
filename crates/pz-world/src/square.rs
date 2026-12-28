@@ -71,6 +71,12 @@ impl IsoDirections {
         IsoDirections::ALL[(self as usize + 4) & 7]
     }
 
+    /// `RotLeft(n)`, or `RotRight` with less than none: that many eighths
+    /// of a turn.
+    pub fn turned(self, left: i32) -> IsoDirections {
+        IsoDirections::ALL[(self as i32 + left).rem_euclid(8) as usize]
+    }
+
     /// `IsoDirections.fromString`: `valueOf(trim().toUpperCase())`. Java
     /// throws for other names; this returns `None`.
     pub fn from_name(s: &str) -> Option<IsoDirections> {

@@ -296,6 +296,11 @@ impl<I: 'static> GameCharacter<I> {
         self.state.machine.current.map(|s| s.name())
     }
 
+    /// The id of `getStateMachine().getPrevious()`.
+    pub fn previous_state_id(&self) -> Option<StateId> {
+        self.state.machine.previous.map(|s| s.id())
+    }
+
     /// `getPreviousStateName()`.
     pub fn previous_state_name(&self) -> Option<&'static str> {
         self.state.machine.previous.map(|s| s.name())

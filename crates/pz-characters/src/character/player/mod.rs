@@ -150,6 +150,8 @@ pub struct PlayerControl {
     pub authorize_hand_to_hand: bool,
     /// The key that strikes at the floor is also the one for sprinting.
     pub floor_key_sprints: bool,
+    /// The seat is gone, or somebody else sits on it.
+    pub seat_lost: bool,
     /// `deathFinished`.
     pub death_finished: bool,
     /// `collidable` (`setCollidable`).
@@ -261,6 +263,7 @@ impl Default for PlayerControl {
             authorize_hand_to_hand_action: true,
             authorize_hand_to_hand: true,
             floor_key_sprints: false,
+            seat_lost: false,
             death_finished: false,
             collidable: true,
             seen_this_frame: false,

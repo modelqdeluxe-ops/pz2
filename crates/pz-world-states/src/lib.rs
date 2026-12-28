@@ -1735,6 +1735,15 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         self.at(sq).is_some() && self.engine.has_lit_campfire(sq)
     }
 
+    fn has_fire_to_warm_at(&self, sq: (i32, i32, i32)) -> bool {
+        let lit = |o: &pz_world::ObjectKind| match o {
+            pz_world::ObjectKind::Fire(_) => true,
+            pz_world::ObjectKind::Fireplace(f) => f.lit,
+            _ => false,
+        };
+        self.at(sq).is_some_and(|s| s.borrow().objects.iter().any(|o| lit(&o.borrow().kind)))
+    }
+
     fn put_out_campfire(&mut self, sq: (i32, i32, i32)) {
         if self.at(sq).is_some() {
             self.engine.put_out_campfire(sq);

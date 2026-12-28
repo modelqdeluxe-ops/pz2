@@ -343,6 +343,10 @@ pub trait StateWorld<I> {
     fn has_lit_campfire(&self, _sq: (i32, i32, i32)) -> bool {
         false
     }
+    /// `square.haveFire()` or a lit `IsoFireplace` on it.
+    fn has_fire_to_warm_at(&self, _sq: (i32, i32, i32)) -> bool {
+        false
+    }
     /// `square.putOutCampfire()`.
     fn put_out_campfire(&mut self, _sq: (i32, i32, i32)) {}
     /// `PolygonalMap2.instance.resolveCollision(chr, nx, ny)`: the obstacle

@@ -249,6 +249,15 @@ pub enum SimEvent {
     FootstepNoise(WorldSoundRequest),
     /// `IsoPlayer.playerVoiceSound(name)` with a name from data.
     PlayerVoiceSoundNamed(String),
+    /// `getEmitter().stopOrTriggerSoundByName(name)` with a name from data.
+    StopSoundNamed(String),
+    /// `stopPlayerVoiceSound(name)` and `playerVoiceSound(name)`.
+    PlayerVoiceSoundAnew(String),
+    /// The player sits down on `sitOnFurnitureObject`: right beside it and
+    /// looking where the animation starts (`SeatingManager`).
+    SitDown,
+    /// `SitDown<material>` or `StandUp<material>` of the seat.
+    SeatSound { down: bool },
     /// `Kill(killer)` from the `KilledByAttacker` animation event (the
     /// killer by id).
     Kill { attacker: Option<i32> },
