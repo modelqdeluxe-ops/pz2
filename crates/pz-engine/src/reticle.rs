@@ -15,9 +15,7 @@ const BLEND: (u32, u32, u32) = (0x0BE2, 770, 771);
 pub fn draw(player: usize, screen: [u32; 4], out: &mut Vec<DrawCmd>) {
     let Some(who) = pz_lua_api::bind_players::player(player) else { return };
     let Ok(mut who) = who.try_borrow_mut() else { return };
-    let core = pz_lua_api::bind_core::shared_core();
-    let Ok(mut core) = core.try_borrow_mut() else { return };
-    if !core.display_cursor || who.is_dead() || !who.is_aiming() || pz_lua_api::bind_climate::is_game_paused() {
+    if who.is_dead() || !who.is_aiming() || pz_lua_api::bind_climate::is_game_paused() {
         return;
     }
     let (mx, my) = if who.player.input.joypad_bind != -1 {
@@ -26,6 +24,12 @@ pub fn draw(player: usize, screen: [u32; 4], out: &mut Vec<DrawCmd>) {
     } else {
         pz_lua_api::bind_input::mouse_in_window()
     };
+    // Last: the pause and the mouse read the options too.
+    let core = pz_lua_api::bind_core::shared_core();
+    let Ok(mut core) = core.try_borrow_mut() else { return };
+    if !core.display_cursor {
+        return;
+    }
     let [left, top, width, height] = screen;
     let at = (left as f32 + mx as f32, top as f32 + my as f32);
     let zoom = core.get_zoom(player as i32);
