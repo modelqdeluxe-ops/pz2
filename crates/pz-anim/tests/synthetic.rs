@@ -97,6 +97,39 @@ fn looping_track_wraps_and_non_looping_clamps() {
     assert!(t.is_finished());
 }
 
+/// A step as long as several rounds of the walk covers the same ground as
+/// the many short ones it stands for.
+#[test]
+fn a_long_step_covers_every_round_of_the_clip() {
+    let walked = |step: f32, times: u32| {
+        let mut p = player_with(&[slide("slide", 0, 1.0)]);
+        p.motion_scale = 1.0;
+        p.play_params(
+            &StartAnimTrackParameters {
+                anim_name: "slide".into(),
+                is_looped: true,
+                initial_weight: 1.0,
+                deferred_bone_name: "Root".into(),
+                use_deferred_movement: true,
+                ..Default::default()
+            },
+            Some(LayerBinding { id: 0, depth: 0, is_sub_layer: false }),
+        )
+        .unwrap();
+        let mut all = 0.0;
+        for _ in 0..times {
+            p.update(step, None);
+            all += p.deferred_movement(true).length();
+        }
+        all
+    };
+    let short = walked(0.05, 90);
+    assert!((short - 4.5).abs() < 0.02, "{short}");
+    for (step, times) in [(0.9, 5), (1.5, 3), (2.25, 2), (4.5, 1)] {
+        assert!((walked(step, times) - short).abs() < 0.02, "{step}: {} and not {short}", walked(step, times));
+    }
+}
+
 #[test]
 fn tracks_blend_by_weight() {
     let mut p = player_with(&[slide("a", 0, 1.0), slide("b", 0, 3.0)]);

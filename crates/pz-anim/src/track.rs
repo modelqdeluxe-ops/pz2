@@ -119,6 +119,10 @@ pub struct AnimationTrack {
     pub ragdoll_max_time: f32,
     current_time_value: f32,
     previous_time_value: f32,
+    /// Whole rounds of a looping clip in the last update, besides the one
+    /// that the current and the previous time tell: a zombie far away gets
+    /// one long update for many frames.
+    whole_rounds: u32,
     accumulated_time_value: f32,
     pub sync_tracking_enabled: bool,
     pub track_time_to_variable: Option<String>,
@@ -171,6 +175,7 @@ impl AnimationTrack {
             ragdoll_max_time: 5.0,
             current_time_value: 0.0,
             previous_time_value: 0.0,
+            whole_rounds: 0,
             accumulated_time_value: 0.0,
             sync_tracking_enabled: true,
             track_time_to_variable: None,
@@ -731,6 +736,7 @@ impl AnimationTrack {
         }
         let end = self.get_duration();
         self.previous_time_value = self.current_time_value;
+        self.whole_rounds = 0;
         if self.track_time_to_variable.as_deref().is_none_or(str::is_empty) {
             self.current_time_value += time;
             self.accumulated_time_value += time;
@@ -743,7 +749,9 @@ impl AnimationTrack {
             }
             if self.previous_time_value > self.current_time_value || self.current_time_value >= end {
                 self.push(TrackEventKind::LoopedAnim, events);
+                let rounds = if end > 0.0 { (self.current_time_value / end) as u32 } else { 0 };
                 self.current_time_value %= end;
+                self.whole_rounds = rounds.saturating_sub(u32::from(self.previous_time_value > self.current_time_value));
                 self.push(TrackEventKind::AnimStarted, events);
             }
             return;
@@ -785,6 +793,12 @@ impl AnimationTrack {
             let end = self.get_duration();
             self.append_deferred_values(&mut dm, prev, end);
             prev = 0.0;
+        }
+        if self.is_looping() {
+            let end = self.get_duration();
+            for _ in 0..self.whole_rounds {
+                self.append_deferred_values(&mut dm, 0.0, end);
+            }
         }
         self.append_deferred_values(&mut dm, prev, cur);
         self.deferred_motion = dm;
