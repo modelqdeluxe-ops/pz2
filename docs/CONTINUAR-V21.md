@@ -5,7 +5,7 @@ Para la IA que siga este trabajo. Punto de guardado del 27 de diciembre de 2026.
 
 ## 0. En un minuto
 
-- **Qué es:** `drazydaniel2002-bit/pz`, el motor de Project Zomboid (Build 42) reescrito en Rust a partir de
+- **Qué es:** `modelqdeluxe-ops/pz2` (hasta el 27 de diciembre de 2026, `drazydaniel2002-bit/pz`), el motor de Project Zomboid (Build 42) reescrito en Rust a partir de
   `H4ZM47/pz-rs` (MIT), con launcher propio, «Cuarentena». El dueño habla español: respóndele en español.
 - **Qué hay publicado:** la **19**. La compilación 20 falló (`unzip` no existe en el Windows de GitHub) y no se publicó.
 - **Qué se está haciendo:** la **21**, con todo lo que falló en la 19 y un repaso completo del juego. **Sin publicar.**
@@ -35,7 +35,7 @@ Lo que ha dicho siempre:
 - «Procura no romper nada».
 - Nada de pasarse horas en pruebas: prueba lo justo, en paralelo, y cuéntale en una línea por dónde vas.
 - DLSS lo prueba él.
-- Este proyecto va en `pz`, no en su otro repositorio (`ss`).
+- Este proyecto va en `pz2`, no en su otro repositorio (`ss`).
 
 ## 2. Reglas
 
@@ -186,10 +186,11 @@ a otra, los zooms 2,5 y 0,25, `GAME_VERSION` (dice 42.21), historias al azar, an
 1. Con todo lo anterior pasado, sube `rendimiento`. Puedes lanzar antes «Platform source checks» en esa rama (12 minutos).
 2. Lleva `rendimiento` a `main` y sube **una sola vez**. Eso lanza «Cuarentena (Windows)» (unos 25 minutos), que compila, pasa
    Defender y publica la Release `cuarentena`. Otra subida a `main` mientras tanto la cancela.
-3. El número de versión es el de la ejecución: la próxima es la **21**.
+3. El número de versión es el de la ejecución más 20: la primera en `pz2` es la **21**. Cada ejecución gasta un número.
+   Los launchers de la 19 miran el repositorio de antes: no verán la 21 solos, hay que bajarla una vez a mano.
 4. Comprueba que la Release tiene `Cuarentena.zip`, `Cuarentena.exe`, `version.json` y `LICENCIAS.txt` con la fecha nueva.
 5. Dale este enlace (hoy no existe todavía, porque la 19 era solo el `.exe`):
-   `https://github.com/drazydaniel2002-bit/pz/releases/download/cuarentena/Cuarentena.zip`
+   `https://github.com/modelqdeluxe-ops/pz2/releases/download/cuarentena/Cuarentena.zip`
 6. Dile en pocas líneas qué cambia, qué no has podido probar en Windows y que mande `registros\ultimo.log` si algo falla.
 7. Dile que ya puede quitar el enlace de Drive, si no te hace falta más.
 
