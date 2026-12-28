@@ -8,7 +8,7 @@ use pz_anim::AnimEventRecord;
 use pz_pathfind::mover::ObjectRef;
 
 use super::ids;
-use super::window::{face_edge, param_is, pressed_movement_or_cancel};
+use super::window::{param_is, pressed_movement_or_cancel};
 use crate::character::state::{Forceable, Param, State, StateCx, StateId, StateRef, SyncFlags};
 use crate::character::{GameCharacter, SimEvent};
 
@@ -79,6 +79,24 @@ fn target<I: 'static>(owner: &GameCharacter<I>, cx: &StateCx<'_, I>) -> Option<(
 
 fn names<I: 'static>(owner: &GameCharacter<I>) -> Option<Names> {
     FORCING.peek(&owner.state.params).flatten().map(Forcing::names)
+}
+
+/// `faceThisObject` of what stands on an edge: straight to it from its two
+/// squares, and to its middle from any other.
+fn face_edge<I: 'static>(owner: &mut GameCharacter<I>, square: (i32, i32, i32), north: bool) {
+    use pz_world::square::IsoDirections as D;
+    let beyond = if north { (square.0, square.1 - 1, square.2) } else { (square.0 - 1, square.1, square.2) };
+    match owner.path.current_square {
+        Some(at) if at == square => owner.set_forward_iso_direction(if north { D::N } else { D::W }),
+        Some(at) if at == beyond => owner.set_forward_iso_direction(if north { D::S } else { D::E }),
+        _ => {
+            let (dx, dy) = if north { (0.5, 0.0) } else { (0.0, 0.5) };
+            let (x, y) = (square.0 as f32 + dx - owner.vars.x, square.1 as f32 + dy - owner.vars.y);
+            if x.hypot(y) > 0.0 {
+                owner.set_forward_direction(x, y);
+            }
+        }
+    }
 }
 
 fn clear<I: 'static>(owner: &mut GameCharacter<I>, n: &Names) {
@@ -207,8 +225,10 @@ mod tests {
 
     fn event(name: &str, parameter: &str) -> AnimEventRecord {
         AnimEventRecord {
-            event: AnimEvent { event_name: name.into(), parameter_value: Some(parameter.into()), ..Default::default() },
-            ..Default::default()
+            event: std::rc::Rc::new(AnimEvent { event_name: name.into(), parameter_value: Some(parameter.into()), ..Default::default() }),
+            state_name: None,
+            layer_depth: 0,
+            track: None,
         }
     }
 
@@ -234,7 +254,7 @@ mod tests {
             s.execute(&mut c, &mut cx);
             s.anim_event(&mut c, &mut cx, &event("ForceOpenDoorLeftSuccess", ""));
         }
-        let seen = ctx.events();
+        let seen = ctx.events.borrow();
         assert!(seen.iter().any(|e| e.starts_with("ForceStruggle")), "{seen:?}");
         assert!(seen.iter().any(|e| e.starts_with("ForcedOpen")), "{seen:?}");
         // Open now: the last loop ends it.

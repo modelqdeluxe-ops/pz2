@@ -35,7 +35,9 @@ mod crash;
 mod context;
 pub mod door;
 mod door_hits;
+pub use door_hits::DoorHits;
 mod floor;
+mod forcing;
 pub mod openings;
 mod people;
 pub mod population;
@@ -79,7 +81,7 @@ use std::collections::HashMap;
 
 use pz_characters::character::state::cx::{BlowLanded, ObjectBlow};
 use pz_characters::character::state::{
-    CorpseInfo, EatTarget, SheetRopeExit, SheetRopeSquare, SquareInfo, StateWorld, ThumpInfo,
+    CorpseInfo, EatTarget, Forceable, Ladder, SheetRopeExit, SheetRopeSquare, SquareInfo, StateWorld, ThumpInfo,
     ThumpTarget, VehicleAttackHit, VehicleAttackView, WindowInfo,
 };
 use pz_characters::character::player::context::{ContextQuery, ContextSpecial};

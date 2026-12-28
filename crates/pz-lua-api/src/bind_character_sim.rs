@@ -668,7 +668,8 @@ fn with_ctx_result<R, E>(
         if let Value::Object(o) = chr {
             if let Some(actor) = o.as_any().downcast_ref::<CharacterObject>() {
                 if crate::bind_eat::apply_audio_event(&actor.0, &e)?
-                    || crate::bind_zombie::character_noise(thread, &actor.0, &e)? { continue; }
+                    || crate::bind_zombie::character_noise(thread, &actor.0, &e)?
+                    || crate::forcing::apply_event(thread, &actor.0, &e)? { continue; }
             }
         }
         let Some(sink) = &sink else { continue };
@@ -2133,6 +2134,7 @@ fn register_character(
     }
     control::register(&b);
     climb::register(&b);
+    climb::register_squares(thread);
     outline::register(&b);
     control::register_globals(thread);
     known_poison::register(&b, sm, chars);

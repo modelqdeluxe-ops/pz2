@@ -1106,6 +1106,71 @@ impl<I: 'static> GameCharacter<I> {
         Ok(())
     }
 
+    /// `addCombatMuscleStrain(item, hitCount, multiplier)` of a blow, a push
+    /// or a stomp (an aimed firearm's is in `firearm/ranged.rs`).
+    pub fn add_combat_muscle_strain(
+        &mut self,
+        sm: &ScriptManager,
+        chars: &Characters,
+        ctx: &dyn SimContext,
+        item: Option<&InventoryItem>,
+        hits: i32,
+        multiplier: f32,
+    ) {
+        let strength = (15 - self.perk(chars, "Strength")) as f32 / 10.0;
+        if self.vars.do_shove && self.vars.aim_at_floor {
+            self.add_muscle_strain_to(chars, ctx, 0.3 * strength, &["UpperLeg_R", "LowerLeg_R", "Foot_R"]);
+            return;
+        }
+        if self.vars.do_shove {
+            self.add_both_arm_muscle_strain(chars, ctx, 0.15 * strength);
+            return;
+        }
+        let Some(item) = item.filter(|_| self.is_actually_attacking_with_melee_weapon(sm)) else { return };
+        let Some(w) = WeaponStats::of(sm, item) else {
+            self.add_arm_muscle_strain(chars, ctx, item.actual_weight.max(0.0) * 0.15 * 0.3 * 4.0 * strength * 0.65);
+            return;
+        };
+        if !w.use_endurance || w.ranged || self.weapon_type_of(sm) == WeaponType::Unarmed {
+            return;
+        }
+        let both = w.two_hand && self.is_item_in_both_hands(w.id);
+        let one_hand = if w.two_hand && !both { w.weight / 1.5 / 10.0 } else { 0.0 };
+        let script = script_item(sm, item).map_or(1.0, |s| s.borrow().strain_modifier);
+        let skill = (1.0 - self.weapon_level(sm, chars).max(0) as f32 * 0.075) * script;
+        let mut value = (w.weight * 0.15 * w.endurance_mod * 0.3 + one_hand) * 4.0;
+        value *= (hits.max(1) + 1) as f32 * strength * skill;
+        value *= if multiplier > 0.0 { multiplier } else { 1.0 };
+        value *= if both { 0.5 * 0.65 } else { 0.65 };
+        self.add_arm_muscle_strain(chars, ctx, value);
+        if both {
+            self.add_left_arm_muscle_strain(chars, ctx, value);
+        }
+    }
+
+    /// `exertForForcing()`: a pull of the crowbar.
+    pub fn exert_for_forcing(&mut self, sm: &ScriptManager, chars: &Characters, ctx: &dyn SimContext) {
+        const BY_FITNESS: [f32; 11] = [0.011, 0.01, 0.009, 0.008, 0.007, 0.006, 0.005, 0.004, 0.003, 0.0025, 0.002];
+        let cost = BY_FITNESS.get(self.perk(chars, "Fitness") as usize).copied().unwrap_or(0.012);
+        self.exert(sm, chars, cost);
+        let burglar = self.has_trait(sm, "BURGLAR").unwrap_or(false);
+        let tool = self.items.primary_hand_item().map(|i| i.borrow().clone()).filter(is_hand_weapon);
+        if tool.is_some() && (!burglar || ctx.rand_next(100) < 50) {
+            self.add_combat_muscle_strain(sm, chars, ctx, tool.as_ref(), 1, 1.0);
+        }
+    }
+
+    /// `getBaseForceOpenChance()`: what strength adds to each pull.
+    pub fn base_force_open_chance(&self, chars: &Characters) -> i32 {
+        match self.perk(chars, "Strength") {
+            2 | 3 => 4,
+            4 | 5 => 6,
+            6 | 7 => 10,
+            8..=10 => 20,
+            _ => 1,
+        }
+    }
+
     /// `CombatManager.applyMeleeEnduranceLoss(attacker, target, weapon,
     /// damage)` on `self` (the attacker).
     pub fn apply_melee_endurance_loss(

@@ -67,7 +67,7 @@ impl StatesWorldAdapter<'_> {
     }
 
     /// The characters within `radius`, with the ones that are updating.
-    fn thumpers_near(&self, x: f32, y: f32, radius: f32) -> Vec<Thumper> {
+    pub(crate) fn thumpers_near(&self, x: f32, y: f32, radius: f32) -> Vec<Thumper> {
         let mut out = self
             .people
             .zip(self.characters.as_deref())

@@ -122,8 +122,10 @@ impl<I: 'static> GameCharacter<I> {
             return;
         }
         let mut all = std::mem::take(&mut self.path.requests).into_iter();
+        let mut later = Vec::new();
         while let Some(r) = all.next() {
             match r {
+                PathMoverRequest::ClimbSheetRope | PathMoverRequest::ClimbDownSheetRope if self.is_coming_to_a_stop() => later.push(r),
                 PathMoverRequest::ClimbOverFence(d) => self.do_climb_over_fence(d, cx),
                 PathMoverRequest::ClimbThroughWindow(w) => self.climb_through_window(w, cx),
                 PathMoverRequest::ClimbThroughWindowAtFrame(w) => self.climb_through_window_at_frame(w, cx),
@@ -151,6 +153,17 @@ impl<I: 'static> GameCharacter<I> {
                 return;
             }
         }
+        self.path.requests.append(&mut later);
+    }
+
+    /// Whether the character no longer moves and its action state has yet to
+    /// notice. A climb starts from standing only, so one asked for now would
+    /// be forgotten: whoever clicks the ladder they stand under has just
+    /// ended a walk of no length.
+    fn is_coming_to_a_stop(&self) -> bool {
+        self.is_player()
+            && !self.vars.is_player_moving
+            && matches!(self.current_action_context_state_name().as_str(), "movement" | "run" | "sprint" | "strafe" | "turning" | "turning180")
     }
 }
 

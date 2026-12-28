@@ -392,6 +392,7 @@ impl<I: 'static> GameCharacter<I> {
         let hit_count = hits.len() as i32;
         if !cx.ctx.is_client() {
             self.process_weapon_endurance(sm, chars, &w)?;
+            self.add_combat_muscle_strain(sm, chars, cx.ctx, weapon_item.as_ref(), hit_count, 1.0);
         }
         self.vars.last_hit_count = hit_count;
         let mut split = 1;

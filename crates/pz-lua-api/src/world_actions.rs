@@ -55,7 +55,7 @@ impl StatesEngine for Recorder<'_> {
         self.geometry.notify(cell, meta, sprites, pos);
     }
     fn door_sprite_effects_enabled(&self) -> bool {
-        false
+        crate::bind_core::shared_core().try_borrow().is_ok_and(|c| c.get_option_do_door_sprite_effects())
     }
     fn add_world_sound(&mut self, sound: pz_world_states::WorldSoundRequest) {
         self.raise(SimEvent::InteractionNoise(sound));
@@ -125,6 +125,15 @@ impl StatesEngine for Recorder<'_> {
     }
 }
 
+thread_local! {
+    static SHAKES: std::cell::RefCell<Vec<pz_world_states::DoorHits>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The doors that scripts set shaking since the last frame.
+pub fn take_shakes() -> Vec<pz_world_states::DoorHits> {
+    SHAKES.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
 /// Runs `f` on the loaded map, then what it set off. `None` without a map.
 pub(crate) fn act<T>(
     thread: &mut Thread,
@@ -155,6 +164,7 @@ pub(crate) fn act<T>(
                 &mut runtime,
                 &mut engine,
             ));
+            SHAKES.with(|s| s.borrow_mut().push(runtime.take_door_hits()));
             Ok(Some((out, engine.then)))
         })?
     };

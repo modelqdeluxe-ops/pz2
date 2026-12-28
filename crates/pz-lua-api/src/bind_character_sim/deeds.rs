@@ -186,18 +186,14 @@ fn hands(b: &ClassBuilder) {
                 (Some(a), Some(b)) if !std::rc::Rc::ptr_eq(&a, &b));
         Ok(c.push(v))
     });
-    // `addCombatMuscleStrain(weapon[, hitCount[, multiplier]])`: the arms
-    // tire by the weapon's weight for each thing it hit.
+    // `addCombatMuscleStrain(item[, hitCount[, multiplier]])`.
     b.method("addCombatMuscleStrain", |c| {
-        let weight = match crate::bind_items::item_arg_value(&c.arg(1)) {
-            Some(item) => item.borrow().actual_weight,
-            None => 0.5,
-        };
-        let hits = if c.nargs() > 2 { int_arg(c, 2).max(1) } else { 1 };
+        let item = crate::bind_items::item_arg_value(&c.arg(1)).map(|i| i.borrow().clone());
+        let hits = if c.nargs() > 2 { int_arg(c, 2) } else { 1 };
         let scale = if c.nargs() > 3 { float_arg(c, 3) } else { 1.0 };
-        let f = 0.05 * weight.max(0.1) * (1.0 + 0.25 * (hits - 1) as f32) * scale;
-        let this = c.arg(0);
-        call_or(c.thread, &this, "addArmMuscleStrain", &[Value::Num(f64::from(f))], Value::Nil)?;
+        crate::bind_states::with_state_cx(c, |chr, cx| {
+            chr.add_combat_muscle_strain(cx.sm, cx.chars, cx.ctx, item.as_ref(), hits, scale);
+        })?;
         Ok(0)
     });
 }
@@ -368,6 +364,7 @@ fn deeds(b: &ClassBuilder, p: &ClassBuilder) {
             o.path.current_square.map(|square| pz_characters::character::player::context::ContextQuery {
                 chr: o.id,
                 square,
+                facing: o.vars.dir,
                 x: o.vars.x,
                 y: o.vars.y,
                 shift: false,
@@ -382,32 +379,6 @@ fn deeds(b: &ClassBuilder, p: &ClassBuilder) {
         let v = found.map(|o| crate::contextual_action::object_value_of(o)).transpose()?.unwrap_or_default();
         Ok(c.push(v))
     });
-    // ---- forcing a door or a window with strength -------------------------
-    b.method("getBaseForceOpenChance", |c| {
-        let this = c.arg(0);
-        let v = force_chance(c.thread, &this)?;
-        Ok(c.push(v))
-    });
-    b.method("exertForForcing", |c| {
-        let this = c.arg(0);
-        for name in ["addBothArmMuscleStrain", "addBackMuscleStrain"] {
-            call_or(c.thread, &this, name, &[Value::Num(0.05)], Value::Nil)?;
-        }
-        call_or(c.thread, &this, "exert", &[Value::Num(0.01)], Value::Nil)?;
-        Ok(0)
-    });
-    // The forcing itself is a timed action of the game's Lua.
-    for b in [b, p] {
-        b.method("forceOpenWindowOrDoor", |c| {
-            let (this, object) = (c.arg(0), c.arg(1));
-            call_or(c.thread, &this, "faceThisObject", &[object.clone()], Value::Nil)?;
-            let chance = force_chance(c.thread, &this)?;
-            let roll = crate::bind_misc::random_below(100);
-            let done = if roll < chance { "forceOpen" } else { "failForceOpen" };
-            call_or(c.thread, &object, done, &[this], Value::Nil)?;
-            Ok(0)
-        });
-    }
     // `SetOnFire()`/`setOnFire(on)`: the flag; the flames and the damage
     // are the character's own update.
     b.method("SetOnFire", |c| {
@@ -454,16 +425,6 @@ pub(super) fn burn(chr: &LuaGameCharacterRef, on: bool) {
     let mut o = chr.borrow_mut();
     o.vars.on_fire = on;
     o.body_damage.is_on_fire = on;
-}
-
-/// One in a hundred for each point: strength, and a crowbar in the hand.
-fn force_chance(t: &mut Thread, chr: &Value) -> LuaResult<i32> {
-    let perks = t.globals().get_str("Perks");
-    let strength = if perks.is_nil() { Value::Nil } else { t.table_get(&perks, &Value::str("Strength"))? };
-    let level = call_or(t, chr, "getPerkLevel", &[strength], Value::Num(0.0))?.as_num().unwrap_or(0.0) as i32;
-    let bar = call_or(t, chr, "getPrimaryHandType", &[], Value::Nil)?;
-    let bar = matches!(&bar, Value::Str(s) if s.contains("Crowbar"));
-    Ok((5 + level * 3 + if bar { 25 } else { 0 }).clamp(0, 95))
 }
 
 fn player(p: &ClassBuilder) {

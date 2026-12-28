@@ -16,6 +16,7 @@ use crate::bind_items::{item_value, ItemRef, LuaInventoryItem};
 use crate::bind_java_util::JavaList;
 use crate::bind_scripts::{handle_arg, script_value, ScriptHandle};
 use crate::expose::expose_class;
+use crate::item_tooltip::chr::call_or;
 
 pub const FIXING_MANAGER_CLASS: &str = "zombie.inventory.FixingManager";
 
@@ -47,6 +48,28 @@ fn opt_item_arg(c: &NativeCall<'_>, idx: usize) -> Option<ItemRef> {
 
 fn fixing_arg(c: &NativeCall<'_>, idx: usize) -> LuaResult<ScriptHandle> {
     handle_arg(c, idx)?.ok_or_else(|| LuaError::runtime("expected Fixing"))
+}
+
+/// What the `Fixing` of the third argument says of the way to repair that
+/// is the fourth: its place in the list, what it restores, and what it
+/// spends besides.
+struct Way {
+    fixer: Fixer,
+    place: Option<usize>,
+    restores: f64,
+    global: Option<Fixer>,
+}
+
+fn way_arg(c: &NativeCall<'_>) -> LuaResult<Way> {
+    let fixer = fixer_arg(c, 3)?;
+    fixing_arg(c, 2)?
+        .read(|f: &Fixing| Way {
+            place: f.fixers().iter().position(|x| *x == fixer),
+            restores: f64::from(f.condition_modifier()),
+            global: f.global_item().cloned(),
+            fixer,
+        })
+        .map_err(|e| LuaError::runtime(format!("Fixing: {e:?}")))
 }
 
 fn fixer_arg(c: &NativeCall<'_>, idx: usize) -> LuaResult<Fixer> {
@@ -108,44 +131,80 @@ pub fn count_uses(chr: &Value, fixer: &Fixer, broken_item: Option<&ItemRef>) -> 
     total
 }
 
-/// `FixingManager.useFixer(chr, fixer, brokenItem)`: consume `fixer.number_of_use()`
-/// uses across matching items in `chr`'s inventory.
-pub fn use_fixer(chr: &Value, fixer: &Fixer, broken_item: Option<&ItemRef>) {
-    let Some(inv) = chr_inventory(chr) else {
-        return;
-    };
-    let mut remaining = fixer.number_of_use().max(0);
-    if remaining == 0 {
-        return;
-    }
-    let candidates = collect_matching_items(&inv, fixer.fixer_name(), broken_item);
-    let mut to_remove: Vec<ItemRef> = Vec::new();
-    for it in candidates {
-        if remaining <= 0 {
+/// `FixingManager.useFixer(chr, fixer, brokenItem)`: the material goes, use
+/// by use. A weapon taken for its pieces gives back what it carried.
+pub fn use_fixer(t: &mut Thread, chr: &Value, fixer: &Fixer, broken_item: Option<&ItemRef>) -> LuaResult<()> {
+    let Some(inv) = chr_inventory(chr) else { return Ok(()) };
+    let bag = call_or(t, chr, "getInventory", &[], Value::Nil)?;
+    let mut left = fixer.number_of_use();
+    for it in collect_matching_items(&inv, fixer.fixer_name(), broken_item) {
+        if left <= 0 {
             break;
         }
-        let is_drainable = it.borrow().template.class == ItemClass::Drainable;
-        if is_drainable {
-            let cur = it.borrow().get_current_uses().max(0);
-            if cur <= remaining {
-                remaining -= cur;
-                it.borrow_mut().set_current_uses(0);
-                to_remove.push(it);
-            } else {
-                it.borrow_mut().set_current_uses(cur - remaining);
-                remaining = 0;
+        let item = item_value(&it);
+        let (class, uses, tape) = {
+            let i = it.borrow();
+            (i.template.class, i.get_current_uses(), matches!(i.get_type(), "DuctTape" | "Scotchtape"))
+        };
+        if class == ItemClass::Drainable {
+            if tape {
+                sound(t, chr, "FixWithTape")?;
             }
-        } else {
-            remaining -= 1;
-            to_remove.push(it);
+            for _ in 0..uses.min(left) {
+                call_or(t, &item, "UseAndSync", &[], Value::Nil)?;
+                left -= 1;
+                if !inv.borrow().items.iter().any(|i| Rc::ptr_eq(i, &it)) {
+                    break;
+                }
+            }
+            continue;
+        }
+        if class == ItemClass::Weapon {
+            strip_weapon(t, chr, &bag, &item)?;
+        }
+        call_or(t, &bag, "Remove", &[item], Value::Nil)?;
+        left -= 1;
+    }
+    Ok(())
+}
+
+fn sound(t: &mut Thread, chr: &Value, name: &str) -> LuaResult<()> {
+    let emitter = call_or(t, chr, "getEmitter", &[], Value::Nil)?;
+    call_or(t, &emitter, "playSound", &[Value::str(name)], Value::Nil)?;
+    Ok(())
+}
+
+/// Out of the hands, with its parts, its magazine and its rounds in the bag.
+fn strip_weapon(t: &mut Thread, chr: &Value, bag: &Value, weapon: &Value) -> LuaResult<()> {
+    for (held, put) in [("getSecondaryHandItem", "setSecondaryHandItem"), ("getPrimaryHandItem", "setPrimaryHandItem")] {
+        if call_or(t, chr, held, &[], Value::Nil)?.raw_equals(weapon) {
+            call_or(t, chr, put, &[Value::Nil], Value::Nil)?;
         }
     }
-    if !to_remove.is_empty() {
-        let mut inv_mut = inv.borrow_mut();
-        inv_mut
-            .items
-            .retain(|it| !to_remove.iter().any(|r| Rc::ptr_eq(it, r)));
+    let parts = call_or(t, weapon, "getAllWeaponParts", &[], Value::Nil)?;
+    for part in crate::bind_java_util::values_of(&parts) {
+        call_or(t, bag, "AddItem", &[part], Value::Nil)?;
     }
+    let mut rounds = 0;
+    let inside = call_or(t, weapon, "getCurrentAmmoCount", &[], Value::Num(0.0))?.as_num().unwrap_or(0.0);
+    let magazine = call_or(t, weapon, "getMagazineType", &[], Value::Nil)?;
+    if !magazine.is_nil() && call_or(t, weapon, "isContainsClip", &[], Value::Bool(false))?.truthy() {
+        let magazine = call_or(t, bag, "AddItem", &[magazine], Value::Nil)?;
+        call_or(t, &magazine, "setCurrentAmmoCount", &[Value::Num(inside)], Value::Nil)?;
+    } else {
+        rounds += inside as i32;
+    }
+    if call_or(t, weapon, "haveChamber", &[], Value::Bool(false))?.truthy()
+        && call_or(t, weapon, "isRoundChambered", &[], Value::Bool(false))?.truthy()
+    {
+        rounds += 1;
+    }
+    let round = call_or(t, weapon, "getAmmoType", &[], Value::Nil)?;
+    let round = if matches!(round, Value::Str(_)) { round } else { call_or(t, &round, "getItemKey", &[], Value::Nil)? };
+    for _ in 0..if round.is_nil() { 0 } else { rounds } {
+        call_or(t, bag, "AddItem", &[round.clone()], Value::Nil)?;
+    }
+    Ok(())
 }
 
 /// `FixingManager.getFixes(item)`.
@@ -188,32 +247,20 @@ pub fn get_chance_of_fail(
             }
         }
     }
-    result += (broken_item.borrow().have_been_repaired * 2) as f64;
-    if crate::item_tooltip::chr::has_trait(thread, chr, "Lucky")? {
-        result -= 5.0;
-    }
-    if crate::item_tooltip::chr::has_trait(thread, chr, "Unlucky")? {
-        result += 5.0;
-    }
+    result += ((broken_item.borrow().have_been_repaired + 1) * 2) as f64;
     Ok(result.clamp(0.0, 100.0))
 }
 
 /// `FixingManager.getCondRepaired(brokenItem, chr, fixing, fixer)`.
-pub fn get_cond_repaired(
-    thread: &mut Thread,
-    broken_item: &ItemRef,
-    chr: &Value,
-    fixing: &Fixing,
-    fixer: &Fixer,
-) -> LuaResult<f64> {
-    let mut factor = match fixing.fixers().iter().position(|f| f == fixer) {
+fn get_cond_repaired(thread: &mut Thread, broken_item: &ItemRef, chr: &Value, way: &Way) -> LuaResult<f64> {
+    let mut factor = match way.place {
         Some(0) => 50.0,
         Some(1) => 20.0,
         _ => 10.0,
     };
     let repaired = (broken_item.borrow().have_been_repaired + 1).max(1) as f64;
     factor *= 1.0 / repaired;
-    if let Some(skills) = fixer.fixer_skills() {
+    if let Some(skills) = way.fixer.fixer_skills() {
         for skill in skills {
             let level = crate::item_tooltip::chr::perk_level(thread, chr, skill.skill_name())?;
             if level > skill.skill_level() {
@@ -223,7 +270,7 @@ pub fn get_cond_repaired(
             }
         }
     }
-    factor *= fixing.condition_modifier() as f64;
+    factor *= way.restores;
     Ok(factor.clamp(0.0, 100.0))
 }
 
@@ -250,93 +297,48 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     mgr.static_fn("getCondRepaired", |c| {
         let broken = item_arg(c, 0)?;
         let chr = c.arg(1);
-        let fixing_h = fixing_arg(c, 2)?;
-        let fixer = fixer_arg(c, 3)?;
-        let (fixer_idx, cond_mod) = fixing_h
-            .read(|f: &Fixing| {
-                let idx = f.fixers().iter().position(|x| x == &fixer);
-                (idx, f.condition_modifier())
-            })
-            .map_err(|e| LuaError::runtime(format!("Fixing: {e:?}")))?;
-        let mut factor = match fixer_idx {
-            Some(0) => 50.0,
-            Some(1) => 20.0,
-            _ => 10.0,
-        };
-        let repaired = (broken.borrow().have_been_repaired + 1).max(1) as f64;
-        factor *= 1.0 / repaired;
-        if let Some(skills) = fixer.fixer_skills() {
-            for skill in skills {
-                let level =
-                    crate::item_tooltip::chr::perk_level(c.thread, &chr, skill.skill_name())?;
-                if level > skill.skill_level() {
-                    factor += ((level - skill.skill_level()) * 5).min(25) as f64;
-                } else {
-                    factor -= ((skill.skill_level() - level) * 15) as f64;
-                }
-            }
-        }
-        factor *= cond_mod as f64;
-        Ok(c.push(factor.clamp(0.0, 100.0)))
+        let way = way_arg(c)?;
+        let pct = get_cond_repaired(c.thread, &broken, &chr, &way)?;
+        Ok(c.push(pct))
     });
 
     mgr.static_fn("fixItem", |c| {
         let broken = item_arg(c, 0)?;
-        let chr = c.arg(1);
-        let fixing_h = fixing_arg(c, 2)?;
-        let fixer = fixer_arg(c, 3)?;
-        let (fixer_idx, cond_mod, global_item) = fixing_h
-            .read(|f: &Fixing| {
-                let idx = f.fixers().iter().position(|x| x == &fixer);
-                (idx, f.condition_modifier(), f.global_item().cloned())
-            })
-            .map_err(|e| LuaError::runtime(format!("Fixing: {e:?}")))?;
-
-        let fail_chance = get_chance_of_fail(c.thread, &broken, &chr, &fixer)?;
-        let roll = FIXING_RAND.with(|r| r.borrow_mut().next(100));
-        if (roll as f64) < fail_chance {
-            let mut it = broken.borrow_mut();
-            it.condition = (it.condition - 1).max(0);
-        } else {
-            let mut factor = match fixer_idx {
-                Some(0) => 50.0,
-                Some(1) => 20.0,
-                _ => 10.0,
-            };
-            let repaired = (broken.borrow().have_been_repaired + 1).max(1) as f64;
-            factor *= 1.0 / repaired;
-            if let Some(skills) = fixer.fixer_skills() {
-                for skill in skills {
-                    let level =
-                        crate::item_tooltip::chr::perk_level(c.thread, &chr, skill.skill_name())?;
-                    if level > skill.skill_level() {
-                        factor += ((level - skill.skill_level()) * 5).min(25) as f64;
-                    } else {
-                        factor -= ((skill.skill_level() - level) * 15) as f64;
-                    }
-                }
+        let (item, chr) = (c.arg(0), c.arg(1));
+        let way = way_arg(c)?;
+        let roll = |n: i32| FIXING_RAND.with(|r| r.borrow_mut().next(n));
+        if f64::from(roll(100)) >= get_chance_of_fail(c.thread, &broken, &chr, &way.fixer)? {
+            let xp = call_or(c.thread, &chr, "getXp", &[], Value::Nil)?;
+            for skill in way.fixer.fixer_skills().into_iter().flatten() {
+                let perk = crate::item_tooltip::chr::static_field(c.thread, "Perks", skill.skill_name());
+                let points = Value::from(3 + roll(3));
+                call_or(c.thread, &xp, "AddXP", &[perk, points], Value::Nil)?;
             }
-            let pct = (factor * cond_mod as f64).clamp(0.0, 100.0);
+            let pct = get_cond_repaired(c.thread, &broken, &chr, &way)?;
             let mut it = broken.borrow_mut();
-            let missing = (it.condition_max - it.condition).max(0);
-            let cond_add = ((missing as f64) * (pct / 100.0)).round() as i32;
-            it.condition = (it.condition + cond_add.max(1)).min(it.condition_max);
+            let missing = f64::from(it.condition_max - it.condition);
+            let more = (missing * (pct / 100.0)).round() as i32;
+            it.condition = (it.condition + if more == 0 { 1 } else { more }).clamp(0, it.condition_max);
             it.have_been_repaired += 1;
+        } else {
+            let condition = broken.borrow().condition;
+            if condition > 0 {
+                call_or(c.thread, &item, "setCondition", &[Value::from(condition - 1)], Value::Nil)?;
+                sound(c.thread, &chr, "FixingItemFailed")?;
+            }
         }
-
-        use_fixer(&chr, &fixer, Some(&broken));
-        if let Some(global) = global_item.as_ref() {
-            use_fixer(&chr, global, Some(&broken));
+        use_fixer(c.thread, &chr, &way.fixer, Some(&broken))?;
+        if let Some(global) = &way.global {
+            use_fixer(c.thread, &chr, global, Some(&broken))?;
         }
-
-        Ok(c.push(item_value(&broken)))
+        Ok(c.push(item))
     });
 
     mgr.static_fn("useFixer", |c| {
         let chr = c.arg(0);
         let fixer = fixer_arg(c, 1)?;
         let broken = opt_item_arg(c, 2);
-        use_fixer(&chr, &fixer, broken.as_ref());
+        use_fixer(c.thread, &chr, &fixer, broken.as_ref())?;
         Ok(0)
     });
 
@@ -496,9 +498,9 @@ mod tests {
 
         // Wrap real CharacterObject with getPerkLevel/hasTrait on IsoGameCharacter.
         let chr_obj = crate::bind_character_sim::character_value(&chr);
-        let chr_class = expose_class(&mut t, "zombie.characters.IsoGameCharacter", None);
-        chr_class.method("getPerkLevel", |c| Ok(c.push(4)));
-        chr_class.method("hasTrait", |c| Ok(c.push(false)));
+        for class in ["zombie.characters.IsoGameCharacter", "zombie.characters.IsoPlayer"] {
+            expose_class(&mut t, class, None).method("getPerkLevel", |c| Ok(c.push(4)));
+        }
 
         t.globals().set_str("axe", item_value(&axe));
         t.globals().set_str("chr", chr_obj);
@@ -519,7 +521,7 @@ mod tests {
         );
         assert_eq!(res[0].as_num(), Some(1.0));
         assert_eq!(res[1].as_num(), Some(3.0));
-        // Base 3 - (4 - 2)*5 = -7 -> clamped to 0.0 -> guaranteed repair!
+        // 3 - (4 - 2)*5 + 2: never below nothing.
         assert_eq!(res[2].as_num(), Some(0.0));
         // Base 50 / 1 + (4 - 2)*5 = 60.0%
         assert_eq!(res[3].as_num(), Some(60.0));

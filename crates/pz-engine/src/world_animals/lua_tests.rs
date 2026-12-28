@@ -416,7 +416,7 @@ fn an_animal_on_a_hook_bleeds_and_falls_with_it() {
                 square.borrow_mut().objects.push(pz_world::ObjectSlot::retain(&object));
             }
             PlacedTile::Remove { object, .. } => square.borrow_mut().objects.retain(|o| !Rc::ptr_eq(&o.ref_handle(), &object)),
-            PlacedTile::Named(_) => unreachable!(),
+            _ => unreachable!(),
         }
         Ok(Value::Nil)
     })));
@@ -435,9 +435,10 @@ fn an_animal_on_a_hook_bleeds_and_falls_with_it() {
         animal:setModData({ BloodQty = 1.2, headless = true })
         window = {}
         hook:startRemovingBlood(window)
-        assert(hook:isRemovingBlood() and hook:getAnimal() == animal)
         "#,
     );
+    let out = run(&mut h, "return hook:isRemovingBlood() and hook:getAnimal() == animal");
+    assert!(out[1].truthy());
     assert_eq!(alive(&h), 1, "it is on the map");
     frames(&mut h, 20);
     let out = run(&mut h, "return hook:getRemovingBloodProgress(), animal:getModData().BloodQty, window.dry");

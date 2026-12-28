@@ -2208,6 +2208,9 @@ impl IsoWorld {
             let mult = gt.get_multiplier(&pz_lua_api::bind_climate::LuaClimateContext::new());
             (mult, gt.climate.wind_tick_final)
         };
+        for hits in pz_lua_api::world_actions::take_shakes() {
+            self.states_runtime.add_door_hits(hits);
+        }
         self.states_runtime.update_door_hits(multiplier, &mut self.rand);
         self.render_effects.borrow_mut().update(
             multiplier,
@@ -2418,6 +2421,11 @@ impl IsoWorld {
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(error) => { eprintln!("ERROR: character audio: {error}"); continue; }
+                }
+                match pz_lua_api::forcing::apply_event(&mut lua.thread, actor, &e) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => { self.log_update_error(format!("ForceOpenState: {error}")); continue; }
                 }
             }
             match e {
@@ -5063,10 +5071,6 @@ impl IsoWorld {
     /// The first post-save block of `GameWindow.exit` checks the current
     /// cell after saving. App.close performs the second, independent check.
     /// Ordinary IngameState quit retains its existing unconditional callback.
-    pub(crate) fn save_on_window_close(&mut self, lua: &mut LuaManager) -> pz_characters::character::save::CharacterPersistenceResult<()> {
-        self.save_on_window_close_with_thumbnail(lua, None)
-    }
-
     pub(crate) fn save_on_window_close_with_thumbnail(
         &mut self,
         lua: &mut LuaManager,

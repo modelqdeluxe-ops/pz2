@@ -31,13 +31,28 @@ pub fn copy_table(from: &TableRef) -> TableRef {
     to
 }
 
+/// The interfaces of a class that scripts ask about.
+fn interfaces(class: &str) -> &'static [&'static str] {
+    match class {
+        "IsoDoor" => &["BarricadeAble", "IForceablePortal", "IForceableDoor", "ILockableDoor", "ICurtain", "Thumpable", "IHasHealth", "GridSquareEdgeElement"],
+        "IsoThumpable" => &["BarricadeAble", "IForceablePortal", "IForceableDoor", "ILockableDoor", "Thumpable", "IHasHealth", "GridSquareEdgeElement"],
+        "IsoWindow" => &["BarricadeAble", "IForceablePortal", "Thumpable", "GridSquareEdgeElement"],
+        "IsoWindowFrame" => &["BarricadeAble", "GridSquareEdgeElement"],
+        "DrainableComboItem" | "WeaponPart" => &["Drainable"],
+        _ => &[],
+    }
+}
+
 /// Java `isInstance` by simple class name.
 pub fn instance_of(v: &Value, name: &str) -> bool {
     match v {
         Value::Nil => false,
         Value::Object(o) => {
-            let simple = |c: &str| crate::expose::simple_name(c).to_string();
-            simple(o.class_name()) == name || o.super_classes().iter().any(|c| simple(c) == name)
+            let is = |c: &str| {
+                let c = crate::expose::simple_name(c);
+                c == name || interfaces(c).contains(&name)
+            };
+            is(o.class_name()) || o.super_classes().iter().any(|c| is(c))
         }
         Value::Closure(_) => name == "LuaClosure",
         Value::Table(_) => name == "KahluaTableImpl",
@@ -429,5 +444,14 @@ mod tests {
         assert!(matches!(res.first(), Some(Value::Bool(true))));
         assert!(crate::bind_erosion::static_erosion_rand());
         crate::bind_erosion::set_static_erosion_rand(false);
+    }
+
+    #[test]
+    fn a_door_can_be_barricaded_and_forced() {
+        for name in ["BarricadeAble", "IForceablePortal"] {
+            assert!(interfaces("IsoDoor").contains(&name) && interfaces("IsoWindow").contains(&name));
+        }
+        assert!(!interfaces("IsoWindowFrame").contains(&"IForceablePortal"));
+        assert!(interfaces("DrainableComboItem").contains(&"Drainable"));
     }
 }

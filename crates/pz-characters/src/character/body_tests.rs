@@ -409,7 +409,6 @@ fn worn_clothing_defends_and_weighs() {
         ctx.rec.events.borrow().clone(),
         [
             "AddHoleFromZombieAttacks { part: 0, scratch_or_bite: false }",
-            "WeaponHitArmourSound { part: 0, bullet: false }",
             "PlaySound(\"ArmourMeleeHitLeather\")"
         ]
     );

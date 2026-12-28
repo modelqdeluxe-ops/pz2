@@ -150,7 +150,7 @@ fn face_and_unlock<I: 'static>(owner: &mut GameCharacter<I>, cx: &mut StateCx<'_
 }
 
 /// `player.pressedMovement(false) || player.pressedCancelAction()`.
-fn pressed_movement_or_cancel<I: 'static>(
+pub(super) fn pressed_movement_or_cancel<I: 'static>(
     owner: &mut GameCharacter<I>,
     cx: &StateCx<'_, I>,
 ) -> bool {
@@ -186,7 +186,7 @@ fn info<I: 'static>(cx: &StateCx<'_, I>, w: Option<ObjectRef>) -> Option<(Object
 }
 
 /// `"x".equalsIgnoreCase(event.parameterValue)` with a missing value.
-fn param_is(e: &AnimEventRecord, s: &str) -> bool {
+pub(super) fn param_is(e: &AnimEventRecord, s: &str) -> bool {
     e.event
         .parameter_value
         .as_deref()

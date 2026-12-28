@@ -140,6 +140,7 @@ pub mod bind_blood_enums;
 pub mod bind_bent_fences;
 pub mod bind_map_objects;
 pub mod farm_definitions;
+pub mod forcing;
 pub mod bind_template_text;
 pub mod bind_tile_depth_assign;
 pub mod bind_tile_overlays;

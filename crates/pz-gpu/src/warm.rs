@@ -416,7 +416,7 @@ mod tests {
         ];
         // Every program, by its number.
         keys.extend((0..).map_while(|n| Program::get(&mut [n].into_iter())).map(|program| Key::Sprite(PipeKey { program, ..plain })));
-        assert_eq!(keys.len(), 5 + 25);
+        assert_eq!(keys.len(), 5 + 27);
         keys
     }
 

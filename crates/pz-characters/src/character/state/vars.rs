@@ -438,6 +438,7 @@ impl Default for CharacterVars {
             do_death_sound: true,
             climbing: false,
             climb_rope_time: 0.0,
+            head_camera: false,
             climb_data: None,
             on_kill_done: false,
             died_body: false,

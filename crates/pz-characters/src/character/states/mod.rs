@@ -14,6 +14,7 @@ pub mod climb_rope;
 pub mod climb_wall;
 pub mod climb_window;
 pub mod everyday;
+pub mod force_open;
 pub mod generic_default;
 pub mod idle;
 pub mod player;
@@ -44,6 +45,7 @@ pub mod ids {
     pub const FAKE_DEAD_ZOMBIE: StateId = StateId("zombie.ai.states.FakeDeadZombieState");
     pub const FISHING: StateId = StateId("zombie.ai.states.FishingState");
     pub const FITNESS: StateId = StateId("zombie.ai.states.FitnessState");
+    pub const FORCE_OPEN: StateId = StateId("zombie.ai.states.ForceOpenState");
     pub const FORECAST_BEATEN_PLAYER: StateId = StateId("zombie.ai.states.ForecastBeatenPlayerState");
     pub const GENERIC_DEFAULT: StateId = StateId("zombie.ai.states.GenericDefaultState");
     pub const GRAPPLED_THROWN_INTO_CONTAINER: StateId = StateId("zombie.ai.states.GrappledThrownIntoContainerState");
@@ -141,6 +143,7 @@ pub fn all<I: 'static>() -> Vec<StateRef<I>> {
         climb_wall::climb_over_wall(),
         climb_rope::climb_sheet_rope(),
         climb_rope::climb_down_sheet_rope(),
+        force_open::instance(),
     ]
     .into_iter()
     .chain(everyday::all())

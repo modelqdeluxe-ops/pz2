@@ -423,7 +423,10 @@ impl IngameState {
         }
         let (x, y, z, dir, aiming, joypad) = {
             let c = p.borrow();
-            (c.vars.x, c.vars.y, c.vars.z, c.vars.dir, c.vars.is_aiming, c.player.input.joypad_bind != -1)
+            // `getCameraCharacterZ()`: on a rope or a ladder it looks from
+            // the head.
+            let z = c.vars.z + if c.vars.head_camera { 0.6 } else { 0.0 };
+            (c.vars.x, c.vars.y, z, c.vars.dir, c.vars.is_aiming, c.player.input.joypad_bind != -1)
         };
         let Some(chunk_map) = w
             .streamer

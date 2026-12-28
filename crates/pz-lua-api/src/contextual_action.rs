@@ -8,6 +8,7 @@ use pz_kahlua::Value;
 use pz_world::objects::ObjectKind;
 
 use crate::bind_character_sim::{character_value, LuaGameCharacterRef};
+use crate::bind_climb::with_query_world;
 use crate::lua_manager::LuaManager;
 
 /// The actions `IsoGameCharacter.concurrentActionList` holds.
@@ -119,24 +120,57 @@ pub fn perform(lua: &mut LuaManager, chr: &LuaGameCharacterRef, action: &Context
             let args = [crate::bind_world::square_value(x, y, z), Value::Bool(false)];
             trigger(lua, chr, "ClimbSheetRope", &args);
         }
+        K::ClimbLadder | K::ClimbLadderDown => {
+            let (x, y, z) = action.square.ok_or("the ladder has no square")?;
+            let down = action.action == K::ClimbLadderDown;
+            // The one that goes down stands on the level below.
+            let found = with_query_world(|w| Ok(if down { w.ladder_under_at((x, y, z)) } else { w.ladder_at((x, y, z)) }));
+            let ladder = found.map_err(|e| format!("{e:?}"))?.ok_or("the ladder is gone")?;
+            let ladder = object_value_of(ladder.object).map_err(|e| format!("{e:?}"))?;
+            let args = [crate::bind_world::square_value(x, y, z), Value::Bool(down), ladder];
+            trigger(lua, chr, "ClimbLadder", &args);
+        }
+        K::AnimalInteraction => {
+            let id = action.object.ok_or("there is no animal")?;
+            let live = crate::live_animals::current().ok_or("there are no animals")?;
+            let animal = live.by_id(id as i32).ok_or("the animal is gone")?;
+            trigger(lua, chr, "AnimalsInteraction", &[character_value(&animal)]);
+        }
         K::ToggleCurtain => {
             let (Some((x, y, z)), Some(id)) = (action.square, action.object) else {
                 return Err("ToggleCurtain has no object".into());
             };
             let r = pz_pathfind::mover::ObjectRef { x, y, z, id: id as u32 };
-            let open = crate::bind_climb::with_query_world(|w| Ok(w.curtain_is_open(r)))
+            // The sheet of a door has no action of its own.
+            let curtain = with_query_world(|w| Ok(w.object_ref(r).is_some_and(|o| matches!(o.borrow().kind, ObjectKind::Curtain(_)))));
+            if !curtain.map_err(|e| format!("{e:?}"))? {
+                let door = object_of(action)?;
+                crate::item_tooltip::chr::call_or(&mut lua.thread, &door, "toggleCurtain", &[], Value::Nil).map_err(|e| format!("{e:?}"))?;
+                return Ok(());
+            }
+            let open = with_query_world(|w| Ok(w.curtain_is_open(r)))
                 .map_err(|e| format!("{e:?}"))?
                 .ok_or("the curtain is gone")?;
             let args = [object_of(action)?];
             trigger(lua, chr, if open { "CloseCurtain" } else { "OpenCurtain" }, &args);
         }
         K::OpenHutch | K::OpenButcherHook | K::RestOnFurniture => {
-            let name = format!("{:?}", action.action);
+            let name = match action.action {
+                K::RestOnFurniture => "SleepInBed".to_string(),
+                other => format!("{other:?}"),
+            };
             let args = [object_of(action)?];
             trigger(lua, chr, &name, &args);
         }
         K::ThrowGrappledTargetOutWindow => crate::carrying::throw(chr, crate::carrying::OUT_WINDOW, action.dir),
-        K::ThrowGrappledOverFence => crate::carrying::throw(chr, crate::carrying::OVER_FENCE, action.dir),
+        K::ThrowGrappledOverFence => {
+            let dir = action.dir.ok_or("the fence has no side")?;
+            let thumper = crate::world_actions::thumper_of(chr).map_err(|e| format!("{e:?}"))?;
+            let Some(from) = thumper.current_square else { return Ok(()) };
+            if with_query_world(|w| Ok(w.can_throw_over(&thumper, from, dir))).map_err(|e| format!("{e:?}"))? {
+                crate::carrying::throw(chr, crate::carrying::OVER_FENCE, Some(dir));
+            }
+        }
         other => return Err(format!("performContextualAction({other:?}) is not ported")),
     }
     Ok(())

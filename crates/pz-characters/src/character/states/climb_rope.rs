@@ -668,7 +668,7 @@ mod tests {
         assert!((c.vars.x - (4.1 + (0.54 - 0.1) / 4.0)).abs() < 1e-5);
         assert!((c.vars.y - (5.9 + (0.39 - 0.9) / 4.0)).abs() < 1e-5);
         let d = c.vars.climb_data.unwrap();
-        assert_eq!((d.target_square, d.target_climb_height, d.exit_blocked), (Some((4, 5, 2)), 2, Some(SheetRopeExit::Blocked)));
+        assert_eq!((d.target_square, d.target_climb_height, d.exit_blocked), (Some((4, 5, 2)), 2.0, Some(SheetRopeExit::Blocked)));
         assert_eq!(w.asked, [((4, 5, 2), IsoDirections::N)]);
         // No skills: (0 + 1) * 100 over a multiplier of 1; one frame on the
         // rope so far.
@@ -724,7 +724,7 @@ mod tests {
         let mut cx = StateCx::new(&sm, &chars, &ctx, &mut w);
         c.change_state(Some(s), &mut cx);
         let d = c.vars.climb_data.unwrap();
-        assert_eq!((d.target_square, d.target_climb_height), (Some((4, 5, 0)), 0));
+        assert_eq!((d.target_square, d.target_climb_height), (Some((4, 5, 0)), 0.0));
         // (0 + 1) * 300 going down.
         assert_eq!(d.fall_chance, 300.0);
         s.execute(&mut c, &mut cx);
@@ -734,5 +734,90 @@ mod tests {
         let _ = cx;
         assert_eq!(c.vars.z, 0.0);
         assert!(!c.get_variable_boolean("ClimbRope") && c.path.collidable);
+    }
+
+    /// A metal ladder on the north edge of (4, 5), on levels 0 and 1; the
+    /// floor of level 2 is past the edge when `open`.
+    struct Rungs {
+        open: bool,
+        roofed: bool,
+    }
+
+    const RUNGS: Ladder = Ladder { object: pz_pathfind::mover::ObjectRef { x: 4, y: 5, z: 0, id: 9 }, side: IsoDirections::N, wood: false };
+
+    impl StateWorld<()> for Rungs {
+        fn sheet_rope_square(&self, sq: (i32, i32, i32)) -> Option<SheetRopeSquare> {
+            Some(SheetRopeSquare { solid_floor: sq.2 == 0 || (sq.2 == 2 && (self.roofed || sq.1 == 4)), ..Default::default() })
+        }
+        fn chunk_levels(&self, _: (i32, i32, i32)) -> (i32, i32) {
+            (0, 2)
+        }
+        fn square_solid_floor(&self, sq: (i32, i32, i32)) -> bool {
+            self.roofed && sq.2 == 2
+        }
+        fn ladder(&self, sq: (i32, i32, i32)) -> Option<Ladder> {
+            ((sq.0, sq.1) == (4, 5) && (0..2).contains(&sq.2)).then_some(RUNGS)
+        }
+        fn can_leave_ladder(&self, _: (i32, i32, i32), _: IsoDirections) -> bool {
+            self.open
+        }
+    }
+
+    fn up(world: &mut Rungs) -> GameCharacter<()> {
+        let (sm, mut chars) = fixture();
+        let ctx = Recorder::default();
+        let mut c = climber(&sm, &mut chars, 0);
+        let s = climb_sheet_rope::<()>();
+        let mut cx = StateCx::new(&sm, &chars, &ctx, world);
+        c.change_state(Some(s), &mut cx);
+        assert_eq!(c.variable_string(DIRECTION), "Up");
+        assert!(!c.get_variable_boolean("ClimbRope") && c.vars.head_camera);
+        // Until the animation has both hands on it, it does not go up.
+        s.execute(&mut c, &mut cx);
+        assert_eq!(c.vars.z, 0.0);
+        c.set_var_bool(LOOP, true);
+        s.execute(&mut c, &mut cx);
+        assert!(c.vars.z > 0.0 && c.vars.climbing);
+        c.vars.z = 1.99;
+        c.path.current_square = Some((4, 5, 1));
+        s.execute(&mut c, &mut cx);
+        c
+    }
+
+    #[test]
+    fn a_ladder_ends_on_the_floor_beyond_it() {
+        let c = up(&mut Rungs { open: true, roofed: false });
+        assert!(c.get_variable_boolean(END) && !c.get_variable_boolean(LOOP));
+        assert_eq!(c.path.current_square, Some((4, 5, 2)));
+    }
+
+    #[test]
+    fn a_ladder_to_nowhere_leaves_the_climber_waiting() {
+        for roofed in [false, true] {
+            let c = up(&mut Rungs { open: false, roofed });
+            assert_eq!(c.variable_string(DIRECTION), "Idle", "roofed: {roofed}");
+            assert_eq!(c.vars.z, if roofed { 1.25 } else { 1.4 });
+            assert!(c.vars.climbing && !c.get_variable_boolean(END));
+        }
+    }
+
+    #[test]
+    fn nobody_falls_off_a_ladder_on_the_way_down() {
+        let (sm, mut chars) = fixture();
+        let ctx = Recorder::default();
+        let mut w = Rungs { open: true, roofed: false };
+        let mut c = climber(&sm, &mut chars, 1);
+        let s = climb_down_sheet_rope::<()>();
+        let mut cx = StateCx::new(&sm, &chars, &ctx, &mut w);
+        c.change_state(Some(s), &mut cx);
+        c.set_var_bool(LOOP, true);
+        c.vars.climb_rope_time = 1e6;
+        s.execute(&mut c, &mut cx);
+        assert!(c.vars.z < 1.0 && !c.vars.falling);
+        c.vars.z = 0.001;
+        s.execute(&mut c, &mut cx);
+        let _ = cx;
+        assert_eq!(c.vars.z, 0.0);
+        assert!(c.get_variable_boolean(END) && !c.vars.falling);
     }
 }

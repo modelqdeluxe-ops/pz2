@@ -102,7 +102,23 @@ impl StatesWorldAdapter<'_> {
     }
 }
 
+/// Shakes set off outside the simulation, for its runtime to go on with.
+#[derive(Default)]
+pub struct DoorHits(Vec<DoorHit>);
+
 impl StatesRuntime {
+    pub fn take_door_hits(&mut self) -> DoorHits {
+        DoorHits(std::mem::take(&mut self.door_hits))
+    }
+
+    /// A door that shakes already begins again.
+    pub fn add_door_hits(&mut self, hits: DoorHits) {
+        for hit in hits.0 {
+            self.door_hits.retain(|h| !h.object.ptr_eq(&hit.object));
+            self.door_hits.push(hit);
+        }
+    }
+
     pub fn update_door_hits(&mut self, multiplier: f32, rand: &mut dyn GameRand) {
         for index in (0..self.door_hits.len()).rev() {
             if !self.door_hits[index].advance(multiplier, rand) {

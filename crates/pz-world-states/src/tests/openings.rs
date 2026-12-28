@@ -266,7 +266,7 @@ fn a_rope_is_tied_to_a_railing_but_not_to_a_wall_or_a_door() {
     let mut w = World::new();
     storey(&mut w, 12, 10, 1, true);
     storey(&mut w, 11, 10, 1, false);
-    let mut put = |kind: ObjectKind, sprite: Option<&str>| {
+    let put = |kind: ObjectKind, sprite: Option<&str>| {
         let sprite = sprite.map(|s| w.m.named_map[s]);
         let sq = w.cell.get_grid_square(12, 10, 1).unwrap();
         let mut sq = sq.borrow_mut();

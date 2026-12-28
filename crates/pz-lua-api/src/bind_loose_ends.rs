@@ -372,7 +372,7 @@ fn device(value: &Value) -> LuaResult<Option<pz_inventory::device::DeviceData>> 
 
 // ---- the window and the script of an entity ----
 
-fn script_name(owner: &Value) -> LuaResult<Option<String>> {
+pub(crate) fn script_name(owner: &Value) -> LuaResult<Option<String>> {
     let Some(world) = object_from_value(owner) else { return Ok(None) };
     let body = world.object.try_borrow().map_err(|_| borrowed("script of a world object"))?;
     let kind = pz_entity::ComponentType::Script;

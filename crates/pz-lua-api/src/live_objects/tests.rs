@@ -22,14 +22,7 @@ fn world() -> Thread {
     crate::bind_items::register(&mut t);
     super::register(&mut t);
     reset();
-    crate::bind_world::power::install_sandbox(Some(Default::default()));
-    crate::bind_map_objects::install_tile_placement(Some(Rc::new(|_, (x, y, z), tile| {
-        if let crate::bind_map_objects::PlacedTile::Existing { object, .. } = tile {
-            let square = crate::bind_world::look_at_world(|w| w.cell.as_ref()?.get_grid_square(x, y, z));
-            square.unwrap().borrow_mut().objects.push(pz_world::ObjectSlot::retain(&object));
-        }
-        Ok(Value::Nil)
-    })));
+    crate::bind_world::power::install_sandbox(Some(crate::bind_world::power::tests::options()));
     let tables = pz_world::sprite::test_tables();
     let floor = tables.flag.solidfloor;
     let sprites = Rc::new(RefCell::new(IsoSpriteManager::new(tables)));
@@ -46,6 +39,13 @@ fn world() -> Thread {
     }
     cell.chunks.insert((1, 2), chunk);
     crate::bind_world::set_cell(Some(cell));
+    crate::bind_map_objects::install_tile_placement(Some(Rc::new(|_, (x, y, z), tile| {
+        if let crate::bind_map_objects::PlacedTile::Existing { object, .. } = tile {
+            let square = crate::bind_world::look_at_world(|w| w.cell.as_ref()?.get_grid_square(x, y, z));
+            square.unwrap().borrow_mut().objects.push(pz_world::ObjectSlot::retain(&object));
+        }
+        Ok(Value::Nil)
+    })));
     crate::bind_world::set_meta_grid(Some(pz_world::IsoMetaGrid::blank(0, 0, 0, 0)));
     t
 }
@@ -157,7 +157,10 @@ fn a_lamp_lights_with_a_bulb_and_a_battery_only() {
 }
 
 fn bomb(t: &Thread, name: &str) -> pz_inventory::shared::ItemRef {
-    let item = pz_inventory::InventoryItem::create(Rc::new(ItemTemplate::new(ItemClass::Weapon, "Base", name)), 0);
+    let mut item = pz_inventory::InventoryItem::create(Rc::new(ItemTemplate::new(ItemClass::Weapon, "Base", name)), 0);
+    if let pz_inventory::item::ItemKind::Weapon(w) = &mut item.kind {
+        w.max_range = 10.0;
+    }
     let item = Rc::new(RefCell::new(item));
     t.globals().set_str("weapon", crate::bind_items::item_value(&item));
     item

@@ -1856,6 +1856,7 @@ mod context {
         ContextQuery {
             chr: 1,
             square: (x, y, 0),
+            facing: pz_world::square::IsoDirections::N,
             x: x as f32 + 0.5,
             y: y as f32 + 0.5,
             shift: false,

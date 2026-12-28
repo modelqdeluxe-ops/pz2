@@ -306,69 +306,22 @@ fn register_character_methods(thread: &mut Thread) {
     register_force_open_state(thread);
 }
 
-const FORCE_OPEN_STATE_CLASS: &str = "zombie.ai.states.ForceOpenState";
-const FORCING_VARS: &[(&str, &str, &str)] = &[
-    (
-        "bForceOpenDoorLeft",
-        "ForceOpenDoorLeftOutcome",
-        "StopAfterForceDoorLeftAnimLooped",
-    ),
-    (
-        "bForceOpenDoorRight",
-        "ForceOpenDoorRightOutcome",
-        "StopAfterForceDoorRightAnimLooped",
-    ),
-    (
-        "bForceOpenGarageDoor",
-        "ForceOpenGarageDoorOutcome",
-        "StopAfterForceGarageDoorAnimLooped",
-    ),
-    (
-        "bForceOpenWindow",
-        "ForceOpenWindowOutcome",
-        "StopAfterForceWindowAnimLooped",
-    ),
-];
-
+/// `ForceOpenState.instance()`, which the timed action of the game's Lua
+/// tells how each pull went.
 fn register_force_open_state(thread: &mut Thread) {
-    let f = expose_class(thread, FORCE_OPEN_STATE_CLASS, Some(STATE_CLASS));
-    f.static_fn("instance", |c| Ok(c.push(object_of(FORCE_OPEN_STATE_CLASS))));
-    f.method("forceSucceeded", |c| {
-        if let Some(chr) = crate::bind_character_sim::chr_from_value(&c.arg(1)) {
-            let mut ch = chr.borrow_mut();
-            let mut matched = false;
-            for &(forcing_var, outcome_var, _) in FORCING_VARS {
-                if ch.get_variable_boolean(forcing_var) {
-                    ch.set_variable(outcome_var, VariableValue::String("success".into()));
-                    matched = true;
-                }
+    const CLASS: &str = "zombie.ai.states.ForceOpenState";
+    let f = expose_class(thread, CLASS, Some(STATE_CLASS));
+    f.static_fn("instance", |c| Ok(c.push(object_of(CLASS))));
+    let ends: [(&str, fn(&mut LuaGameCharacter)); 2] =
+        [("forceSucceeded", |chr| chr.force_succeeded()), ("forceStopped", |chr| chr.force_stopped())];
+    for (name, end) in ends {
+        f.method(name, move |c| {
+            if let Some(chr) = crate::bind_character_sim::chr_from_value(&c.arg(1)) {
+                end(&mut *chr.try_borrow_mut().map_err(|_| crate::bind_world_object::borrowed("forcing character"))?);
             }
-            if !matched {
-                for &(_, outcome_var, _) in FORCING_VARS {
-                    ch.set_variable(outcome_var, VariableValue::String("success".into()));
-                }
-            }
-        }
-        Ok(0)
-    });
-    f.method("forceStopped", |c| {
-        if let Some(chr) = crate::bind_character_sim::chr_from_value(&c.arg(1)) {
-            let mut ch = chr.borrow_mut();
-            let mut matched = false;
-            for &(forcing_var, _, stop_var) in FORCING_VARS {
-                if ch.get_variable_boolean(forcing_var) {
-                    ch.set_variable(stop_var, VariableValue::Bool(true));
-                    matched = true;
-                }
-            }
-            if !matched {
-                for &(_, _, stop_var) in FORCING_VARS {
-                    ch.set_variable(stop_var, VariableValue::Bool(true));
-                }
-            }
-        }
-        Ok(0)
-    });
+            Ok(0)
+        });
+    }
 }
 
 /// `register` on the shared ScriptManager.
@@ -500,9 +453,11 @@ mod retained_animal_cause_tests {
     }
 
     #[test]
-    fn force_open_state_methods_update_character_variables() {
+    fn a_pull_that_gives_way_is_not_stopped() {
+        use pz_characters::character::states::force_open::Forcing;
         let (mut t, player, _) = crate::bind_character_sim::tests::setup_with(ScriptManager::new());
         register(&mut t, &shared_script_manager());
+        player.borrow_mut().force_open(pz_pathfind::mover::ObjectRef { x: 1, y: 2, z: 0, id: 3 }, Forcing::Window);
         crate::bind_character_sim::tests::run(
             &mut t,
             r#"
@@ -510,10 +465,12 @@ mod retained_animal_cause_tests {
             ForceOpenState.instance():forceSucceeded(player)
             assert(player:getVariableString("ForceOpenWindowOutcome") == "success")
             ForceOpenState.instance():forceStopped(player)
-            assert(player:getVariableBoolean("StopAfterForceWindowAnimLooped") == true)
+            assert(player:getVariableBoolean("bForceOpenWindow"))
+            player:setVariable("ForceOpenWindowOutcome", "struggle")
+            ForceOpenState.instance():forceStopped(player)
+            assert(not player:getVariableBoolean("bForceOpenWindow"))
             "#,
         )
         .unwrap();
-        assert!(player.borrow().get_variable_boolean("StopAfterForceWindowAnimLooped"));
     }
 }

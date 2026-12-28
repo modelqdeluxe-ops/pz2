@@ -6,7 +6,7 @@
 use pz_kahlua::{LuaResult, TableRef, Value};
 
 use super::helpers::{self, is_empty_menu, joypad_state, sub_menu};
-use super::objects::Menu;
+use super::objects::{set_icon, Menu};
 use super::{contains_value, table_at, Cx};
 
 pub(super) struct Args {
@@ -361,6 +361,21 @@ fn interact_entries(
             let text = cx.text("ContextMenu_Climb_Sheet_Rope")?;
             let f = cx.func("ISWorldObjectContextMenu.onClimbSheetRope");
             cx.option(context, "addGetUpOption", text, wo.clone(), f, &[rope, Value::Bool(false), Value::Num(player)])?;
+        }
+    }
+    let square = fetch.get_str("ladder_square");
+    if !square.is_nil() {
+        let ways = [("getClimbLadderDown", "ContextMenu_Climb_Down_Ladder", true), ("getClimbLadder", "ContextMenu_Climb_Ladder", false)];
+        for (find, text, down) in ways {
+            let ladder = cx.call(player_obj, find, &[square.clone()])?;
+            if ladder.is_nil() {
+                continue;
+            }
+            let text = cx.text(text)?;
+            let f = cx.func("ISWorldObjectContextMenu.onClimbLadder");
+            let args = [Value::Bool(down), player_obj.clone(), ladder];
+            let option = cx.option(context, "addGetUpOption", text, square.clone(), f, &args)?;
+            set_icon(cx, &option, "media/ui/Ladder_Icon.png");
         }
     }
     cx.part("liquid containers", |cx| m.fluid_containers(cx));

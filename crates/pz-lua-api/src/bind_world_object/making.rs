@@ -279,42 +279,10 @@ fn weapon_hit(c: &mut NativeCall<'_>) -> LuaResult<usize> {
     Ok(0)
 }
 
-/// Opening by strength: a locked door gives way, a window too.
-fn forcing(t: &mut Thread) {
+/// Barricades and the way over a door or a window.
+fn openings(t: &mut Thread) {
     for class in [DOOR, WINDOW, THUMPABLE] {
         let b = expose_class(t, class, Some(ISO_OBJECT));
-        // Nothing to force when it is open or a barricade holds it.
-        b.method("isNotValidForForcing", |c| {
-            let this = c.arg(0);
-            let open = call_or(c.thread, &this, "IsOpen", &[], Value::Bool(false))?.truthy();
-            let barricaded = call_or(c.thread, &this, "isBarricaded", &[], Value::Bool(false))?.truthy();
-            Ok(c.push(open || barricaded))
-        });
-        b.method("getBaseForceOpenChance", |c| {
-            let owner = c.arg(1);
-            let v = call_or(c.thread, &owner, "getBaseForceOpenChance", &[], Value::Num(5.0))?;
-            Ok(c.push(v))
-        });
-        b.method("forceOpen", move |c| {
-            let (this, owner) = (c.arg(0), c.arg(1));
-            for name in ["setLockedByKey", "setLocked", "setIsLocked"] {
-                call_or(c.thread, &this, name, &[Value::Bool(false)], Value::Nil)?;
-            }
-            let open = if class == WINDOW { "ToggleWindow" } else { "ToggleDoor" };
-            call_or(c.thread, &this, open, &[owner], Value::Nil)?;
-            Ok(0)
-        });
-        // The frame suffers whether it opens or not.
-        for name in ["failForceOpen", "forceStruggleDamage"] {
-            b.method(name, |c| {
-                let this = c.arg(0);
-                let health = call_or(c.thread, &this, "getHealth", &[], Value::Nil)?;
-                if let Some(h) = health.as_num() {
-                    call_or(c.thread, &this, "setHealth", &[Value::Num((h - 5.0).max(1.0))], Value::Nil)?;
-                }
-                Ok(0)
-            });
-        }
         b.method("canClimbOver", |c| {
             let this = c.arg(0);
             let v = call_or(c.thread, &this, "isHoppable", &[], Value::Bool(false))?;
@@ -634,7 +602,7 @@ fn anything(t: &mut Thread) {
 
 pub(super) fn register(t: &mut Thread) {
     constructors(t);
-    forcing(t);
+    openings(t);
     built(t);
     floor(t);
     anything(t);

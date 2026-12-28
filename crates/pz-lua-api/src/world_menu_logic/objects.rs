@@ -159,7 +159,16 @@ impl Menu<'_> {
         if cx.is(object, "IsOpen", &[])? || !cx.is(object, "isLocked", &[])? || self.tool(cx, "CROWBAR")?.is_nil() {
             return Ok(());
         }
+        // From outside and at arm's length.
+        let square = cx.t.globals().get_str("IsoGridSquare");
+        let edge = [self.player_obj.clone(), object.clone()];
+        let near = cx.t.table_get(&square, &Value::str("isWithinReachOfCharacter"))?;
+        let inside = cx.t.table_get(&square, &Value::str("isCharacterInSameRoom"))?;
+        if !cx.t.call1(&near, &edge)?.truthy() || cx.t.call1(&inside, &edge)?.truthy() {
+            return Ok(());
+        }
         let option = self.add(cx, menu, "Force", &self.worldobjects, "onForceOpen", &[object.clone(), self.player()])?;
+        set_icon(cx, &option, "Item_Crowbar");
         let why = if cx.is(object, "isBarricaded", &[])? {
             "ContextMenu_Force_isBarricaded"
         } else if cx.is(object, "isNotValidForForcing", &[])? {
@@ -1071,7 +1080,7 @@ fn icon_of_sprite(cx: &mut Cx<'_>, option: &Value, object: &Value) {
     });
 }
 
-fn set_icon(cx: &mut Cx<'_>, option: &Value, name: &str) {
+pub(super) fn set_icon(cx: &mut Cx<'_>, option: &Value, name: &str) {
     cx.part("option icon", |cx| {
         let texture = cx.global("getTexture", &[Value::str(name.trim_end_matches(".png"))])?;
         if !texture.is_nil() {

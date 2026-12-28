@@ -263,6 +263,19 @@ pub(super) fn register_player(b: &ClassBuilder) {
     });
 }
 
+/// `square.getLadder()` and `getLadderUnder()`.
+pub(super) fn register_squares(t: &mut pz_kahlua::Thread) {
+    let square = crate::expose::expose_class(t, "zombie.iso.IsoGridSquare", None);
+    for (name, under) in [("getLadder", false), ("getLadderUnder", true)] {
+        square.method(name, move |c| {
+            let Some(p) = crate::bind_world::square_coords(&c.arg(0)) else { return Ok(c.push(Value::Nil)) };
+            let found = crate::bind_climb::with_query_world(|w| Ok(if under { w.ladder_under_at(p) } else { w.ladder_at(p) }))?;
+            let v = found.map(|l| crate::contextual_action::object_value_of(l.object)).transpose()?.unwrap_or_default();
+            Ok(c.push(v))
+        });
+    }
+}
+
 pub(super) fn register(b: &ClassBuilder) {
     use pz_characters::character::states::window::WindowAction;
     b.method("faceThisObject", |c| {
@@ -311,8 +324,7 @@ pub(super) fn register(b: &ClassBuilder) {
         PathMover::climb_over_fence(&mut *chr_of(c)?.borrow_mut(), dir);
         Ok(0)
     });
-    // `climb()` / `climbDown()`: Build 42.22 sheet-rope climb triggers called
-    // by `ISClimbSheetRopeAction:perform()` (TODO(port): ladder branch).
+    // `climb()` / `climbDown()`: by the rope of the square, or its ladder.
     b.method("climb", |c| {
         let chr = chr_of(c)?;
         let mut chr = chr.try_borrow_mut().map_err(|_| crate::bind_world_object::borrowed("climbing character"))?;
@@ -375,10 +387,31 @@ pub(super) fn register(b: &ClassBuilder) {
         let v = chr_of(c)?.try_borrow().map_err(|_| crate::bind_world_object::borrowed("climbing character"))?.vars.climbing;
         Ok(c.push(v))
     });
-    // Ladders are for the characters of build 42.23 that climb them, which is
-    // not a state here yet: nobody is on one.
-    for name in ["isClimbingLadder", "isClimbingDownLadder"] {
-        b.method(name, |c| Ok(c.push(false)));
+    // Who is on a ladder, and the ladder of a square.
+    use pz_characters::character::player::context::{climb_ladder, climb_ladder_down};
+    use pz_characters::character::state::Ladder;
+    use pz_characters::character::states::climb_rope::{DOWN_LADDER, UP_LADDER};
+    for (name, which) in [("isClimbingLadder", UP_LADDER), ("isClimbingDownLadder", DOWN_LADDER)] {
+        b.method(name, move |c| {
+            let chr = chr_of(c)?;
+            let chr = chr.try_borrow().map_err(|_| crate::bind_world_object::borrowed("climbing character"))?;
+            Ok(c.push(which.peek(&chr.state.params).flatten().is_some()))
+        });
+    }
+    b.method("isClimbLoop", |c| {
+        let chr = chr_of(c)?;
+        let chr = chr.try_borrow().map_err(|_| crate::bind_world_object::borrowed("climbing character"))?;
+        Ok(c.push(chr.is_climbing_rope() && chr.get_variable_boolean("climbLadderLoop")))
+    });
+    type Find = fn(&dyn pz_characters::character::state::StateWorld<crate::bind_characters::LuaItem>, (i32, i32, i32)) -> Option<Ladder>;
+    let finds: [(&str, Find); 2] = [("getClimbLadder", climb_ladder), ("getClimbLadderDown", climb_ladder_down)];
+    for (name, find) in finds {
+        b.method(name, move |c| {
+            let Some(square) = crate::bind_world::square_coords(&c.arg(1)) else { return Ok(c.push(Value::Nil)) };
+            let found = crate::bind_climb::with_query_world(|w| Ok(find(w, square)))?;
+            let v = found.map(|l| crate::contextual_action::object_value_of(l.object)).transpose()?.unwrap_or_default();
+            Ok(c.push(v))
+        });
     }
     b.method("setbClimbing", |c| {
         let v = bool_arg(c, 1);

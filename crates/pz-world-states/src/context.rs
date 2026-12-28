@@ -331,12 +331,11 @@ impl StatesWorldAdapter<'_> {
                     let sq = sq.borrow();
                     let here = (sq.x, sq.y, sq.z);
                     let animal = self
-                        .engine
-                        .moving_objects_on_square(here)
+                        .thumpers_near(q.x, q.y, 3.0)
                         .into_iter()
-                        .find(|&id| self.thumper(id).is_some_and(|c| c.animal));
-                    if let Some(id) = animal {
-                        let found = ContextualAction::new(K::AnimalInteraction, Some(dir), Some(here), Some(i64::from(id)));
+                        .find(|c| c.animal && c.current_square == Some(here));
+                    if let Some(animal) = animal {
+                        let found = ContextualAction::new(K::AnimalInteraction, Some(dir), Some(here), Some(i64::from(animal.id)));
                         return Ok(Some(found));
                     }
                 }

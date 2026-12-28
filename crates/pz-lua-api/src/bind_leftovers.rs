@@ -364,9 +364,7 @@ fn characters(t: &mut Thread) {
     for name in ["PlayAnim", "addVisualDamage"] {
         b.method(name, |_| Ok(0));
     }
-    for name in ["getClimbLadder", "getClimbLadderDown", "getSpriteDef"] {
-        b.method(name, |c| Ok(c.push(Value::Nil)));
-    }
+    b.method("getSpriteDef", |c| Ok(c.push(Value::Nil)));
     let p = &expose_class(t, crate::bind_character_sim::ISO_PLAYER_CLASS, None);
     p.static_fn("getInstance", |c| Ok(c.push(crate::item_tooltip::chr::player_instance())));
     p.static_fn("getCoopPVP", |c| Ok(c.push(false)));

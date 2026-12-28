@@ -16,7 +16,7 @@ struct Fixture {
     old_weather: Option<Rc<RefCell<pz_iso_render::weather_fx::IsoWeatherFx>>>,
 }
 
-fn options() -> SandboxRef {
+pub(crate) fn options() -> SandboxRef {
     let defs = [
         (
             "AllowExteriorGenerator",

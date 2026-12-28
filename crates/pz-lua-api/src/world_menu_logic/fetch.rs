@@ -341,6 +341,9 @@ pub(super) fn fetch(cx: &mut Cx<'_>, fetch: &TableRef, v: &Value, player: f64, d
         if climb {
             fetch.set_str("sheetRopeSquare", square.clone());
         }
+        if !cx.call(&square, "getLadder", &[])?.is_nil() || !cx.call(&square, "getLadderUnder", &[])?.is_nil() {
+            fetch.set_str("ladder_square", square.clone());
+        }
         if !square_to_extinguish(cx, &square)?.is_nil() {
             // `fetch.extinguisher = FireFighting.getExtinguisher(player)`;
             // `fetch.firetile = square`.

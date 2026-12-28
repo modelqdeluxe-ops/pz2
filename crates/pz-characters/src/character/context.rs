@@ -314,6 +314,10 @@ pub enum SimEvent {
     /// `LuaEventManager.triggerEvent("OnContainerUpdate")` (an item fell
     /// out of the character's hands to the floor).
     ContainerUpdate,
+    /// `forceOpen(chr)` of the door or the window that gives way.
+    ForcedOpen { object: pz_pathfind::mover::ObjectRef },
+    /// `forceStruggleEffects(chr)`: it shakes and holds.
+    ForceStruggle { object: pz_pathfind::mover::ObjectRef },
     RoomAlarm(i64),
     WindowToggled { actor: i32, window: pz_world::IsoObjectRef },
     /// `chr.getEmitter().playSound(name)` of a character by id.
