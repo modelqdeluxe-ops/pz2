@@ -19,6 +19,9 @@ impl pz_world::java::GameRand for GameDraws {
     fn next(&mut self, max: i32) -> i32 {
         pz_core::random::next(max)
     }
+    fn next_float(&mut self) -> f32 {
+        pz_core::random::next_float(0.0, 1.0)
+    }
 }
 
 enum Then {

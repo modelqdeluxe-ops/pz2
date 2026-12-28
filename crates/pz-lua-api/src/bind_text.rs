@@ -371,6 +371,11 @@ pub fn translate(key: &str) -> String {
     with_translator(|t| t.get_text(key, &[])).unwrap_or_else(|| key.to_string())
 }
 
+/// `TextManager.isSdf(font)`.
+pub fn is_distance_font(font: UIFont) -> bool {
+    with_tm(|t| t.is_sdf(Some(font))).unwrap_or(false)
+}
+
 pub fn with_translator_mut<R>(f: impl FnOnce(&mut Translator) -> R) -> Option<R> {
     state().map(|s| f(&mut s.translator.borrow_mut()))
 }

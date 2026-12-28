@@ -315,6 +315,8 @@ impl IngameState {
                 );
             }
             pz_lua_api::loot_respawn::update_from_sandbox(&mut cx.lua.thread);
+            // `CraftLogicSystem`, by the steps of `EntitySimulation`.
+            pz_lua_api::machines::step(&mut cx.lua.thread);
             // TODO(port): the vehicle sound `Manager`, `AnimEventEmulator`,
             // `BodyDamageSync`, `VirtualVehicleManager.update`,
             // `LoopedRangedWeaponSounds`, `CorpseFlies`.
@@ -586,6 +588,7 @@ impl IngameState {
     fn draw_ui(&mut self, cx: &mut StateCx<'_>, out: &mut DrawList) {
         // Clear previous UI frame's area highlights before the new UI pass queues them.
         pz_lua_api::bind_area_highlights::clear();
+        crate::gore::clear();
         // TODO(port): `SkyBox.draw`.
         IsoWorld::with_zombies_at_hand(cx.world.as_mut(), || pz_ui::UIManager::render(&mut cx.lua.thread));
         let all_asleep = {
@@ -740,6 +743,7 @@ impl GameState for IngameState {
             .borrow_mut()
             .reset();
         pz_lua_api::bind_area_highlights::clear();
+        crate::gore::clear();
         pz_lua_api::bind_ambient_audio::reset_object_emitters();
         // `ZomboidRadio.getInstance().Reset()` and `IsoWaveSignal.Reset()`.
         if let Some(w) = cx.world.as_mut() {
@@ -999,6 +1003,7 @@ impl GameState for IngameState {
         // TODO(port): `FBORenderObjectHighlight.clearHighlightOnceFlag`.
         for n in 0..MAX_PLAYERS {
             if player(n).is_some() {
+                crate::reticle::draw(n, layout.screen_rect(n), &mut out.cmds);
                 crate::guard::part("los textos del mundo", || self.renderframetext(cx, n));
             }
         }

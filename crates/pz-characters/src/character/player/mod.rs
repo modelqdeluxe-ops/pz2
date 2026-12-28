@@ -17,6 +17,7 @@ mod footsteps;
 pub mod input;
 pub mod los;
 pub mod music;
+pub mod reticle;
 pub mod update;
 mod upkeep;
 pub mod vision;
@@ -54,6 +55,7 @@ pub struct PlayerControl {
     pub input: CharacterInput,
     /// `AimingReticle.aimingPositions[playerIndex]` (screen pixels).
     pub aiming_position: (f32, f32),
+    pub reticle: reticle::Reticle,
     /// `playerMoveDir`.
     pub player_move_dir: (f32, f32),
     /// `IsoMovingObject.movementLastFrame`.
@@ -203,6 +205,7 @@ impl Default for PlayerControl {
             player_index: 0,
             input: CharacterInput::default(),
             aiming_position: (0.0, 0.0),
+            reticle: Default::default(),
             player_move_dir: (0.0, 0.0),
             movement_last_frame: (0.0, 0.0),
             last_angle: (0.0, 0.0),
@@ -300,8 +303,6 @@ pub enum PlayerEvent {
     PressReload { rack: bool, shift: bool },
     /// `performContextualAction(action)`: the world or Lua performs it.
     ContextualAction(ContextualAction),
-    /// `IsoReticle.trySetTargetReticleMode(index, mode)` (`true`: RETICLE).
-    ReticleMode { reticle: bool },
     /// `addDirt(null, count, allLayers)` (its `OutfitRNG` draws are the
     /// visual's).
     AddDirt { count: i32, all_layers: bool },

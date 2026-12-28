@@ -10,8 +10,8 @@ use crate::bind_scripts::{buildable_recipes, entity_recipe};
 use pz_scripts::objects::entity::components::crafting::{WallCoveringConfigScript, WallCoveringType};
 use pz_scripts::objects::entity::{ComponentType, GameEntityScript};
 
-pub const BUILD_LOGIC_CLASS: &str = "zombie.entity.components.crafting.recipe.BuildLogic";
-const WALL_COVERING_TYPE: &str = "zombie.entity.components.crafting.WallCoveringType";
+pub const BUILD_LOGIC_CLASS: &str = "zombie.entity.components.build.BuildLogic";
+const WALL_COVERING_TYPE: &str = "zombie.scripting.objects.WallCoveringType";
 /// The constants, with what `toString` says of each.
 const COVERINGS: [(&str, WallCoveringType); 4] = [
     ("PAINT_THUMP", WallCoveringType::PAINT_THUMP),

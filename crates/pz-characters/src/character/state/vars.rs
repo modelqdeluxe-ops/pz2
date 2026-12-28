@@ -186,7 +186,9 @@ pub struct CharacterVars {
     pub climbing: bool,
     /// `climbRopeTime`.
     pub climb_rope_time: f32,
-    /// `getClimbData()` (`ClimbSheetRopeState.ClimbData`, made on the
+    /// `isHeadCameraZ()`: the camera follows the head of who climbs.
+    pub head_camera: bool,
+    /// `getClimbData()` (`ClimbState.ClimbData`, made on the
     /// first rope climb).
     pub climb_data: Option<ClimbData>,
     pub on_kill_done: bool,
@@ -631,6 +633,7 @@ char_vars! {
     GrappleOffsetForward = "grappleOffsetForward", Character, Float;
     GrappleOffsetBehaviour = "grappleOffsetBehaviour", Character, String;
     BearingToGrappledTarget = "bearingToGrappledTarget", Character, Float;
+    BearingFromGrappledTarget = "bearingFromGrappledTarget", Character, Float;
     BeingGrappled = "bBeingGrappled", Character, Boolean;
     GrappledBy = "grappledBy", Character, String;
     GrappledByType = "grappledByType", Character, String;
@@ -679,6 +682,7 @@ char_vars! {
     Sneaking = "sneaking", Player, Boolean;
     InitiateAttack = "initiateAttack", Player, Boolean;
     IsMoving = "isMoving", Player, Boolean;
+    IsClimbLoop = "isClimbLoop", Player, Boolean;
     IsRunning = "isRunning", Player, Boolean;
     Run = "run", Player, Boolean;
     IsSprinting = "isSprinting", Player, Boolean;
@@ -923,12 +927,14 @@ impl CharVar {
             CharVar::GrappleResult => S(c.grapple_result().unwrap_or_default()),
             CharVar::SharedGrappleType => S(c.shared_grapple_type().unwrap_or_default()),
             CharVar::SharedGrappleAnimNode => S(c.shared_grapple_anim_node()),
-            CharVar::GrappledBy | CharVar::GrappledByType => S(String::new()),
+            CharVar::GrappledBy => S(c.grappled_by_id().map(|id| id.to_string()).unwrap_or_default()),
+            CharVar::GrappledByType => S(if c.is_being_grappled() { "Player".into() } else { String::new() }),
             CharVar::GrappleOffsetBehaviour => S(c.grapple_offset_behaviour()),
             CharVar::SharedGrappleTime => F(c.shared_grapple_time()),
             CharVar::SharedGrappleFraction => F(c.shared_grapple_fraction()),
             CharVar::GrappleOffsetForward => F(c.grapple_offset_forward()),
-            CharVar::BearingToGrappledTarget => F(0.0),
+            CharVar::BearingToGrappledTarget => F(c.bearing_to_grappled()),
+            CharVar::BearingFromGrappledTarget => F(c.bearing_from_grappled()),
             CharVar::GrappleGrabAnim => B(v.performing_grapple_grab_animation),
             CharVar::AnyGrappleAnim => B(v.performing_grapple_grab_animation),
             CharVar::GrappleThrowOutWindow => B(v.grapple_throw_out_window),
@@ -971,6 +977,7 @@ impl CharVar {
             CharVar::Sneaking => B(c.environment.sneaking),
             CharVar::InitiateAttack => B(v.initiate_attack),
             CharVar::IsMoving => B(v.is_player_moving),
+            CharVar::IsClimbLoop => B(c.is_climbing_rope() && c.variable_boolean("climbLadderLoop")),
             CharVar::IsRunning | CharVar::Run => B(c.running),
             CharVar::IsSprinting | CharVar::Sprint => B(c.environment.sprinting),
             CharVar::IsStrafing => B(v.path_strafing || c.is_aiming()),
@@ -1144,6 +1151,7 @@ impl CharVar {
                 | CharVar::SharedGrappleTime
                 | CharVar::SharedGrappleFraction
                 | CharVar::BearingToGrappledTarget
+                | CharVar::BearingFromGrappledTarget
                 | CharVar::BeingGrappled
                 | CharVar::GrappledBy
                 | CharVar::GrappledByType
@@ -1175,6 +1183,7 @@ impl CharVar {
                 | CharVar::DoShove
                 | CharVar::DoStomp
                 | CharVar::IsMoving
+                | CharVar::IsClimbLoop
                 | CharVar::IsStrafing
                 | CharVar::AttackType
                 | CharVar::AttackFromBehind
@@ -1538,6 +1547,18 @@ impl<I> AnimationVariableSource for GameCharacter<I> {
         }
         self.game_variables.clear_variable(name)
     }
+
+    fn sub_variable_source(&self, name: &str) -> Option<&dyn AnimationVariableSource> {
+        let target = pz_anim::vars::equals_ignore_case(name, "GrappledTarget");
+        self.grappled_view().filter(|_| target).map(|t| t as _)
+    }
+
+    fn sub_variable_source_mut(&mut self, name: &str) -> Option<&mut dyn AnimationVariableSource> {
+        if !pz_anim::vars::equals_ignore_case(name, "GrappledTarget") {
+            return None;
+        }
+        self.grappled_view_mut().map(|t| t as _)
+    }
 }
 
 impl<I: 'static> GameCharacter<I> {
@@ -1607,11 +1628,11 @@ pub fn float_string(f: f32) -> String {
     java_float_to_string(f)
 }
 
-/// `ClimbSheetRopeState.ClimbData` (kept on the character from its first
+/// `ClimbState.ClimbData` (kept on the character from its first
 /// rope climb on).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClimbData {
-    pub target_climb_height: i32,
+    pub target_climb_height: f32,
     pub fall_chance: f32,
     pub idealx: f32,
     pub idealy: f32,
@@ -1627,7 +1648,7 @@ pub struct ClimbData {
 impl Default for ClimbData {
     fn default() -> Self {
         ClimbData {
-            target_climb_height: 0,
+            target_climb_height: 0.0,
             fall_chance: 0.0,
             idealx: 0.0,
             idealy: 0.0,

@@ -274,6 +274,8 @@ pub struct CellLight {
     pub active: bool,
     /// `localToBuilding.id`.
     pub local_to_building: Option<i32>,
+    /// `life`: thirtieths of a second it lasts, or -1 for always.
+    pub life: i32,
 }
 
 impl CellLight {
@@ -289,6 +291,7 @@ impl CellLight {
             b,
             active: true,
             local_to_building: None,
+            life: -1,
         }
     }
 }
@@ -1084,12 +1087,13 @@ impl WorldLighting {
                 g: c.g,
                 b: c.b,
                 active: c.active,
-                life: -1,
+                life: c.life,
                 local_to_building: c.local_to_building,
                 alive: !l.dead && in_bounds,
             });
         }
-        self.lampposts.retain(|l| !l.dead && in_bounds(&l.light));
+        // One that does not last is the lighting's own from here on.
+        self.lampposts.retain(|l| !l.dead && l.light.life == -1 && in_bounds(&l.light));
         out
     }
 

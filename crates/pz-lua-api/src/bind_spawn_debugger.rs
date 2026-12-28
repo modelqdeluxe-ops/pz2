@@ -34,7 +34,6 @@ pub const LUA_CALL_FRAME_CLASS: &str = "se.krka.kahlua.vm.LuaCallFrame";
 #[derive(Default)]
 struct SpawnDebuggerState {
     next_body_id: i16,
-    spawned_vehicles: Vec<VehicleRef>,
     write_breakpoints: HashMap<usize, HashSet<String>>,
     read_breakpoints: HashMap<usize, HashSet<String>>,
 }
@@ -45,11 +44,6 @@ thread_local! {
 
 pub(crate) fn reset_session_handles() {
     STATE.with(|s| *s.borrow_mut() = SpawnDebuggerState::default());
-}
-
-/// Drain vehicles created via `addVehicle` / `addVehicleDebug`.
-pub fn take_spawned_vehicles() -> Vec<VehicleRef> {
-    STATE.with(|s| std::mem::take(&mut s.borrow_mut().spawned_vehicles))
 }
 
 struct ReflectField {
@@ -116,25 +110,37 @@ pub(crate) fn chance_arg(c: &pz_kahlua::NativeCall<'_>, i: usize) -> Option<i32>
     }
 }
 
-fn spawn_vehicle(
-    script_name: &str,
-    x: f32,
-    y: f32,
-    z: f32,
-    skin_idx: Option<i32>,
-) -> VehicleRef {
+/// The vehicle `script`: any at all with no name, and `None` if there is no
+/// such script.
+fn new_vehicle(thread: &mut Thread, script: &str) -> Option<VehicleRef> {
     let v = BaseVehicle::new();
-    if !script_name.trim().is_empty() {
-        v.set_script_name(script_name);
-        v.set_script(script_name);
+    let script = match script.trim() {
+        "" => v.choose_random_script()?.borrow().full_name(),
+        _ if pz_vehicles::vehicle::find_vehicle_script(script).is_some() => script.to_string(),
+        _ => {
+            (thread.log)(&format!("No such vehicle script \"{script}\""));
+            return None;
+        }
+    };
+    v.set_script_name(&script);
+    v.set_script(&script);
+    Some(v)
+}
+
+/// `IsoChunk.doSpawnedVehiclesInInvalidPosition(v)`, which answers whether
+/// the vehicle can be there: outside or on a parking space, and not on top of
+/// another one. If it can, it enters the world.
+fn enters_the_world(v: &VehicleRef) -> bool {
+    let (x, y, z) = (v.x().floor() as i32, v.y().floor() as i32, v.z().floor() as i32);
+    let parking = || crate::bind_world::read_world(|w| w.meta_grid.as_ref().is_some_and(|m| m.vehicle_zone_at(x, y, z).is_some())) == Some(true);
+    let outside = crate::bind_world::square_queries::square_is_outside(x, y, z);
+    // No answer: no such square.
+    let Ok(outside) = outside else { return false };
+    if !(outside || parking()) || !pz_vehicles::spawn::fits(v) {
+        return false;
     }
-    if let Some(skin) = skin_idx {
-        v.set_skin_index(skin);
-    }
-    v.set_position(x, y, z);
-    pz_vehicles::manager::add_to_world(&v);
-    STATE.with(|s| s.borrow_mut().spawned_vehicles.push(v.clone()));
-    v
+    pz_vehicles::manager::add_to_world(v);
+    true
 }
 
 fn breakpoint_key(v: &Value) -> String {
@@ -313,6 +319,7 @@ pub fn register(thread: &mut Thread) {
             fake_dead: false,
             ragdoll: None,
             burn_timer: 0.0,
+            runtime_mod_data: None,
             runtime: None,
         };
         let body_ref = Rc::new(RefCell::new(body));
@@ -386,27 +393,37 @@ pub fn register(thread: &mut Thread) {
     });
 
     global(thread, "addVehicle", |c| {
-        let Some(script) = str_arg(c, 0) else {
-            return Ok(c.push(Value::Nil));
+        let Some(v) = new_vehicle(c.thread, &str_arg(c, 0).unwrap_or_default()) else { return Ok(c.push(Value::Nil)) };
+        let (x, y, z) = (int_arg(c, 1), int_arg(c, 2), int_arg(c, 3));
+        let at = if x != 0 && y != 0 {
+            (x as f32, y as f32, z as f32)
+        } else {
+            let p = crate::bind_players::player_instance();
+            let p = p.as_ref().map(|p| p.borrow());
+            p.map_or((0.0, 0.0, 0.0), |p| (p.vars.x, p.vars.y, 0.0))
         };
-        let x = int_arg(c, 1) as f32 + 0.5;
-        let y = int_arg(c, 2) as f32 + 0.5;
-        let z = int_arg(c, 3) as f32;
-        let v = spawn_vehicle(&script, x, y, z, None);
+        pz_vehicles::spawn::put(&v, at, None);
+        if !enters_the_world(&v) {
+            (c.thread.log)(&format!("{} cannot be at {}, {}, {}", v.script_name(), at.0, at.1, at.2));
+        }
         Ok(c.push(vehicle_value(&v)))
     });
 
     global(thread, "addVehicleDebug", |c| {
-        let Some(script) = str_arg(c, 0) else {
-            return Ok(c.push(Value::Nil));
+        let Some(v) = new_vehicle(c.thread, &str_arg(c, 0).unwrap_or_default()) else { return Ok(c.push(Value::Nil)) };
+        if let Value::Num(skin) = c.arg(2) {
+            v.set_skin_index(skin as i32);
+        }
+        let dir = dir_from_value(&c.arg(1)).unwrap_or_else(|| IsoDirections::ALL[pz_core::random::next(8) as usize]);
+        let Some((x, y, z)) = square_coords(&c.arg(3)) else {
+            return Err(pz_kahlua::LuaError::runtime("addVehicleDebug: there is no such square"));
         };
-        let _dir = dir_from_value(&c.arg(1));
-        let skin = match c.arg(2) {
-            Value::Num(n) => Some(n as i32),
-            _ => None,
-        };
-        let (sx, sy, sz) = square_coords(&c.arg(3)).unwrap_or((0, 0, 0));
-        let v = spawn_vehicle(&script, sx as f32 + 0.5, sy as f32 + 0.5, sz as f32, skin);
+        pz_vehicles::spawn::put(&v, (x as f32, y as f32, z as f32), Some(dir));
+        enters_the_world(&v);
+        for part in v.parts() {
+            part.set_general_condition(None, 1.3, 10.0);
+        }
+        v.st_mut().rust = 0.0;
         Ok(c.push(vehicle_value(&v)))
     });
 
@@ -627,6 +644,7 @@ mod tests {
         crate::bind_characters::register_shared(&mut t);
         crate::bind_character_sim::register_shared(&mut t);
         crate::bind_vehicles::register(&mut t);
+        crate::carrying::register(&mut t);
         register(&mut t);
 
         let src = r#"
@@ -640,6 +658,12 @@ mod tests {
             assert(body:isZombie() == true)
             assert(body:getX() == 10.5 and body:getY() == 20.5 and body:getZ() == 0)
 
+            -- What Lua keeps in a corpse stays in it
+            assert(body:hasModData() == false)
+            body:getModData()["lastPlayerGrabbed"] = 0
+            assert(body:getModData()["lastPlayerGrabbed"] == 0 and body:hasModData())
+            assert(body:getWeight() == 20 and body:isExistInTheWorld() == false)
+
             -- Zombie spawning
             local z = createZombie(12.25, 34.5, 0, nil, 1, nil)
             assert(z ~= nil)
@@ -651,15 +675,9 @@ mod tests {
 
             spawnHorde(10, 10, 14, 14, 0, 2)
 
-            -- Vehicle spawning
-            local v1 = addVehicle("Base.PickUpTruck", 50, 60, 0)
-            assert(v1 ~= nil)
-            assert(v1:getScriptName() == "Base.PickUpTruck")
-            assert(v1:getX() == 50.5 and v1:getY() == 60.5)
-
-            local v2 = addVehicleDebug("Base.SportsCar", nil, 2, nil)
-            assert(v2 ~= nil)
-            assert(v2:getScriptName() == "Base.SportsCar")
+            -- A car of no known script is not made
+            assert(addVehicle("Base.NoSuchCar", 50, 60, 0) == nil)
+            assert(addVehicleDebug("Base.NoSuchCar", nil, 2, nil) == nil)
 
             -- Data breakpoints
             local tbl = { hp = 100, name = "test", greet = function(a, b) return a end }
@@ -694,7 +712,5 @@ mod tests {
 
         let (zombies, _) = lua_zombies::take();
         assert_eq!(zombies.len(), 6); // 1 createZombie + 3 addZombiesInOutfit + 2 spawnHorde
-        let vehicles = take_spawned_vehicles();
-        assert_eq!(vehicles.len(), 2);
     }
 }

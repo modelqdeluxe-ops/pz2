@@ -7,6 +7,19 @@ use pz_entity::runtime_load::RuntimeHostError;
 use pz_kahlua::{LuaError, LuaResult, Thread, Value};
 use std::rc::Rc;
 
+/// Whether an object is the first of its sprite grid, or has none.
+pub(crate) fn is_corner(this: &Value) -> LuaResult<bool> {
+    let receiver = object_from_value(this)
+        .ok_or_else(|| crate::bind_java_util::class_cast(this, ISO_OBJECT))?;
+    let manager = crate::bind_sprites::manager()?;
+    let sprites = manager.try_borrow().map_err(|_| borrowed("IsoSpriteManager"))?;
+    let body = receiver.object.try_borrow().map_err(|_| borrowed("IsoObject"))?;
+    let sprite = body.sprite.try_read(&sprites).map_err(host_error)?;
+    let Some(grid) = sprite.and_then(|s| s.sprite_grid).and_then(|id| sprites.grids.get(id)) else { return Ok(true) };
+    let at = body.sprite.tile_projection().and_then(|tile| grid.sprite_pos(tile));
+    Ok(at.is_none_or(|(x, y, _)| (x, y) == (0, 0)))
+}
+
 pub(crate) fn objects(this: &Value, include_self: bool) -> LuaResult<Vec<Value>> {
     let receiver = object_from_value(this)
         .ok_or_else(|| crate::bind_java_util::class_cast(this, ISO_OBJECT))?;

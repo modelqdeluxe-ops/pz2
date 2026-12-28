@@ -1150,9 +1150,6 @@ impl<I: 'static> GameCharacter<I> {
             _ => {}
         }
         self.stats.add(&stat(chars, "STRESS")?, pill.get_stress_change());
-        if let Some(f) = pill.get_on_eat() {
-            ctx.event(SimEvent::CallOnEat(f.to_string()));
-        }
         Ok(())
     }
 
@@ -2284,7 +2281,6 @@ impl<I: 'static> GameCharacter<I> {
     /// `playWeaponHitArmourSound(part, bullet)`: what covers that part of
     /// the body is heard.
     fn armour_is_hit(&self, sm: &ScriptManager, ctx: &dyn SimContext, part: i32, bullet: bool) {
-        ctx.event(SimEvent::WeaponHitArmourSound { part, bullet });
         if let Some(sound) = self.items.hit_armour_sound(sm, part, bullet) {
             ctx.event(SimEvent::PlaySound(sound));
         }

@@ -399,3 +399,65 @@ fn a_player_hunts() {
     assert_eq!(alive(&h), 0);
     frames(&mut h, 30);
 }
+
+/// The butcher's hook: what hangs from it bleeds dry, and falls as a
+/// corpse with what is left in it when the hook goes.
+#[test]
+fn an_animal_on_a_hook_bleeds_and_falls_with_it() {
+    use pz_lua_api::bind_map_objects::{install_tile_placement, PlacedTile};
+    let mut h = farm();
+    let at = CENTRE as i32 + 3;
+    h.lua.thread.globals().set_str("at", f64::from(at));
+    install_tile_placement(Some(Rc::new(|_, (x, y, z), tile| {
+        let square = pz_lua_api::bind_world::with_world(|w| w.cell.as_ref().unwrap().get_grid_square(x, y, z)).unwrap();
+        match tile {
+            PlacedTile::Existing { object, .. } => {
+                object.borrow_mut().replace_square(Some(&square), &mut pz_entity::RetiredComponents::new());
+                square.borrow_mut().objects.push(pz_world::ObjectSlot::retain(&object));
+            }
+            PlacedTile::Remove { object, .. } => square.borrow_mut().objects.retain(|o| !Rc::ptr_eq(&o.ref_handle(), &object)),
+            PlacedTile::Named(_) => unreachable!(),
+        }
+        Ok(Value::Nil)
+    })));
+    run(
+        &mut h,
+        r#"
+        function setAnimalBodyData(animal, data)
+            data.filled = animal:getAnimalType()
+        end
+        ISButcherHookUI = { onStopBleedingAnimal = function(ui) ui.dry = true end }
+        square = getCell():getGridSquare(at, at, 0)
+        hook = IsoButcherHook.new(square)
+        square:AddSpecialObject(hook)
+        animal = IsoAnimal.new(getCell(), at, at, 0, "goat", "brown")
+        hook:setAnimal(animal)
+        animal:setModData({ BloodQty = 1.2, headless = true })
+        window = {}
+        hook:startRemovingBlood(window)
+        assert(hook:isRemovingBlood() and hook:getAnimal() == animal)
+        "#,
+    );
+    assert_eq!(alive(&h), 1, "it is on the map");
+    frames(&mut h, 20);
+    let out = run(&mut h, "return hook:getRemovingBloodProgress(), animal:getModData().BloodQty, window.dry");
+    assert!(number(&out, 1) > 0.1 && number(&out, 1) < 0.6, "{out:?}");
+    assert!((number(&out, 2) - 1.2).abs() < 1e-6 && out[3].is_nil());
+    frames(&mut h, 130);
+    let out = run(&mut h, "return animal:getModData().BloodQty, window.dry, hook:isRemovingBlood(), animal:getX(), animal:getY()");
+    assert_eq!(number(&out, 1), 0.0);
+    assert!(out[2].truthy() && !out[3].truthy());
+    assert_eq!((number(&out, 4), number(&out, 5)), (f64::from(at), f64::from(at)), "it hangs still");
+    let out = run(
+        &mut h,
+        r#"
+        hook:removeHook()
+        local body = square:getDeadBody()
+        return square:getButcherHook() == nil, body:getModData().filled, body:getModData().BloodQty, body:getAnimalType()
+        "#,
+    );
+    assert!(out[1].truthy());
+    assert_eq!((out[2].as_str(), number(&out, 3), out[4].as_str()), (Some("goat"), 0.0, Some("goat")));
+    assert_eq!(alive(&h), 0);
+    install_tile_placement(None);
+}

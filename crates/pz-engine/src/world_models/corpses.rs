@@ -191,29 +191,19 @@ fn resolve_animal_corpse(
         .get(&animal_type.to_lowercase())
         .ok_or_else(|| format!("animal definition for '{animal_type}' is unavailable"))?;
     let skeleton = body.is_skeleton();
-    let model = BodyModel::of(def, animal_type, skeleton, sm)?;
-
-    let raw_skin = if skeleton {
-        def.texture_skeleton
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(skin_texture_name.trim())
-    } else if rot_stage > 0 && !body.rotten_texture.trim().is_empty() {
-        body.rotten_texture.trim()
-    } else if rot_stage > 0
-        && def
-            .texture_rotten
-            .as_deref()
-            .is_some_and(|s| !s.trim().is_empty())
-    {
-        def.texture_rotten.as_deref().unwrap().trim()
-    } else if !skin_texture_name.trim().is_empty() {
-        skin_texture_name.trim()
-    } else {
-        model.texture.as_str()
+    let look = pz_animals::look::AnimalLook {
+        kind: animal_type,
+        skin: skin_texture_name,
+        rotten: &body.rotten_texture,
+        rot_stage,
+        corpse: true,
+        skeleton,
+        skinned: body.says("skinned"),
+        headless: body.says("headless"),
+        fleece: body.says("shouldBeBodyFleece"),
     };
-    let skin_path = super::animals::skin_path(raw_skin);
+    let (model, raw_skin) = super::animals::dressed(&look, def, sm)?;
+    let skin_path = super::animals::skin_path(&raw_skin);
     let anim_set = super::animals::anim_set_name(def, animal_type).to_string();
 
     let dead = DeadBody {
@@ -244,7 +234,7 @@ fn resolve_animal_corpse(
 
     Ok(AnimalCorpseSpec {
         dead,
-        skin_texture: raw_skin.to_string(),
+        skin_texture: raw_skin,
         skin_path,
         anim_set,
         model,
@@ -622,7 +612,7 @@ mod tests {
 
         b.rotten_texture = "TestAnimalRottenSaved".into();
         let rotten = resolve_animal_corpse(&b, "TestAnimalCoat", 1, &sq, &defs, &sm).unwrap();
-        assert_eq!(rotten.skin_path, "Body/TestAnimalRottenSaved");
+        assert_eq!(rotten.skin_path, "Body/TestAnimalRottenDef");
 
         let mut md = LuaTable::default();
         md.entries.push((LuaKey::Str("skeleton".into()), LuaValue::Str("true".into())));

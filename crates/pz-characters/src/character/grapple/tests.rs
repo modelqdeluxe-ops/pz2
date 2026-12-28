@@ -146,3 +146,64 @@ fn collector_preserves_live_endpoint_roots_and_reclaims_unreachable_cycles() {
     pz_kahlua::gc::collect_tables();
     assert!(weak_self.upgrade().is_none());
 }
+
+fn body() -> GameCharacter<()> {
+    let z = character(CharacterKind::Zombie);
+    z.zombie.set_reanimated_for_grapple_only(true);
+    z
+}
+
+#[test]
+fn a_body_picked_up_before_it_has_an_id_is_found_later() {
+    let mut player = character(CharacterKind::Player);
+    let mut z = body();
+    z.id = 0;
+    player.grab(&mut z, "BwdDrag");
+    assert!(player.is_picking_up_body() && z.is_being_grappled() && player.is_dragging_corpse());
+
+    z.id = 41;
+    z.tell_grappler_id();
+
+    assert_eq!(player.grappling_target_id(), Some(41));
+    assert_eq!(player.take_grappled_writes(), Some((41, Vec::new())));
+}
+
+#[test]
+fn letting_go_frees_both_ends() {
+    let mut player = character(CharacterKind::Player);
+    let mut z = body();
+    player.grab(&mut z, "BwdDrag");
+
+    z.let_go("");
+
+    assert!(!player.is_grappling() && !z.is_being_grappled() && !player.is_dragging_corpse());
+}
+
+/// `Grappled`: the body goes where the arms of the one who drags it are.
+#[test]
+fn the_body_follows_the_one_who_drags_it() {
+    let mut player = character(CharacterKind::Player);
+    let mut z = body();
+    player.put_at(10.0, 10.0, 0.0);
+    player.set_forward_direction(1.0, 0.0);
+    z.put_at(11.0, 10.0, 0.0);
+    player.grab(&mut z, "BwdDragHead");
+    let hold = GrappleHold {
+        node: "Dragged".into(),
+        time: 0.0,
+        fraction: 0.0,
+        behaviour: GrappleOffsetBehaviour::Grappled,
+        forward: 0.3,
+        yaw: 0.0,
+        tween: 0.5,
+    };
+    for _ in 0..4 {
+        player.hold_grappled(&mut z, Some(&hold), 0.25);
+    }
+    assert!((z.vars.x - 10.3).abs() < 1e-3 && (z.vars.y - 10.0).abs() < 1e-3, "{} {}", z.vars.x, z.vars.y);
+
+    player.put_at(12.0, 14.0, 0.0);
+    player.hold_grappled(&mut z, Some(&hold), 0.25);
+    assert!((z.vars.x - 12.3).abs() < 1e-3 && (z.vars.y - 14.0).abs() < 1e-3);
+    assert_eq!(z.shared_grapple_anim_node(), "Dragged");
+}

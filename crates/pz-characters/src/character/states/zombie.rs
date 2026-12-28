@@ -19,6 +19,7 @@ use crate::character::state::{
     EatTarget, TestResults, Param, State, StateCx, StateId, StateRef, ThumpKind, ThumpTarget,
 };
 use crate::character::zombie::math::*;
+use crate::character::context::{GibletKind, SimContext};
 use crate::character::{GameCharacter, SimEvent};
 
 macro_rules! singleton {
@@ -564,7 +565,9 @@ impl<I: 'static> State<I> for AttackState {
                 && cx.world.character_mut(t).is_some()
             {
                 SKIP_TEST_DEFENCE.set(&mut owner.state.params, true);
-                // TODO(combat): `targetChar.testDefense(zomb)`.
+                if let Err(e) = test_defence(owner, t, cx) {
+                    cx.ctx.event(crate::character::context::SimEvent::Error(e.to_string()));
+                }
             }
         }
         owner.vars.shootable = true;
@@ -636,6 +639,32 @@ impl<I: 'static> State<I> for AttackState {
             owner.zombie.sound_state = "Attack";
         }
     }
+}
+
+/// `target.testDefense(zombie)`: who faces the zombie may push it away.
+fn test_defence<I: 'static>(owner: &mut GameCharacter<I>, t: i32, cx: &mut StateCx<'_, I>) -> pz_scripts::ScriptResult {
+    let attack = owner.zombie_attack_for(t, "", cx);
+    let around = attack.surrounding_attacking_zombies;
+    if attack.dot_side != "FRONT" || owner.vars.crawling || around > 3 {
+        return Ok(());
+    }
+    let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
+    let Some(tc) = cx.world.character_mut(t) else { return Ok(()) };
+    let perk = |name: &str| tc.perk_level(chars.perks.constant(name).as_ref());
+    let mut chance = if tc.variable_string("ZombieHitReaction") == "KnifeDeath" { 30 } else { 0 };
+    chance += tc.weapon_level(sm, chars) * 3 + (perk("Fitness") + perk("Strength")) * 2 - around * 5;
+    chance -= (tc.moodles.moodle_level_of(sm, "ENDURANCE")? + tc.moodles.moodle_level_of(sm, "HEAVY_LOAD")? + tc.moodles.moodle_level_of(sm, "DRUNK")?) * 2;
+    chance -= tc.moodles.moodle_level_of(sm, "TIRED")? * 3;
+    chance += match ctx.lore_strength() {
+        1 => -7,
+        3 => 7,
+        _ => 0,
+    };
+    if ctx.rand_next(100) < chance {
+        tc.vars.attacked_by = Some(owner.id);
+        tc.vars.hit_reaction = format!("{}Defended", owner.variable_string("PlayerHitReaction"));
+    }
+    Ok(())
 }
 
 /// `AttackState.animEvent("AttackCollisionCheck")`.
@@ -748,10 +777,20 @@ pub fn damage_target<I: 'static>(owner: &mut GameCharacter<I>, t: i32, hit_react
     }
     owner.zombie.voice_choice = attack.bite_voice.voice_choice.get();
     owner.apply_zombie_attack_outcome(&outcome);
+    spikes_hurt(owner, &outcome, chars, ctx)?;
     owner.set_var_bool("AttackDidDamage", outcome.hit);
     if target_dead {
         owner.set_eat_body_target(Some(EatTarget::Character(t)), true, cx);
         owner.set_zombie_target(None);
+    }
+    Ok(())
+}
+
+/// The spikes the zombie put its hands or teeth on.
+fn spikes_hurt<I: 'static>(owner: &GameCharacter<I>, out: &crate::character::body_damage::ZombieAttackOutcome, chars: &crate::Characters, ctx: &dyn crate::SimContext) -> pz_scripts::ScriptResult {
+    for part in &out.zombie_spiked {
+        let part = chars.sim.body_part_types.index(part)? as i32;
+        ctx.event(crate::character::context::SimEvent::SpikePart { chr: owner.id, part });
     }
     Ok(())
 }
@@ -1106,6 +1145,12 @@ pub fn start_reanimate_timer<I: 'static>(owner: &mut GameCharacter<I>, ctx: &dyn
     owner.vars.reanimate_timer = (ctx.rand_next(60) + 30) as f32;
 }
 
+/// A body somebody has just taken by the arms: it is on its way up, and
+/// does not become a corpse again until it is let go.
+fn picked_up<I: 'static>(owner: &GameCharacter<I>) -> bool {
+    owner.zombie.is_reanimated_for_grapple_only() && owner.is_being_grappled()
+}
+
 impl<I: 'static> State<I> for ZombieOnGroundState {
     fn id(&self) -> StateId {
         Self::ID
@@ -1116,6 +1161,11 @@ impl<I: 'static> State<I> for ZombieOnGroundState {
             owner.vars.on_floor = true;
         }
         let on_stairs = owner.current_square_xyz().and_then(|s| cx.world.square(s.0, s.1, s.2)).is_some_and(|s| s.has_stairs);
+        if picked_up(owner) {
+            // It does not get up by itself either.
+            start_reanimate_timer(owner, cx.ctx);
+            return;
+        }
         if owner.is_dead() || owner.is_fake_dead(cx.ctx, on_stairs) {
             die(owner, cx);
             return;
@@ -1135,6 +1185,9 @@ impl<I: 'static> State<I> for ZombieOnGroundState {
     }
     fn execute(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
         let on_stairs = owner.current_square_xyz().and_then(|s| cx.world.square(s.0, s.1, s.2)).is_some_and(|s| s.has_stairs);
+        if picked_up(owner) {
+            return;
+        }
         if owner.is_dead() || owner.is_fake_dead(cx.ctx, on_stairs) {
             die(owner, cx);
             return;
@@ -1221,18 +1274,9 @@ impl<I: 'static> State<I> for ZombieEatBodyState {
         }
         let ctx = cx.ctx;
         if ctx.rand_next(crate::character::body_part::adjust_for_framerate(ctx, 450)) == 0 {
-            // `getChunk().addBloodSplat(x + Rand(-0.5, 0.5), y + Rand(-0.5, 0.5),
-            // z, Rand.Next(8))`, then the giblets (`IsoZombieGiblets`, the
-            // world's).
-            ctx.rand_next_float(-0.5, 0.5);
-            ctx.rand_next_float(-0.5, 0.5);
-            let kind = ctx.rand_next(8);
-            ctx.event(SimEvent::AddBloodSplat { kind });
-            ctx.rand_next(6);
-            ctx.rand_next_float(-0.2, 0.2);
-            ctx.rand_next_float(-0.2, 0.2);
+            bits_fly(owner, ctx, 6);
             if ctx.rand_next(4) == 0 {
-                ctx.event(SimEvent::AddBlood { part: -1, scratched: true, bitten: false, all_layers: false });
+                ctx.event(SimEvent::CharacterAddBlood { chr: owner.id, part: -1, scratched: true, bitten: false, all_layers: false });
             }
         }
     }
@@ -1482,22 +1526,29 @@ impl<I: 'static> State<I> for ZombieHitReactionState {
         if is(e, "SplatBlood") {
             let ctx = cx.ctx;
             for _ in 0..3 {
-                ctx.event(SimEvent::AddBlood { part: -1, scratched: true, bitten: false, all_layers: false });
+                ctx.event(SimEvent::CharacterAddBlood { chr: owner.id, part: -1, scratched: true, bitten: false, all_layers: false });
             }
+            ctx.event(SimEvent::BloodSplatterSound { chr: owner.id });
             for _ in 0..10 {
-                ctx.rand_next_float(-0.5, 0.5);
-                ctx.rand_next_float(-0.5, 0.5);
-                let kind = ctx.rand_next(8);
-                ctx.event(SimEvent::AddBloodSplat { kind });
-                ctx.rand_next(5);
-                ctx.rand_next_float(-0.2, 0.2);
-                ctx.rand_next_float(-0.2, 0.2);
+                bits_fly(owner, ctx, 5);
             }
         }
         if is(e, "SetState") && !owner.is_dead() {
             owner.zombie.sound_state = "Hit";
         }
     }
+}
+
+/// A splat of blood on the floor beside `owner` and a bit of it in the air;
+/// one time in `other`, a bit of the second kind.
+fn bits_fly<I: 'static>(owner: &GameCharacter<I>, ctx: &dyn SimContext, other: i32) {
+    let (x, y, z) = (owner.vars.x, owner.vars.y, owner.vars.z);
+    let (sx, sy) = (x + ctx.rand_next_float(-0.5, 0.5), y + ctx.rand_next_float(-0.5, 0.5));
+    let kind = ctx.rand_next(8);
+    ctx.event(SimEvent::BloodSplatAt { x: sx, y: sy, z, kind });
+    let bit = if ctx.rand_next(other) == 0 { GibletKind::B } else { GibletKind::A };
+    let (vx, vy) = (ctx.rand_next_float(-0.2, 0.2) * 1.5, ctx.rand_next_float(-0.2, 0.2) * 1.5);
+    crate::character::death::giblet(ctx, bit, x, y, z + 0.3, vx, vy);
 }
 
 impl<I: 'static> State<I> for FakeDeadAttackState {
@@ -1538,6 +1589,9 @@ impl<I: 'static> State<I> for FakeDeadAttackState {
                             if let Ok(out) = tc.body_damage_add_random_damage_from_zombie(sm, chars, ctx, &attack) {
                                 owner.zombie.voice_choice = attack.bite_voice.voice_choice.get();
                                 owner.apply_zombie_attack_outcome(&out);
+                                if let Err(e) = spikes_hurt(owner, &out, chars, ctx) {
+                                    cx.ctx.event(crate::character::context::SimEvent::Error(e.to_string()));
+                                }
                             }
                         }
                     }

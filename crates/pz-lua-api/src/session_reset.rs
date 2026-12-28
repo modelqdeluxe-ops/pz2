@@ -22,12 +22,15 @@ pub fn reset_session_bindings() {
 
     crate::bind_players::reset();
     crate::bind_tutorial_manager::reset_session_handles();
+    crate::machines::reset();
+    crate::live_objects::reset();
     crate::bind_line_drawer::reset_session_handles();
     crate::bind_global_extra::reset_session_handles();
     crate::bind_everyday_globals::reset_session_handles();
     crate::bind_global_gameplay::reset_session_handles();
     crate::bind_spawn_debugger::reset_session_handles();
     crate::lua_zombies::reset_session_handles();
+    crate::carrying::reset_session_handles();
     crate::lua_paths::reset_session_handles();
     crate::bind_ambient_audio::reset_session_handles();
     crate::bind_type_util::reset_session_handles();
@@ -74,7 +77,8 @@ pub fn reset_session_bindings() {
     crate::bind_editor_states::reset_session_handles();
     crate::bind_vehicle_manager::reset_session_handles();
     crate::bind_world::set_cell(None);
-    crate::bind_world_object::butcher_tracks::reset();
+    crate::animal_tracks::reset();
+    crate::butchering::reset();
     crate::bind_world::set_meta_grid(None);
     crate::worldmap::map_definitions::reset();
 }

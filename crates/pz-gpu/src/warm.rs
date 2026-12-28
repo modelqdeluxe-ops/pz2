@@ -138,6 +138,8 @@ by_place!(Program:
     Program::Fog,
     Program::VboTriangles,
     Program::VboLines,
+    Program::Distance,
+    Program::Cursor,
 );
 
 impl<T: Code> Code for Option<T> {

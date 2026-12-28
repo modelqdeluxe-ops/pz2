@@ -85,7 +85,7 @@ pub fn dress_as_told(thread: &Thread, chr: &mut LuaGameCharacter, what: Dress<'_
 }
 
 /// Runs `f` with everything dressing a zombie reads.
-fn with_wardrobe(
+pub(crate) fn with_wardrobe(
     thread: &Thread,
     f: impl FnOnce(&mut ZombieDressCx<'_>) -> pz_scripts::ScriptResult<()>,
 ) -> Result<(), String> {

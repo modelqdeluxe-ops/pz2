@@ -76,7 +76,30 @@ impl IsoWorld {
         let players: Vec<(f32, f32)> =
             local_players().into_iter().flatten().map(|p| (p.borrow().vars.x, p.borrow().vars.y)).collect();
         voice::update(&live, &players);
+        self.look_for_tracks(sim, &live, &players);
         Ok(())
+    }
+
+    /// The tracks a player who searches may find, twice a second.
+    fn look_for_tracks(&mut self, sim: &FrameSim, live: &LiveAnimals, players: &[(f32, f32)]) {
+        /// `20 + 2 * Tracking`, and what somebody runs meanwhile.
+        const REACH: i32 = 48;
+        if live.tracks_due.get() > 0 {
+            return live.tracks_due.set(live.tracks_due.get() - 1);
+        }
+        live.tracks_due.set(30);
+        let found = self.with_herds(sim, |herds, cx| {
+            let mut found = Vec::new();
+            for (x, y) in players {
+                for track in herds.tracks_around(x.floor() as i32, y.floor() as i32, REACH, cx) {
+                    if !found.iter().any(|t| Rc::ptr_eq(t, &track)) {
+                        found.push(track);
+                    }
+                }
+            }
+            found
+        });
+        live.tracks.replace(found.unwrap_or_default());
     }
 
     fn update_live_animals(&mut self, lua: &mut LuaManager, sim: &FrameSim, live: &LiveAnimals) -> StateResult<()> {
@@ -329,6 +352,12 @@ impl IsoWorld {
             errors.into_iter().for_each(|e| self.log_update_error(e));
             if placed.is_empty() {
                 continue;
+            }
+            // What Lua can take from it, while the animal is still at hand.
+            for body in placed.iter().filter_map(|(_, body)| body.as_ref()) {
+                if let Err(e) = pz_lua_api::butchering::fill_body(&mut lua.thread, &animal, body) {
+                    self.log_update_error(format!("IsoDeadBody.setAnimalData: {e}"));
+                }
             }
             live.leaves(id);
             drop(animal);

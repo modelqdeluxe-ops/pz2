@@ -171,6 +171,8 @@ pub(crate) struct RecipeData<'a> {
     items: &'a [&'a dyn CraftItem],
     index: HashMap<usize, usize>,
     chr: &'a dyn RecipeCharacter,
+    /// `CraftMode.Automation`: a machine makes it, not a pair of hands.
+    pub automation: bool,
 }
 
 impl<'a> RecipeData<'a> {
@@ -192,7 +194,7 @@ impl<'a> RecipeData<'a> {
         st: DataState,
     ) -> Self {
         let index = items.iter().enumerate().map(|(i, item)| (item.key(), i)).collect();
-        RecipeData { recipe, inputs: recipe.inputs().collect(), st, items, index, chr }
+        RecipeData { recipe, inputs: recipe.inputs().collect(), st, items, index, chr, automation: false }
     }
 
     pub fn item(&self, key: usize) -> &'a dyn CraftItem {
@@ -497,8 +499,9 @@ impl<'a> RecipeData<'a> {
         let mut failed = false;
         for input in 0..self.inputs.len() {
             let script = self.inputs[input];
-            // `HandcraftOnly` lines apply (`CraftMode.Handcraft`).
-            if script.has_flag(InputFlag::AutomationOnly) || script.is_apply_on_tick() {
+            // The lines for the other way of making it do not count.
+            let other = if self.automation { InputFlag::HandcraftOnly } else { InputFlag::AutomationOnly };
+            if script.has_flag(other) || script.is_apply_on_tick() {
                 continue;
             }
             let list = match items {
@@ -597,8 +600,8 @@ impl<'a> RecipeData<'a> {
         self.st.to_output.clear();
         let mut failed = false;
         for output in self.recipe.outputs() {
-            // `HandcraftOnly` lines apply (`CraftMode.Handcraft`).
-            if output.has_flag(OutputFlag::AutomationOnly) || output.is_apply_on_tick() {
+            let other = if self.automation { OutputFlag::HandcraftOnly } else { OutputFlag::AutomationOnly };
+            if output.has_flag(other) || output.is_apply_on_tick() {
                 continue;
             }
             let created = output.resource_type() == ResourceType::Item && self.create_output_items(output, test)?;

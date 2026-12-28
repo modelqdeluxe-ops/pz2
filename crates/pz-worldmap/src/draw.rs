@@ -19,7 +19,7 @@ use crate::style::{
     WorldMapStyle,
 };
 use crate::triangulate::{triangulate, DrawAbort, MapFilesInfo};
-use crate::vbo::{PolygonMode, Prim, RunTexture, Vbo};
+use crate::vbo::{PolygonMode, Prim, Vbo};
 use crate::world_map::WorldMap;
 use pz_joml::Matrix4f;
 use pz_render::Texture;
@@ -948,7 +948,7 @@ impl<'a> Drawer<'a> {
         };
         let corners = Self::tri_corners(cell, first, count)?;
         self.vbo.start_run(Prim::Triangles);
-        self.vbo.set_texture(RunTexture::Texture(tex.clone()));
+        self.vbo.set_texture(tex.clone());
         self.vbo.set_nearest();
         for p in corners {
             let tx = (p[0] + (cell_x * 256) as f32 - origin_x) * coord_scale;
@@ -1013,7 +1013,7 @@ impl<'a> Drawer<'a> {
         let x2 = x1 + (wx2 - wx1) as f32 * ws;
         let y2 = y1 + (wy2 - wy1) as f32 * ws;
         self.vbo.start_run(Prim::Quads);
-        self.vbo.set_texture(RunTexture::Texture(t.clone()));
+        self.vbo.set_texture(t.clone());
         self.vbo.set_nearest();
         self.vbo.quad_uv(
             x1,
@@ -1065,7 +1065,7 @@ impl<'a> Drawer<'a> {
         let u1 = (x2c - x1) / (t.width_hw as f32 * ws) * xs;
         let v1 = (y2c - y1) / (t.height_hw as f32 * ws) * ys;
         self.vbo.start_run(Prim::Quads);
-        self.vbo.set_texture(RunTexture::Texture(t.clone()));
+        self.vbo.set_texture(t.clone());
         self.vbo.set_nearest();
         self.vbo
             .quad_uv(x1c, y1c, u0, v0, x2c, y2c, u1, v1, [c.r, c.g, c.b, c.a]);
@@ -1112,7 +1112,7 @@ impl<'a> Drawer<'a> {
         let u1 = (tx2 as i32) as f32 + (tx2 - (tx2 as i32) as f32) * t.x_end;
         let v1 = (ty2 as i32) as f32 + (ty2 - (ty2 as i32) as f32) * t.y_end;
         self.vbo.start_run(Prim::Quads);
-        self.vbo.set_texture(RunTexture::Texture(t.clone()));
+        self.vbo.set_texture(t.clone());
         self.vbo.set_nearest();
         self.vbo.set_repeat();
         self.vbo
@@ -1461,7 +1461,7 @@ impl<'a> Drawer<'a> {
         grid: [f64; 4],
     ) {
         self.vbo.start_run(Prim::Quads);
-        self.vbo.set_texture(RunTexture::Texture(tex));
+        self.vbo.set_texture(tex);
         let p = std::array::from_fn(|i| [xs[i] as f32, ys[i] as f32, us[i] as f32, vs[i] as f32]);
         self.vbo.quad4_uv(p, c);
         self.vbo.end_run();

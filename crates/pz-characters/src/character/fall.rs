@@ -438,10 +438,8 @@ impl<I: 'static> GameCharacter<I> {
         if ctx.is_client() {
             return false;
         }
-        // A zombie without worn items: helmetFallFromVisuals, TODO(zombie
-        // visuals).
         if self.is_zombie() && !self.is_using_worn_items() {
-            return false;
+            return self.helmet_fall_from_visuals(hit_head, cx);
         }
         let fallen = self.items.helmet_fall_from_worn_items(sm, ctx, hit_head);
         for item in &fallen {
@@ -455,6 +453,26 @@ impl<I: 'static> GameCharacter<I> {
         if removed && !self.is_zombie() {
             ctx.event(SimEvent::FallenHat);
         }
+        removed
+    }
+
+    /// `IsoZombie.helmetFallFromVisuals(hitHead)`: the clothes a zombie
+    /// shows, which are no items yet.
+    fn helmet_fall_from_visuals(&mut self, hit_head: bool, cx: &mut StateCx<'_, I>) -> bool {
+        let (sm, ctx, id) = (cx.sm, cx.ctx, self.id);
+        let mut removed = false;
+        self.zombie.item_visuals.retain(|visual| {
+            let chance = sm
+                .get::<pz_scripts::objects::items::Item>(pz_scripts::ScriptType::Item, &visual.full_type)
+                .map_or(0, |s| s.borrow().chance_to_fall);
+            // The original asks for more than the chance here, less there.
+            let falls = chance > 0 && ctx.rand_next(100) > chance + if hit_head { 40 } else { 0 };
+            if falls {
+                removed = true;
+                ctx.event(SimEvent::ClothesFall { chr: id, visual: Box::new(visual.clone()) });
+            }
+            !falls
+        });
         removed
     }
 

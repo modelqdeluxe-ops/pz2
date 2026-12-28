@@ -367,6 +367,9 @@ pub struct AnimationPlayer {
     deferred_movement_from_ragdoll: Vector3f,
     deferred_rotation_weight: f32,
     deferred_angle_delta: f32,
+    /// The facing the animation's own turn is measured from, for a body in
+    /// the air: see [`Self::set_turning_from`].
+    turning_from: Option<f32>,
     target_grapple_pos: Vector3f,
     target_grapple_rotation: Vector2,
     grapple_offset: Vector3f,
@@ -464,6 +467,7 @@ impl AnimationPlayer {
             deferred_movement_from_ragdoll: Vector3f::ZERO,
             deferred_rotation_weight: 0.0,
             deferred_angle_delta: 0.0,
+            turning_from: None,
             target_grapple_pos: Vector3f::ZERO,
             target_grapple_rotation: Vector2::new(1.0, 0.0),
             grapple_offset: Vector3f::ZERO,
@@ -1628,6 +1632,7 @@ impl AnimationPlayer {
         self.deferred_rotation_weight = 0.0;
         let mut accum = self.deferred_movement_accum;
         let mut remaining = 1.0f32;
+        let mut turn = 0.0;
         let mut idx = self.live_entries.entries.len() as isize - 1;
         while idx >= 0 && !(remaining <= 0.001) {
             let e = self.live_entries.entries[idx as usize];
@@ -1658,6 +1663,12 @@ impl AnimationPlayer {
             }
             self.deferred_angle_delta += t.deferred_rotation_diff() * w;
             self.deferred_rotation_weight += w;
+            // The root of someone who looks ahead is a quarter turn round.
+            turn += pzmath::wrap_range(t.current_deferred_rotation() - PI_F / 2.0, -PI_F, PI_F) * w;
+        }
+        if let Some(from) = self.turning_from.filter(|_| self.deferred_rotation_weight > 0.0) {
+            self.angle = pzmath::wrap_range(from + turn, -PI_F, PI_F);
+            self.target_angle = self.angle;
         }
         // applyRotationToDeferredMovement
         let angle = self.rendered_angle();
@@ -1696,6 +1707,13 @@ impl AnimationPlayer {
 
     pub fn reset_deferred_movement_accum(&mut self) {
         self.deferred_movement_accum = Vector2::default();
+    }
+
+    /// From now on an animation that turns its root sets the angle: `from`
+    /// and that turn. A body thrown is animated in the same space as the one
+    /// who throws it, so `from` is where that one looks.
+    pub fn set_turning_from(&mut self, from: Option<f32>) {
+        self.turning_from = from;
     }
 
     pub fn deferred_angle_delta(&self) -> f32 {

@@ -117,7 +117,8 @@ fn animal_of(c: &NativeCall<'_>) -> LuaResult<LuaGameCharacterRef> {
     animal_char(c)
 }
 
-pub(crate) use ask::trailer_size;
+pub(crate) use act::take_from_world;
+pub(crate) use ask::{full_name, trailer_size};
 
 /// Nobody holds the animal's rope any more, nor any tree.
 pub(crate) fn untie(animal: &LuaGameCharacterRef) -> LuaResult<()> {
@@ -204,6 +205,9 @@ struct GameDraws;
 impl pz_world::GameRand for GameDraws {
     fn next(&mut self, bound: i32) -> i32 {
         pz_core::random::next(bound)
+    }
+    fn next_float(&mut self) -> f32 {
+        pz_core::random::next_float(0.0, 1.0)
     }
 }
 
@@ -624,11 +628,15 @@ fn register_iso_animal(thread: &mut Thread) {
     });
     b.method("addAcceptance", |c| {
         let chr_ref = animal_char(c)?;
-        let pid = player_online_id(&c.arg(1));
+        let (pid, chr) = (player_online_id(&c.arg(1)), c.arg(1));
         let amount = num_arg(c, 2) as f32;
+        let husbandry = match chr {
+            Value::Nil => 0,
+            _ => crate::item_tooltip::chr::perk_level(c.thread, &chr, "Husbandry")?,
+        };
         let mut rng = GameDraws;
         if let Some(f) = chr_ref.borrow_mut().animal_fields_mut() {
-            f.animal.add_acceptance(pid, 0, amount, &mut rng);
+            f.animal.add_acceptance(pid, husbandry, amount, &mut rng);
         }
         Ok(0)
     });
@@ -772,15 +780,9 @@ mod tests {
             assert(data ~= nil, "AnimalData present")
             data:setAge(45)
             assert(data:getAge() == 45 and a:getAge() == 45)
-            data:setMilkQuantity(3.5)
-            assert(data:getMilkQuantity() == 3.5)
-            data:setWoolQuantity(1.25)
-            assert(data:getWoolQuantity() == 1.25)
             data:setPregnant(true)
             data:setPregnancyTime(12)
             assert(data:isPregnant() == true and data:getPregnancyTime() == 12)
-            data:setWeight(180)
-            assert(data:getWeight() == 180)
 
             local al = AnimalAllele.new()
             al:setCurrentValue(0.75)

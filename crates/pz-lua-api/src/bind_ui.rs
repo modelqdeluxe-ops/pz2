@@ -146,7 +146,7 @@ fn draw_item_icon(c: &mut NativeCall<'_>) -> LuaResult<usize> {
     Ok(0)
 }
 
-fn tex_arg(c: &NativeCall<'_>, i: usize) -> Option<Texture> {
+pub(crate) fn tex_arg(c: &NativeCall<'_>, i: usize) -> Option<Texture> {
     match c.arg(i) {
         Value::Object(o) => o.as_any().downcast_ref::<LuaTexture>().map(LuaTexture::get),
         _ => None,

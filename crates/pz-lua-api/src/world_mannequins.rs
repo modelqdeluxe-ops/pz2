@@ -364,7 +364,8 @@ impl WornItemsInventoryHost for InventoryHost<'_> {
             .try_borrow_mut()
             .map_err(|_| borrowed("InventoryItem"))?
             .set_condition_no_sound(condition, owner.as_ref(), env.context());
-        env.outcome(item, crate::bind_items::ItemOutcome::Condition(out));
+        crate::bind_items::outcomes::worn_out(self.0, item, out)
+            .map_err(|e| ScriptError::new(format!("{e:?}")))?;
         Ok(())
     }
     fn add_item(&mut self, container: &ContainerRef, item: &ItemRef) -> WornInventoryResult {
@@ -566,7 +567,7 @@ fn initialize(
     Ok(())
 }
 
-mod moveable;
+pub(crate) mod moveable;
 pub(crate) use moveable::{create_moveable, install_item_source};
 
 /// Synchronize the visual state from the live worn owner, retaining completed

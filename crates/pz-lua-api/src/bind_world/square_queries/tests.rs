@@ -241,7 +241,8 @@ fn is_free_needs_a_solid_floor_without_solid_objects() {
     f.run("assert(a:isFree(false) == true)");
     f.square(|square| square.properties.set_flag(flags.solidtrans));
     f.run("assert(a:isFree(false) == false)");
-    f.run("local ok, err = pcall(a.isFree, a, true); assert(not ok and tostring(err):find('movingObjects'))");
+    // Counting who stands there changes nothing where nobody does.
+    f.run("assert(a:isFree(true) == false)");
 }
 
 #[test]

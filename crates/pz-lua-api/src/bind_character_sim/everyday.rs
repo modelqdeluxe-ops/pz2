@@ -789,7 +789,7 @@ fn knowledge(b: &ClassBuilder, p: &ClassBuilder) {
         let v = name.is_some_and(|n| {
             // `BaseCraftingLogic.getFavouriteModDataString(recipe)`.
             let mut o = chr.borrow_mut();
-            o.get_mod_data().get_str(&format!("craftFavourite:{n}")).truthy()
+            o.get_mod_data().get_str(&format!("recipeFavourite:{n}")).truthy()
         });
         Ok(c.push(v))
     });
@@ -1017,7 +1017,7 @@ fn body(b: &ClassBuilder) {
         let chr = chr_of(c)?;
         let v = character_value(&chr);
         with_ctx(c, &v, |ctx| {
-            chr.borrow_mut().add_blood_part(&shared_script_manager(), ctx, part, scratched, bitten, all);
+            chr.borrow_mut().add_blood_part(&shared_script_manager(), &crate::bind_characters::shared_characters().borrow(), ctx, part, scratched, bitten, all);
             Ok(())
         })?;
         Ok(0)

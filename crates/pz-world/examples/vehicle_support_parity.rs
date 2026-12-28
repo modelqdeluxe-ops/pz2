@@ -425,7 +425,7 @@ fn main() {
     let dict = WorldDictionary::load(&std::fs::read(save_dir.join("WorldDictionary.bin")).unwrap())
         .unwrap();
     let mut env = ScriptItems::new(&sm, dict, &names);
-    env.world_age_hours = world_age;
+    env.world_age_hours.set(world_age);
     env.blood_body_parts = save_tables.blood_body_parts;
     env.world_sprites = pz_world::save::items::moveable_sprites(&sprites);
     let jar = pz_classfile::Jar::open(game.join("projectzomboid.jar")).unwrap();

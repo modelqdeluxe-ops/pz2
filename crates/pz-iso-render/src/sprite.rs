@@ -70,6 +70,9 @@ pub struct SpriteCtx<'a> {
     /// The per-object render info being recorded, and the object drawn
     /// (`ObjectRenderInfo` for the picker); `None` records nothing.
     pub record: Option<crate::render_info::Recording<'a>>,
+    /// The world's age in hours when blood on walls is drawn (`None` with
+    /// the blood decals option at 0).
+    pub wall_blood: Option<f32>,
 }
 
 impl SpriteCtx<'_> {
@@ -504,14 +507,20 @@ pub enum WallTexRender {
     RightOnly,
 }
 
+/// `CutawayDraw::discard_value` of what hangs on a cut wall
+/// (`CutawayAttached`).
+pub const CUTAWAY_ATTACHED: f32 = 2.0;
+
 /// One `DoCutawayShader` draw: the stencil cell and the wall's depth preset.
+#[derive(Clone)]
 pub struct CutawayDraw {
     pub stencil: Texture,
     /// `setCutawayTexture(tex, x, y, w, h)`.
     pub region: [i32; 4],
     pub depth: Texture,
     pub tex_render: WallTexRender,
-    /// `discardValue` (1 for the wall, 0 for window-frame outlines).
+    /// `discardValue` (1 for the wall, 0 for window-frame outlines), or
+    /// [`CUTAWAY_ATTACHED`].
     pub discard_value: f32,
 }
 
@@ -545,6 +554,10 @@ pub fn render_cutaway(ctx: &mut SpriteCtx<'_>, d: &SpriteDraw<'_>, shaper: &Wall
     let col = crate::color::to_abgr(info.r, info.g, info.b, info.a);
     let q = cutaway_quad(tex0, t1, c.region, Some(t2), c.tex_render, sx, sy, col);
     let mut sprite = q.sprite;
+    if !d.main && (sprite.x[1] <= sprite.x[0] || sprite.y[2] <= sprite.y[0]) {
+        // It hangs on the other half of the wall, or above the cut.
+        return;
+    }
     if d.flip {
         sprite.flipped = true;
     }

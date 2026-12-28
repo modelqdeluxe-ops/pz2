@@ -500,7 +500,7 @@ fn main() {
     let assets = ItemAssets::load(game).unwrap();
     env.assets = Some(assets.clone());
     let world_age: f64 = kv["worldAge"].parse().unwrap();
-    env.world_age_hours = world_age;
+    env.world_age_hours.set(world_age);
     // Every script item, as `ScriptManager.FindItem` gives it.
     let mut scripts = HashMap::new();
     for rc in pz_scripts::objects::items::get_all_items(&sm) {

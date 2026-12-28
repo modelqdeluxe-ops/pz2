@@ -17,6 +17,11 @@ pub const CHUNK_COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Un
 pub enum Program {
     /// `default` for UI and screen-space sprites.
     Default,
+    /// `sdf`: a letter or a stamp on the map, whose texture says how far
+    /// each point is from its edge.
+    Distance,
+    /// `isocursor`, over the world on the screen.
+    Cursor,
     /// `glClear` as a quad.
     Clear,
     /// `default` with world depth (`chunkDepth + zDepth`).
@@ -321,12 +326,15 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
         Program::Surface(_) => (&programs.surface, &programs.seam_layout),
         Program::Particles(_) => (&programs.particles, &programs.sprite_layout),
         Program::WorldDefault | Program::Projected | Program::ProjectedDepth | Program::ProjectedF32 | Program::VboTriangles | Program::VboLines => (&programs.world_tile, &programs.sprite_layout),
-        Program::Default | Program::Clear | Program::FogCircle => (&programs.sprite, &programs.sprite_layout),
+        Program::Default | Program::Distance | Program::Clear | Program::FogCircle => (&programs.sprite, &programs.sprite_layout),
+        Program::Cursor => (&programs.sprite, &programs.tile_layout),
         Program::Screen => (&programs.screen, &programs.sprite_layout),
         Program::Fog => (&programs.fog, &programs.sprite_layout),
     };
     let (vs, fs) = match key.program {
         Program::Default => ("vs_main", "fs_main"),
+        Program::Distance => ("vs_distance", "fs_distance"),
+        Program::Cursor => ("vs_distance", "fs_cursor"),
         Program::Clear => ("vs_main", "fs_clear"),
         Program::FogCircle => ("vs_main", "fs_fog_circle"),
         Program::Fog => ("vs_fog", "fs_fog"),
@@ -368,7 +376,7 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
     ];
     let attributes: &[wgpu::VertexAttribute] = if matches!(key.program, Program::ProjectedF32 | Program::VboTriangles | Program::VboLines) {
         &f32_colour
-    } else if world {
+    } else if world || matches!(key.program, Program::Distance | Program::Cursor) {
         &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2]
     } else {
         &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4]

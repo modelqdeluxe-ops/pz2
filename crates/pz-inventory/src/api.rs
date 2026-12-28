@@ -369,7 +369,11 @@ impl InventoryItem {
 
     /// Port of `HandWeapon.getMaxDamage()`.
     pub fn get_max_damage(&self) -> f32 {
-        self.weapon().map_or(0.0, |w| w.max_damage)
+        let Some(w) = self.weapon() else { return 0.0 };
+        if w.max_damage > w.min_damage {
+            return w.min_damage + (w.max_damage - w.min_damage) * self.edge_multiplier();
+        }
+        w.max_damage
     }
 
     /// Port of `WeaponType.getWeaponType(HandWeapon)`, as the enum

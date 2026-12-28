@@ -1140,12 +1140,24 @@ impl MutationEnv<'_> {
         let Some(sq_owner) = self.cell.get_grid_square_mut(pos.0, pos.1, pos.2) else {
             return Ok(None);
         };
-        let (x, y, z) = (body.base.x.floor() as i32, body.base.y.floor() as i32, body.base.z.floor() as i32);
         let body = Rc::new(RefCell::new(body));
+        drop(sq_owner);
+        Ok(self.put_corpse_back(pos, &body)?.then_some(body))
+    }
+
+    /// The same for a corpse that had left the ground: it is the same one.
+    pub fn put_corpse_back(&mut self, pos: SquarePos, body: &DeadBodyRef) -> HostResult<bool> {
+        let Some(sq_owner) = self.cell.get_grid_square_mut(pos.0, pos.1, pos.2) else {
+            return Ok(false);
+        };
+        let (x, y, z) = {
+            let body = body.borrow();
+            (body.base.x.floor() as i32, body.base.y.floor() as i32, body.base.z.floor() as i32)
+        };
         sq_owner.borrow_mut().push_corpse(body.clone());
         crate::dead_body::corpse_count::corpse_added(self.cell, self.meta, x, y, z)?;
         self.invalidate_render(pos, dirty::CORPSE_ADDED);
-        Ok(Some(body))
+        Ok(true)
     }
 
     /// `removeCorpse(body, false)` in single player: the corpse at

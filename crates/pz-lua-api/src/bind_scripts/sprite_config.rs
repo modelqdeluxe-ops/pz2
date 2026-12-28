@@ -180,6 +180,40 @@ pub(crate) fn master_tile(sprite: &str) -> LuaResult<Option<([i32; 3], String)>>
     Ok(None)
 }
 
+/// A tile of a piece of furniture: where it is in it, and its sprite.
+pub(crate) type FaceTile = ([i32; 3], String);
+
+/// The side of its furniture that the tile `sprite` belongs to: the number of
+/// that side, where the tile is in it, and all the tiles of it.
+pub(crate) fn face_of_tile(sprite: &str) -> LuaResult<Option<(usize, [i32; 3], Vec<FaceTile>)>> {
+    let sprites = crate::bind_sprites::manager()?;
+    let info = sprites.try_borrow().map_err(|_| busy())?.sprite_configs.get(sprite).cloned();
+    let Some(info) = info else { return Ok(None) };
+    let sm = crate::bind_registry::shared_script_manager();
+    let Some(entity) = sm.get_script(ScriptType::Entity, &info.entity_name) else { return Ok(None) };
+    let entity = entity.downcast::<GameEntityScript>().ok_or_else(gone)?;
+    let entity = entity.borrow();
+    let Some(script) = entity.component::<SpriteConfigScript>(ComponentType::SpriteConfig) else { return Ok(None) };
+    for id in 0..16 {
+        let Some(face) = script.face(id) else { continue };
+        let mut tiles = Vec::new();
+        for z in 0..face.z_layers() {
+            for y in 0..face.total_height() {
+                for x in 0..face.total_width() {
+                    let tile = face.layer(z).and_then(|l| l.row(y as usize)).and_then(|r| r.tile(x as usize));
+                    if let Some(name) = tile.and_then(|t| t.tile_name()).filter(|n| !n.is_empty()) {
+                        tiles.push(([x, y, z as i32], name.to_string()));
+                    }
+                }
+            }
+        }
+        if let Some(here) = tiles.iter().find(|(_, name)| name == sprite).map(|(at, _)| *at) {
+            return Ok(Some((id, here, tiles)));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     let manager = expose_class(thread, MANAGER, Some("java.lang.Object"));
     HANDLES.with(|h| h.borrow_mut().clear());

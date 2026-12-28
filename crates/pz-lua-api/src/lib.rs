@@ -7,6 +7,7 @@
 //! Each exposed class gets a global table (statics, `new`, `class`) and a
 //! metatable in `Thread::class_metatables` keyed by its Java class name.
 
+pub mod animal_tracks;
 pub mod bind_animals;
 pub mod bind_animal_parts;
 pub mod bind_animal_migration;
@@ -74,6 +75,10 @@ pub mod item_picker;
 pub mod item_tooltip;
 pub mod live_animals;
 pub mod loot_respawn;
+/// The furniture that makes things by itself: the drying racks.
+pub mod machines {
+    pub use crate::bind_craft_recipe_manager::machine::{install_items, reset, step};
+}
 pub mod bind_iso_enums;
 pub mod bind_java_util;
 pub mod bind_misc;
@@ -167,8 +172,12 @@ pub mod session_reset;
 pub mod world_save;
 pub mod world_mannequins;
 pub mod character_dressup;
+/// What the machines of the map, the bombs and the lamps do by themselves.
+pub mod live_objects;
 pub mod lua_paths;
 pub mod lua_zombies;
+pub mod butchering;
+pub mod carrying;
 pub mod zombie_inventory;
 pub mod zombies_at_hand;
 pub mod timed_actions;
@@ -411,6 +420,7 @@ pub fn register_all(mgr: &mut LuaManager) {
     bind_spawn_debugger::register(&mut mgr.thread);
     bind_zombie::register_shared(&mut mgr.thread);
     lua_zombies::register(&mut mgr.thread);
+    carrying::register(&mut mgr.thread);
     lua_paths::register(&mut mgr.thread);
     bind_vehicles::register(&mut mgr.thread);
     bind_vehicle_manager::register(&mut mgr.thread);
@@ -451,6 +461,8 @@ pub fn register_all(mgr: &mut LuaManager) {
     bind_everyday_globals::register(mgr);
     bind_leftovers::register(&mut mgr.thread);
     bind_loose_ends::register(&mut mgr.thread);
+    butchering::register(&mut mgr.thread);
+    live_objects::register(&mut mgr.thread);
     bind_ui::install_event_sink(mgr.events.clone());
     bind_character_sim::install_event_sink(sink.clone());
     chat::install_event_sink(sink.clone());

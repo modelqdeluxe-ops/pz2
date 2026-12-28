@@ -23,6 +23,12 @@ pub(crate) fn install_item_source(game_dir: PathBuf, jar: Option<&pz_classfile::
     SOURCE.with(|slot| *slot.borrow_mut() = source);
 }
 
+/// The tables things are saved with, inside an item too.
+pub(crate) fn with_save_tables<R>(f: impl FnOnce(&SaveTables) -> R) -> Option<R> {
+    let source = SOURCE.with(|slot| slot.borrow().clone())?;
+    Some(f(&source.tables))
+}
+
 struct DetachedSave;
 impl SaveHooks for DetachedSave {
     fn mannequin_wear_item(&self, object: &IsoObjectRef, item: &ItemRef) -> SaveResult<()> {

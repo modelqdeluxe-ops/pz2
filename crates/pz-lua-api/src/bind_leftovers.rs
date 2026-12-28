@@ -8,7 +8,7 @@
 use crate::bind_dead_body::{dead_body_of, ISO_DEAD_BODY};
 use crate::bind_java_util::list_value;
 use crate::bind_world_object::borrowed;
-use crate::expose::{bool_arg, expose_class, int_arg, num_arg, ClassBuilder};
+use crate::expose::{bool_arg, expose_class, num_arg, ClassBuilder};
 use crate::item_tooltip::chr::call_or;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
 use pz_world::save::visual::IsoDeadBody;
@@ -31,7 +31,6 @@ fn dead_bodies(t: &mut Thread) {
         });
     };
     get("getDeathTime", |b| num(b.death_time));
-    get("isAnimalSkeleton", |b| (b.animal.is_some() && b.is_skeleton()).into());
     get("isCrawling", |b| b.crawling.into());
     get("isFakeDead", |b| b.fake_dead.into());
     get("isKilledByFall", |b| b.killed_by_fall.into());
@@ -39,13 +38,7 @@ fn dead_bodies(t: &mut Thread) {
     get("getReanimateTime", |b| num(b.reanimate_time));
     // `ObjectID.getObjectID()`: the number and its kind, packed.
     get("getObjectIDAsLong", |b| Value::Num(f64::from(b.object_id.0) * 256.0 + f64::from(b.object_id.1)));
-    get("getInvIcon", |b| {
-        let icon = Some(&b.skel_inv_icon).filter(|i| b.is_skeleton() && !i.is_empty());
-        icon.map(|i| Value::from(i.as_str())).unwrap_or_default()
-    });
     get("getPickUpSound", |_| Value::str("CorpsePickUp"));
-    // An animal gives its parts until it is a skeleton.
-    get("hasAnimalParts", |b| (b.animal.is_some() && !b.is_skeleton()).into());
     b.method("setCrawling", |c| {
         let v = bool_arg(c, 1);
         on(c, |b| b.crawling = v)?;
@@ -60,14 +53,6 @@ fn dead_bodies(t: &mut Thread) {
     // chunk raises it.
     b.method("reanimateNow", |c| {
         on(c, |b| b.reanimate_time = 0.001)?;
-        Ok(0)
-    });
-    b.method("changeRotStage", |c| {
-        let stage = int_arg(c, 1);
-        on(c, |b| {
-            b.zombie_rot_stage_at_death = stage;
-            b.animal_rot_stage_at_death = stage;
-        })?;
         Ok(0)
     });
     // The picture of a corpse is made again when its data changes.

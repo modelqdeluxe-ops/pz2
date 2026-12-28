@@ -409,7 +409,7 @@ fn main() -> Result<(), String> {
         .get("worldAge")
         .and_then(|s| s.parse().ok())
         .unwrap_or(0.0);
-    items_env.world_age_hours = world_age;
+    items_env.world_age_hours.set(world_age);
     let settings = SaveSettings {
         world_age_hours: world_age,
         ..Default::default()

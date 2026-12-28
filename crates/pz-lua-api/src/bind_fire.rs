@@ -30,6 +30,7 @@ pub const ISO_FIRE: &str = "zombie.iso.objects.IsoFire";
 thread_local! {
     static SHARED_FIRE_MANAGER: RefCell<Rc<RefCell<IsoFireManager>>> =
         RefCell::new(Rc::new(RefCell::new(IsoFireManager::new())));
+    static EVENTS: RefCell<Option<EventManager>> = const { RefCell::new(None) };
 }
 
 /// Shared [`IsoFireManager`] used by Lua `IsoFireManager.*` statics.
@@ -115,9 +116,114 @@ fn update_square_fire_flags(x: i32, y: i32, z: i32) {
     });
 }
 
+/// `IsoFireManager.StartFire(cell, square, true, energy)`, from Rust.
+pub(crate) fn light(thread: &mut Thread, (x, y, z): (i32, i32, i32), energy: i32) -> LuaResult<()> {
+    let events = EVENTS.with(|e| e.borrow().clone());
+    start_fire_on_square(thread, &events, true, x, y, z, energy, 0, false)?;
+    Ok(())
+}
+
+/// `IsoFireManager.StartSmoke(cell, square, true, energy, life)`, from Rust.
+pub(crate) fn smoke(thread: &mut Thread, (x, y, z): (i32, i32, i32), energy: i32, life: i32) -> LuaResult<()> {
+    let events = EVENTS.with(|e| e.borrow().clone());
+    start_fire_on_square(thread, &events, true, x, y, z, energy, life, true)?;
+    Ok(())
+}
+
+/// `IsoFireManager.explode(cell, square, power)`: fires around `(x, y, z)`.
+pub(crate) fn explode(thread: &mut Thread, (gx, gy, gz): (i32, i32, i32), power: i32) -> LuaResult<()> {
+    let events = EVENTS.with(|e| e.borrow().clone());
+    let mut rand = LuaFireRand;
+    for dx in -2..=2 {
+        for dy in -2..=2 {
+            for dz in 0..=1 {
+                if rand.next(100) >= power {
+                    continue;
+                }
+                let energy = rand.next_range(100, 250i32.saturating_add(power).max(101));
+                start_fire_on_square(thread, &events, true, gx + dx, gy + dy, gz + dz, energy, 0, false)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+thread_local! {
+    static BURNS: RefCell<Vec<(i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Leaves `IsoGridSquare.Burn()` of a square for the engine's next fire
+/// update, which has all it takes at hand.
+pub(crate) fn burn_later(at: (i32, i32, i32)) {
+    BURNS.with(|b| b.borrow_mut().push(at));
+}
+
+/// The squares to burn, once.
+pub fn take_burns() -> Vec<(i32, i32, i32)> {
+    BURNS.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
+/// Runs `f` on the smoke of a square, if there is any.
+fn with_smoke<R>((x, y, z): (i32, i32, i32), f: impl FnOnce(&mut IsoFire) -> R) -> Option<R> {
+    with_world(|w| {
+        let sq = w.cell.as_mut()?.get_grid_square(x, y, z)?;
+        let sq = sq.try_borrow().ok()?;
+        for o in &sq.objects {
+            let handle = o.ref_handle();
+            let Ok(mut o) = handle.try_borrow_mut() else { continue };
+            if let ObjectKind::Fire(fire) = &mut o.kind {
+                if fire.smoke {
+                    return Some(f(fire));
+                }
+                return None;
+            }
+        }
+        None
+    })
+}
+
+/// Whether there is smoke there.
+pub(crate) fn smokes(at: (i32, i32, i32)) -> bool {
+    with_smoke(at, |_| ()).is_some()
+}
+
+/// A smoke bomb still going feeds the smoke of a square.
+pub(crate) fn keep_smoke(at: (i32, i32, i32)) {
+    with_smoke(at, |fire| {
+        fire.energy = 40;
+        fire.life = LuaFireRand.next_range(800, 3000) / 5;
+        fire.life_stage = 4;
+        fire.life_stage_duration = fire.life / 4;
+        fire.life_stage_timer = fire.life_stage_duration;
+    });
+}
+
+/// `IsoFire.CanAddFire` and `CanAddSmoke`: not on water, nor where it burns
+/// already, nor on what does not burn unless `anywhere`.
+fn takes_fire((x, y, z): (i32, i32, i32), anywhere: bool) -> bool {
+    let Some((flags, water, burnt)) = crate::bind_sprites::manager().ok().and_then(|s| {
+        let s = s.try_borrow().ok()?;
+        let flags = pz_world::fire::manager::FireFlags::resolve(&s.tables).ok()?;
+        Some((flags, s.tables.flag.water, s.tables.flag.burntOut))
+    }) else {
+        return true;
+    };
+    with_world(|w| {
+        let Some(sq) = w.cell.as_mut().and_then(|c| c.get_grid_square(x, y, z)) else { return false };
+        let sq = sq.borrow();
+        !sq.objects.is_empty()
+            && !sq.has(water)
+            && !sq.has(flags.burning)
+            && !sq.has(flags.smoke)
+            && (anywhere || !sq.has(burnt) && !sq.has(flags.unflamable))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn start_fire_on_square(
     thread: &mut Thread,
     events: &Option<EventManager>,
+    anywhere: bool,
     x: i32,
     y: i32,
     z: i32,
@@ -125,7 +231,7 @@ fn start_fire_on_square(
     life: i32,
     is_smoke: bool,
 ) -> LuaResult<Option<IsoObjectRef>> {
-    if !is_smoke && energy <= 0 {
+    if !is_smoke && energy <= 0 || !takes_fire((x, y, z), anywhere) {
         return Ok(None);
     }
     let mut rand = LuaFireRand;
@@ -445,10 +551,10 @@ fn register_iso_fire_manager(thread: &mut Thread, events: Option<EventManager>) 
                 let Some((x, y, z)) = square_coords(&sq_val) else {
                     return Ok(0);
                 };
-                let _ignite_on_any = bool_arg(c, 2);
+                let anywhere = bool_arg(c, 2);
                 let energy = int_arg(c, 3);
                 let life = if c.nargs() >= 5 { int_arg(c, 4) } else { 0 };
-                let _ = start_fire_on_square(c.thread, &ev_start, x, y, z, energy, life, false)?;
+                let _ = start_fire_on_square(c.thread, &ev_start, anywhere, x, y, z, energy, life, false)?;
                 Ok(0)
             })),
         );
@@ -461,44 +567,21 @@ fn register_iso_fire_manager(thread: &mut Thread, events: Option<EventManager>) 
                 let Some((x, y, z)) = square_coords(&sq_val) else {
                     return Ok(0);
                 };
-                let _ignite_on_any = bool_arg(c, 2);
+                let anywhere = bool_arg(c, 2);
                 let energy = int_arg(c, 3);
                 let life = if c.nargs() >= 5 { int_arg(c, 4) } else { 0 };
-                let _ = start_fire_on_square(c.thread, &ev_smoke, x, y, z, energy, life, true)?;
+                let _ = start_fire_on_square(c.thread, &ev_smoke, anywhere, x, y, z, energy, life, true)?;
                 Ok(0)
             })),
         );
 
-        let ev_explode = events;
         t.set_str(
             "explode",
-            Value::Native(NativeFunction::new("IsoFireManager.explode", move |c| {
+            Value::Native(NativeFunction::new("IsoFireManager.explode", |c| {
                 let sq_val = c.arg(1);
-                let Some((gx, gy, gz)) = square_coords(&sq_val) else {
-                    return Ok(0);
-                };
-                let power = int_arg(c, 2);
-                let mut rand = LuaFireRand;
-                for dx in -2..=2 {
-                    for dy in -2..=2 {
-                        for dz in 0..=1 {
-                            let (x, y, z) = (gx + dx, gy + dy, gz + dz);
-                            if rand.next(100) >= power {
-                                continue;
-                            }
-                            let energy = rand.next_range(100, (250 + power).max(101));
-                            let _ = start_fire_on_square(
-                                c.thread,
-                                &ev_explode,
-                                x,
-                                y,
-                                z,
-                                energy,
-                                0,
-                                false,
-                            )?;
-                        }
-                    }
+                if let Some(at) = square_coords(&sq_val) {
+                    let power = int_arg(c, 2);
+                    explode(c.thread, at, power)?;
                 }
                 Ok(0)
             })),
@@ -574,6 +657,7 @@ fn register_iso_fire_manager(thread: &mut Thread, events: Option<EventManager>) 
 }
 
 pub fn register(thread: &mut Thread, events: Option<EventManager>) {
+    EVENTS.with(|e| *e.borrow_mut() = events.clone());
     register_iso_fire(thread);
     register_iso_fire_manager(thread, events);
 }
@@ -609,7 +693,10 @@ mod tests {
 
         let mut cell = IsoCell::default();
         let mut chunk = IsoChunk::new(1, 2);
-        chunk.set_square(2, 4, 0, Some(IsoGridSquare::new(10, 20, 0).into()));
+        // Only a square with something on it burns: its floor.
+        let mut square = IsoGridSquare::new(10, 20, 0);
+        square.objects.push(IsoObject::new(0, ObjectKind::Object, None).into());
+        chunk.set_square(2, 4, 0, Some(square.into()));
         cell.chunks.insert((1, 2), chunk);
         crate::bind_world::set_cell(Some(cell));
 

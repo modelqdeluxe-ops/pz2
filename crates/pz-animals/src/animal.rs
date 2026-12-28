@@ -54,6 +54,8 @@ pub struct Animal {
     pub stress_level: f32,
     /// `getAnimalVisual().getSkinTextureName()`.
     pub skin_texture_name: Option<String>,
+    /// `AnimalVisual.animalRotStage`: -1 while it has nothing to rot.
+    pub rot_stage: i8,
     /// `animalZone.id` (most and least significant bits).
     pub animal_zone: Option<(i64, i64)>,
     pub move_forward_on_zone: bool,
@@ -139,6 +141,7 @@ impl Animal {
             full_genome: JHashMap::new(),
             stress_level: 0.0,
             skin_texture_name: None,
+            rot_stage: -1,
             animal_zone: None,
             move_forward_on_zone: false,
             egg_timer_in_hutch: 0,

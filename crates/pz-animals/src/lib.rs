@@ -16,6 +16,7 @@ pub mod definitions;
 pub mod env;
 pub mod genome;
 pub mod java;
+pub mod look;
 pub mod lua;
 pub mod migration;
 pub mod parts;

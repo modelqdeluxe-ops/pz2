@@ -198,7 +198,7 @@ pub fn generator_constructed() -> crate::save::io::SaveResult<()> {
 }
 
 impl GeneratorPowerRange {
-    fn reaches(self, g: (i32, i32, i32), x: i32, y: i32, z: i32) -> bool {
+    pub fn reaches(self, g: (i32, i32, i32), x: i32, y: i32, z: i32) -> bool {
         let min_z = MIN_LEVEL.max(g.2.wrapping_sub(self.vertical));
         let max_z = MAX_LEVEL.min(g.2.wrapping_add(self.vertical));
         if z < min_z || z > max_z {

@@ -33,21 +33,13 @@ pub struct Vert {
     pub color: [f32; 4],
 }
 
-/// What a run samples.
-#[derive(Clone, Debug)]
-pub enum RunTexture {
-    Texture(Texture),
-    /// An image-pyramid tile, by (pyramid key, x, y, z).
-    Tile(std::rc::Rc<str>, i32, i32, i32),
-}
-
 /// A finished run (`startRun` ... `endRun`).
 #[derive(Clone, Debug)]
 pub struct Run {
     pub prim: Prim,
     pub polygon_mode: PolygonMode,
     pub line_width: f32,
-    pub texture: Option<RunTexture>,
+    pub texture: Option<Texture>,
     /// `setMinMagFilters(GL_NEAREST, GL_NEAREST)`.
     pub nearest: bool,
     /// `GL_REPEAT` wrapping (`drawTextureTiled`).
@@ -85,7 +77,7 @@ impl Vbo {
     pub fn set_line_width(&mut self, w: f32) {
         self.run().line_width = w;
     }
-    pub fn set_texture(&mut self, t: RunTexture) {
+    pub fn set_texture(&mut self, t: Texture) {
         self.run().texture = Some(t);
     }
     pub fn set_nearest(&mut self) {

@@ -1926,7 +1926,7 @@ impl IsoWorld {
         };
         let items: &dyn pz_world::save::items::ItemRegistry = self
             .items
-            .as_ref()
+            .as_deref()
             .map(|i| i as &dyn pz_world::save::items::ItemRegistry)
             .unwrap_or(&pz_world::save::items::AllItems);
         let sprites = sp_rc.borrow();
@@ -1969,7 +1969,7 @@ impl IsoWorld {
             let save_tables = self.save_tables.clone();
             let items: &dyn pz_world::save::items::ItemRegistry = self
                 .items
-                .as_ref()
+                .as_deref()
                 .map(|i| i as &dyn pz_world::save::items::ItemRegistry)
                 .unwrap_or(&pz_world::save::items::AllItems);
             let save_settings = pz_world::save::SaveSettings::default();
@@ -2018,7 +2018,7 @@ impl IsoWorld {
         {
             let items: &dyn pz_world::save::items::ItemRegistry = self
                 .items
-                .as_ref()
+                .as_deref()
                 .map(|i| i as &dyn pz_world::save::items::ItemRegistry)
                 .unwrap_or(&pz_world::save::items::AllItems);
             let sprites = sp_rc.borrow();

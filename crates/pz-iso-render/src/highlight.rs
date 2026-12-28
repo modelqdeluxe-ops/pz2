@@ -55,6 +55,7 @@ pub fn render(
         out,
         highlight_pass: true,
         record: None,
+        wall_blood: None,
     };
     for sq in squares {
         for (index, obj) in sq.objects.iter().enumerate() {

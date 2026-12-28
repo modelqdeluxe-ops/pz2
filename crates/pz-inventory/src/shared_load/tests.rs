@@ -653,8 +653,7 @@ fn nested_texture_provider_runs_without_parent_item_or_container_guards_and_keep
 }
 
 #[test]
-fn actual_bag_capacity_defaults_survive_constructor_failure_and_warning_stops_before_child_publication(
-) {
+fn actual_bag_capacity_defaults_survive_constructor_failure_and_a_large_one_is_made() {
     let _restore = Restore::new();
     let mut uncaptured = ItemTemplate::new(ItemClass::Container, "Base", "Uncaptured");
     uncaptured.capacity = 17;
@@ -676,27 +675,18 @@ fn actual_bag_capacity_defaults_survive_constructor_failure_and_warning_stops_be
     let mut too_large = (*template(ItemClass::Container, "Large")).clone();
     too_large.capacity = 100;
     too_large.weight_reduction = 73;
-    let failure =
-        crate::env::create_from_template_ref(&Env(vec![]), Rc::new(too_large), 1).unwrap_err();
-    assert!(matches!(
-        &failure.error,
-        RuntimeHostError::Unsupported {
-            operation: "native bag capacity identity warning",
-            ..
-        }
-    ));
-    let receiver = failure.item.as_ref().unwrap();
-    let body = receiver.borrow();
+    // It is made all the same.
+    let bag = crate::env::create_from_template_ref(&Env(vec![]), Rc::new(too_large), 1).map_err(|_| "bag").unwrap();
+    let body = bag.borrow();
     let ItemKind::Container(data) = &body.kind else {
         unreachable!()
     };
-    assert_eq!(data.capacity, 100);
-    assert_eq!(data.weight_reduction, 0);
-    assert_eq!(data.container.borrow().capacity, 50);
-    assert_eq!(body.item_capacity, 100.0);
+    assert_eq!((data.capacity, data.weight_reduction), (100, 73));
+    assert_eq!(data.container.borrow().capacity, 100);
+    // `ItemCapacity` of the script, which has none.
+    assert_eq!(body.item_capacity, -1.0);
     drop(body);
-    break_graph(&child(receiver));
-    let _ = failure.into_error_and_retire();
+    break_graph(&child(&bag));
 }
 
 #[test]

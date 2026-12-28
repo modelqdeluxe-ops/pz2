@@ -926,6 +926,8 @@ impl WorldRender {
             .try_borrow()
             .map_or(true, |c| c.get_option_high_res_placed_items());
         let max_zoom_is_one = pz_iso_render::item_atlas::max_zoom_is_one(high_res, v.zoom);
+        // Bombs on the ground, and what has been thrown and is in the air.
+        let mut loose = pz_lua_api::live_objects::in_the_air();
         for sq_owner in squares {
             let Ok(sq) = sq_owner.try_borrow() else {
                 continue;
@@ -941,6 +943,13 @@ impl WorldRender {
                 let Ok(obj) = obj_slot.try_borrow() else {
                     continue;
                 };
+                if matches!(obj.kind, pz_world::objects::ObjectKind::Trap(_)) {
+                    drop(obj);
+                    if let Some(item) = pz_lua_api::live_objects::trap_item(&obj_slot.ref_handle()) {
+                        loose.push((item, [sx as f32 + 0.5, sy as f32 + 0.5, sz as f32]));
+                    }
+                    continue;
+                }
                 let pz_world::objects::ObjectKind::WorldInventory(floor_obj) = &obj.kind
                 else {
                     continue;
@@ -983,6 +992,19 @@ impl WorldRender {
                         eprintln!("ERROR: IsoWorldInventoryObject.render: {e}");
                     }
                 }
+            }
+        }
+        let nothing = pz_inventory::item_components::ItemComponents::default();
+        for (item, [x, y, z]) in loose {
+            let (sx, sy, sz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+            let rgb = self.lighting.square_light(p, sx, sy, sz).map_or([v.climate.climate.ambient; 3], |l| {
+                let c = pz_iso_render::models::interpolate_light(&l.vert_light, x - sx as f32, y - sy as f32);
+                [c.r, c.g, c.b]
+            });
+            let at = pz_iso_render::item_atlas::ItemPlacement { x, y, z, carpet: false, rgb, alpha: 1.0 };
+            match models.render_world_item(&item, &nothing, &at, cam, max_zoom_is_one) {
+                Ok(draws) => objects.items.extend(draws),
+                Err(e) => eprintln!("ERROR: IsoTrap.render: {e}"),
             }
         }
     }
@@ -1269,6 +1291,7 @@ impl WorldRender {
                 }
             }
             objects.moving.extend(animals.iter().filter_map(|a| draw(&a.borrow())));
+            crate::gore::draw_bits(&cam, &mut objects.items);
             // Port extension: the 3D view draws no corpses, and its frame
             // does not carry the atlas jobs, so it must not make atlas
             // entries ready.
@@ -1508,6 +1531,7 @@ impl WorldRender {
             if v.player == 0 {
                 crate::world_extras::draw_ghosts(&cam, out);
             }
+            crate::gore::draw_tracers(&cam, out);
             let iso_markers = pz_lua_api::hud::iso_markers::snapshot();
             if !iso_markers.is_empty() {
                 let mut markers = pz_iso_render::markers::MarkersFrame {
@@ -2061,6 +2085,9 @@ impl IsoWorld {
             r.lighting.lighting_fps = pz_lua_api::bind_core::shared_core()
                 .try_borrow()
                 .map_or(r.lighting.lighting_fps, |c| c.performance.lighting_fps);
+            for light in crate::gore::take_lights() {
+                r.lighting.add_lamppost(light);
+            }
             r.lighting.begin_frame();
             // `currentCell.render()`.
             if view.player == 0 {

@@ -78,6 +78,7 @@ impl SquareMutationHooks for TileHooks {
             // The render highlight/outline pass reads the geometry snapshot.
             // Its retained square is refreshed as soon as detach finishes.
             WorldCall::UnregisterHighlight => {}
+            WorldCall::ButcherHookAnimal => pz_lua_api::live_objects::hook_leaves(&obj),
             // What the rest would tell keeps no list of the objects of its
             // own: lamps and room switches are looked for again in a chunk
             // that changed, and so are hearths and their heat; a radio's

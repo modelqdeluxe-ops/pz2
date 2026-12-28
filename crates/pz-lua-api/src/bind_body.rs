@@ -26,7 +26,7 @@
 use crate::bind_body_damage::{enum_arg, BODY_PART_TYPE_CLASS};
 use crate::bind_character_sim::{character_value, chr_of, with_ctx, LuaGameCharacterRef, ISO_GAME_CHARACTER_CLASS};
 use crate::bind_characters::shared_characters;
-use crate::bind_items::{item_env, ItemOutcome, ItemRef, LuaInventoryItem, INVENTORY_ITEM_CLASS};
+use crate::bind_items::{item_env, ItemRef, LuaInventoryItem, INVENTORY_ITEM_CLASS};
 use crate::bind_java_util::JavaList;
 use crate::bind_registry::{java_error, shared_script_manager};
 use crate::expose::{bool_arg, enum_value, expose_class, int_arg, num_arg, str_arg, with_this};
@@ -786,7 +786,14 @@ fn register_body_damage(thread: &mut Thread, sm: &Rc<ScriptManager>, chars: &Rc<
         let chars = k.borrow();
         let out = run(c, &chr, |ch, ctx| ch.just_took_pill(&s, &chars, ctx, &mut pill.borrow_mut(), holder.as_ref()))?;
         drop(chars);
-        env.outcome(&pill, ItemOutcome::Use(Box::new(out)));
+        let on_eat = pill.borrow().get_on_eat().map(str::to_string);
+        if let Some(name) = on_eat.filter(|n| !n.is_empty()) {
+            let f = crate::bind_item_container::function_object(c.thread, &name);
+            if !f.is_nil() {
+                c.thread.call1(&f, &[args[1].clone(), character_value(&chr)])?;
+            }
+        }
+        crate::bind_items::outcomes::used(c.thread, &pill, out)?;
         Ok(0)
     });
     let s = sm.clone();

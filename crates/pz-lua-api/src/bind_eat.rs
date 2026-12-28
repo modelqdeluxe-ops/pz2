@@ -16,7 +16,7 @@ pub use footsteps::step_parameters;
 
 use crate::bind_character_sim::{character_value, chr_of, with_ctx, LuaGameCharacterRef, ISO_GAME_CHARACTER_CLASS};
 use crate::bind_characters::shared_characters;
-use crate::bind_items::{item_arg, item_env, ItemOutcome};
+use crate::bind_items::{item_arg, item_env};
 use crate::expose::{bool_arg, expose_class, num_arg, str_arg, with_this};
 use pz_kahlua::value::LuaObject;
 use pz_kahlua::{LuaResult, NativeCall, Thread, Value};
@@ -334,7 +334,7 @@ pub fn register_shared(thread: &mut Thread) {
             if used.is_none() {
                 let owner = e.owner(&item);
                 let out = item.borrow_mut().use_with(false, false, false, owner.as_ref(), e.context());
-                e.outcome(&item, ItemOutcome::Use(Box::new(out)));
+                crate::bind_items::outcomes::used(c.thread, &item, out)?;
             }
             return Ok(c.push(true));
         }

@@ -43,10 +43,13 @@ Lo que ha dicho siempre:
   repositorio es **público**. Lo local va en `local/`, que git ignora. Los `.lua` y `.png` también están ignorados a propósito.
 - La copia del juego del dueño es **solo para probar aquí**: ni al repositorio ni al launcher. El enlace a su Drive no se
   escribe en ningún archivo; pídeselo a él.
-- Hasta ahora no se ha decompilado nada: se mira cómo se comporta el original desde fuera, y los nombres y las firmas salen
-  de los stubs públicos ([Umbrella](https://github.com/PZ-Umbrella/Umbrella) y
-  [JavaDocs](https://github.com/demiurgequantified/ProjectZomboidJavaDocs)). Sigue igual.
-- Del sonido, lo mismo: nuestros efectos se escribieron midiendo. Los guiones con los que se midió FMOD y lo que sacaron
+- **El motor original se lee, no se copia.** Desde el 28 de diciembre de 2026 el dueño ha pedido decompilar su copia para
+  ver el comportamiento exacto en vez de deducirlo. Lo decompilado vive fuera del repositorio (`$T/ref/java`), no se sube
+  nunca, y el código de Rust se escribe aquí, a nuestra manera. Los nombres y las firmas públicas siguen en
+  [Umbrella](https://github.com/PZ-Umbrella/Umbrella) y
+  [JavaDocs](https://github.com/demiurgequantified/ProjectZomboidJavaDocs).
+- El juego no se distribuye ni se hace jugable sin tener la copia, y esto no se vende: es lo que piden sus condiciones.
+- Del sonido: nuestros efectos se escribieron midiendo. Los guiones con los que se midió FMOD y lo que sacaron
   no se suben (`crates/pz-audio/FORMAT.md`).
 - No copies código de Majestic/Horizon (`launch`, LGPL) ni de ffmpeg.
 - Se pidió acceso al repositorio `Rbg4445/knoxide` y se denegó: no lo leas por ningún otro camino.

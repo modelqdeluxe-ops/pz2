@@ -11,7 +11,7 @@ use pz_iso_render::frame::ChunkInput;
 use pz_iso_render::grid::{ChunkTable, SquareGrid};
 use pz_iso_render::puddles::{puddles_dir, PuddleSquare, PuddlesGeometry};
 use pz_iso_render::world::{
-    AttachedSprite, BuildingId, SeamNeighbours, SlopeDir, SquareCutawayInfo,
+    AttachedSprite, BuildingId, SeamNeighbours, SlopeDir, SquareCutawayInfo, WallBlood,
 };
 use pz_iso_render::blood::{ChunkBlood, FloorBloodSplat};
 use pz_iso_render::{CutawayWorld, ObjectKind, RenderObject, RenderSquare};
@@ -89,7 +89,9 @@ pub fn render_square(
             pz_world::ObjectKind::Door(d) => ObjectKind::Door { open: d.open },
             pz_world::ObjectKind::Window(win) => ObjectKind::Window { north: win.north },
             pz_world::ObjectKind::Tree(_) => ObjectKind::Tree,
+            // A bomb is drawn as the item it is.
             pz_world::ObjectKind::WorldInventory(_) => ObjectKind::WorldInventory,
+            pz_world::ObjectKind::Trap(t) if t.weapon.is_some() => ObjectKind::WorldInventory,
             _ => ObjectKind::Plain,
         };
         let world_item = kind == ObjectKind::WorldInventory;
@@ -141,6 +143,11 @@ pub fn render_square(
                     sprite: cache.get(w.sprites, attached.sprite, tex),
                     alpha: attached.alpha,
                 });
+            }
+            for splat in o.wall_blood_splats.iter().flatten() {
+                if let Some(index) = splat.sprite.filter(|i| w.sprites.sprites.get(*i).is_some()) {
+                    ro.wall_blood.push(WallBlood { sprite: cache.get(w.sprites, index, tex), world_age: splat.world_age });
+                }
             }
             // `overlaySprite`, by name. TODO(port): names saved as
             // `WorldDictionary` ids.
@@ -444,15 +451,7 @@ impl RenderWorld {
                 splats: saved
                     .floor_blood_splats
                     .iter()
-                    .map(|b| FloorBloodSplat {
-                        x: b.x,
-                        y: b.y,
-                        z: b.z,
-                        kind: i32::from(b.kind),
-                        world_age: b.world_age,
-                        index: i32::from(b.index),
-                        fade: 0,
-                    })
+                    .map(floor_splat)
                     .collect(),
                 next_splat_index: saved.next_splat_index,
             },
@@ -491,6 +490,7 @@ impl RenderWorld {
         }
         self.water_changed(wx, wy);
         self.changed(wx, wy);
+        self.look_at_floor_blood(w, wx, wy);
         let Some(sq_owner) = w.cell.get_grid_square(x, y, z) else {
             self.squares.remove(&(x, y, z));
             return Ok(());
@@ -649,7 +649,31 @@ impl RenderWorld {
     }
 }
 
+fn floor_splat(b: &pz_world::chunk::FloorBloodSplat) -> FloorBloodSplat {
+    FloorBloodSplat {
+        x: b.x,
+        y: b.y,
+        z: b.z,
+        kind: i32::from(b.kind),
+        world_age: b.world_age,
+        index: i32::from(b.index),
+        fade: 0,
+    }
+}
+
 impl RenderWorld {
+    /// Somebody may have mopped: the floor of chunk `(wx, wy)` keeps the
+    /// splats the world has.
+    fn look_at_floor_blood(&mut self, w: &WorldView<'_>, wx: i32, wy: i32) {
+        let (Some(ours), Some(chunk)) = (self.blood.get_mut(&(wx, wy)), w.cell.chunks.get(&(wx, wy))) else { return };
+        let now = &chunk.saved.floor_blood_splats;
+        if ours.splats.len() <= now.len() {
+            return;
+        }
+        ours.splats = now.iter().map(floor_splat).collect();
+        ours.fade.get_mut().clear();
+    }
+
     /// `IsoChunk.addBloodSplat` on the renderer's copy of chunk `(wx, wy)`
     /// after the world chunk kept the splat (its square's solid floor was
     /// tested there): the splat pushed out of a full queue starts fading

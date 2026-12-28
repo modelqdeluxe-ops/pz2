@@ -6,7 +6,7 @@
 //!
 //! Not exposed yet: members taking characters, players or inventory items
 //! (`canUseItem`, `canOutputItem`, `OnTestItem`, `hasRecipeAtHand`,
-//! `isFavourite`, `addXP`, `hasPlayerLearned`, `canResearch`,
+//! `addXP`, `hasPlayerLearned`,
 //! `checkMetaRecipe`, `checkAutoLearn*Skills`, `getHighestRelevantSkill*`,
 //! `canBenefitFromRecipeAtHand`, `validateBenefitFromRecipeAtHand`,
 //! `generateDebugText`, `getFavouriteModDataString`,
@@ -260,6 +260,23 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     get(&b, "isCanBeDoneFromFloor", |r: &CraftRecipe| r.is_can_be_done_from_floor());
     get(&b, "isAnySurfaceCraft", |r: &CraftRecipe| r.is_any_surface_craft());
     get(&b, "cannotBeResearched", |r: &CraftRecipe| r.cannot_be_researched());
+    // `canResearch(chr, blacklistKnown = true)`.
+    let scripts = sm.clone();
+    method(&b, "canResearch", move |c, h| {
+        let (chr, new) = (c.arg(1), c.nargs() < 3 || bool_arg(c, 2));
+        if chr.is_nil() {
+            return Ok(false.into_lua());
+        }
+        let v = crate::bind_character_sim::with_recipe_knowledge(c, &chr, &scripts, |k| {
+            h.write(|r: &mut CraftRecipe| super::item_recipes::can_research(r, k, new))?
+        })?;
+        Ok(v.into_lua())
+    });
+    method(&b, "isFavourite", |c, h| {
+        let chr = c.arg(1);
+        let name = h.read(|r: &CraftRecipe| r.name().map(str::to_string))?.unwrap_or_default();
+        Ok(super::item::is_favourite_recipe(c.thread, &chr, &name)?.into_lua())
+    });
     method(&b, "canBeResearched", |_, h| h.write(|r: &mut CraftRecipe| r.can_be_researched().into_lua()));
     method(&b, "canAlwaysBeResearched", |_, h| h.write(|r: &mut CraftRecipe| r.can_always_be_researched().into_lua()));
     method(&b, "getResearchSkillLevel", |_, h| h.write(|r: &mut CraftRecipe| r.get_research_skill_level().into_lua()));

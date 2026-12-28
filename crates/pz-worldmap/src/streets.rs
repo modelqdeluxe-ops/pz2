@@ -68,37 +68,134 @@ pub fn read(xml: &str) -> Result<Vec<Street>, quick_xml::Error> {
     }
 }
 
-/// Where a name goes on the screen: its middle and the direction it reads
-/// in (of length 1, never upside down).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NamePlace {
-    pub x: f32,
-    pub y: f32,
-    pub along: (f32, f32),
+/// Where a name goes: along the street from some point of it, in the
+/// direction it reads.
+#[derive(Clone, Debug)]
+pub struct Path {
+    line: Vec<(f32, f32)>,
+    from: f32,
 }
 
-/// The places for a name `long` pixels long on a street drawn through
-/// `line`: on each straight stretch it fits in, again every `every` pixels.
-pub fn name_places(line: &[(f32, f32)], long: f32, every: f32) -> Vec<NamePlace> {
-    let mut places = Vec::new();
+impl Path {
+    /// The point `far` pixels into the name and the way the street goes
+    /// there (of length 1).
+    pub fn at(&self, far: f32) -> ((f32, f32), (f32, f32)) {
+        point_on(&self.line, self.from + far)
+    }
+
+    /// The other way, for a name `long` pixels long.
+    fn turned(&self, long: f32) -> Path {
+        let mut line = self.line.clone();
+        line.reverse();
+        Path { from: length(&line) - self.from - long, line }
+    }
+}
+
+fn length(line: &[(f32, f32)]) -> f32 {
+    line.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum()
+}
+
+/// The point `far` pixels along the line and the way it goes there. Before
+/// its start and past its end it goes on straight.
+fn point_on(line: &[(f32, f32)], far: f32) -> ((f32, f32), (f32, f32)) {
+    let mut left = far;
+    let mut on = (line.first().copied().unwrap_or_default(), (1.0, 0.0));
     for w in line.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
         let len = dx.hypot(dy);
-        if len < long * 1.1 || len <= 0.0 {
+        if len <= 0.0 {
             continue;
         }
-        let mut along = (dx / len, dy / len);
-        if along.0 < -1.0e-3 || along.0.abs() <= 1.0e-3 && along.1 > 0.0 {
-            along = (-along.0, -along.1);
+        let way = (dx / len, dy / len);
+        on = ((w[0].0 + way.0 * left, w[0].1 + way.1 * left), way);
+        if left <= len {
+            break;
         }
-        let n = (len / every.max(long * 2.0)).floor().max(1.0);
-        for i in 0..n as i32 {
-            let t = (i as f32 + 0.5) / n;
-            places.push(NamePlace { x: a.0 + dx * t, y: a.1 + dy * t, along });
+        left -= len;
+    }
+    on
+}
+
+/// The street names written on a window so far.
+pub struct Names {
+    window: (f32, f32),
+    /// Circles over what is written.
+    taken: Vec<(f32, f32, f32)>,
+}
+
+/// Least room between a name and the next on the same street, in pixels.
+const APART: f32 = 200.0;
+
+impl Names {
+    pub fn new(width: f32, height: f32) -> Self {
+        Names { window: (width, height), taken: Vec::new() }
+    }
+
+    /// The places for a name `long` pixels long on a street drawn through
+    /// `line`: in its middle, in the middle of each half, and so on while
+    /// they are far enough apart. `half` is half the height of the letters.
+    pub fn places(&mut self, line: Vec<(f32, f32)>, long: f32, half: f32) -> Vec<Path> {
+        let total = length(&line);
+        let mut places = Vec::new();
+        if long > 0.0 && half > 0.0 && long <= total {
+            self.halve(&line, (0.0, total), long, half, &mut places);
+        }
+        places
+    }
+
+    fn halve(&mut self, line: &[(f32, f32)], (from, to): (f32, f32), long: f32, half: f32, places: &mut Vec<Path>) {
+        let middle = (from + to) / 2.0;
+        let (x, y) = point_on(line, middle).0;
+        let r = long / 2.0;
+        let seen = x - r < self.window.0 && x + r > 0.0 && y - r < self.window.1 && y + r > 0.0;
+        let mut there = false;
+        if seen {
+            let path = Path { line: line.to_vec(), from: middle - r };
+            if self.take(&path, long, half) {
+                there = true;
+                places.push(upright(path, long));
+            }
+        }
+        // A name that found its place taken leaves its room to the next.
+        let kept = if seen && !there { 0.0 } else { r };
+        if middle - kept >= (from + middle) / 2.0 + r + APART {
+            self.halve(line, (from, middle), long, half, places);
+            self.halve(line, (middle, to), long, half, places);
         }
     }
-    places
+
+    /// Takes the ground under a name if no other is on it.
+    fn take(&mut self, path: &Path, long: f32, half: f32) -> bool {
+        let n = (long / half).ceil().clamp(1.0, 200.0) as usize;
+        let mine: Vec<_> = (0..=n)
+            .map(|i| {
+                let (x, y) = path.at(long * i as f32 / n as f32).0;
+                (x, y, half)
+            })
+            .collect();
+        let hits = |a: &(f32, f32, f32)| self.taken.iter().any(|b| (a.0 - b.0).hypot(a.1 - b.1) < a.2 + b.2);
+        if mine.iter().any(hits) {
+            return false;
+        }
+        self.taken.extend(mine);
+        true
+    }
+}
+
+/// The way along the street with fewer letters upside down. Straight up is
+/// one of those: names read downwards.
+fn upright(path: Path, long: f32) -> Path {
+    const LETTERS: i32 = 12;
+    let over = |p: &Path| {
+        (0..LETTERS)
+            .filter(|i| {
+                let way = p.at(long * (*i as f32 + 0.5) / LETTERS as f32).1;
+                way.0 < -1.0e-3 || way.0 <= 1.0e-3 && way.1 < 0.0
+            })
+            .count()
+    };
+    let turned = path.turned(long);
+    if over(&turned) < over(&path) { turned } else { path }
 }
 
 #[cfg(test)]
@@ -120,13 +217,31 @@ mod tests {
         assert!(s[0].may_show([100.0, 0.0, 200.0, 40.0]) && !s[0].may_show([111.0, 0.0, 200.0, 40.0]));
     }
 
+    fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
+    }
+
     #[test]
-    fn names_go_where_they_fit_and_read_left_to_right_or_upwards() {
-        assert!(name_places(&[(0.0, 0.0), (30.0, 0.0)], 40.0, 300.0).is_empty());
-        let back = name_places(&[(100.0, 0.0), (0.0, 0.0)], 40.0, 300.0);
-        assert_eq!(back, [NamePlace { x: 50.0, y: 0.0, along: (1.0, 0.0) }]);
-        let down = name_places(&[(0.0, 0.0), (0.0, 100.0)], 40.0, 300.0);
-        assert_eq!(down[0].along, (0.0, -1.0));
-        assert_eq!(name_places(&[(0.0, 0.0), (900.0, 0.0)], 40.0, 300.0).len(), 3);
+    fn names_go_where_they_fit_and_read_left_to_right_or_downwards() {
+        let mut n = Names::new(2000.0, 2000.0);
+        assert!(n.places(vec![(0.0, 0.0), (30.0, 0.0)], 40.0, 5.0).is_empty());
+        let back = n.places(vec![(100.0, 0.0), (0.0, 0.0)], 40.0, 5.0);
+        assert_eq!(back.len(), 1);
+        assert!(near(back[0].at(0.0).0, (30.0, 0.0)) && near(back[0].at(40.0).0, (70.0, 0.0)));
+        let up = n.places(vec![(500.0, 100.0), (500.0, 0.0)], 40.0, 5.0);
+        assert!(near(up[0].at(0.0).0, (500.0, 30.0)) && near(up[0].at(0.0).1, (0.0, 1.0)));
+        // Again and again along a long one.
+        assert_eq!(n.places(vec![(0.0, 900.0), (1000.0, 900.0)], 40.0, 5.0).len(), 3);
+    }
+
+    #[test]
+    fn a_name_bends_with_its_street_and_does_not_cross_another() {
+        let mut n = Names::new(500.0, 500.0);
+        let bent = n.places(vec![(100.0, 100.0), (150.0, 100.0), (150.0, 150.0)], 60.0, 5.0);
+        assert!(near(bent[0].at(10.0).1, (1.0, 0.0)) && near(bent[0].at(50.0).1, (0.0, 1.0)));
+        assert!(near(bent[0].at(50.0).0, (150.0, 120.0)));
+        assert!(n.places(vec![(120.0, 110.0), (180.0, 110.0)], 50.0, 5.0).is_empty());
+        // Out of the window nothing is written.
+        assert!(n.places(vec![(900.0, 0.0), (900.0, 100.0)], 50.0, 5.0).is_empty());
     }
 }

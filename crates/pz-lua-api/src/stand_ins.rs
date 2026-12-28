@@ -29,6 +29,8 @@ thread_local! {
     static CALLED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
+/// `PZ_HEADLESS_MISSING=file` writes the list of them all to that file.
+///
 /// `PZ_HEADLESS_NO_STAND_INS=1`: Lua sees `nil` where a member is missing, so
 /// a test script can ask an object for each of its members and list them.
 fn hidden() -> bool {
@@ -232,6 +234,50 @@ fn class_table(env: &TableRef, class: &str) -> TableRef {
     at
 }
 
+/// Whether an object of `class` has `name` here, its own or its parents'.
+fn has_method(thread: &Thread, class: &str, name: &str) -> bool {
+    let mut meta = thread.class_metatables.get_str(class);
+    for _ in 0..32 {
+        let Value::Table(m) = &meta else { return false };
+        let Value::Table(methods) = m.get_str("__index") else { return false };
+        if !methods.get_own(&Value::str(name)).is_nil() {
+            return true;
+        }
+        meta = methods.metatable().map_or(Value::Nil, Value::Table);
+    }
+    false
+}
+
+/// Every member the installed game gives Lua and this engine does not, a
+/// line each: the class, `global`, `static` or `method`, and the name.
+fn missing(thread: &Thread, game: &mut Game) -> String {
+    let mut lines = BTreeSet::new();
+    let env = thread.globals();
+    for (name, value) in &game.members(GLOBALS).statics {
+        if value.is_function() && env.get_own(&Value::str(name)).is_nil() {
+            lines.insert(format!("-\tglobal\t{name}\n"));
+        }
+    }
+    for class in game.exposed_by_the_game() {
+        let members = game.members(&class);
+        for name in members.methods.keys().filter(|n| !has_method(thread, &class, n)) {
+            lines.insert(format!("{class}\tmethod\t{name}\n"));
+        }
+        let mut at = Value::Table(env.clone());
+        for part in class.split(['.', '$']) {
+            at = at.as_table().map_or(Value::Nil, |t| t.get_own(&Value::str(part)));
+        }
+        let short = env.get_own(&Value::str(crate::expose::simple_name(&class)));
+        let has = |t: &Value, name: &str| t.as_table().is_some_and(|t| !t.get_own(&Value::str(name)).is_nil());
+        for name in members.statics.keys() {
+            if !has(&at, name) && !has(&short, name) {
+                lines.insert(format!("{class}\tstatic\t{name}\n"));
+            }
+        }
+    }
+    lines.into_iter().collect()
+}
+
 /// Fills what is missing of the classes and the globals exposed so far.
 pub fn install(thread: &mut Thread, jar: Jar) {
     // The screens go on without what this engine does not have; the engine
@@ -242,6 +288,12 @@ pub fn install(thread: &mut Thread, jar: Jar) {
         return;
     }
     let game = Rc::new(RefCell::new(Game { jar, classes: HashMap::new() }));
+    if let Some(path) = std::env::var_os("PZ_HEADLESS_MISSING") {
+        let list = missing(thread, &mut game.borrow_mut());
+        if let Err(e) = std::fs::write(&path, list) {
+            eprintln!("{}: {e}", path.to_string_lossy());
+        }
+    }
 
     let globals = game.borrow_mut().members(GLOBALS);
     let env = thread.globals().clone();

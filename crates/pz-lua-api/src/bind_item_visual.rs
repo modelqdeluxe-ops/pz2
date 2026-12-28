@@ -635,17 +635,7 @@ fn register_item_methods(thread: &mut Thread) {
         Ok(c.push(clothing_of(&item)?.is_some_and(|ci| ci.allow_random_tint)))
     });
     b.method("synchWithVisual", |c| {
-        let item = this_item(c)?;
-        let e = item_env();
-        let owner = e.owner(&item);
-        pz_inventory::item_texture::synch_with_visual_ref(
-            &item,
-            e.context().assets(),
-            owner.as_ref(),
-            e.visual_rng(),
-            &mut |m| e.rand_next(m),
-        )
-        .map_err(crate::bind_world_object::host_error)?;
+        synch_with_visual(&this_item(c)?)?;
         Ok(0)
     });
     b.method("canBeEquipped", |c| {
@@ -658,6 +648,20 @@ fn register_item_methods(thread: &mut Thread) {
         let v = item.borrow().custom_color;
         Ok(c.push(v))
     });
+}
+
+/// `item.synchWithVisual()`.
+pub fn synch_with_visual(item: &ItemRef) -> LuaResult<()> {
+    let e = item_env();
+    let owner = e.owner(item);
+    pz_inventory::item_texture::synch_with_visual_ref(
+        item,
+        e.context().assets(),
+        owner.as_ref(),
+        e.visual_rng(),
+        &mut |m| e.rand_next(m),
+    )
+    .map_err(crate::bind_world_object::host_error)
 }
 
 // ---- globals ----

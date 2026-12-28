@@ -128,3 +128,42 @@ fn player_corpse_copies_the_descriptor_with_a_zombie_voice() {
     assert!(p.items.inventory.borrow().items.is_empty());
     assert!(p.vars.died_body);
 }
+
+/// Picked up and put down elsewhere, it is the same corpse with its things.
+#[test]
+fn a_corpse_that_is_carried_is_the_same_one_when_it_lies_down() {
+    let (mut dead, shirt) = killed_zombie();
+    let mut placed = None;
+    dead.become_dead_body(5.5, |b| {
+        placed = Some(b);
+        true
+    })
+    .unwrap();
+    let body = std::rc::Rc::new(std::cell::RefCell::new(placed.unwrap()));
+
+    let (sm, mut chars) = body_fixture();
+    let group = chars.body_locations.get_group("Human").unwrap();
+    group.borrow_mut().get_or_create_location(Some(shirt.clone())).unwrap();
+    let mut z: GameCharacter<()> = GameCharacter::new(&sm, CharacterKind::Zombie);
+    z.init_worn_items(&sm, group);
+    z.rise_from_dead_body(&body).unwrap();
+    z.zombie.carried.body = Some(body.clone());
+
+    assert!(z.is_carried_body() && z.zombie.was_fake_dead);
+    assert_eq!((z.vars.x, z.vars.y, z.zombie.persistent_outfit_id), (12.25, 7.5, 77));
+    assert_keeps_its_items(&z);
+
+    z.put_at(20.5, 9.25, 1.0);
+    z.environment.fall_on_front = false;
+    let again = z.lie_down_again().unwrap();
+
+    assert!(std::rc::Rc::ptr_eq(&again, &body) && !z.is_carried_body());
+    let b = body.borrow();
+    assert_eq!((b.base.x, b.base.y, b.base.z, b.death_time), (20.5, 9.25, 1.0, 5.5));
+    assert!(!b.fall_on_front);
+    let runtime = b.runtime.as_ref().unwrap();
+    assert_eq!(runtime.worn.len(), 1);
+    let items: Vec<_> = runtime.container.borrow().items.iter().map(|i| i.borrow().id).collect();
+    assert_eq!(items, vec![3, 4]);
+    assert!(z.items.inventory.borrow().items.is_empty());
+}

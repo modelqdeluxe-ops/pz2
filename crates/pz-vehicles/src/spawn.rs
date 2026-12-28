@@ -136,6 +136,27 @@ pub fn add_from_checked_vehicles(v: &VehicleRef) {
     });
 }
 
+/// Whether no other vehicle is where `v` is, and from now on it is one of
+/// them (the end of `doSpawnedVehiclesInInvalidPosition(v)`).
+pub fn fits(v: &VehicleRef) -> bool {
+    let checked = CHECKED.with(|c| c.borrow().clone());
+    if checked.iter().any(|o| o.test_collision_with_vehicle(v)) {
+        return false;
+    }
+    add_from_checked_vehicles(v);
+    true
+}
+
+/// Puts a vehicle that is not in the world yet at a spot. Facing `dir` it is
+/// a little askew, as one that somebody parked (`addVehicleDebug`).
+pub fn put(v: &BaseVehicle, (x, y, z): (f32, f32, f32), dir: Option<IsoDirections>) {
+    if let Some(dir) = dir {
+        set_rotation(v, wrap_angle(dir_angle(dir) + std::f32::consts::PI + rand::next_float(-0.2, 0.2)));
+    }
+    v.set_position(x, y, z);
+    set_origin(v);
+}
+
 /// `IsoChunk.Reset()`.
 pub fn reset_checked_vehicles() {
     CHECKED.with(|c| c.borrow_mut().clear());
@@ -352,12 +373,7 @@ impl<'a> ChunkSpawner<'a> {
         if !self.world.vehicle_zone_at(x, y, z) && !self.world.is_outside(x, y, z) {
             return false;
         }
-        let checked = CHECKED.with(|c| c.borrow().clone());
-        if checked.iter().any(|o| o.test_collision_with_vehicle(v)) {
-            return false;
-        }
-        add_from_checked_vehicles(v);
-        true
+        fits(v)
     }
 
     /// `isGoodVehiclePos(vehicle, chunk)`.

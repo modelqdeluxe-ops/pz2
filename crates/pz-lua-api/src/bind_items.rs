@@ -27,6 +27,7 @@ pub(crate) mod deeds;
 mod from_script;
 mod native_item_code_on_create;
 mod on_create_callbacks;
+pub mod outcomes;
 #[cfg(test)]
 mod on_create_tests;
 pub(crate) mod on_create_data;
@@ -40,7 +41,7 @@ use crate::expose::{
     bool_arg, enum_value, expose_class, expose_enum, int_arg, num_arg, str_arg, with_this,
 };
 use pz_inventory::api::Offline;
-use pz_inventory::gameplay::{ConditionOutcome, ItemError, UseOutcome};
+use pz_inventory::gameplay::ItemError;
 use pz_inventory::item::ItemKind;
 use pz_inventory::visual::VisualRng;
 use pz_inventory::{InventoryItem, ItemAssets, ItemClass, ItemContext, ItemEnv, ItemOwner};
@@ -70,22 +71,12 @@ const WEAPON_TYPES: [&str; 10] = [
 /// A shared item (the original's object identity).
 pub type ItemRef = Rc<RefCell<InventoryItem>>;
 
-/// What an item's side effects did, for the installed environment.
-pub enum ItemOutcome {
-    Use(Box<UseOutcome>),
-    Condition(ConditionOutcome),
-}
-
 /// The holder and game state the item methods read from Lua; installed by
 /// the character simulation.
 pub trait ItemLuaEnv {
     fn context(&self) -> &dyn ItemContext;
     /// The item's holder (its container's parent).
     fn owner(&self, item: &ItemRef) -> Rc<dyn ItemOwner>;
-    /// Called after `Use`, `setCondition` and wetness updates with what
-    /// the container or character must do (add or remove items, play
-    /// sounds, call `OnBreak`).
-    fn outcome(&self, _item: &ItemRef, _o: ItemOutcome) {}
     /// `Rand.Next(bound)` (`RandStandard`), for item creation.
     fn rand_next(&self, bound: i32) -> i32 {
         pz_core::random::next(bound)
@@ -628,12 +619,15 @@ pub fn item_value(item: &ItemRef) -> Value {
     Value::Object(object)
 }
 
-/// `Key.setHighlightDoors(playerNum, item)`. The original un-highlights
-/// the doors it highlighted for `playerNum` and forgets its key; then, for
-/// a key that is not a padlock key, it highlights the doors within 20
-/// tiles of the player that the key opens. The port draws no object
-/// highlights, so there is nothing to un-highlight, and highlighting a
-/// key's doors is unsupported.
+thread_local! {
+    /// `Key.highlightDoor`: the doors painted for each local player.
+    static KEY_DOORS: RefCell<[Vec<pz_world::IsoObjectRef>; 4]> = RefCell::default();
+}
+
+/// `Key.setHighlightDoors(playerNum, item)`: the doors it painted for
+/// `playerNum` are not painted any more; then, for a key that is not a
+/// padlock's, those within 20 squares of the player that it opens and the
+/// player has seen a side of are.
 fn set_highlight_doors(c: &mut NativeCall<'_>) -> LuaResult<usize> {
     let player = int_arg(c, 0);
     let item = match c.arg(1) {
@@ -647,16 +641,38 @@ fn set_highlight_doors(c: &mut NativeCall<'_>) -> LuaResult<usize> {
             class: "java.lang.ArrayIndexOutOfBoundsException",
         });
     }
-    let opens_doors = item.is_some_and(|i| {
+    let key = item.and_then(|i| {
         let i = i.borrow();
         let digital = i.template.script.as_ref().is_some_and(|s| s.0.borrow().digital_padlock);
-        matches!(i.kind, ItemKind::Key { .. }) && !i.template.padlock && !digital
+        (matches!(i.kind, ItemKind::Key { .. }) && !i.template.padlock && !digital).then_some(i.key_id)
     });
-    if opens_doors {
-        return Err(crate::bind_world_object::unsupported(
-            "Key.setHighlightDoors: highlighting the doors a key opens (IsoObject.setHighlighted)",
-        ));
+    let paint = |door: &pz_world::IsoObjectRef, on: bool| {
+        if let Ok(mut body) = door.try_borrow_mut() {
+            body.outline.set_painted(Some(player as usize), on, false);
+        }
+        pz_world::object_slot::outline_changed(door);
+    };
+    let before = KEY_DOORS.with(|d| std::mem::take(&mut d.borrow_mut()[player as usize]));
+    before.iter().for_each(|door| paint(door, false));
+    let Some(key) = key else { return Ok(0) };
+    let Some(chr) = crate::bind_players::player(player as usize) else { return Ok(0) };
+    let at = {
+        let chr = chr.try_borrow().map_err(|_| crate::bind_world_object::borrowed("Key.setHighlightDoors player"))?;
+        (chr.vars.x.floor() as i32, chr.vars.y.floor() as i32, chr.vars.z.floor() as i32)
+    };
+    let seen = |p: (i32, i32, i32)| crate::bind_world::square_queries::square_lighting(player, p.0, p.1, p.2).vis & 1 != 0;
+    let mut doors = crate::bind_climb::with_query_world(|w| Ok(w.doors_with_key(at, 20, key)))?;
+    doors.retain(|(_, here, there)| seen(*here) || there.is_some_and(seen));
+    let c = crate::bind_core::shared_core().borrow_mut().get_object_highlited_color();
+    let colour = pz_world::objects::ObjectOutlineState::color_to_abgr(c.r, c.g, c.b, c.a);
+    let doors: Vec<_> = doors.into_iter().map(|(door, ..)| door).collect();
+    for door in &doors {
+        if let Ok(mut body) = door.try_borrow_mut() {
+            body.outline.paint[player as usize] = colour;
+        }
+        paint(door, true);
     }
+    KEY_DOORS.with(|d| d.borrow_mut()[player as usize] = doors);
     Ok(0)
 }
 
@@ -1418,14 +1434,14 @@ fn register_inventory_item(thread: &mut Thread) {
         } else {
             r.borrow_mut().set_condition(cond, o.as_ref(), ctx)
         };
-        e.outcome(&r, ItemOutcome::Condition(out));
+        outcomes::worn_out(c.thread, &r, out)?;
         Ok(Value::Nil)
     });
     envd!(b, "setConditionNoSound", |r, e, ctx, o, c| {
         let out = r
             .borrow_mut()
             .set_condition_no_sound(int_arg(c, 1), o.as_ref(), ctx);
-        e.outcome(&r, ItemOutcome::Condition(out));
+        outcomes::worn_out(c.thread, &r, out)?;
         Ok(Value::Nil)
     });
     let use_ = |name: &'static str| {
@@ -1437,14 +1453,15 @@ fn register_inventory_item(thread: &mut Thread) {
                 _ => (false, false, false),
             };
             let owner = e.owner(&r);
-            let out = r.borrow_mut().use_with(
-                crafting,
-                in_container,
-                sync,
-                owner.as_ref(),
-                e.context(),
-            );
-            e.outcome(&r, ItemOutcome::Use(Box::new(out)));
+            // `Clothing.Use(crafting, inContainer)` takes it off first.
+            let clothes = name == "Use" && c.nargs() == 3
+                && matches!(r.borrow().kind, ItemKind::Clothing(_) | ItemKind::AlarmClockClothing(..));
+            let out = if clothes {
+                r.borrow_mut().clothing_use(crafting, in_container, owner.as_ref(), e.context())
+            } else {
+                r.borrow_mut().use_with(crafting, in_container, sync, owner.as_ref(), e.context())
+            };
+            outcomes::used(c.thread, &r, out)?;
             Ok(0)
         }
     };
@@ -1569,12 +1586,12 @@ fn register_clothing(thread: &mut Thread) {
         let out = r
             .borrow_mut()
             .update_wetness_with(bool_arg(c, 1), o.as_ref(), ctx);
-        e.outcome(&r, ItemOutcome::Condition(out));
+        outcomes::worn_out(c.thread, &r, out)?;
         Ok(Value::Nil)
     });
-    envd!(b, "flushWetness", |r, e, ctx, o, _c| {
+    envd!(b, "flushWetness", |r, e, ctx, o, c| {
         let out = r.borrow_mut().flush_wetness(o.as_ref(), ctx);
-        e.outcome(&r, ItemOutcome::Condition(out));
+        outcomes::worn_out(c.thread, &r, out)?;
         Ok(Value::Nil)
     });
     envd!(b, "drainGasMask", |r, e, ctx, _o, c| {
@@ -2117,6 +2134,7 @@ pub fn register(thread: &mut Thread) {
     recipe_code_on_test::register(thread);
     deeds::register(thread);
     from_script::register(thread);
+    outcomes::register(thread);
     deeds::register_patch(thread);
 }
 
@@ -2234,7 +2252,8 @@ mod tests {
             Err((e, _)) => pz_kahlua::exec::java_value_of(&e),
             Ok(_) => String::new(),
         };
-        assert!(err(&mut thread, "Key.setHighlightDoors(0, key)").contains("Key.setHighlightDoors"));
+        // With nobody to see the doors, a key paints none.
+        run(&mut thread, "Key.setHighlightDoors(0, key)");
         assert!(err(&mut thread, "Key.setHighlightDoors(4, nil)").starts_with("Index 4 out of bounds for length 4"));
     }
 

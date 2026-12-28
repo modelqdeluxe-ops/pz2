@@ -55,7 +55,7 @@ impl<I: 'static> GameCharacter<I> {
             desc: None,
             visual: CorpseVisual::Animal {
                 skin_texture_name: a.skin_texture_name.clone().unwrap_or_default(),
-                rot_stage: 0,
+                rot_stage: a.rot_stage,
             },
             container: Some(container),
             worn_items: Vec::new(),
@@ -74,6 +74,7 @@ impl<I: 'static> GameCharacter<I> {
             fake_dead: false,
             ragdoll: None,
             burn_timer: 0.0,
+            runtime_mod_data: None,
             runtime: None,
         })
     }

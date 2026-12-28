@@ -442,16 +442,8 @@ fn corpse_branch_precedes_actual_renderer_borrow() {
         .unwrap()
         .borrow_mut()
         .add_world_inventory_item((2, 2, 0), &corpse, 0.2, 0.3, 0.0);
-    assert!(
-        matches!(
-            result,
-            Err(RuntimeHostError::Unsupported {
-                operation: "native corpse floor placement",
-                ..
-            })
-        ),
-        "corpse attempt is before supplied-drop render invalidation: {result:?}"
-    );
+    // It falls as a body and not as an item: `carrying` puts it down.
+    assert!(result.is_ok(), "{result:?}");
     assert_eq!(corpse.borrow().world_x_rotation, 27.0);
     assert!(with_world(|world| world.cell.as_mut().unwrap().take_retired_objects()).is_empty());
 }

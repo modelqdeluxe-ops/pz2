@@ -657,19 +657,13 @@ fn fluid_tooltip(cx: &Cx<'_>, fc: &FluidContainer, ctx: &dyn EntityContext, layo
     }
 }
 
-/// Read the actual nullable leaf, or explicitly decode an unowned archive
-/// for presentation. Never project a live null through the nonnullable DTO.
-fn durability_tooltip(
-    item: &ItemRef,
-    context: &dyn EntityContext,
-    layout: &mut Layout,
-) -> pz_kahlua::LuaResult<()> {
+/// The item's `Durability`: the actual nullable leaf, or an unowned archive
+/// explicitly decoded for presentation. Never projects a live null through
+/// the nonnullable DTO.
+fn durability(item: &InventoryItem, context: &dyn EntityContext) -> pz_kahlua::LuaResult<Option<pz_entity::RuntimeDurability>> {
     use pz_entity::{ComponentType, RuntimeDurability, RuntimeError};
     use pz_kahlua::LuaError;
-    let item = item
-        .try_borrow()
-        .map_err(|_| LuaError::runtime("InventoryItem is in use"))?;
-    let state = match item.components.get_ref(ComponentType::Durability) {
+    Ok(match item.components.get_ref(ComponentType::Durability) {
         Ok(Some(component)) => {
             let body = component
                 .try_borrow()
@@ -697,8 +691,31 @@ fn durability_tooltip(
             }
         }
         Err(error) => return Err(LuaError::runtime(error.to_string())),
+    })
+}
+
+/// `getDurabilityComponent().getMaterial()` by name; `None` without the
+/// component.
+pub fn made_of(item: &ItemRef) -> Option<String> {
+    let env = item_env();
+    let item = item.try_borrow().ok()?;
+    let state = durability(&item, env.entity()?).ok()??;
+    Some(state.material.map_or_else(String::new, |m| m.name().to_string()))
+}
+
+/// The Material row of [`durability`].
+fn durability_tooltip(
+    item: &ItemRef,
+    context: &dyn EntityContext,
+    layout: &mut Layout,
+) -> pz_kahlua::LuaResult<()> {
+    use pz_kahlua::LuaError;
+    let state = {
+        let item = item
+            .try_borrow()
+            .map_err(|_| LuaError::runtime("InventoryItem is in use"))?;
+        durability(&item, context)?
     };
-    drop(item);
     let Some(state) = state else {
         return Ok(());
     };

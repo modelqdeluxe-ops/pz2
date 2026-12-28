@@ -6,7 +6,7 @@
 use pz_render::{color_to_abgr, DrawCmd, Rgba, Sprite};
 use pz_ui::{with_ui, UiDrawCmd};
 use pz_worldmap::draw::MapDraw;
-use pz_worldmap::vbo::{PolygonMode, Prim, RunTexture, Vert};
+use pz_worldmap::vbo::{PolygonMode, Prim, Vert};
 
 /// The UI position of a scene vertex.
 fn project(d: &MapDraw, v: &Vert) -> [f32; 2] {
@@ -65,12 +65,7 @@ fn polygon_edge(
 pub fn lower(d: &MapDraw) -> Vec<UiDrawCmd> {
     let mut out = Vec::new();
     for run in &d.vbo.runs {
-        let texture = match &run.texture {
-            Some(RunTexture::Texture(t)) => Some(t.clone()),
-            // TODO(worldmap pyramids): pyramid tiles.
-            Some(RunTexture::Tile(..)) => continue,
-            None => None,
-        };
+        let texture = run.texture.clone();
         if texture.as_ref().is_some_and(|t| !t.ready) {
             continue;
         }
@@ -184,7 +179,7 @@ mod tests {
             vbo.set_polygon_mode(mode);
             vbo.start_run(Prim::Quads);
             if textured {
-                vbo.set_texture(RunTexture::Texture(texture.clone()));
+                vbo.set_texture(texture.clone());
             }
             if nearest {
                 vbo.set_nearest();
@@ -242,7 +237,7 @@ mod tests {
         vbo.start_run(Prim::Triangles);
         let mut texture = pz_render::Texture::empty("wire");
         texture.ready = true;
-        vbo.set_texture(RunTexture::Texture(texture));
+        vbo.set_texture(texture);
         vbo.element_uv(0.0, 0.0, 0.0, 0.2, 0.3, [1.0, 0.0, 0.0, 1.0]);
         vbo.element_uv(1.0, 0.0, 0.0, 0.6, 0.4, [0.0, 1.0, 0.0, 1.0]);
         vbo.element_uv(0.0, 1.0, 0.0, 0.8, 0.9, [0.0, 0.0, 1.0, 1.0]);

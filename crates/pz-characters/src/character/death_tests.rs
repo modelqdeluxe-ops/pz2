@@ -60,12 +60,12 @@ fn weapon_kill_plays_the_sound_then_splats_blood_and_giblets() {
 
     let events = ctx.events.borrow().clone();
     assert_eq!(events[0], format!("{:?}", SimEvent::PlaySound("HeadSmash".into())));
-    assert_eq!(count(&ctx, "SplatBlood "), 2);
+    assert_eq!(count(&ctx, "CharacterSplatBlood "), 2);
     assert_eq!(count(&ctx, "CharacterSplatBloodFloorBig"), 1);
     assert_eq!(count(&ctx, "BloodSplatterSound"), 1);
     // The first giblet, then one pass at normal gore: 4 + 6 and an eye.
     assert_eq!(count(&ctx, "Giblet"), 12);
-    assert_eq!(events.iter().filter(|e| e.contains("eye: true")).count(), 1);
+    assert_eq!(events.iter().filter(|e| e.contains("kind: Eye")).count(), 1);
     assert_eq!(z.zombie.sound_state, "Death");
     assert!(!z.vars.do_death_sound);
 }
@@ -79,11 +79,11 @@ fn bare_hands_kill_on_the_floor_scatters_giblets_around() {
 
     z.do_death(Some(&weapon(1, true)), Some(&killer), true, &ctx);
 
-    assert_eq!(count(&ctx, "SplatBlood "), 1);
+    assert_eq!(count(&ctx, "CharacterSplatBlood "), 1);
     assert_eq!(count(&ctx, "BloodSplatterSound"), 1);
     // The eight squares around, then an eye.
     assert_eq!(count(&ctx, "Giblet"), 9);
-    assert!(ctx.events.borrow().last().unwrap().contains("eye: true"));
+    assert!(ctx.events.borrow().last().unwrap().contains("kind: Eye"));
 }
 
 #[test]

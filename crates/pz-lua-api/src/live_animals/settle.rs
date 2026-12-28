@@ -47,6 +47,9 @@ pub fn embody(live: &LiveAnimals, new: NewAnimal, id: i32) -> LuaResult<LuaGameC
         .map_err(|e| LuaError::runtime(e.to_string()))?;
     c.id = id;
     let kind = new.animal.animal_type.clone();
+    if !new.animal.mod_data.entries.is_empty() {
+        c.load_mod_data(&new.animal.mod_data).map_err(|e| LuaError::runtime(e.to_string()))?;
+    }
     if let Some(f) = c.animal_fields_mut() {
         f.construction = new.chr.construction;
         f.animal = new.animal;
@@ -125,8 +128,13 @@ pub fn disembody(animal: &LuaGameCharacterRef) -> LuaResult<NewAnimal> {
     let a = animal.try_borrow().map_err(|_| borrowed("IsoAnimal"))?;
     let chars = shared_characters();
     let chr = a.animal_character_values(&chars.borrow());
+    let mod_data = a.saved_mod_data().map_err(|e| LuaError::runtime(e.to_string()))?;
     match (a.animal_fields(), chr) {
-        (Some(f), Some(chr)) => Ok(NewAnimal { animal: f.animal.clone(), chr }),
+        (Some(f), Some(chr)) => {
+            let mut animal = f.animal.clone();
+            animal.mod_data = mod_data.unwrap_or_default();
+            Ok(NewAnimal { animal, chr })
+        }
         _ => Err(LuaError::runtime("expected an animal")),
     }
 }
@@ -258,15 +266,8 @@ fn one(thread: &mut Thread, live: &LiveAnimals, todo: Todo) -> LuaResult<()> {
         }
         Todo::BackOnHook { square: (x, y, z), animal } => {
             if let Some(hung) = live.by_id(animal) {
-                let mut a = hung.try_borrow_mut().map_err(|_| borrowed("IsoAnimal"))?;
-                if let Some(f) = a.animal_fields_mut() {
-                    f.animal.hook = Some((x, y, z));
-                    f.animal.on_hook = true;
-                }
-                a.set_var_bool("onhook", true);
-                drop(a);
                 if let Some(hook) = hook_at((x, y, z)) {
-                    crate::bind_world_object::butcher_tracks::hang(&hook, Some(&hung));
+                    crate::live_objects::hook::reattach(thread, &hook, &hung)?;
                 }
             }
         }

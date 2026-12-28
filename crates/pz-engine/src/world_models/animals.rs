@@ -2,6 +2,7 @@
 //! it looks like, on the same animator as everybody else.
 
 use pz_anim::{AdvancedAnimator, AnimationPlayer};
+use pz_animals::look::AnimalLook;
 use pz_character_model::model_tree::ModelSlot;
 use pz_inventory::visual::human::HumanVisualOwner;
 use pz_lua_api::bind_character_sim::LuaGameCharacter;
@@ -25,17 +26,20 @@ fn text(s: Option<&str>) -> Option<&str> {
     s.map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// The model and the skin on it.
+pub(super) fn dressed(
+    look: &AnimalLook<'_>,
+    def: &pz_animals::AnimalDefinitions,
+    sm: &ScriptManager,
+) -> Result<(BodyModel, String), String> {
+    let name = look.model(def).ok_or_else(|| format!("animal definition '{}' has no body model script", look.kind))?;
+    let body = BodyModel::of(name, sm)?;
+    let skin = text(Some(look.skin(def))).unwrap_or(&body.texture).to_string();
+    Ok((body, skin))
+}
+
 impl BodyModel {
-    /// The body of a kind of animal, or its bones.
-    pub(super) fn of(
-        def: &pz_animals::AnimalDefinitions,
-        animal_type: &str,
-        skeleton: bool,
-        sm: &ScriptManager,
-    ) -> Result<Self, String> {
-        let bones = skeleton.then_some(def.body_model_skel_str.as_deref()).flatten();
-        let name = text(bones.or(def.body_model_str.as_deref()))
-            .ok_or_else(|| format!("animal definition '{animal_type}' has no body model script"))?;
+    fn of(name: &str, sm: &ScriptManager) -> Result<Self, String> {
         let ms = sm
             .get::<ModelScript>(ScriptType::Model, name)
             .ok_or_else(|| format!("animal model script '{name}' is unavailable"))?;
@@ -82,14 +86,22 @@ pub(super) fn anim_set_name<'a>(def: &'a pz_animals::AnimalDefinitions, animal_t
 
 impl WorldModels {
     /// The animal's model, made when it changes: it grows into another
-    /// type, or loses its wool.
+    /// type, loses its wool, or the butcher takes something from it.
     pub(super) fn prepare_animal(&mut self, chr: &LuaGameCharacter) -> Result<(), String> {
         let Some(f) = chr.animal_fields() else { return Err("an animal without its data".into()) };
-        let kind = f.animal.animal_type.as_deref().unwrap_or("").trim();
-        let skin = text(f.animal.skin_texture_name.as_deref()).unwrap_or("");
-        let skeleton = chr.is_skeleton();
+        let a = &f.animal;
+        let kind = a.animal_type.as_deref().unwrap_or("").trim();
+        let skeleton = a.should_be_skeleton || chr.is_skeleton();
+        let headless = chr.says("headless");
+        let skinned = chr.says("skinned");
+        let woolly = a.breed().is_some_and(|b| text(b.wool_type.as_deref()).is_some());
+        let fleece = woolly && (chr.says("shouldBeBodyFleece") || {
+            let gene = a.used_gene("maxWool").map_or(1.0, |g| g.current_value);
+            a.data.wool_qty >= f.def.as_ref().map_or(0.0, |d| d.adef.max_wool.max(0.0) * gene) / 2.0
+        });
         // What tells one look from another.
-        let look = format!("{kind}|{skin}|{skeleton}");
+        let skin = a.skin_texture_name.as_deref().unwrap_or("");
+        let look = format!("{kind}|{skin}|{skeleton}|{headless}|{skinned}|{fleece}|{}", a.rot_stage);
         if self.characters.get(&chr.id).is_some_and(|m| m.look == look) {
             return Ok(());
         }
@@ -98,7 +110,9 @@ impl WorldModels {
             .get(&kind.to_lowercase())
             .ok_or_else(|| format!("animal definition for '{kind}' is unavailable"))?;
         let sm = pz_lua_api::bind_registry::shared_script_manager();
-        let body = BodyModel::of(def, kind, skeleton, &sm)?;
+        let rotten = a.breed().and_then(|b| b.rotten_texture.as_deref()).unwrap_or("");
+        let how = AnimalLook { kind, skin, rotten, rot_stage: a.rot_stage, corpse: false, skeleton, skinned, headless, fleece };
+        let (body, skin) = dressed(&how, def, &sm)?;
         let set_name = anim_set_name(def, kind);
         let assets = self.assets.as_mut().ok_or("character media is not loaded")?;
         let set = assets.anim_set(set_name);
@@ -112,7 +126,7 @@ impl WorldModels {
         player.set_target_and_current_direction(chr.vars.forward_x, chr.vars.forward_y);
         let mut animator = AdvancedAnimator::new();
         animator.set_anim_set(Some(set));
-        let skin = skin_path(if skin.is_empty() { &body.texture } else { skin });
+        let skin = skin_path(&skin);
         let model = CharacterModel {
             female: chr.is_female(),
             zombie: false,

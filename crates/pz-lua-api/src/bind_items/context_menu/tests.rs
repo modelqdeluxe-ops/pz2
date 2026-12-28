@@ -184,7 +184,7 @@ fn hand_weapon_getters_read_the_weapon_fields() {
     );
     assert_eq!(show(&values), ["true", "2", "50", "[Single, Auto]", "false", "nil", "0"]);
 
-    // Detaching parts needs the parts as shared items.
+    // A part on the weapon comes off as an item of its own.
     let part = InventoryItem::create(
         Rc::new(ItemTemplate::new(ItemClass::WeaponPart, "Base", "Scope")),
         2,
@@ -192,8 +192,8 @@ fn hand_weapon_getters_read_the_weapon_fields() {
     if let ItemKind::Weapon(w) = &mut bomb.borrow_mut().kind {
         w.attachments.push(part);
     }
-    let error = failure(&mut thread, "return bomb:getDetachableWeaponParts(nil)");
-    assert!(error.contains("pz.host.Unsupported"), "{error}");
+    let values = run(&mut thread, "return bomb:getDetachableWeaponParts(nil):get(0):getFullType()");
+    assert_eq!(show(&values), ["Base.Scope"]);
 }
 
 #[test]

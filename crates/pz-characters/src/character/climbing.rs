@@ -16,7 +16,7 @@ use pz_scripts::ScriptManager;
 use pz_world::square::IsoDirections;
 
 use super::state::StateCx;
-use super::states::{climb_wall, ids};
+use super::states::{climb_rope, climb_wall, ids};
 use super::{GameCharacter, SimContext};
 use crate::Characters;
 
@@ -118,6 +118,10 @@ impl<I: 'static> GameCharacter<I> {
 
     /// `getClimbRopeSpeed(down)`.
     pub fn climb_rope_speed(&self, sm: &ScriptManager, chars: &Characters, down: bool) -> f32 {
+        // Stepping off a ladder.
+        if self.variable_boolean("climbLadderEnd") {
+            return 0.08;
+        }
         let mut strength = self.climb_perk(chars, "Strength").max(self.climb_perk(chars, "Fitness"))
             - (self.climb_moodle(sm, "DRUNK") + self.climb_moodle(sm, "ENDURANCE") + self.climb_moodle(sm, "PAIN"));
         if !down {
@@ -201,8 +205,8 @@ impl<I: 'static> GameCharacter<I> {
         self.player.collidable = collidable;
     }
 
-    /// `isClimbingRope()`: in `ClimbSheetRopeState` or
-    /// `ClimbDownSheetRopeState`.
+    /// `isClimbingRope()`: in `ClimbState` or
+    /// `ClimbDownState`.
     pub fn is_climbing_rope(&self) -> bool {
         self.is_current_state_id(ids::CLIMB_SHEET_ROPE) || self.is_current_state_id(ids::CLIMB_DOWN_SHEET_ROPE)
     }
@@ -262,30 +266,48 @@ impl<I: 'static> GameCharacter<I> {
         self.can_climb_down_sheet_rope(self.path.current_square, cx)
     }
 
-    /// `climbSheetRope()`: drops the heavy hand items, then
-    /// `EventClimbRope`.
+    /// `climb()`: up the rope of the square, or up its ladder, with the
+    /// heavy hand items dropped.
     pub fn climb_sheet_rope(&mut self, cx: &mut StateCx<'_, I>) {
     if cx.has_host_error() { return; }
-        if !self.can_climb_sheet_rope(self.path.current_square, cx) {
+        let at = self.path.current_square;
+        let rope = self.can_climb_sheet_rope(at, cx);
+        let ladder = at.filter(|_| !rope).and_then(|p| cx.world.ladder(p));
+        if !rope && ladder.is_none() {
             return;
         }
         self.drop_heavy_items_in(cx);
         if cx.has_host_error() { return; }
         self.state.params.clear(ids::CLIMB_SHEET_ROPE);
-        self.report_event("EventClimbRope");
+        if ladder.is_some() {
+            self.set_var_str("ladderDirection", "Up");
+            climb_rope::UP_LADDER.set(&mut self.state.params, ladder);
+            self.report_event("EventClimbLadder");
+        } else {
+            self.report_event("EventClimbRope");
+        }
     }
 
-    /// `climbDownSheetRope()`: drops the heavy hand items, then
-    /// `EventClimbDownRope`.
+    /// `climbDown()`: down the rope of the square, or down the ladder that
+    /// ends at it, with the heavy hand items dropped.
     pub fn climb_down_sheet_rope(&mut self, cx: &mut StateCx<'_, I>) {
     if cx.has_host_error() { return; }
-        if !self.can_climb_down_sheet_rope(self.path.current_square, cx) {
+        let at = self.path.current_square;
+        let rope = self.can_climb_down_sheet_rope(at, cx);
+        let ladder = at.filter(|_| !rope).and_then(|p| cx.world.ladder_under(p));
+        if !rope && ladder.is_none() {
             return;
         }
         self.drop_heavy_items_in(cx);
         if cx.has_host_error() { return; }
         self.state.params.clear(ids::CLIMB_DOWN_SHEET_ROPE);
-        self.report_event("EventClimbDownRope");
+        if ladder.is_some() {
+            self.set_var_str("ladderDirection", "Down");
+            climb_rope::DOWN_LADDER.set(&mut self.state.params, ladder);
+            self.report_event("EventClimbDownLadder");
+        } else {
+            self.report_event("EventClimbDownRope");
+        }
     }
 
     /// `IsoPlayer.canClimbOverWall(dir)`: not sprinting, and the world's

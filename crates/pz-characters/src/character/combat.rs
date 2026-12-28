@@ -155,7 +155,7 @@ impl WeaponType {
 
 /// The `HandWeapon` fields combat reads: the instance's (damage,
 /// condition) and the script's (the rest, which `InstanceItem` copies).
-/// Sharpness and weapon parts are not applied. TODO(weapon parts).
+/// The attached parts are in the instance's.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WeaponStats {
     /// `InventoryItem.id` (identity of the hand items).
@@ -193,6 +193,8 @@ pub struct WeaponStats {
     pub bare_hands: bool,
     /// `getSplatNumber()`.
     pub splat_number: i32,
+    /// `weaponLength`.
+    pub weapon_length: f32,
     pub max_hit_count: i32,
     pub min_angle: f32,
     pub max_angle: f32,
@@ -215,8 +217,8 @@ impl WeaponStats {
             item_type,
             min_damage: item.get_min_damage(),
             max_damage: item.get_max_damage(),
-            critical_chance: get(|s| s.critical_chance, 20.0),
-            crit_dmg_multiplier: get(|s| s.crit_dmg_multiplier, 0.0),
+            critical_chance: get(|s| s.critical_chance, 20.0) * item.edge().map_or(1.0, |(sharp, _)| sharp),
+            crit_dmg_multiplier: get(|s| s.crit_dmg_multiplier, 0.0) * item.edge_multiplier(),
             knockdown_mod: get(|s| s.knockdown_mod, 1.0),
             push_back_mod: get(|s| s.push_back_mod, 1.0),
             condition_lower_chance: s.map_or(10, |s| s.condition_lower_chance),
@@ -230,7 +232,7 @@ impl WeaponStats {
             always_knockdown: s.is_some_and(|s| s.always_knockdown),
             swing_anim: s.and_then(|s| s.swing_anim.clone()).unwrap_or_default(),
             weight: get(|s| s.actual_weight, 1.0).max(0.0),
-            max_range: get(|s| s.max_range, 1.0),
+            max_range: item.weapon_data().map_or(1.0, |d| d.max_range),
             min_range: get(|s| s.min_range, 0.0),
             // `Math.toRadians(script.hitAngleMod)` (`Item.InstanceItem`).
             hit_angle_mod: (get(|s| s.hit_angle_mod, 0.0) as f64).to_radians() as f32,
@@ -239,6 +241,7 @@ impl WeaponStats {
             categories: item.get_weapon_categories().to_vec(),
             explosive: s.and_then(|s| s.display_category.as_deref()) == Some("Explosives"),
             splat_number: s.map_or(2, |s| s.splat_number),
+            weapon_length: s.map_or(0.4, |s| s.weapon_length),
             max_hit_count: s.map_or(1, |s| s.max_hit_count),
             min_angle: item.weapon_data().map_or(0.0, |d| d.min_angle),
             max_angle: item.weapon_data().map_or(1.0, |d| d.max_angle),
@@ -917,13 +920,25 @@ impl<I: 'static> GameCharacter<I> {
             return Ok(());
         }
         if w.splat_blood_on_no_death {
-            ctx.event(SimEvent::SplatBlood { amount: 2, speed: 0.2 });
+            ctx.event(SimEvent::CharacterSplatBlood { chr: self.id, dist: 2, alpha: 0.2 });
         }
         if w.ranged {
             return Ok(());
         }
         if w.knock_back_on_no_death && !ctx.is_client() && matches!(wielder.kind, CharacterKind::Player | CharacterKind::Animal) {
             wielder.add_xp(sm, chars, chars.perks.constant("Strength").as_ref(), 2.0, ctx)?;
+        }
+        Ok(())
+    }
+
+    /// A blast that burns: each of the first `parts` parts of the body with
+    /// a chance of `chance` in a hundred.
+    pub fn burn_parts(&mut self, parts: usize, chance: i32, sm: &ScriptManager, ctx: &dyn SimContext) -> ScriptResult {
+        let env = self.injury_env(sm, ctx)?;
+        for part in self.body_damage.parts.iter_mut().take(parts) {
+            if ctx.rand_next(100) < chance {
+                part.set_burned(&env);
+            }
         }
         Ok(())
     }
@@ -1164,10 +1179,8 @@ impl<I: 'static> GameCharacter<I> {
             }
         }
         if reduce {
-            // TODO(items): `Clothing.reduceCondition` (the condition loss
-            // and its holes).
-            if let Some(s) = shoes_id.and_then(|id| self.items.item(id)) {
-                s.borrow_mut().condition -= 1;
+            if let Some(shoes) = shoes_id.and_then(|id| self.items.item(id)) {
+                ctx.event(SimEvent::WearOut(shoes));
             }
         }
         if ctx.rand_next(rand_foot) == 0 {

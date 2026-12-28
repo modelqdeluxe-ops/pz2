@@ -31,7 +31,7 @@ use pz_character_model::ui_model::{ui_model_draws, AvatarAnimation, UiModelCamer
 use pz_characters::character::state::action::ActionGroups;
 use pz_fs::GameFs;
 use pz_lua_api::bind_ui3d::{AnimatedModel, UIModelRenderer, UIModelView};
-use pz_model::assets::{resolve_model_file, AssetKind, MediaIndex, ModelFileType};
+use pz_model::assets::{resolve_clip, resolve_model_file, AssetKind, MediaIndex, ModelFileType};
 use pz_model::loader::{load_animation, load_mesh, MeshParams};
 use pz_model::SkinningData;
 use pz_render::image::ImageData;
@@ -410,9 +410,7 @@ impl Assets {
             &["Bob", "Kate"][..]
         };
         let rig = self.rig(scene.skeleton?, set, |media, name| {
-            folders.iter().find_map(|f| {
-                resolve_model_file(media, &format!("{f}/{name}"), AssetKind::Animation)
-            })
+            folders.iter().find_map(|f| resolve_clip(media, f, name))
         });
         self.skeletons.insert(key, rig.clone());
         Some(rig)
@@ -507,7 +505,7 @@ impl Assets {
         let rig = self.rig(scene.skeleton?, set, |media, name| {
             dirs.iter()
                 .find_map(|d| {
-                    resolve_model_file(media, &format!("{d}/{name}"), AssetKind::Animation)
+                    resolve_clip(media, d, name)
                 })
                 .or_else(|| resolve_model_file(media, name, AssetKind::Animation))
         });

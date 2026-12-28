@@ -269,6 +269,7 @@ fn register_element(thread: &mut Thread) {
             Ok(c.push(api_value(&el, version)))
         });
     }
+    symbols::register_drawing(&b);
     b.method("isMapEditor", |c| {
         let v = with_map(c, |_, m| m.st().map_editor)?;
         Ok(c.push(v))

@@ -253,8 +253,9 @@ impl<I: 'static> GameCharacter<I> {
         if self.is_weapon_ready(cx) {
             self.update_aiming_stance(cx);
         }
-        let reticle = self.player.input.is_precision_aim_key_down(input, self.input_owner()) && self.is_aiming_firearm_equipped();
-        out.events.push(PlayerEvent::ReticleMode { reticle });
+        self.player.reticle.cross =
+            self.player.input.is_precision_aim_key_down(input, self.input_owner()) && self.is_aiming_firearm_equipped();
+        self.update_aiming_reticle(input, ctx.multiplier());
         self.vars.precision_aim_key_down = self.player.input.is_precision_aim_key_down(input, self.input_owner());
         self.update_nutrition_and_fitness(sm, chars, ctx)?;
         self.update_vision_effect_targets();
@@ -1395,6 +1396,7 @@ impl<I: 'static> GameCharacter<I> {
         // its current square while it has one (checked above), so a dead
         // player goes on: its states fall it down and `die()` it.
         self.breathe_from_tank(sm, ctx)?;
+        self.breathe_fumes(sm, chars, ctx)?;
         let fps = ctx.thirty_fps_multiplier();
         if self.player.lunge_fall_timer > 0.0 {
             self.player.lunge_fall_timer -= fps;

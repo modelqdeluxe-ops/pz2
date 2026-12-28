@@ -149,7 +149,7 @@ pub struct AnimalChunk {
     pub y: i32,
     /// `animals` (virtual animal uids).
     pub animals: Vec<u64>,
-    pub animal_tracks: Vec<AnimalTracks>,
+    pub animal_tracks: Vec<TrackRef>,
     /// `tracksUpdateTimer`. The original's pooled chunk keeps its old
     /// timer when reused; a new chunk starts at 0 here.
     pub tracks_update_timer: f32,
@@ -159,6 +159,13 @@ impl AnimalChunk {
     fn is_empty(&self) -> bool {
         self.animals.is_empty() && self.animal_tracks.is_empty()
     }
+}
+
+/// Who finds a track holds the same one the chunk saves.
+pub type TrackRef = std::rc::Rc<std::cell::RefCell<AnimalTracks>>;
+
+fn shared(track: AnimalTracks) -> TrackRef {
+    std::rc::Rc::new(std::cell::RefCell::new(track))
 }
 
 /// `AnimalCell`.
@@ -818,7 +825,7 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
             let count = r.i16()?;
             for _ in 0..count {
                 let t = AnimalTracks::load(&mut r)?;
-                self.chunk_mut(key).animal_tracks.push(t);
+                self.chunk_mut(key).animal_tracks.push(shared(t));
             }
             let chunk = self.chunk(key);
             if !chunk.is_empty() {
@@ -935,13 +942,27 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
             }
             w.i16(chunk.animal_tracks.len() as i16);
             for t in &chunk.animal_tracks {
-                t.save(&mut w);
+                t.borrow().save(&mut w);
             }
         }
         Ok(w.buf)
     }
 
     // ---- AnimalChunk ----
+
+    /// The tracks in the chunks within `reach` squares of `(x, y)`.
+    pub fn tracks_around(&mut self, x: i32, y: i32, reach: i32, cx: &mut PopCx<'_, A>) -> Vec<TrackRef> {
+        let chunks = |v: i32| (v - reach).div_euclid(8)..=(v + reach).div_euclid(8);
+        let mut out = Vec::new();
+        for wy in chunks(y) {
+            for wx in chunks(x) {
+                if let Some(key) = self.get_animal_chunk((wx * 8) as f32, (wy * 8) as f32, cx) {
+                    out.extend(self.chunk(key).animal_tracks.iter().cloned());
+                }
+            }
+        }
+        out
+    }
 
     /// `AnimalChunk.updateTracks()`.
     fn update_tracks(&mut self, key: ChunkKey, cx: &mut PopCx<'_, A>) {
@@ -956,7 +977,7 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
             // getTrackAgeDays() >= 4 goes.
             chunk
                 .animal_tracks
-                .retain(|t| fastfloor(((now - t.added_time) / 60_000) as f32) / 1440 < 4);
+                .retain(|t| fastfloor(((now - t.borrow().added_time) / 60_000) as f32) / 1440 < 4);
         }
         chunk.tracks_update_timer -= m;
     }
@@ -969,7 +990,7 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
         }
         let track = self.add_animal_track(va, tt, cx);
         let chunk = self.chunk_mut(key);
-        chunk.animal_tracks.push(track);
+        chunk.animal_tracks.push(shared(track));
         if chunk.animals.len() + chunk.animal_tracks.len() == 1 {
             let pos = (chunk.x, chunk.y);
             self.chunks_with_tracks.insert(pos);
@@ -1124,7 +1145,7 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
         };
         if let Some(key) = self.get_or_create_animal_chunk(track.x as f32, track.y as f32, cx) {
             let chunk = self.chunk_mut(key);
-            chunk.animal_tracks.push(track);
+            chunk.animal_tracks.push(shared(track));
             if chunk.animals.len() + chunk.animal_tracks.len() == 1 {
                 let pos = (chunk.x, chunk.y);
                 self.chunks_with_tracks.insert(pos);

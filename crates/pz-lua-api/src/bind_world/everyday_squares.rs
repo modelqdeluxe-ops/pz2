@@ -210,12 +210,28 @@ fn add_item(c: &mut NativeCall<'_>) -> LuaResult<Value> {
     Ok(if count.is_some() { Value::Nil } else { last })
 }
 
-/// A generator item put on the floor is the generator itself.
-fn in_its_own_shape(t: &mut Thread, item: &pz_inventory::shared::ItemRef, square: Pos, _x: f32, _y: f32) -> LuaResult<Option<Value>> {
-    let generator = {
+/// It goes on changing by itself no longer.
+fn stop_processing(item: &pz_inventory::shared::ItemRef) {
+    if let Some(queues) = crate::bind_world::look_at_world(|w| w.cell.as_ref().map(|c| c.process_items.clone())) {
+        queues.queue_remove(Some(item.clone()));
+    }
+}
+
+/// A corpse item put on the floor is the corpse, and a generator the
+/// generator itself. (The animals are the floor's own business:
+/// `bind_iso_animal::carry::dropped`.)
+fn in_its_own_shape(t: &mut Thread, item: &pz_inventory::shared::ItemRef, square: Pos, x: f32, y: f32) -> LuaResult<Option<Value>> {
+    let (corpse, generator) = {
         let i = item.borrow();
-        i.get_full_type().contains(".Generator") || i.has_tag("base:generator") && i.template.world_object_sprite.is_some()
+        (i.is_human_corpse() || i.is_animal_corpse(), crate::carrying::is_generator(&i))
     };
+    if corpse {
+        // One with nothing inside would only be lost.
+        if crate::carrying::lay_from(item, square, x, y)?.is_some() {
+            stop_processing(item);
+        }
+        return Ok(Some(crate::bind_items::item_value(item)));
+    }
     if !generator {
         return Ok(None);
     }
@@ -223,9 +239,7 @@ fn in_its_own_shape(t: &mut Thread, item: &pz_inventory::shared::ItemRef, square
     let new = t.table_get(&class, &Value::str("new"))?;
     let made = [crate::bind_items::item_value(item), crate::bind_world::current_cell(), square_value(square.0, square.1, square.2)];
     t.call(&new, &made)?;
-    if let Some(queues) = crate::bind_world::look_at_world(|w| w.cell.as_ref().map(|c| c.process_items.clone())) {
-        queues.queue_remove(Some(item.clone()));
-    }
+    stop_processing(item);
     Ok(Some(crate::bind_items::item_value(item)))
 }
 
@@ -548,9 +562,42 @@ pub(super) fn register(b: &ClassBuilder) {
     });
 
     // ---- changing it ----
+    for name in ["addCorpse", "removeCorpse"] {
+        b.method(name, move |c| {
+            let pos = self_square(c)?;
+            crate::carrying::square_method(c, pos, name == "addCorpse")?;
+            Ok(0)
+        });
+    }
     for name in ["AddWorldInventoryItem", "SpawnWorldInventoryItem"] {
         get(b, name, add_item);
     }
+    get(b, "tryAddCorpseToWorld", |c| {
+        let at = self_square(c)?;
+        let item = crate::bind_world_object::item_argument(&c.arg(1))?;
+        let corpse = {
+            let i = item.borrow();
+            i.is_human_corpse() || i.is_animal_corpse()
+        };
+        if !corpse {
+            return Ok(Value::Nil);
+        }
+        let Some(body) = crate::carrying::lay_from(&item, at, num_arg(c, 2) as f32, num_arg(c, 3) as f32)? else {
+            return Ok(Value::Nil);
+        };
+        stop_processing(&item);
+        Ok(crate::bind_dead_body::dead_body_value(&body))
+    });
+    // The corpse of an animal as the item has it, on no square yet.
+    get(b, "createAnimalCorpseFromItem", |c| {
+        let item = crate::bind_world_object::item_argument(&c.arg(1))?;
+        let i = item.borrow();
+        if i.get_full_type() != "Base.CorpseAnimal" {
+            return Ok(Value::Nil);
+        }
+        let body = crate::carrying::body_in(&i).map(|b| std::rc::Rc::new(std::cell::RefCell::new(b)));
+        Ok(body.as_ref().map_or(Value::Nil, crate::bind_dead_body::dead_body_value))
+    });
     get(b, "getModData", |c| {
         let (x, y, z) = self_square(c)?;
         let table = with_world_state_cell(|w| -> LuaResult<_> {

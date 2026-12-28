@@ -17,6 +17,7 @@
 mod handcraft;
 pub mod item_status;
 mod logic;
+pub(crate) mod machine;
 pub(crate) use logic::data_mapper_output_item;
 mod recipe_code;
 
@@ -546,8 +547,7 @@ impl RecipeCharacter for LuaRecipeCharacter<'_> {
     }
     /// `IsoPlayer.tooDarkToRead()` (`is_player` has passed).
     ///
-    /// The characters hold no `AttachedItems` yet, so only the hands can
-    /// light the page. `getWornItemsVisionModifier()` is the value
+    /// `getWornItemsVisionModifier()` is the value
     /// `updateWornItemsVisionModifier` keeps when the worn items change; it
     /// is computed here from the worn items.
     fn too_dark_to_read(&self) -> LuaResult<bool> {
@@ -564,7 +564,8 @@ impl RecipeCharacter for LuaRecipeCharacter<'_> {
         }
         let index = chr.player.player_index;
         let lit = |i: Option<crate::bind_items::ItemRef>| i.is_some_and(|i| i.borrow().is_emitting_light());
-        if lit(chr.items.primary_hand_item()) || lit(chr.items.secondary_hand_item()) {
+        let hanging = chr.items.attached();
+        if lit(chr.items.primary_hand_item()) || lit(chr.items.secondary_hand_item()) || hanging.into_iter().any(|(_, i)| lit(Some(i))) {
             return Ok(false);
         }
         let light = crate::bind_world::square_queries::square_lighting(index, x, y, z).light_level;
@@ -580,11 +581,9 @@ impl RecipeCharacter for LuaRecipeCharacter<'_> {
         }
         // `fcmpg`: a NaN level is not dark.
         let dark = (light / modifier + light) / 2.0 < 0.43;
-        if dark && chr.path.vehicle.is_some() {
-            // `getVehicle().getBatteryCharge() == 0`.
-            return Err(crate::bind_world_object::unsupported("IsoPlayer.tooDarkToRead (BaseVehicle.getBatteryCharge)"));
-        }
-        Ok(dark)
+        // A car with some battery has a light inside.
+        let car = chr.path.vehicle.and_then(pz_vehicles::manager::vehicle_by_id);
+        Ok(dark && car.map_or(true, |v| v.battery_charge() == 0.0))
     }
 }
 
@@ -791,6 +790,7 @@ pub(crate) fn container_items(containers: &Value) -> LuaResult<Vec<ItemRef>> {
 
 pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>, chars: Rc<RefCell<Characters>>) {
     logic::register(thread, sm.clone(), chars.clone());
+    machine::register(thread);
     register_recipe_character_checks(thread, sm.clone(), chars.clone());
     recipe_code::register(thread, sm.clone());
     let b = expose_class(thread, CRAFT_RECIPE_MANAGER_CLASS, None);

@@ -20,6 +20,8 @@ pub struct MediaIndex {
     /// lowercase path relative to the game root (`media/models_x/...`) to
     /// the real file.
     files: HashMap<String, PathBuf>,
+    /// The animations inside folders of the folders, as `bob/clip`.
+    nested_clips: std::cell::OnceCell<HashMap<String, String>>,
 }
 
 impl MediaIndex {
@@ -67,12 +69,34 @@ impl MediaIndex {
                 .into_iter()
                 .map(|(k, v)| (k.to_lowercase(), v))
                 .collect(),
+            ..Default::default()
         }
     }
 
     /// `getString` + `File.exists`.
     pub fn get(&self, rel: &str) -> Option<&PathBuf> {
         self.files.get(&rel.replace('\\', "/").to_lowercase())
+    }
+
+    /// The path of the animation `clip` somewhere below `folder`: the ones
+    /// of bodies dragged about are not in `Bob` itself.
+    fn nested_clip(&self, folder: &str, clip: &str) -> Option<&PathBuf> {
+        let nested = self.nested_clips.get_or_init(|| {
+            let mut nested = HashMap::new();
+            for path in self.files.keys() {
+                let Some(rest) = path.strip_prefix("media/anims_x/") else { continue };
+                let (Some((top, _)), Some((_, file))) = (rest.split_once('/'), rest.rsplit_once('/')) else { continue };
+                let Some((name, "x" | "fbx" | "glb")) = file.rsplit_once('.') else { continue };
+                if rest.matches('/').count() > 1 {
+                    let known = nested.entry(format!("{top}/{name}")).or_insert_with(|| path.clone());
+                    if path < known {
+                        known.clone_from(path);
+                    }
+                }
+            }
+            nested
+        });
+        self.files.get(nested.get(&format!("{folder}/{clip}").to_lowercase())?)
     }
 
     /// Lowercase relative paths under a directory (`media/anims_x/bob/`).
@@ -136,6 +160,19 @@ pub fn split_mesh_path(path: &str) -> (&str, Option<&str>) {
         Some(p) => (&path[..p], Some(&path[p + 1..])),
         None => (path, None),
     }
+}
+
+/// The animation `clip` of a `folder` (`Bob`): in it, or in a folder of it.
+pub fn resolve_clip(media: &MediaIndex, folder: &str, clip: &str) -> Option<(PathBuf, ModelFileType)> {
+    resolve_model_file(media, &format!("{folder}/{clip}"), AssetKind::Animation).or_else(|| {
+        let path = media.nested_clip(folder, clip)?;
+        let ty = match path.extension()?.to_str()?.to_lowercase().as_str() {
+            "fbx" => ModelFileType::Fbx,
+            "glb" => ModelFileType::Gltf,
+            _ => ModelFileType::X,
+        };
+        Some((path.clone(), ty))
+    })
 }
 
 /// `FileTask_AbstractLoadModel.checkExtensionType`: the file a raw asset
@@ -380,12 +417,22 @@ mod tests {
                 "media/models_x/isoobject/door.glb",
                 "media/models/vehicles_wheel.txt",
                 "media/anims_x/bob/bob_idle.x",
+                "media/anims_x/bob/draggingbwd/onback/bob_pickup.x",
                 "media/anims_x/chicken/chk_walk.x",
                 "media/anims_x/chicken/chk_chick_walk.x",
             ]
             .iter()
             .map(|s| (s.to_string(), PathBuf::from(format!("/g/{s}")))),
         )
+    }
+
+    #[test]
+    fn clips_in_folders_of_the_folder_are_found_too() {
+        let m = index();
+        let path = |clip| resolve_clip(&m, "Bob", clip).map(|(p, _)| p.to_string_lossy().to_string());
+        assert_eq!(path("Bob_PickUp").as_deref(), Some("/g/media/anims_x/bob/draggingbwd/onback/bob_pickup.x"));
+        assert_eq!(path("Bob_Idle").as_deref(), Some("/g/media/anims_x/bob/bob_idle.x"));
+        assert_eq!(path("Chk_Walk"), None);
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub struct ScriptItems {
     pub dictionary: WorldDictionary,
     templates: HashMap<i16, Rc<ItemTemplate>>,
     /// `GameTime.getWorldAgeHours()`.
-    pub world_age_hours: f64,
+    pub world_age_hours: std::cell::Cell<f64>,
     /// `BloodBodyPartType.MAX.index()` (runtime value from the game).
     pub blood_body_parts: usize,
     pub components: Box<dyn ComponentCodec>,
@@ -156,7 +156,7 @@ impl ScriptItems {
         ScriptItems {
             dictionary,
             templates,
-            world_age_hours: 0.0,
+            world_age_hours: std::cell::Cell::new(0.0),
             blood_body_parts: 0,
             components: Box::new(OpaqueComponents),
             raw_counts: RefCell::new(BTreeMap::new()),
@@ -205,7 +205,7 @@ impl ItemEnv for ScriptItems {
     }
 
     fn world_age_hours(&self) -> f64 {
-        self.world_age_hours
+        self.world_age_hours.get()
     }
 
     fn blood_body_parts(&self) -> usize {

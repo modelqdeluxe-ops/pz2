@@ -48,6 +48,10 @@ pub fn register(thread: &mut Thread, env: &TableRef) {
     reg(&string, "contains", contains);
     string.set_str("__index", string.clone());
     thread.class_metatables.set_str("java.lang.String", string.clone());
+    // What Java calls the same table, for the mods that change a class's
+    // methods: `__classmetatables[X.class].__index.method`.
+    let classes = thread.class_metatables.clone();
+    thread.globals().set_str("__classmetatables", classes);
     env.set_str("string", string);
 }
 

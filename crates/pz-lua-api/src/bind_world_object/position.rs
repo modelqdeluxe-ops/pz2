@@ -3,10 +3,9 @@
 //! `ISFarmingMenu.canDigHere`), and `IsoGridSquare.hasGrave`
 //! (`ISFarmingMenu.canDigHereSquare`).
 
-use super::{borrowed, host_error, object_from_value, unsupported, ISO_OBJECT};
+use super::{borrowed, host_error, object_from_value, ISO_OBJECT};
 use pz_entity::runtime_load::RuntimeHostError;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
-use pz_world::objects::ObjectSprite;
 use pz_world::IsoObjectRef;
 
 fn receiver(c: &NativeCall<'_>) -> LuaResult<IsoObjectRef> {
@@ -68,11 +67,7 @@ pub(crate) fn is_grave_sprite(custom_name: Option<&str>, sprite_name: Option<&st
 
 fn is_grave(object: &IsoObjectRef) -> LuaResult<bool> {
     let body = object.try_borrow().map_err(|_| borrowed("IsoObject body"))?;
-    let idx = match &body.sprite {
-        ObjectSprite::None => return Ok(false),
-        ObjectSprite::Tile(idx) => *idx,
-        _ => return Err(unsupported("IsoObject.isGrave: the sprite has no Lua object")),
-    };
+    let Some(idx) = body.sprite.tile_projection() else { return Ok(false) };
     let sprites = crate::bind_sprites::manager()?;
     let sprites = sprites.try_borrow().map_err(|_| borrowed("IsoSpriteManager"))?;
     let sprite = &sprites.sprites[idx];

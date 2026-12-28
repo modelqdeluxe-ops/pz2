@@ -51,6 +51,14 @@ fn aim_at_object(c: &pz_kahlua::NativeCall<'_>) -> LuaResult<()> {
             return Ok(());
         }
     }
+    if let Some(body) = crate::bind_dead_body::dead_body_of(&value) {
+        let body = body.try_borrow().map_err(|_| borrowed("corpse facing target"))?;
+        let (dx, dy) = (body.base.x - x, body.base.y - y);
+        if dx != 0.0 || dy != 0.0 {
+            actor.try_borrow_mut().map_err(|_| borrowed("facing character"))?.set_forward_direction(dx, dy);
+        }
+        return Ok(());
+    }
     if let Some(vehicle) = pz_vehicles::lua::vehicle_from_value(&value) {
         if vehicle.st().added_to_world && vehicle.st().current.is_some() {
             let point = vehicle.facing_position(x, y, z);
@@ -643,7 +651,7 @@ mod tests {
         )
         .unwrap();
 
-        // `fallFromRope()` clears climbing and starts falling when in ClimbSheetRopeState.
+        // `fallFromRope()` clears climbing and starts falling when in ClimbState.
         {
             let sm = shared_script_manager();
             let chars = shared_characters();

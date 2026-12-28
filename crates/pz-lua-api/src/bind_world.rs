@@ -28,6 +28,7 @@ use std::rc::{Rc, Weak};
 
 mod cell_drag;
 mod runtime_rooms;
+pub(crate) use runtime_rooms::{building_index, set_room_light};
 pub mod lua_world;
 pub mod snow;
 pub use cell_drag::dragged;
@@ -60,6 +61,13 @@ impl GeometryChanges {
         }
         if let Some(queue) = &self.pathfind {
             queue.notify(sprites, meta, cell, &pz_world::ObjectHooks::new(cell, sprites), pos);
+        }
+    }
+
+    /// `pos` looks different, though nothing on it moved.
+    pub fn repaint(&self, pos: (i32, i32, i32)) {
+        if let Some(pending) = self.render.borrow_mut().as_mut() {
+            pending.insert(pos);
         }
     }
 

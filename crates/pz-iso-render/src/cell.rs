@@ -171,6 +171,12 @@ impl<'a> ChunkRenderer<'a> {
         ChunkRenderer { render_infos: Some((infos, player)), ..self }
     }
 
+    /// How old the world is, for the blood on the walls; `None` when blood
+    /// is not drawn (`getOptionBloodDecals() == 0`).
+    fn wall_blood(&self) -> Option<f32> {
+        self.surfaces.as_ref().filter(|s| s.settings.blood_decals != 0).map(|s| s.world_age_hours)
+    }
+
     fn recording(&self) -> Option<Recording<'a>> {
         self.render_infos.map(|(infos, player)| Recording { infos, player, current: None })
     }
@@ -225,7 +231,7 @@ impl ChunkRenderer<'_> {
                 minus_floor.push(*sq);
             }
         }
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: Some(tex), depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: Some(tex), depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood() };
         for sq in &solid_floor {
             for (i, obj) in sq.objects.iter().enumerate() {
                 if alpha::render_layer(cv, sq, obj) == Layer::Floor {
@@ -267,7 +273,7 @@ impl ChunkRenderer<'_> {
 
     /// `renderTranslucentFloorObjects` for level `z`.
     pub fn render_translucent_floors(&self, squares: &[&RenderSquare], z: i32, out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood() };
         let cv = self.cutaways.as_ref();
         let at_level: Vec<&RenderSquare> = squares.iter().copied().filter(|s| s.z == z && cv.is_none_or(|cv| cv.is_visible(s))).collect();
         let has = |sq: &RenderSquare, l: &[Layer]| sq.objects.iter().any(|o| l.contains(&alpha::render_layer(cv, sq, o)));
@@ -285,7 +291,7 @@ impl ChunkRenderer<'_> {
 
     /// `renderTranslucentObjects` for level `z`.
     pub fn render_translucent_objects(&self, squares: &[&RenderSquare], z: i32, out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood() };
         let cv = self.cutaways.as_ref();
         let at_level: Vec<&RenderSquare> = squares.iter().copied().filter(|s| s.z == z && cv.is_none_or(|cv| cv.is_visible(s))).collect();
         let has = |sq: &RenderSquare, l: &[Layer]| sq.objects.iter().any(|o| l.contains(&alpha::render_layer(cv, sq, o)));
@@ -323,7 +329,7 @@ impl ChunkRenderer<'_> {
     /// squares, levels ascending) whose objects are not drawn in the
     /// translucent pass (those draw theirs there).
     pub fn render_animated_attachments(&self, squares: &[&RenderSquare], out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: None };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: None, wall_blood: None };
         let cv = self.cutaways.as_ref();
         ctx.out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
         ctx.out.push(DrawCmd::DepthFunc(gl::LEQUAL));
@@ -479,6 +485,7 @@ pub(crate) fn render_floor(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, index: us
     );
     render_overlay(ctx, sq, obj, x, y, z, attached_col);
     render_attached(ctx, obj, x, y, z, Dir::Other, attached_col, false, Modifier::FloorAttached(shaper));
+    render_wall_blood(ctx, sq, obj, Dir::Other, Modifier::FloorAttached(shaper));
 }
 
 /// `FBORenderCell.renderSeamFix2_Floor` (shore seams not ported).
@@ -571,6 +578,47 @@ pub fn render_attached_and_overlay(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, o
     let (x, y, z) = (sq.x as f32, sq.y as f32, sq.z as f32);
     render_overlay(ctx, sq, obj, x, y, z, col);
     render_attached(ctx, obj, x, y, z, Dir::Other, col, false, Modifier::None);
+    render_wall_blood(ctx, sq, obj, Dir::Other, Modifier::None);
+}
+
+/// The blood on the walls (`IsoObject.wallBloodSplats`), over the attached
+/// sprites: each splat darkens for three days and then stays faint.
+fn render_wall_blood(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObject, dir: Dir, modifier: Modifier) {
+    let Some(world_age) = ctx.wall_blood.filter(|_| !obj.wall_blood.is_empty()) else { return };
+    let scale = pz_render::iso::TILE_SCALE as f32;
+    for splat in &obj.wall_blood {
+        // A corner piece is drawn in two halves and each takes its own.
+        let north = splat.on_north_wall();
+        let modifier = match modifier {
+            Modifier::Wall(w) => match w.part {
+                WallPart::W if north => continue,
+                WallPart::N if !north => continue,
+                WallPart::W | WallPart::N => Modifier::Wall(WallShaper { part: WallPart::Whole, ..w }),
+                _ => modifier,
+            },
+            _ => modifier,
+        };
+        let col = wall_blood_color(sq.light_info, world_age - splat.world_age);
+        let (x, y, z) = (sq.x as f32, sq.y as f32, sq.z as f32);
+        ctx.out.push(DrawCmd::DepthMask(false));
+        sprite::render(
+            ctx,
+            &SpriteDraw { sprite: &splat.sprite, obj: Some(obj), main: false, x, y, z, dir, offset_x: 32.0 * scale, offset_y: 96.0 * scale, col, alpha: col.a, flip: false, modifier, seam: None },
+        );
+        ctx.out.push(DrawCmd::DepthMask(true));
+    }
+}
+
+/// The colour of blood on a wall `hours` after it got there.
+fn wall_blood_color(light: ColorInfo, hours: f32) -> ColorInfo {
+    let fresh = if (0.0..72.0).contains(&hours) { 1.0 - hours / 72.0 } else { 0.0 };
+    let dark = 0.2 + 0.8 * fresh;
+    ColorInfo {
+        r: 0.7 * light.r * dark,
+        g: 0.9 * light.g * dark,
+        b: 0.9 * light.b * dark,
+        a: (0.4 * (0.25 + 0.75 * fresh)).max(0.15),
+    }
 }
 
 /// `IsoObject.renderAttachedSprites`.
@@ -791,8 +839,7 @@ enum CutDir {
 }
 
 /// `IsoGridSquare.DoCutawayShader`: the north part (N, NW), the west part
-/// (W, NW) or the south-east post. Attached sprites on cut walls
-/// (`DoCutawayShaderAttached`) are not ported.
+/// (W, NW) or the south-east post, then what hangs on it.
 fn do_cutaway_shader(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObject, dir: CutDir, wc: &crate::alpha::WallCutaway, cv: &CutawayView<'_>) {
     // `obj.getRenderInfo(playerIndex).cutaway = true` (past the shared
     // texture checks).
@@ -827,6 +874,60 @@ fn do_cutaway_se(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObject,
     let c = sprite::CutawayDraw { stencil, region: [x, 0, 6, 196], depth, tex_render: sprite::WallTexRender::All, discard_value: 1.0 };
     sprite::render_cutaway(ctx, &d, &shaper, &c);
     set_blend(ctx.out);
+    hang_on_cut_wall(ctx, sq, obj, None, &shaper, &c);
+}
+
+/// `IsoGridSquare.DoCutawayShaderAttached`: the overlay, the attached
+/// sprites and the blood of a cut wall, where the wall is left. `side` is
+/// the half of the corner being drawn.
+fn hang_on_cut_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObject, side: Option<WallSide>, wall: &WallShaper, cut: &sprite::CutawayDraw) {
+    if obj.overlay.is_none() && obj.attached.is_empty() && (obj.wall_blood.is_empty() || ctx.wall_blood.is_none()) {
+        return;
+    }
+    let light = sq.light_info;
+    let unlit = WallShaper { col: [u32::MAX; 4], tint: 0, part: WallPart::Whole };
+    let wall_unlit = obj.flags().no_wall_lighting;
+    let shaper = if wall_unlit { unlit } else { WallShaper { part: WallPart::Whole, ..*wall } };
+    let base = if wall_unlit { light } else { ColorInfo::WHITE };
+    let cut = sprite::CutawayDraw { discard_value: sprite::CUTAWAY_ATTACHED, ..cut.clone() };
+    let own_y = obj.offset_y + obj.render_y_offset * pz_render::iso::TILE_SCALE as f32;
+    let draw = |ctx: &mut SpriteCtx<'_>, sprite: &crate::world::SpriteInfo, offset: (f32, f32), col: ColorInfo, shaper: &WallShaper| {
+        let d = SpriteDraw { sprite, obj: Some(obj), main: false, x: sq.x as f32, y: sq.y as f32, z: sq.z as f32, dir: Dir::Other, offset_x: offset.0, offset_y: offset.1, col, alpha: col.a, flip: false, modifier: Modifier::None, seam: None };
+        sprite::render_cutaway(ctx, &d, shaper, &cut);
+    };
+    if let Some(overlay) = obj.overlay.as_ref() {
+        let mut col = base;
+        if let Some(own) = overlay.color {
+            col = ColorInfo { r: own.r * light.r, g: own.g * light.g, b: own.b * light.b, a: own.a };
+        }
+        col.a = if col.a != 1.0 { obj.alpha * col.a } else { obj.alpha };
+        draw(ctx, &overlay.sprite, (obj.offset_x, own_y), col, &shaper);
+    }
+    for a in &obj.attached {
+        let f = &a.sprite.flags;
+        let narrow = a.sprite.texture.as_ref().is_some_and(|t| (t.width as i32) < 32 * pz_render::iso::TILE_SCALE);
+        let elsewhere = match side {
+            Some(WallSide::W) => (f.attached_n || f.window_n) && narrow,
+            Some(WallSide::N) => f.attached_w || f.window_w,
+            None => false,
+        };
+        if elsewhere && !f.no_wall_lighting {
+            continue;
+        }
+        let (col, shaper) = if f.no_wall_lighting { (light, &unlit) } else { (base, &shaper) };
+        draw(ctx, &a.sprite, (obj.offset_x, own_y), ColorInfo { a: a.alpha, ..col }, shaper);
+    }
+    let Some(world_age) = ctx.wall_blood else { return };
+    let scale = pz_render::iso::TILE_SCALE as f32;
+    ctx.out.push(DrawCmd::DepthMask(false));
+    for splat in &obj.wall_blood {
+        let north = splat.on_north_wall();
+        if side.is_some_and(|side| (side == WallSide::N) != north) {
+            continue;
+        }
+        draw(ctx, &splat.sprite, (32.0 * scale, 96.0 * scale), wall_blood_color(light, world_age - splat.world_age), &shaper);
+    }
+    ctx.out.push(DrawCmd::DepthMask(true));
 }
 
 /// One wall face of `DoCutawayShader`.
@@ -947,6 +1048,7 @@ fn do_cutaway_part(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObjec
     let c = sprite::CutawayDraw { stencil, region: [cut_x, cut_y, 66, 226], depth, tex_render, discard_value: 1.0 };
     sprite::render_cutaway(ctx, &d, &shaper, &c);
     set_blend(ctx.out);
+    hang_on_cut_wall(ctx, sq, obj, Some(side), &shaper, &c);
 }
 
 /// The ±4.5% contrast tweak `DoWallLightingN/W` apply between a wall's top
@@ -1014,6 +1116,7 @@ fn perform_draw_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObj
     );
     render_overlay(ctx, sq, obj, x, y, z, col);
     render_attached(ctx, obj, x, y, z, dir, col, !no_wall_lighting, Modifier::Wall(shaper));
+    render_wall_blood(ctx, sq, obj, dir, Modifier::Wall(shaper));
     // renderAttachedSpritesWithNoWallLighting: those attached sprites with
     // the square's light and no shaper.
     for a in obj.attached.iter().filter(|a| a.sprite.flags.no_wall_lighting) {
@@ -1065,4 +1168,5 @@ fn render_not_door_or_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &Ren
     let attached_col = if highlighted { col } else { sq.light_info };
     render_overlay(ctx, sq, obj, x, y, z, attached_col);
     render_attached(ctx, obj, x, y, z, Dir::Other, attached_col, false, Modifier::None);
+    render_wall_blood(ctx, sq, obj, Dir::Other, Modifier::None);
 }

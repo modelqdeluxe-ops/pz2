@@ -72,6 +72,15 @@ fn objects(t: &mut Thread) {
                 }
             }
         }
+        // What was in its slots, or being made.
+        if let Some(object) = crate::bind_world_object::object_from_value(&this) {
+            for item in crate::bind_craft_recipe_manager::machine::take_everything(&object.object)? {
+                let item = crate::bind_items::try_item_value(&item)?;
+                let at = |step: i32| Value::Num(0.15 + 0.1 * f64::from(spot * step % 8));
+                call_or(c.thread, &square, "AddWorldInventoryItem", &[item, at(1), at(3), Value::Num(0.0)], Value::Nil)?;
+                spot += 1;
+            }
+        }
         Ok(0)
     });
     // It is on the square that the lists of objects put it on.

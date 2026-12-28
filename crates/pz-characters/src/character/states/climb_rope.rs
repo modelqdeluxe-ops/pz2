@@ -1,7 +1,8 @@
-//! `ClimbSheetRopeState` and `ClimbDownSheetRopeState`: climbing up or
-//! down a sheet rope, with the climb speed, the chance to fall off each
-//! frame, the arm strain, and what happens at the top (through a window
-//! or frame, over a fence, or back down when the way is blocked).
+//! `ClimbState` and `ClimbDownState`: climbing up or down a sheet rope or a
+//! ladder, with the climb speed, the chance to fall off a rope each frame,
+//! the arm strain, and what happens at the top (off the ladder, through a
+//! window or frame, over a fence, or back down when the way is blocked).
+//! Whoever holds on turns round with the forward and backward keys.
 //!
 //! The squares are the world's ([`StateWorld::sheet_rope_square`],
 //! [`StateWorld::chunk_levels`], [`StateWorld::sheet_rope_exit`]). Not
@@ -12,40 +13,53 @@
 //! [`StateWorld::chunk_levels`]: crate::character::state::StateWorld::chunk_levels
 //! [`StateWorld::sheet_rope_exit`]: crate::character::state::StateWorld::sheet_rope_exit
 
+use pz_anim::AnimEventRecord;
 use pz_world::square::IsoDirections;
 
-use crate::character::state::{ClimbData, Param, SheetRopeExit, SheetRopeSquare, State, StateCx, StateId, StateRef, SyncFlags};
+use crate::character::state::{ClimbData, Ladder, Param, SheetRopeExit, SheetRopeSquare, State, StateCx, StateId, StateRef, SyncFlags};
 use crate::character::zombie::math::fastfloor;
-use crate::character::GameCharacter;
+use crate::character::{GameCharacter, SimEvent};
 
 use super::ids;
 
-/// `ClimbSheetRopeState.SPEED`, `CLIMB`.
+/// `ClimbState.SPEED`, `CLIMB`.
 pub const SPEED: Param<f32> = Param::new(ids::CLIMB_SHEET_ROPE, "speed", || 0.0);
 pub const CLIMB: Param<bool> = Param::new(ids::CLIMB_SHEET_ROPE, "climb", || false);
-/// `ClimbDownSheetRopeState.SPEED`, `CLIMB`.
+/// `ClimbDownState.SPEED`, `CLIMB`.
 pub const DOWN_SPEED: Param<f32> = Param::new(ids::CLIMB_DOWN_SHEET_ROPE, "speed", || 0.0);
 pub const DOWN_CLIMB: Param<bool> = Param::new(ids::CLIMB_DOWN_SHEET_ROPE, "climb", || false);
 
-/// `ClimbSheetRopeState.FallChanceScale`.
+/// `CLIMBING_LADDER` of the state that goes up and of the one that goes down.
+pub const UP_LADDER: Param<Option<Ladder>> = Param::new(ids::CLIMB_SHEET_ROPE, "climbingLadder", || None);
+pub const DOWN_LADDER: Param<Option<Ladder>> = Param::new(ids::CLIMB_DOWN_SHEET_ROPE, "climbingLadder", || None);
+
+/// The animation variables of a ladder.
+const DIRECTION: &str = "ladderDirection";
+const LOOP: &str = "climbLadderLoop";
+const END: &str = "climbLadderEnd";
+const MOVE_DOWN: &str = "ladderMoveDown";
+/// What climbing a rope sounds like while it lasts.
+const ROPE_SOUND: &str = "ClimbSheetRope";
+
+/// `ClimbState.FallChanceScale`.
 const FALL_CHANCE_SCALE: f32 = 100.0;
-/// `ClimbDownSheetRopeState.ClimbDownFallChanceScale`.
+/// `ClimbDownState.ClimbDownFallChanceScale`.
 const CLIMB_DOWN_FALL_CHANCE_SCALE: f32 = 300.0;
 
-/// `ClimbSheetRopeState`.
-pub struct ClimbSheetRopeState;
-/// `ClimbDownSheetRopeState`.
-pub struct ClimbDownSheetRopeState;
+/// `ClimbState`.
+pub struct ClimbState;
+/// `ClimbDownState`.
+pub struct ClimbDownState;
 
-/// The singleton (`ClimbSheetRopeState.instance()`).
+/// The singleton (`ClimbState.instance()`).
 pub fn climb_sheet_rope<I: 'static>() -> StateRef<I> {
-    static S: ClimbSheetRopeState = ClimbSheetRopeState;
+    static S: ClimbState = ClimbState;
     &S
 }
 
-/// The singleton (`ClimbDownSheetRopeState.instance()`).
+/// The singleton (`ClimbDownState.instance()`).
 pub fn climb_down_sheet_rope<I: 'static>() -> StateRef<I> {
-    static S: ClimbDownSheetRopeState = ClimbDownSheetRopeState;
+    static S: ClimbDownState = ClimbDownState;
     &S
 }
 
@@ -145,7 +159,7 @@ fn calculate_climb<I: 'static>(chr: &mut GameCharacter<I>, cx: &mut StateCx<'_, 
                 let exit = cx.world.sheet_rope_exit(&*chr, (x, y, z), dir);
                 let d = climb_data(chr);
                 d.target_square = Some((x, y, z));
-                d.target_climb_height = z;
+                d.target_climb_height = z as f32;
                 // calculateClimbOutcome sets climbTargetIsoObject only for
                 // a window or a frame.
                 if let SheetRopeExit::OpenWindow(o) | SheetRopeExit::WindowFrame(o) = exit {
@@ -171,8 +185,9 @@ fn calculate_climb_down<I: 'static>(chr: &mut GameCharacter<I>, cx: &mut StateCx
             // The original dereferences a missing square.
             if rope_at(cx, (x, y, z)).is_some_and(|s| s.solidtrans || s.solid_floor) {
                 let d = climb_data(chr);
+                d.exit_blocked = Some(SheetRopeExit::Undefined);
                 d.target_square = Some((x, y, z));
-                d.target_climb_height = z;
+                d.target_climb_height = z as f32;
                 break;
             }
             z -= 1;
@@ -183,14 +198,16 @@ fn calculate_climb_down<I: 'static>(chr: &mut GameCharacter<I>, cx: &mut StateCx
 
 /// The shared part of both `execute`s after the height: the fall check,
 /// the arm strain (`strain` 0.02 up, 0.007 down) and the grid stack.
-fn rope_frame<I: 'static>(chr: &mut GameCharacter<I>, scale: f32, strain: f64, cx: &mut StateCx<'_, I>) {
+fn rope_frame<I: 'static>(chr: &mut GameCharacter<I>, scale: f32, strain: f32, on_ladder: bool, cx: &mut StateCx<'_, I>) {
     fall_chance_calculation(chr, scale, cx);
     let fall_chance = climb_data(chr).fall_chance;
     let can_fall_check = chr.vars.climb_rope_time > fall_chance * 10.0;
     // Rand.NextBool((int)fallChance)
     let fall = cx.ctx.rand_next(fall_chance as i32) == 0;
     let here = rope_here(chr, cx).is_some_and(|s| s.sheet_rope);
-    if !here {
+    if on_ladder {
+        // Nobody falls off a ladder.
+    } else if !here {
         chr.set_collidable(true);
         chr.vars.climbing = false;
         chr.vars.falling = true;
@@ -202,21 +219,30 @@ fn rope_frame<I: 'static>(chr: &mut GameCharacter<I>, scale: f32, strain: f64, c
     let skill = (perk(chr, "Nimble") + perk(chr, "Strength").max(perk(chr, "Fitness")) * 2) as f32 / 3.0;
     let m = cx.ctx.multiplier();
     let heavy = chr.moodles.moodle_level_of(cx.sm, "HEAVY_LOAD").unwrap_or(0);
-    let pain = (strain * m as f64 * (heavy + 1) as f64) as f32 * ((15.0 - skill) / 10.0) * (m / 0.8);
+    let pain = strain * (heavy + 1) as f32 * ((15.0 - skill) / 10.0) * m * 0.3;
     chr.add_both_arm_muscle_strain(cx.chars, cx.ctx, pain);
     if chr.is_local_player(cx.ctx) {
         chr.player.dirty_recalc_grid_stack_time = 2.0;
     }
 }
 
-fn enter_rope<I: 'static>(chr: &mut GameCharacter<I>) {
+fn enter_climb<I: 'static>(chr: &mut GameCharacter<I>, ladder: bool, cx: &StateCx<'_, I>) {
     chr.vars.ignore_movement = true;
     chr.vars.hide_weapon_model = true;
     chr.vars.climbing = true;
-    chr.set_var_bool("ClimbRope", true);
+    chr.vars.head_camera = true;
+    if !ladder {
+        chr.set_var_bool("ClimbRope", true);
+        cx.ctx.event(SimEvent::EmitterPlaySound(ROPE_SOUND.into()));
+    }
 }
 
-fn exit_rope<I: 'static>(chr: &mut GameCharacter<I>) {
+fn exit_climb<I: 'static>(chr: &mut GameCharacter<I>, cx: &StateCx<'_, I>) {
+    chr.vars.head_camera = false;
+    cx.ctx.event(SimEvent::StopSound(ROPE_SOUND));
+    for name in [END, MOVE_DOWN] {
+        chr.clear_var(name);
+    }
     chr.set_collidable(true);
     chr.vars.ignore_movement = false;
     chr.vars.hide_weapon_model = false;
@@ -224,7 +250,116 @@ fn exit_rope<I: 'static>(chr: &mut GameCharacter<I>) {
     chr.clear_var("ClimbRope");
 }
 
-impl ClimbSheetRopeState {
+/// `setIdealDirection(true, ladder)`: faces the ladder from the middle of
+/// its square.
+fn face_ladder<I: 'static>(chr: &mut GameCharacter<I>, ladder: Ladder) {
+    chr.set_forward_iso_direction(ladder.side);
+    let d = climb_data(chr);
+    (d.idealx, d.idealy) = (0.54, 0.6);
+}
+
+/// `applyIdealDirection(ladder)`: the animations that take the ladder and
+/// leave it move the character themselves.
+fn hold_on<I: 'static>(chr: &mut GameCharacter<I>, on_ladder: bool) {
+    if !on_ladder || (chr.variable_boolean(LOOP) && !chr.variable_boolean(END)) {
+        apply_ideal_direction(chr);
+    }
+}
+
+/// `ClimbSystem.isDirectionChanged(chr)`: the backward key turns who climbs
+/// up round, and the forward key who climbs down.
+fn turned_round<I: 'static>(chr: &mut GameCharacter<I>, on_ladder: bool, up: bool, cx: &StateCx<'_, I>) -> bool {
+    if chr.vars.remote || (on_ladder && !chr.variable_boolean(LOOP)) {
+        return false;
+    }
+    let Some(input) = cx.world.player_input() else { return false };
+    let owner = chr.input_owner();
+    let keys = &chr.player.input;
+    let (forward, backward) = (keys.is_forward_key_down(input, owner), keys.is_backward_key_down(input, owner));
+    let turned = if up { backward } else { forward };
+    if turned {
+        chr.report_event(if up { "EventClimbDown" } else { "EventClimb" });
+    }
+    turned
+}
+
+/// `finishClimbingLadder()`: the animation that steps off it begins.
+fn step_off<I: 'static>(chr: &mut GameCharacter<I>) {
+    chr.clear_var(LOOP);
+    chr.set_var_bool(END, true);
+}
+
+/// The step on a ladder's rung, of wood or of metal.
+fn ladder_event<I: 'static>(ladder: Option<Ladder>, cx: &StateCx<'_, I>, e: &AnimEventRecord) {
+    if e.event.event_name.eq_ignore_ascii_case("PlayLadderFootstep") {
+        let wood = ladder.is_none_or(|l| l.wood);
+        let sound = if wood { "LadderFootstepsWood" } else { "LadderFootstepsMetal" };
+        cx.ctx.event(SimEvent::EmitterPlaySound(sound.into()));
+    }
+}
+
+/// `calculateClimb(chr)` on a ladder: how high it goes, and whether there
+/// is a floor to step on past its end.
+fn calculate_ladder<I: 'static>(chr: &mut GameCharacter<I>, ladder: Ladder, cx: &mut StateCx<'_, I>) {
+    face_ladder(chr, ladder);
+    hold_on(chr, true);
+    if let Some(from) = chr.path.current_square {
+        let dir = chr.forward_iso_direction();
+        let max_level = cx.world.chunk_levels(from).1 + 1;
+        let (x, y) = (fastfloor(chr.vars.x), fastfloor(chr.vars.y));
+        for z in fastfloor(chr.vars.z)..=max_level {
+            let floored = z > from.2 && cx.world.square_solid_floor((x, y, z));
+            let top = !floored && cx.world.ladder((x, y, z)).is_none();
+            if floored || top {
+                let exit = if top && cx.world.can_leave_ladder((x, y, z), dir) {
+                    SheetRopeExit::LadderOffTop
+                } else {
+                    SheetRopeExit::LadderIdle
+                };
+                let d = climb_data(chr);
+                d.target_square = Some((x, y, z));
+                d.target_climb_height = z as f32 - if floored { 0.75 } else { 0.6 };
+                d.exit_blocked = Some(exit);
+                break;
+            }
+        }
+    }
+    fall_chance_calculation(chr, FALL_CHANCE_SCALE, cx);
+}
+
+/// `calculateClimbDown(chr)` on a ladder: its lowest rung. Who comes from
+/// the floor above starts on the square the ladder stands on.
+fn calculate_ladder_down<I: 'static>(chr: &mut GameCharacter<I>, ladder: Ladder, cx: &mut StateCx<'_, I>) {
+    face_ladder(chr, ladder);
+    hold_on(chr, true);
+    if let Some(mut at) = chr.path.current_square {
+        let min_level = cx.world.chunk_levels(at).0;
+        if cx.world.ladder(at).is_none() {
+            let (dx, dy) = chr.forward_iso_direction().delta();
+            at = (at.0 - dx, at.1 - dy, at.2 - 1);
+        }
+        while at.2 >= min_level {
+            let here = rope_at(cx, at);
+            let solid = here.is_some_and(|s| s.solidtrans);
+            let end = if cx.world.ladder(at).is_none() || solid {
+                Some((at.2 as f32 + if solid { 0.5 } else { 1.0 }, SheetRopeExit::LadderIdle))
+            } else {
+                here.is_some_and(|s| s.solid_floor).then_some((at.2 as f32, SheetRopeExit::Undefined))
+            };
+            if let Some((height, exit)) = end {
+                let d = climb_data(chr);
+                d.target_square = Some(at);
+                d.target_climb_height = height;
+                d.exit_blocked = Some(exit);
+                break;
+            }
+            at.2 -= 1;
+        }
+    }
+    fall_chance_calculation(chr, CLIMB_DOWN_FALL_CHANCE_SCALE, cx);
+}
+
+impl ClimbState {
     /// `setParams(chr, stage)`: a local climber's speed and climbing flag.
     fn set_params<I: 'static>(chr: &mut GameCharacter<I>, cx: &StateCx<'_, I>) {
         if !chr.vars.remote {
@@ -239,7 +374,7 @@ impl ClimbSheetRopeState {
     /// what is beyond, or back down.
     fn finish_climbing<I: 'static>(chr: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
         let d = *climb_data(chr);
-        chr.set_z(d.target_climb_height as f32);
+        chr.set_z(d.target_climb_height);
         chr.path.current_square = d.target_square;
         chr.set_collidable(true);
         // The original switches on exitBlocked.ordinal() (null without a
@@ -260,12 +395,17 @@ impl ClimbSheetRopeState {
                 let dir = chr.forward_iso_direction();
                 chr.do_climb_over_fence(dir, cx);
             }
+            Some(SheetRopeExit::LadderIdle) => chr.set_var_str(DIRECTION, "Idle"),
+            Some(SheetRopeExit::LadderOffTop) => {
+                step_off(chr);
+                climb_data(chr).target_climb_height += 0.6;
+            }
             _ => {}
         }
     }
 }
 
-impl<I: 'static> State<I> for ClimbSheetRopeState {
+impl<I: 'static> State<I> for ClimbState {
     fn id(&self) -> StateId {
         ids::CLIMB_SHEET_ROPE
     }
@@ -275,17 +415,39 @@ impl<I: 'static> State<I> for ClimbSheetRopeState {
     }
 
     fn enter(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
-        enter_rope(owner);
+        if let Some(ladder) = owner.path.current_square.and_then(|p| cx.world.ladder(p)) {
+            owner.set_var_str(DIRECTION, "Up");
+            UP_LADDER.set(&mut owner.state.params, Some(ladder));
+        }
+        let ladder = UP_LADDER.peek(&owner.state.params).flatten();
+        enter_climb(owner, ladder.is_some(), cx);
         Self::set_params(owner, cx);
         create_climb_data(owner);
-        calculate_climb(owner, cx);
+        match ladder {
+            Some(ladder) => calculate_ladder(owner, ladder, cx),
+            None => calculate_climb(owner, cx),
+        }
     }
 
     fn execute(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
-        apply_ideal_direction(owner);
+        cx.ctx.event(SimEvent::StopAllActionQueue);
+        let on_ladder = UP_LADDER.peek(&owner.state.params).flatten().is_some();
+        if turned_round(owner, on_ladder, true, cx) {
+            return;
+        }
+        hold_on(owner, on_ladder);
+        let (climbing, leaving) = (owner.variable_boolean(LOOP), owner.variable_boolean(END));
+        if on_ladder && !climbing && !leaving {
+            return;
+        }
         let mut speed = owner.climb_rope_speed(cx.sm, cx.chars, false);
         if owner.vars.remote {
             speed = SPEED.peek(&owner.state.params).unwrap_or(speed);
+        }
+        if leaving {
+            speed = 0.06;
+        } else if climbing {
+            speed = 0.07;
         }
         // getSpriteDef().animFrameIncrease
         owner.zombie.anim_frame_increase = speed;
@@ -298,16 +460,25 @@ impl<I: 'static> State<I> for ClimbSheetRopeState {
         // The original's negated comparison (true for a NaN height).
         #[allow(clippy::neg_cmp_op_on_partial_ord)]
         let below_fall = !(height >= fall_height);
-        if below_fall && height > climb_height as f32 {
+        if below_fall && height > climb_height {
             Self::finish_climbing(owner, cx);
             return;
         }
-        rope_frame(owner, FALL_CHANCE_SCALE, 0.02, cx);
+        rope_frame(owner, FALL_CHANCE_SCALE, 0.02, on_ladder, cx);
     }
 
     fn exit(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
-        exit_rope(owner);
+        exit_climb(owner, cx);
+        UP_LADDER.set(&mut owner.state.params, None);
         Self::set_params(owner, cx);
+    }
+
+    fn anim_event(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>, e: &AnimEventRecord) {
+        ladder_event(UP_LADDER.peek(&owner.state.params).flatten(), cx, e);
+    }
+
+    fn is_ignore_collide(&self, _: &GameCharacter<I>, _: (i32, i32, i32), _: (i32, i32, i32)) -> bool {
+        true
     }
 
     fn is_processed_on_enter(&self) -> bool {
@@ -319,7 +490,7 @@ impl<I: 'static> State<I> for ClimbSheetRopeState {
     }
 }
 
-impl ClimbDownSheetRopeState {
+impl ClimbDownState {
     fn set_params<I: 'static>(chr: &mut GameCharacter<I>, cx: &StateCx<'_, I>) {
         if !chr.vars.remote {
             let speed = chr.climb_rope_speed(cx.sm, cx.chars, true);
@@ -332,14 +503,17 @@ impl ClimbDownSheetRopeState {
     /// `finishClimbing(chr)`: on the floor below.
     fn finish_climbing<I: 'static>(chr: &mut GameCharacter<I>) {
         let h = climb_data(chr).target_climb_height;
-        chr.set_z(h as f32);
-        chr.state.params.clear(ids::CLIMB_DOWN_SHEET_ROPE);
+        chr.set_z(h);
         chr.clear_var("ClimbRope");
         chr.set_collidable(true);
+        if DOWN_LADDER.peek(&chr.state.params).flatten().is_some() {
+            step_off(chr);
+        }
+        chr.state.params.clear(ids::CLIMB_DOWN_SHEET_ROPE);
     }
 }
 
-impl<I: 'static> State<I> for ClimbDownSheetRopeState {
+impl<I: 'static> State<I> for ClimbDownState {
     fn id(&self) -> StateId {
         ids::CLIMB_DOWN_SHEET_ROPE
     }
@@ -349,33 +523,73 @@ impl<I: 'static> State<I> for ClimbDownSheetRopeState {
     }
 
     fn enter(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
-        enter_rope(owner);
+        let ladder = owner.path.current_square.and_then(|p| cx.world.ladder(p).or_else(|| cx.world.ladder_under(p)));
+        if let Some(ladder) = ladder {
+            owner.set_var_str(DIRECTION, "Down");
+            DOWN_LADDER.set(&mut owner.state.params, Some(ladder));
+        }
+        let ladder = DOWN_LADDER.peek(&owner.state.params).flatten();
+        enter_climb(owner, ladder.is_some(), cx);
         Self::set_params(owner, cx);
         create_climb_data(owner);
-        calculate_climb_down(owner, cx);
+        match ladder {
+            Some(ladder) => calculate_ladder_down(owner, ladder, cx),
+            None => calculate_climb_down(owner, cx),
+        }
     }
 
     fn execute(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
-        apply_ideal_direction(owner);
+        cx.ctx.event(SimEvent::StopAllActionQueue);
+        let on_ladder = DOWN_LADDER.peek(&owner.state.params).flatten().is_some();
+        if turned_round(owner, on_ladder, false, cx) {
+            return;
+        }
+        hold_on(owner, on_ladder);
         let mut speed = owner.climb_rope_speed(cx.sm, cx.chars, true);
         if owner.vars.remote {
             speed = DOWN_SPEED.peek(&owner.state.params).unwrap_or(speed);
         }
+        let climbing = owner.variable_boolean(LOOP);
+        if climbing {
+            speed = 0.07;
+        } else if on_ladder {
+            speed = 0.065;
+        }
         owner.zombie.anim_frame_increase = speed;
         // getCurrentSquare().getChunk().getMinLevel()
-        let min_level = owner.path.current_square.filter(|&p| rope_at(cx, p).is_some()).map_or(0, |p| cx.world.chunk_levels(p).0);
-        let height = (owner.vars.z - speed / 10.0 * cx.ctx.multiplier()).max(min_level as f32);
-        owner.set_z(height);
-        if height <= climb_data(owner).target_climb_height as f32 {
-            Self::finish_climbing(owner);
+        let lowest = if on_ladder {
+            climb_data(owner).target_climb_height
+        } else {
+            owner.path.current_square.filter(|&p| rope_at(cx, p).is_some()).map_or(0, |p| cx.world.chunk_levels(p).0) as f32
+        };
+        let height = (owner.vars.z - speed / 10.0 * cx.ctx.multiplier()).max(lowest);
+        if !on_ladder || climbing || owner.variable_boolean(MOVE_DOWN) {
+            owner.set_z(height);
+        }
+        let d = *climb_data(owner);
+        if height <= d.target_climb_height {
+            if d.exit_blocked == Some(SheetRopeExit::LadderIdle) {
+                owner.set_var_str(DIRECTION, "Idle");
+            } else {
+                Self::finish_climbing(owner);
+            }
             return;
         }
-        rope_frame(owner, CLIMB_DOWN_FALL_CHANCE_SCALE, 0.007, cx);
+        rope_frame(owner, CLIMB_DOWN_FALL_CHANCE_SCALE, 0.007, on_ladder, cx);
     }
 
     fn exit(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>) {
-        exit_rope(owner);
+        exit_climb(owner, cx);
+        DOWN_LADDER.set(&mut owner.state.params, None);
         Self::set_params(owner, cx);
+    }
+
+    fn anim_event(&self, owner: &mut GameCharacter<I>, cx: &mut StateCx<'_, I>, e: &AnimEventRecord) {
+        ladder_event(DOWN_LADDER.peek(&owner.state.params).flatten(), cx, e);
+    }
+
+    fn is_ignore_collide(&self, _: &GameCharacter<I>, _: (i32, i32, i32), _: (i32, i32, i32)) -> bool {
+        true
     }
 
     fn is_processed_on_enter(&self) -> bool {

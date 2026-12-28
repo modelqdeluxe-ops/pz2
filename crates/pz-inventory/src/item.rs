@@ -2049,17 +2049,19 @@ impl FoodData {
 
 impl WeaponData {
     fn from_template(t: &ItemTemplate) -> Self {
+        let script = t.script.as_ref().and_then(|s| s.0.try_borrow().ok());
+        let script = script.as_deref();
         WeaponData {
-            max_range: 1.0,
+            max_range: script.map_or(1.0, |s| s.max_range),
             min_range_ranged: 0.0,
-            clip_size: 0,
+            clip_size: script.map_or(0, |s| s.clip_size),
             min_damage: t.min_damage,
             max_damage: t.max_damage,
-            recoil_delay: 0,
-            aiming_time: 0,
-            reload_time: 0,
-            hit_chance: 0,
-            min_angle: 0.5,
+            recoil_delay: script.map_or(0, |s| s.recoil_delay),
+            aiming_time: script.map_or(0, |s| s.aiming_time),
+            reload_time: script.map_or(0, |s| s.reload_time),
+            hit_chance: script.map_or(0, |s| s.hit_chance),
+            min_angle: script.map_or(0.5, |s| s.min_angle),
             attachments: Vec::new(),
             fire_mode: t.fire_mode.clone(),
             cyclic_rate_multiplier: if t.cyclic_rate_multiplier > 0.0 {
@@ -2193,16 +2195,19 @@ impl WeaponData {
         t: &ItemTemplate,
         load_part: &mut dyn FnMut(&mut Reader<'_>, i16) -> SaveResult<InventoryItem>,
     ) -> SaveResult<()> {
-        self.max_range = 1.0;
+        // What is not in the save is what the script says: the versions
+        // before 21 kept these empty.
+        let new = WeaponData::from_template(t);
+        self.max_range = new.max_range;
         self.min_range_ranged = 0.0;
-        self.clip_size = 0;
+        self.clip_size = new.clip_size;
         self.min_damage = 0.4;
         self.max_damage = 1.5;
-        self.recoil_delay = 0;
-        self.aiming_time = 0;
-        self.reload_time = 0;
-        self.hit_chance = 0;
-        self.min_angle = 0.5;
+        self.recoil_delay = new.recoil_delay;
+        self.aiming_time = new.aiming_time;
+        self.reload_time = new.reload_time;
+        self.hit_chance = new.hit_chance;
+        self.min_angle = new.min_angle;
         self.explosion_timer = 0;
         self.max_angle = 1.0;
         self.blood_level = 0.0;

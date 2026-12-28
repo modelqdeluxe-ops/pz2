@@ -1,6 +1,6 @@
 //! The window, sheet-rope and wall hooks of [`StateWorld`]: what
 //! `OpenWindowState`, `CloseWindowState`, `SmashWindowState`,
-//! `ClimbSheetRopeState`, `ClimbDownSheetRopeState` and
+//! `ClimbState`, `ClimbDownState` and
 //! `ClimbOverWallState` read and change of the cell (`IsoWindow`'s
 //! state, `setPermaLocked`, `WeaponHit` without a weapon,
 //! `IsoBarricade.WeaponHit`, the sheet-rope squares,
@@ -238,7 +238,7 @@ impl StatesWorldAdapter<'_> {
             .map_or((0, 0), |c| (c.min_level, c.max_level))
     }
 
-    /// `ClimbSheetRopeState.calculateClimbOutcome(chr)` at the top square
+    /// `ClimbState.calculateClimbOutcome(chr)` at the top square
     /// `target`, facing `dir`.
     pub fn sheet_rope_exit_for(
         &mut self,

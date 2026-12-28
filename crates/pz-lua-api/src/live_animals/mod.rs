@@ -140,6 +140,10 @@ pub struct LiveAnimals {
     /// The number a save gives to animals among the kinds of things.
     pub class_id: Cell<i8>,
     voices: RefCell<voice::Voices>,
+    /// The tracks of the herds around the players.
+    pub tracks: RefCell<Vec<pz_characters::pz_animals::population::TrackRef>>,
+    /// Frames until they are looked for again.
+    pub tracks_due: Cell<u32>,
 }
 
 /// Something an animal is told to do.
@@ -179,6 +183,8 @@ impl LiveAnimals {
             told: RefCell::default(),
             class_id: Cell::new(0),
             voices: RefCell::default(),
+            tracks: RefCell::default(),
+            tracks_due: Cell::new(0),
         })
     }
 

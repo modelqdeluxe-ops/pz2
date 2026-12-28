@@ -255,7 +255,9 @@ impl<I: 'static, W: crate::character::state::StateWorld<I>> RealZombies<'_, I, W
 impl<I: 'static, W: crate::character::state::StateWorld<I>> RealZombies<'_, I, W> {
     /// The zombie list as `updateRealZombies` packs it.
     pub fn infos(&self) -> Vec<RealZombieInfo<i32>> {
-        self.zombies.iter().map(|z| real_zombie_info(z, self.ctx, &*self.world)).collect()
+        // A corpse in someone's hands is not one of them.
+        let alive = self.zombies.iter().filter(|z| !z.is_carried_body());
+        alive.map(|z| real_zombie_info(z, self.ctx, &*self.world)).collect()
     }
 
     /// The real zombies standing in chunk `(wx, wy)`, in

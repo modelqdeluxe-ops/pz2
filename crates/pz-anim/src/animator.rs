@@ -752,6 +752,28 @@ impl AdvancedAnimator {
         self.layer_mut(layer).live_nodes.push(id);
     }
 
+    /// The node of one that grabs someone (`m_MatchingGrappledAnimNode`) now
+    /// playing, the newest, with the time and the fraction of its animation.
+    pub fn grappler_node(&self, player: &AnimationPlayer) -> Option<(Rc<AnimNode>, f32, f32)> {
+        let node = self.nodes.iter().flatten().filter(|n| n.active && n.source.is_grappler()).max_by_key(|n| n.id)?;
+        let track = node.animation_tracks.first().and_then(|t| player.track(*t));
+        let (time, fraction) = track.map_or((0.0, 0.0), |t| (t.current_time_value(), t.current_time_fraction()));
+        Some((node.source.clone(), time, fraction))
+    }
+
+    /// Takes the animation of the active node `name` to `fraction` of its
+    /// length: the one grabbed plays it along with the one who grabs.
+    pub fn play_along(&self, player: &mut AnimationPlayer, name: &str, fraction: f32) {
+        for node in self.nodes.iter().flatten().filter(|n| n.active && equals_ignore_case(&n.source.name, name)) {
+            for id in &node.animation_tracks {
+                if let Some(track) = player.track_mut(*id).filter(|t| t.has_clip()) {
+                    let target = track.get_duration() * fraction.clamp(0.0, 1.0);
+                    track.set_current_time_value(target);
+                }
+            }
+        }
+    }
+
     /// `AnimLayer.startLiveNodeTracks`.
     fn start_live_node_tracks(&mut self, player: &mut AnimationPlayer, vars: &mut dyn AnimationVariableSource, id: u32) {
         let node = self.node(id).unwrap().source.clone();

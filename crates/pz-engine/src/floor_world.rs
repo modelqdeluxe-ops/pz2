@@ -87,6 +87,16 @@ impl LiveFloorWorld {
         height: f32,
     ) -> HostResult<()> {
         self.validate()?;
+        // A corpse, a generator or an animal: the world is busy now, and it
+        // is made as soon as it is free (`carrying::stand_what_fell`).
+        let other = pz_lua_api::carrying::stands_by_itself(
+            &*item.try_borrow().map_err(|_| RuntimeHostError::Borrowed("floor placement item"))?,
+        );
+        if other {
+            let at = square.try_borrow().map_err(|_| RuntimeHostError::Borrowed("floor placement square"))?;
+            pz_lua_api::carrying::let_fall(item, (at.x, at.y, at.z), x, y);
+            return Ok(());
+        }
         let mut retired = pz_entity::RetiredComponents::new();
         retired.push_owner(pz_entity::EntityOwner::from_ref(item));
         retired.push_owner(pz_entity::EntityOwner::from_ref(square));

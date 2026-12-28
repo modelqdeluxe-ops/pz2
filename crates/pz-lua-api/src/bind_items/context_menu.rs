@@ -76,6 +76,10 @@ pub(super) fn register(thread: &mut Thread) {
             },
             ComponentType::ContextMenuConfig => crate::world_menu_logic::scripted::config_value(&this)?,
             ComponentType::UiConfig => crate::bind_loose_ends::ui_config_value(&this)?,
+            ComponentType::Resources => crate::bind_craft_recipe_manager::machine::resources_value(&this)?,
+            ComponentType::CraftLogic | ComponentType::DryingCraftLogic => {
+                crate::bind_craft_recipe_manager::machine::logic_value(&this)?
+            }
             other => crate::bind_loose_ends::part_value(&this, other),
         };
         Ok(c.push(value))
@@ -222,10 +226,16 @@ pub(super) fn register(thread: &mut Thread) {
         Ok(c.push(origin != [0, 0]))
     });
     item.method("getAnimalTracks", |c| {
-        if this(c)?.borrow().animal_tracks.is_some() {
-            return Err(unsupported("InventoryItem.getAnimalTracks AnimalTracks userdata"));
-        }
-        Ok(c.push(Value::Nil))
+        let tracks = this(c)?.borrow().animal_tracks.clone();
+        Ok(c.push(tracks.map(|t| crate::animal_tracks::value_of(pz_world::save::movers::AnimalTracks {
+            animal_type: t.animal_type,
+            track_type: t.track_type,
+            x: t.x,
+            y: t.y,
+            dir: t.dir,
+            added_time: t.added_time,
+            added_to_world: t.added_to_world,
+        })).unwrap_or_default()))
     });
 
     let weapon = expose_class(thread, HAND_WEAPON_CLASS, Some(INVENTORY_ITEM_CLASS));
@@ -249,23 +259,6 @@ pub(super) fn register(thread: &mut Thread) {
             Ok(c.push(v))
         });
     }
-    // A new list of the attached parts whose `canDetach(chr, this)` is true.
-    // `canDetach` calls the part's Lua callback and `getWeaponPart`, which
-    // need the attached parts as shared items. Only a weapon without parts
-    // is supported.
-    weapon.method("getDetachableWeaponParts", |c| {
-        let item = this(c)?;
-        let attached = match &item.borrow().kind {
-            ItemKind::Weapon(w) => !w.attachments.is_empty(),
-            _ => return Err(unsupported("HandWeapon getter receiver class")),
-        };
-        if attached {
-            return Err(unsupported(
-                "HandWeapon.getDetachableWeaponParts with attached weapon parts",
-            ));
-        }
-        Ok(c.push(crate::bind_java_util::list_value(Vec::new())))
-    });
 }
 
 #[cfg(test)]

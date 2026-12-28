@@ -3,8 +3,8 @@
 //! the ammunition state, over pz-inventory's item API.
 //!
 //! The script values are the ones `Item.InstanceItem` copies onto the
-//! weapon; weapon parts (`activeSight` and the part modifiers) are not
-//! applied. TODO(weapon parts).
+//! weapon; what its attached parts change (and the active sight) is
+//! read from the instance.
 
 use pz_inventory::InventoryItem;
 use pz_scripts::objects::items::Item;
@@ -78,6 +78,14 @@ impl FirearmStats {
         let guard = script.as_ref().map(|s| s.borrow());
         let s: Option<&Item> = guard.as_deref();
         let data = item.weapon_data();
+        let attached = data.map_or(&[][..], |d| &d.attachments);
+        let parts = |f: fn(&Item) -> f32| -> f32 { attached.iter().filter_map(|p| script_item(sm, p)).map(|p| f(&p.borrow())).sum() };
+        // `getActiveSight()`: the first optics on it.
+        let sight = attached.iter().filter_map(|p| script_item(sm, p)).find_map(|p| {
+            let p = p.borrow();
+            item_has_tag(sm, Some(&p), "OPTICS")
+                .then(|| (p.min_sight_range, p.max_sight_range, p.low_light_bonus, item_has_tag(sm, Some(&p), "THERMAL")))
+        });
         Some(FirearmStats {
             id: item.id,
             ranged: item.is_ranged(),
@@ -85,19 +93,19 @@ impl FirearmStats {
             range_falloff: s.is_some_and(|s| s.range_falloff),
             piercing_bullets: s.is_some_and(|s| s.piercing_bullets),
             two_hand: s.is_some_and(|s| s.two_hand_weapon),
-            max_range: s.map_or(1.0, |s| s.max_range),
-            hit_chance: s.map_or(0, |s| s.hit_chance),
+            max_range: data.map_or(1.0, |d| d.max_range),
+            hit_chance: data.map_or(0, |d| d.hit_chance),
             aiming_perk_hit_chance_modifier: s.map_or(0.0, |s| s.aiming_perk_hit_chance_modifier),
             aiming_perk_range_modifier: s.map_or(0.0, |s| s.aiming_perk_range_modifier),
             aiming_perk_crit_modifier: s.map_or(0, |s| s.aiming_perk_crit_modifier),
-            recoil_delay: s.map_or(0, |s| s.recoil_delay),
-            aiming_time: s.map_or(0, |s| s.aiming_time),
-            min_sight_range: data.map_or(2.0, |d| d.min_sight_range),
-            max_sight_range: data.map_or(6.0, |d| d.max_sight_range),
-            low_light_bonus: 0.0,
-            thermal_sight: false,
+            recoil_delay: data.map_or(0, |d| d.recoil_delay),
+            aiming_time: data.map_or(0, |d| d.aiming_time),
+            min_sight_range: sight.map_or(data.map_or(2.0, |d| d.min_sight_range), |s| s.0),
+            max_sight_range: sight.map_or(data.map_or(6.0, |d| d.max_sight_range), |s| s.1),
+            low_light_bonus: sight.map_or(0.0, |s| s.2),
+            thermal_sight: sight.is_some_and(|s| s.3),
             projectile_count: s.map_or(1, |s| s.projectile_count),
-            projectile_spread: s.map_or(0.0, |s| s.projectile_spread),
+            projectile_spread: s.map_or(0.0, |s| s.projectile_spread) + parts(|s| s.projectile_spread_modifier),
             projectile_weight_center: s.map_or(1.0, |s| s.projectile_weight_center),
             stop_power: s.map_or(5.0, |s| s.stop_power),
             jam_gun_chance: s.map_or(5.0, |s| s.jam_gun_chance),

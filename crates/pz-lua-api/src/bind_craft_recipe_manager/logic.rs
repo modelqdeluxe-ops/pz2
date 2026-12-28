@@ -16,10 +16,12 @@
 //! Cuarentena's own: the original's code for them is not public.
 
 mod build;
+mod machine;
 mod manual;
 mod recipe;
 pub(super) use recipe::{find_craft_surface, in_reach_of_surface};
 pub(crate) use recipe::data_mapper_output_item;
+pub(super) use recipe::{add_to_craft_history, RecipeDataObject};
 
 use super::handcraft::DataState;
 use super::{cached_recipe_info, container_items};
@@ -54,6 +56,8 @@ const EXPANDED_STATE_CLASS: &str =
 enum Kind {
     Handcraft,
     Build,
+    /// The one of a piece of furniture that works by itself.
+    Machine,
 }
 
 impl Kind {
@@ -62,6 +66,7 @@ impl Kind {
         match self {
             Kind::Handcraft => "handcraft",
             Kind::Build => "build",
+            Kind::Machine => "",
         }
     }
 
@@ -69,6 +74,7 @@ impl Kind {
         match self {
             Kind::Handcraft => HANDCRAFT_LOGIC_CLASS,
             Kind::Build => build::BUILD_LOGIC_CLASS,
+            Kind::Machine => machine::UI_LOGIC_CLASS,
         }
     }
 }
@@ -202,6 +208,8 @@ struct Handler {
 
 struct State {
     kind: Kind,
+    /// What its settings are kept under among the player's own data.
+    panel: Rc<str>,
     player: Value,
     character: LuaGameCharacterRef,
     iso_object: Value,
@@ -245,6 +253,7 @@ struct State {
     recorded: Vec<ItemRef>,
     /// The nodes of the list to choose the inputs from, one per kind of item.
     input_nodes: Vec<Rc<manual::InputNode>>,
+    view: Option<machine::View>,
 }
 
 pub struct HandcraftLogicObject {
@@ -374,13 +383,61 @@ fn java_compare_ignore_case(a: &str, b: &str) -> Ordering {
 }
 
 impl State {
+    /// A logic with nothing in it, for a player.
+    fn new(kind: Kind, player: Value, iso_object: Value, craft_bench: Value) -> LuaResult<State> {
+        let character = match &player {
+            // `getRecipeSortMode()` reads `player.getModData()`.
+            Value::Nil => return Err(npe()),
+            Value::Object(o) => match o.as_any().downcast_ref::<CharacterObject>() {
+                Some(chr) => chr.0.clone(),
+                None => return Err(class_cast()),
+            },
+            _ => return Err(class_cast()),
+        };
+        Ok(State {
+            kind,
+            panel: Rc::from(kind.panel()),
+            player: player.clone(),
+            character,
+            iso_object,
+            craft_bench,
+            events: EVENTS.iter().map(|&name| (name, Vec::new())).collect(),
+            manual_select_inputs: false,
+            show_manual_select_inputs: false,
+            manual_input_allowed_item_types: Vec::new(),
+            multicraft_consumed_items: Vec::new(),
+            manual_select_input_script_filter: Value::Nil,
+            compare_mode: CompareMode::Name,
+            containers: Vec::new(),
+            all_items: Vec::new(),
+            complete_recipe_list: Vec::new(),
+            filter_string: None,
+            category_filter_string: None,
+            filtered: Rc::new(NodeCollection::default()),
+            cached_infos: Vec::new(),
+            cached_infos_dirty: false,
+            recipe: None,
+            data: DataState::empty(Vec::new()),
+            held: Vec::new(),
+            cached_possible_craft_count: 0,
+            cached_can_perform: false,
+            cached_can_perform_dirty: true,
+            craft_action_in_progress: false,
+            craft_action_table: Value::Nil,
+            craft_action_count: 0,
+            recorded: Vec::new(),
+            input_nodes: Vec::new(),
+            view: None,
+        })
+    }
+
     fn mod_data(&self) -> TableRef {
         self.character.borrow_mut().get_mod_data()
     }
 
     /// `(String) player.getModData().rawget(panel + suffix)`.
     fn mod_data_string(&self, suffix: &str) -> LuaResult<Option<Rc<str>>> {
-        match self.mod_data().get_own(&Value::str(&format!("{}{suffix}", self.kind.panel()))) {
+        match self.mod_data().get_own(&Value::str(&format!("{}{suffix}", self.panel))) {
             Value::Nil => Ok(None),
             Value::Str(s) => Ok(Some(s)),
             _ => Err(class_cast()),
@@ -388,7 +445,7 @@ impl State {
     }
 
     fn set_mod_data(&self, suffix: &str, value: Value) {
-        self.mod_data().rawset(Value::str(&format!("{}{suffix}", self.kind.panel())), value);
+        self.mod_data().rawset(Value::str(&format!("{}{suffix}", self.panel)), value);
     }
 
     /// `getRecipeSortMode(panel)`.
@@ -409,7 +466,7 @@ impl State {
     /// equals "true".
     fn last_manual_input_mode(&self) -> bool {
         matches!(
-            self.mod_data().get_own(&Value::str(&format!("{}ManualInputs", self.kind.panel()))),
+            self.mod_data().get_own(&Value::str(&format!("{}ManualInputs", self.panel))),
             Value::Str(s) if &*s == "true"
         )
     }
@@ -531,14 +588,17 @@ fn get_cached_recipe_info(thread: &mut Thread, o: &Rc<dyn LuaObject>, script: &S
 
 /// `CachedRecipeComparator.compare(a, b)` with the cached infos.
 fn compare_recipes(st: &State, cheat: bool, a: &ScriptRef, b: &ScriptRef) -> LuaResult<Ordering> {
-    let (ia, ib) = (st.cached_info(a).ok_or_else(npe)?, st.cached_info(b).ok_or_else(npe)?);
-    let (va, vb) = (ia.valid || cheat, ib.valid || cheat);
-    if va != vb {
-        return Ok(if va { Ordering::Less } else { Ordering::Greater });
-    }
-    let (ca, cb) = (ia.can_perform || cheat, ib.can_perform || cheat);
-    if ca != cb {
-        return Ok(if ca { Ordering::Less } else { Ordering::Greater });
+    // Those of a machine do not go by what is at hand.
+    if st.kind != Kind::Machine {
+        let (ia, ib) = (st.cached_info(a).ok_or_else(npe)?, st.cached_info(b).ok_or_else(npe)?);
+        let (va, vb) = (ia.valid || cheat, ib.valid || cheat);
+        if va != vb {
+            return Ok(if va { Ordering::Less } else { Ordering::Greater });
+        }
+        let (ca, cb) = (ia.can_perform || cheat, ib.can_perform || cheat);
+        if ca != cb {
+            return Ok(if ca { Ordering::Less } else { Ordering::Greater });
+        }
     }
     let name = |s: &ScriptRef| -> LuaResult<String> {
         let r = s.downcast::<CraftRecipe>().ok_or_else(class_cast)?;
@@ -805,49 +865,7 @@ fn construct(
     chars: &Rc<RefCell<Characters>>,
     kind: Kind,
 ) -> LuaResult<usize> {
-    let player = c.arg(0);
-    let character = match &player {
-        // `getRecipeSortMode()` reads `player.getModData()`.
-        Value::Nil => return Err(npe()),
-        Value::Object(o) => match o.as_any().downcast_ref::<CharacterObject>() {
-            Some(chr) => chr.0.clone(),
-            None => return Err(class_cast()),
-        },
-        _ => return Err(class_cast()),
-    };
-    let mut st = State {
-        kind,
-        player: player.clone(),
-        character,
-        iso_object: c.arg(2),
-        craft_bench: c.arg(1),
-        events: EVENTS.iter().map(|&name| (name, Vec::new())).collect(),
-        manual_select_inputs: false,
-        show_manual_select_inputs: false,
-        manual_input_allowed_item_types: Vec::new(),
-        multicraft_consumed_items: Vec::new(),
-        manual_select_input_script_filter: Value::Nil,
-        compare_mode: CompareMode::Name,
-        containers: Vec::new(),
-        all_items: Vec::new(),
-        complete_recipe_list: Vec::new(),
-        filter_string: None,
-        category_filter_string: None,
-        filtered: Rc::new(NodeCollection::default()),
-        cached_infos: Vec::new(),
-        cached_infos_dirty: false,
-        recipe: None,
-        data: DataState::empty(Vec::new()),
-        held: Vec::new(),
-        cached_possible_craft_count: 0,
-        cached_can_perform: false,
-        cached_can_perform_dirty: true,
-        craft_action_in_progress: false,
-        craft_action_table: Value::Nil,
-        craft_action_count: 0,
-        recorded: Vec::new(),
-        input_nodes: Vec::new(),
-    };
+    let mut st = State::new(kind, c.arg(0), c.arg(2), c.arg(1))?;
     let mode = st.recipe_sort_mode()?;
     st.set_sort_mode_internal(&mode);
     let manual = st.last_manual_input_mode();
@@ -921,6 +939,7 @@ pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>, chars: Rc<RefCell<Ch
         });
     }
     build::register(thread, &sm, &chars);
+    machine::register(thread, &sm, &chars);
     let b = expose_class(thread, HANDCRAFT_LOGIC_CLASS, Some(BASE_CRAFTING_LOGIC_CLASS));
     b.ctor(move |c| construct(c, &sm, &chars, Kind::Handcraft));
     methods(&b);

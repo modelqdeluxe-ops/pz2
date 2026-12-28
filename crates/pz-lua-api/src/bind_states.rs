@@ -12,7 +12,7 @@
 //! nothing but the character itself by default) and the simulation context
 //! of [`crate::bind_character_sim`].
 
-use crate::bind_character_sim::{chr_of, with_ctx_state, LuaGameCharacter, ISO_GAME_CHARACTER_CLASS};
+use crate::bind_character_sim::{chr_of, LuaGameCharacter, ISO_GAME_CHARACTER_CLASS};
 use crate::bind_characters::{shared_characters, LuaItem};
 use crate::bind_registry::shared_script_manager;
 use crate::expose::{bool_arg, expose_class, num_arg, str_arg, with_this};
@@ -117,10 +117,30 @@ pub(crate) fn with_state_cx<R>(
 ) -> LuaResult<R> {
     let chr = chr_of(c)?;
     let this = c.arg(0);
+    state_cx(c.thread, chr, &this, f)
+}
+
+/// [`with_state_cx`] from Rust, on the character `this`.
+pub(crate) fn with_state_of<R>(
+    thread: &mut Thread,
+    this: &Value,
+    f: impl FnOnce(&mut LuaGameCharacter, &mut StateCx<'_, LuaItem>) -> R,
+) -> LuaResult<R> {
+    let chr = crate::bind_character_sim::chr_from_value(this)
+        .ok_or_else(|| crate::bind_java_util::class_cast(this, "zombie.characters.IsoGameCharacter"))?;
+    state_cx(thread, chr, this, f)
+}
+
+fn state_cx<R>(
+    thread: &mut Thread,
+    chr: crate::bind_character_sim::LuaGameCharacterRef,
+    this: &Value,
+    f: impl FnOnce(&mut LuaGameCharacter, &mut StateCx<'_, LuaItem>) -> R,
+) -> LuaResult<R> {
     let sm = shared_script_manager();
     let chars = shared_characters();
     let world = WORLD.with(|w| w.borrow().clone());
-    with_ctx_state(c, &this, |ctx| {
+    crate::bind_character_sim::with_ctx_state_in(thread, this, |ctx| {
         use pz_entity::runtime_load::RuntimeHostError;
         let chars = chars.try_borrow().map_err(|_| RuntimeHostError::Borrowed("state characters"))?;
         let mut world = world.try_borrow_mut().map_err(|_| RuntimeHostError::Borrowed("state world"))?;

@@ -12,7 +12,7 @@ use pz_kahlua::{LuaResult, NativeCall, Thread, Value};
 use pz_scripts::objects::entity::components::crafting::{InputFlag, OutputFlag};
 use pz_scripts::objects::items::Item;
 
-use super::{env, f, food, item_arg, item_arg_value, item_value, opt_str, part_arg, this, ItemOutcome, ItemRef,
+use super::{env, f, food, item_arg, item_arg_value, item_value, opt_str, part_arg, this, ItemRef,
     GAME_ENTITY_CLASS, INVENTORY_ITEM_CLASS};
 use crate::expose::{bool_arg, expose_class, int_arg, num_arg, str_arg, ClassBuilder};
 use crate::item_tooltip::chr::call_or;
@@ -53,12 +53,7 @@ fn sound(c: &mut NativeCall<'_>, name: &str) -> LuaResult<()> {
     }
     Ok(())
 }
-fn condition(item: &ItemRef, value: i32) {
-    let e = env();
-    let owner = e.owner(item);
-    let out = item.borrow_mut().set_condition(value, owner.as_ref(), e.context());
-    e.outcome(item, ItemOutcome::Condition(out));
-}
+pub(super) use super::outcomes::set_condition as condition;
 
 pub(super) fn register(thread: &mut Thread) {
     let b = expose_class(thread, INVENTORY_ITEM_CLASS, Some(GAME_ENTITY_CLASS));
@@ -96,24 +91,56 @@ pub(super) fn register(thread: &mut Thread) {
     write(&b, "setNumberOfKey", |i, c| {
         if let ItemKind::Key { number_of_key, .. } = &mut i.kind { *number_of_key = int_arg(c, 1) as i8; }
     });
+    expose_class(thread, "zombie.scripting.logic.ItemCodeOnTest", Some("java.lang.Object"))
+        .static_fn("hasScrewdriver", has_screwdriver);
     let b = expose_class(thread, "zombie.inventory.types.WeaponPart", Some(INVENTORY_ITEM_CLASS));
     read(&b, "getPartType", |i| script_text(i, |s| s.part_type.clone()));
     // The script's `CanAttach`/`CanDetach` functions decide, when it has them.
     for (name, attach) in [("canAttach", true), ("canDetach", false)] {
         b.method(name, move |c| {
             let part = this(c)?;
-            let callback = script(&part.borrow(), |s| if attach { s.can_attach_callback.clone() } else { s.can_detach_callback.clone() }).flatten();
-            let answer = match callback {
-                None => true,
-                Some(name) => {
-                    let function = crate::bind_item_container::function_object(c.thread, &name);
-                    let args = [c.arg(1), c.arg(2), c.arg(0)];
-                    function.is_nil() || c.thread.call1(&function, &args)?.truthy()
-                }
-            };
+            let args = [c.arg(1), c.arg(2), c.arg(0)];
+            let answer = part_allows(c.thread, &part, attach, &args)?;
             Ok(c.push(answer))
         });
     }
+}
+
+/// `ItemCodeOnTest.hasScrewdriver(character, weapon, part)`: what the scripts
+/// of the weapon parts ask. As in the original, it only says no to who
+/// carries a broken one.
+fn has_screwdriver(c: &mut NativeCall<'_>) -> LuaResult<usize> {
+    let character = c.arg(0);
+    let mut yes = true;
+    if !character.is_nil() {
+        let bag = call_or(c.thread, &character, "getInventory", &[], Value::Nil)?;
+        let tag = c.thread.globals().get_str("ItemTag");
+        let tag = if tag.is_nil() { Value::Nil } else { c.thread.table_get(&tag, &Value::str("SCREWDRIVER"))? };
+        let found = call_or(c.thread, &bag, "getAllTag", &[tag], Value::Nil)?;
+        for item in crate::bind_process_items::argument_values(&found) {
+            yes &= !item_arg_value(&item).is_some_and(|i| i.borrow().is_broken());
+        }
+    }
+    Ok(c.push(yes))
+}
+
+/// `WeaponPart.canAttach/canDetach(character, weapon)`; `args` ends with the
+/// part itself.
+fn part_allows(t: &mut Thread, part: &ItemRef, attach: bool, args: &[Value; 3]) -> LuaResult<bool> {
+    let callback = script(&part.borrow(), |s| if attach { s.can_attach_callback.clone() } else { s.can_detach_callback.clone() }).flatten();
+    let Some(name) = callback else { return Ok(true) };
+    let function = crate::bind_item_container::function_object(t, &name);
+    if function.is_nil() {
+        return Ok(true);
+    }
+    // `protectedCallBoolean`: one that fails says no.
+    Ok(match t.pcall(&function, args) {
+        Ok(answers) => answers.first().is_some_and(Value::truthy),
+        Err((e, _)) => {
+            (t.log)(&format!("{name}: {}", pz_kahlua::exec::java_value_of(&e)));
+            false
+        }
+    })
 }
 
 fn base(b: &ClassBuilder) {
@@ -219,50 +246,6 @@ fn base(b: &ClassBuilder) {
         let data = call_or(c.thread, &old, "getModData", &[], Value::Nil)?;
         if item.borrow().table.is_some() { call_or(c.thread, &new, "copyModData", &[data], Value::Nil)?; }
         Ok(c.push(new))
-    });
-    // `damageCheck(skill, multiplier, maintenance, isEquipped[, character])`:
-    // one chance in `(conditionLowerChance + skill) * multiplier` of losing
-    // a point of condition.
-    b.method("damageCheck", |c| {
-        let item = this(c)?;
-        let skill = int_arg(c, 1).max(0);
-        let multiplier = if c.nargs() > 2 { (num_arg(c, 2) as f32).max(0.01) } else { 1.0 };
-        let lower = script(&item.borrow(), |s| s.condition_lower_chance).unwrap_or(10).max(1);
-        let bound = ((lower + skill) as f32 * multiplier) as i32;
-        let hit = pz_core::random::next(bound.max(1)) == 0;
-        if hit {
-            let now = item.borrow().condition;
-            condition(&item, now - 1);
-        }
-        Ok(c.push(hit))
-    });
-    b.method("randomizeCondition", |c| {
-        let item = this(c)?;
-        let max = item.borrow().condition_max;
-        if max > 0 { condition(&item, 1 + pz_core::random::next(max)); }
-        Ok(0)
-    });
-    // The other item's share of its own maximum, on this item's scale.
-    b.method("setConditionFrom", |c| {
-        let (item, other) = (this(c)?, item_arg(c, 1)?);
-        let share = { let o = other.borrow(); o.condition as f32 / o.condition_max.max(1) as f32 };
-        let max = item.borrow().condition_max;
-        condition(&item, ((max as f32 * share).round() as i32).max(1).min(max));
-        Ok(0)
-    });
-    b.method("setConditionFromHeadCondition", |c| {
-        let (item, other) = (this(c)?, item_arg(c, 1)?);
-        let share = {
-            let o = other.borrow();
-            if components::has_head_condition(&o) {
-                components::head_condition(&o) as f32 / components::head_condition_max(&o).max(1) as f32
-            } else {
-                o.condition as f32 / o.condition_max.max(1) as f32
-            }
-        };
-        let max = item.borrow().condition_max;
-        condition(&item, ((max as f32 * share).round() as i32).max(1).min(max));
-        Ok(0)
     });
     b.method("setSharpnessFrom", |c| {
         let (item, other) = (this(c)?, item_arg(c, 1)?);
@@ -377,6 +360,18 @@ fn recount(item: &ItemRef) {
     if let Some(a) = e.context().assets() { item.borrow_mut().calc_total_blood_and_dirt(a); }
 }
 
+/// Takes `amount` (of 1) of blood and dirt off every part of a garment.
+pub(crate) fn washed(item: &ItemRef, amount: f32) {
+    if let Some(v) = &mut item.borrow_mut().visual {
+        for part in 0..PARTS {
+            let (blood, dirt) = (v.get_blood(part), v.get_dirt(part));
+            if blood > 0.0 { v.set_blood(part, blood - amount, PARTS); }
+            if dirt > 0.0 { v.set_dirt(part, dirt - amount, PARTS); }
+        }
+    }
+    recount(item);
+}
+
 fn blood(item: &ItemRef, level: f32) {
     let e = env();
     let parts = e.context().assets().and_then(|a| item.borrow().get_covered_parts(a)).unwrap_or_default();
@@ -409,6 +404,7 @@ fn clothing_data(i: &mut InventoryItem) -> Option<&mut pz_inventory::item::Cloth
 /// `ClothingPatch`: what Lua reads of a patch.
 struct LuaPatch(ClothingPatch);
 const PATCH: &str = "zombie.inventory.types.Clothing$ClothingPatch";
+const FABRIC_TYPE: &str = "zombie.inventory.types.Clothing$ClothingPatchFabricType";
 impl pz_kahlua::LuaObject for LuaPatch {
     fn class_name(&self) -> &str { PATCH }
     fn as_any(&self) -> &dyn std::any::Any { self }
@@ -420,14 +416,40 @@ fn fabric_of(i: &InventoryItem) -> i8 {
     FABRICS.iter().position(|f| *f == name).map_or(1, |p| p as i8 + 1)
 }
 
-/// A patch's protection: the cloth's own, up with the tailor's level, and
-/// half of it over a hole.
+/// `ClothingPatchFabricType`: the most a patch of each cloth protects from
+/// scratches and from bites.
+fn most(fabric: i8) -> (i32, i32) {
+    match fabric { 1 => (5, 0), 2 => (10, 5), _ => (20, 10) }
+}
+
+/// What a tailor of `level` gets of that: a tenth a level, and something.
+fn defense(most: i32, level: i32) -> i32 {
+    if most == 0 { 0 } else { (most as f32 * (level as f32 / 10.0)).max(1.0) as i32 }
+}
+
+/// `new ClothingPatch(tailorLvl, fabricType, hasHole)`.
 fn new_patch(level: i32, fabric: i8, hole: bool) -> ClothingPatch {
-    let (scratch, bite) = match fabric { 1 => (5, 0), 2 => (10, 5), _ => (20, 10) };
-    let grow = 0.5 + level.clamp(0, 10) as f32 * 0.05;
-    let cover = if hole { 0.5 } else { 1.0 };
-    let part = |n: i32| ((n as f32 * grow * cover) as i32).max(i32::from(n > 0)) as i8;
-    ClothingPatch { tailor_lvl: level as i8, fabric_type: fabric, scratch_defense: part(scratch), bite_defense: part(bite), has_hole: hole, condition_gain: 0 }
+    let (scratch, bite) = most(fabric);
+    ClothingPatch { tailor_lvl: level as i8, fabric_type: fabric, scratch_defense: defense(scratch, level) as i8, bite_defense: defense(bite, level) as i8, has_hole: hole, condition_gain: 0 }
+}
+
+/// `Clothing.getCondLossPerHole()`.
+fn loss_per_hole(i: &InventoryItem) -> i32 {
+    let e = env();
+    let covered = e.context().assets().and_then(|a| i.get_covered_parts(a)).map_or(0, |p| p.len());
+    (i.condition_max / (covered.max(1) as i32)).max(1)
+}
+
+/// `chr`'s tailoring, 1 at least.
+fn tailoring(c: &mut NativeCall<'_>, who: &Value) -> LuaResult<i32> {
+    Ok(crate::item_tooltip::chr::perk_level(c.thread, who, "Tailoring")?.max(1))
+}
+
+/// `Clothing.canFullyRestore(chr, part, fabric)`: a tailor of level 8 or
+/// more sews the hole with the garment's own cloth as if it had never been
+/// there.
+fn restores(i: &InventoryItem, level: i32, part: usize, fabric: i8) -> bool {
+    level > 7 && fabric == fabric_of(i) && i.visual.as_ref().is_some_and(|v| v.get_hole(part) > 0.0)
 }
 
 fn clothing(b: &ClassBuilder) {
@@ -460,38 +482,45 @@ fn clothing(b: &ClassBuilder) {
     b.method("addPatch", |c| {
         let (item, who, part) = (this(c)?, c.arg(1), part_arg(c, 2));
         let fabric = fabric_of(&item_arg(c, 3)?.borrow());
-        let level = crate::item_tooltip::chr::perk_level(c.thread, &who, "Tailoring")?;
+        let level = tailoring(c, &who)?;
         let gain = {
             let mut i = item.borrow_mut();
-            let hole = i.visual.as_ref().is_some_and(|v| v.get_hole(part) > 0.0);
-            let mut patch = new_patch(level, fabric, hole);
-            if let Some(v) = &mut i.visual {
-                v.remove_hole(part);
-                match fabric { 1 => v.set_basic_patch(part, PARTS), 2 => v.set_denim_patch(part, PARTS), _ => v.set_leather_patch(part, PARTS) }
+            let loss = loss_per_hole(&i);
+            if restores(&i, level, part, fabric) {
+                if let Some(v) = &mut i.visual { v.remove_hole(part); }
+                loss
+            } else {
+                let hole = i.visual.as_ref().is_some_and(|v| v.get_hole(part) > 0.0);
+                if let Some(v) = &mut i.visual {
+                    match fabric { 1 => v.set_basic_patch(part, PARTS), 2 => v.set_denim_patch(part, PARTS), _ => v.set_leather_patch(part, PARTS) }
+                    v.remove_hole(part);
+                }
+                let clumsy = match level { ..3 => 2, 3..6 => 1, _ => 0 };
+                let gain = if hole { (loss - clumsy).max(1) } else { 0 };
+                let mut patch = new_patch(level, fabric, hole);
+                patch.condition_gain = gain as i16;
+                if let Some(d) = clothing_data(&mut i) {
+                    let list = d.patches.get_or_insert_with(Vec::new);
+                    list.retain(|(p, _)| *p as usize != part);
+                    list.push((part as i8, patch));
+                }
+                gain
             }
-            let gain = if hole { (i.condition_max / 10).max(1) } else { 0 };
-            patch.condition_gain = gain as i16;
-            if let Some(d) = clothing_data(&mut i) {
-                let list = d.patches.get_or_insert_with(Vec::new);
-                list.retain(|(p, _)| *p as usize != part);
-                list.push((part as i8, patch));
-            }
-            gain
         };
-        if gain > 0 { let now = item.borrow().condition; condition(&item, now + gain); }
+        if gain > 0 { let now = item.borrow().condition; condition(c.thread, &item, now + gain)?; }
         call_or(c.thread, &who, "resetModelNextFrame", &[], Value::Nil)?;
         Ok(0)
     });
-    // A tailor of level 8 or more sews the hole with the garment's own cloth
-    // as if it had never been there.
     b.method("canFullyRestore", |c| {
         let (item, who, part) = (this(c)?, c.arg(1), part_arg(c, 2));
         let fabric = item_arg_value(&c.arg(3)).map(|i| fabric_of(&i.borrow()));
-        let level = crate::item_tooltip::chr::perk_level(c.thread, &who, "Tailoring")?;
-        let i = item.borrow();
-        let ok = level > 7 && fabric == Some(fabric_of(&i)) && i.visual.as_ref().is_some_and(|v| v.get_hole(part) > 0.0);
-        drop(i);
+        let level = tailoring(c, &who)?;
+        let ok = fabric.is_some_and(|fabric| restores(&item.borrow(), level, part, fabric));
         Ok(c.push(ok))
+    });
+    b.method("getCondLossPerHole", |c| {
+        let v = loss_per_hole(&this(c)?.borrow());
+        Ok(c.push(v))
     });
     b.method("fullyRestore", |c| {
         let item = this(c)?;
@@ -505,7 +534,7 @@ fn clothing(b: &ClassBuilder) {
             }
             i.condition_max
         };
-        condition(&item, max);
+        condition(c.thread, &item, max)?;
         Ok(0)
     });
     b.method("copyPatchesTo", |c| {
@@ -529,6 +558,27 @@ fn clothing(b: &ClassBuilder) {
 
 /// The methods of a patch, on its own class.
 pub(super) fn register_patch(thread: &mut Thread) {
+    let b = expose_class(thread, "zombie.inventory.types.Clothing", Some(INVENTORY_ITEM_CLASS));
+    // `getScratchDefenseFromItem(chr, fabric)`, `getBiteDefenseFromItem`:
+    // what a patch of that cloth would give.
+    for (name, bites) in [("getScratchDefenseFromItem", false), ("getBiteDefenseFromItem", true)] {
+        b.static_fn(name, move |c| {
+            let who = c.arg(0);
+            let (scratch, bite) = most(fabric_of(&item_arg(c, 1)?.borrow()));
+            let level = tailoring(c, &who)?;
+            Ok(c.push(defense(if bites { bite } else { scratch }, level)))
+        });
+    }
+    let b = crate::expose::expose_enum(thread, FABRIC_TYPE, &FABRICS);
+    b.static_fn("fromIndex", |c| {
+        let name = usize::try_from(int_arg(c, 0) - 1).ok().and_then(|i| FABRICS.get(i));
+        Ok(c.push(name.map_or(Value::Nil, |n| crate::expose::enum_value(FABRIC_TYPE, n))))
+    });
+    b.static_fn("fromType", |c| {
+        let name = str_arg(c, 0);
+        let name = FABRICS.iter().find(|f| Some(**f) == name.as_deref());
+        Ok(c.push(name.map_or(Value::Nil, |n| crate::expose::enum_value(FABRIC_TYPE, n))))
+    });
     let b = expose_class(thread, PATCH, None);
     fn patch(c: &NativeCall<'_>) -> LuaResult<ClothingPatch> {
         crate::expose::with_this::<LuaPatch, _>(c, |p| p.0.clone())
@@ -540,6 +590,14 @@ pub(super) fn register_patch(thread: &mut Thread) {
         let name = FABRICS.get((patch(c)?.fabric_type as usize).wrapping_sub(1)).copied().unwrap_or("Cotton");
         Ok(c.push(crate::bind_text::translate(&format!("IGUI_FabricType_{name}"))))
     });
+}
+
+/// What is attached to a weapon, as items of their own.
+fn weapon_parts(weapon: &ItemRef) -> Vec<ItemRef> {
+    match &weapon.borrow().kind {
+        ItemKind::Weapon(w) => w.attachments.iter().map(|p| pz_inventory::shared::new_item(p.clone())).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn weapon(b: &ClassBuilder) {
@@ -580,6 +638,21 @@ fn weapon(b: &ClassBuilder) {
             w.attachments.iter().find(|p| script(p, |s| s.part_type.clone()).flatten() == wanted).cloned()
         };
         Ok(c.push(found.map(|p| item_value(&pz_inventory::shared::new_item(p))).unwrap_or_default()))
+    });
+    b.method("getAllWeaponParts", |c| {
+        let parts = weapon_parts(&this(c)?);
+        Ok(c.push(crate::bind_java_util::list_value(parts.iter().map(item_value).collect())))
+    });
+    b.method("getDetachableWeaponParts", |c| {
+        let parts = weapon_parts(&this(c)?);
+        let mut off = Vec::new();
+        for part in &parts {
+            let value = item_value(part);
+            if part_allows(c.thread, part, false, &[c.arg(1), c.arg(0), value.clone()])? {
+                off.push(value);
+            }
+        }
+        Ok(c.push(crate::bind_java_util::list_value(off)))
     });
     b.method("attachWeaponPart", |c| {
         let weapon = this(c)?;
@@ -763,7 +836,7 @@ pub(crate) fn inherit(thread: &mut Thread, player: &Value, new: &ItemRef, from: 
         InputFlag::InheritCondition => {
             let left = share(old.condition, old.condition_max);
             let max = new.borrow().condition_max;
-            condition(new, of_share(left, max, old.condition));
+            condition(thread, new, of_share(left, max, old.condition))?;
             new.borrow_mut().have_been_repaired = old.have_been_repaired;
         }
         // The head of a tool taken off its handle, or put on one.
@@ -783,7 +856,7 @@ pub(crate) fn inherit(thread: &mut Thread, player: &Value, new: &ItemRef, from: 
                     components::set_head_condition(new, of_share(left, head, 1)).map_err(host)?;
                 } else {
                     let max = new.borrow().condition_max;
-                    condition(new, of_share(left, max, 1));
+                    condition(thread, new, of_share(left, max, 1))?;
                 }
             }
         }

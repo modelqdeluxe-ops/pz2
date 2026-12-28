@@ -310,13 +310,17 @@ pub(super) fn register(b: &ClassBuilder) {
         let (x, y, z) = self_square(c)?;
         Ok(square_is_outside(x, y, z)?.into())
     });
-    // `isFree(bCountOtherCharacters)`. The port does not keep the square's
-    // `movingObjects`, so the `true` form, which returns false for a square
-    // with a moving object, is unsupported.
+    // `isFree(bCountOtherCharacters)`: whether it can be stood on and, with
+    // `true`, nobody (a character, an animal or a vehicle) is on it.
     get(b, "isFree", |c| {
         let (x, y, z) = self_square(c)?;
         if bool_arg(c, 1) {
-            return Err(crate::bind_world_object::unsupported("IsoGridSquare.isFree(true): the square's movingObjects"));
+            let ids = with_square(x, y, z, |square| Ok(square.moving_objects.clone()))?;
+            for id in ids {
+                if !moving_object_value(id)?.is_nil() {
+                    return Ok(false.into());
+                }
+            }
         }
         let sprites = crate::bind_sprites::manager()?;
         let sprites = sprites
@@ -668,15 +672,8 @@ pub(super) fn register(b: &ClassBuilder) {
             .map_err(|_| LuaError::runtime("IsoSpriteManager is in use"))?;
         let ore = with_square(x, y, z, |square| {
             for slot in &square.objects {
-                let sprite = match slot.borrow().sprite {
-                    pz_world::objects::ObjectSprite::None => continue,
-                    pz_world::objects::ObjectSprite::Tile(idx) => idx,
-                    _ => {
-                        return Err(crate::bind_world_object::unsupported(
-                            "IsoGridSquare.getOre: an object sprite that has no Lua object",
-                        ))
-                    }
-                };
+                // An ore is a tile of the map, never a sprite made while playing.
+                let Some(sprite) = slot.borrow().sprite.tile_projection() else { continue };
                 let name = sprites.sprites[sprite].properties.get(&sprites.alias, "CustomName");
                 if name.is_some_and(|n| {
                     ["ironOre", "copperOre", "FlintBoulder", "LimestoneBoulder"]

@@ -633,6 +633,17 @@ fn map_mut<R>(c: &NativeCall<'_>, f: impl FnOnce(&JavaMap) -> R) -> LuaResult<R>
     Ok(r)
 }
 
+/// The items of a list or a set; of a map, its values. Nothing for the rest.
+pub fn values_of(v: &Value) -> Vec<Value> {
+    if let Value::Object(o) = v {
+        if let Some(m) = o.as_any().downcast_ref::<JavaMap>().filter(|m| !m.is_set()) {
+            let _scope = m.snapshot_scope();
+            return m.entries.borrow().values().map(|(_, v)| v.clone()).collect();
+        }
+    }
+    collection_items(v).unwrap_or_default()
+}
+
 /// Items of any collection argument (for `addAll` and copy constructors).
 fn collection_items(v: &Value) -> Option<Vec<Value>> {
     let Value::Object(o) = v else { return None };

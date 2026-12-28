@@ -320,6 +320,10 @@ pub trait StatesEngine {
     fn aim_reticle_iso(&self, _chr: i32) -> (f32, f32) {
         (0.0, 0.0)
     }
+    /// Where a bone of `chr`, who stands `at`, is now.
+    fn bone_position(&self, _chr: i32, _at: [f32; 3], _bone: &str) -> Option<[f32; 3]> {
+        None
+    }
     /// Character's animation skeleton packed for `BallisticsTarget`.
     fn ballistics_skeleton(
         &self,
@@ -1975,6 +1979,10 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         self.engine.ballistics_skeleton(chr)
     }
 
+    fn bone_position(&self, chr: i32, at: [f32; 3], bone: &str) -> Option<[f32; 3]> {
+        self.engine.bone_position(chr, at, bone)
+    }
+
     fn first_blocking_square(
         &self,
         from: (i32, i32, i32),
@@ -2192,6 +2200,26 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
 
     fn chunk_levels(&self, sq: (i32, i32, i32)) -> (i32, i32) {
         self.chunk_levels_at(sq)
+    }
+
+    fn ladder(&self, sq: (i32, i32, i32)) -> Option<Ladder> {
+        self.ladder_at(sq)
+    }
+
+    fn ladder_under(&self, sq: (i32, i32, i32)) -> Option<Ladder> {
+        self.ladder_under_at(sq)
+    }
+
+    fn square_solid_floor(&self, sq: (i32, i32, i32)) -> bool {
+        self.solid_floor_at(sq)
+    }
+
+    fn can_leave_ladder(&self, top: (i32, i32, i32), dir: IsoDirections) -> bool {
+        self.can_leave_ladder_at(top, dir)
+    }
+
+    fn forceable(&self, object: ObjectRef) -> Option<Forceable> {
+        self.forceable_at(object)
     }
 
     fn sheet_rope_exit(

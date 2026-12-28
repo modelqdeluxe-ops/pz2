@@ -214,6 +214,23 @@ pub struct AttachedSprite {
     pub alpha: f32,
 }
 
+/// A blood splat on a wall (`IsoWallBloodSplat`).
+#[derive(Clone, Debug)]
+pub struct WallBlood {
+    pub sprite: Rc<SpriteInfo>,
+    /// The world's age in hours when it got there.
+    pub world_age: f32,
+}
+
+impl WallBlood {
+    /// Whether it is for a north wall: half of the columns of its sheet
+    /// are, the others are for west walls.
+    pub fn on_north_wall(&self) -> bool {
+        let f = &self.sprite.flags;
+        f.attached_n || (!f.attached_w && self.sprite.tile_sheet_index.rem_euclid(8) >= 4)
+    }
+}
+
 /// An `IsoObject` as the renderer needs it.
 #[derive(Clone, Debug)]
 pub struct RenderObject {
@@ -223,6 +240,8 @@ pub struct RenderObject {
     pub kind: ObjectKind,
     pub sprite: Option<Rc<SpriteInfo>>,
     pub attached: Vec<AttachedSprite>,
+    /// `wallBloodSplats`.
+    pub wall_blood: Vec<WallBlood>,
     /// `getAlpha(playerIndex)`.
     pub alpha: f32,
     pub render_y_offset: f32,
@@ -284,6 +303,7 @@ impl RenderObject {
             kind,
             sprite,
             attached: Vec::new(),
+            wall_blood: Vec::new(),
             alpha: 1.0,
             render_y_offset: 0.0,
             custom_color: None,

@@ -243,6 +243,9 @@ enum Tex2 {
     Offscreen,
     /// The same brought to the screen's size ([`temporal`]).
     Upscaled,
+    /// The world on the screen, in group 2: the offscreen buffer, or that
+    /// brought to the screen's size.
+    World { upscaled: bool },
     /// The batch texture sampled GL_NEAREST.
     Nearest,
     /// Captured run overrides, distinct from the projected-quad sampler.
@@ -1884,6 +1887,12 @@ impl Gpu {
                         Some(bg) => bg,
                         None => continue,
                     },
+                    Tex2::World { upscaled: big } => {
+                        let world = if big { upscaled.as_ref() } else { self.offscreen.as_ref().map(|o| &o.bind) };
+                        let Some(world) = world else { continue };
+                        pass.set_bind_group(2, world, &[]);
+                        b.texture.and_then(|id| self.textures.get(&id)).unwrap_or(white)
+                    }
                     Tex2::Upscaled => match &upscaled {
                         Some(bind) => bind,
                         None => continue,
@@ -2008,6 +2017,13 @@ impl Gpu {
                     Tex2::None
                 };
                 f.push(key, texture, sampling, &self.state, g, sprite_vertices(sprite));
+            }
+            DrawCmd::Distance { sprite, soft, outline } => {
+                let g = f.globals(&self.state, f.mvp_for_target(), 0.5);
+                let key = self.key(f, Program::Distance);
+                let mut v = sprite_vertices(sprite);
+                v.iter_mut().for_each(|v| v.uv1 = [*soft, *outline]);
+                f.push(key, sprite.texture.as_ref().and_then(|t| t.id), Tex2::None, &self.state, g, v);
             }
             DrawCmd::WorldSprite(s, shader) => {
                 let mut g = f.globals(&self.state, f.mvp_for_target(), 0.5);
@@ -2517,6 +2533,26 @@ impl Gpu {
                 if f.target == PassTarget::Main {
                     f.world_end = Some(f.batches.len());
                 }
+            }
+            DrawCmd::WorldCursor { texture, x, y, w, h, alpha } => {
+                let Some(o) = self.offscreen.as_ref() else { return };
+                let (tw, th) = f.plan.map_or((o.width as f32, o.height as f32), |p| (p.screen[0] as f32, p.screen[1] as f32));
+                let color = ((alpha.clamp(0.0, 1.0) * 255.0).round() as u32) << 24 | 0x00FF_FFFF;
+                let t = texture;
+                let corner = |x: f32, y: f32, u: f32, v: f32| {
+                    // The buffer's rows run up from the bottom.
+                    let under = [x / tw, 1.0 - y / th];
+                    Vertex { pos: [x, y], uv: [u, v], color, uv1: under, uv2: [0.0; 2], depth: [0.0; 2] }
+                };
+                let v = [
+                    corner(*x, *y, t.x_start, t.y_start),
+                    corner(x + w, *y, t.x_end, t.y_start),
+                    corner(x + w, y + h, t.x_end, t.y_end),
+                    corner(*x, y + h, t.x_start, t.y_end),
+                ];
+                let g = f.globals(&self.state, f.mvp_for_target(), 0.5);
+                let key = self.key(f, Program::Cursor);
+                f.push(key, texture.id, Tex2::World { upscaled: f.plan.is_some() }, &self.state, g, v);
             }
             DrawCmd::ProjectedQuadF32 { texture, pos, uv, color, nearest } => {
                 let Some(id) = texture.id else { return };

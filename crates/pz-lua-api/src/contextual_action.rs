@@ -135,6 +135,8 @@ pub fn perform(lua: &mut LuaManager, chr: &LuaGameCharacterRef, action: &Context
             let args = [object_of(action)?];
             trigger(lua, chr, &name, &args);
         }
+        K::ThrowGrappledTargetOutWindow => crate::carrying::throw(chr, crate::carrying::OUT_WINDOW, action.dir),
+        K::ThrowGrappledOverFence => crate::carrying::throw(chr, crate::carrying::OVER_FENCE, action.dir),
         other => return Err(format!("performContextualAction({other:?}) is not ported")),
     }
     Ok(())

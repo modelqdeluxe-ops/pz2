@@ -31,7 +31,7 @@ pub(super) fn check_moveable_items(lua: &mut pz_lua_api::LuaManager, world: &cra
         let sprites = world.sprites.as_ref().unwrap().borrow();
         let ctx = SaveCtx {
             sprites: &sprites, tables: world.save_tables.as_ref().unwrap(), settings: &world.save_settings,
-            items: world.items.as_ref().unwrap(), hooks: &NoSaveHooks, meta: None,
+            items: world.items.as_deref().unwrap(), hooks: &NoSaveHooks, meta: None,
         };
         let object = object_io::load_object(&mut reader, &ctx, WORLD_VERSION, 1).unwrap().unwrap();
         assert_eq!(reader.pos, data.len());

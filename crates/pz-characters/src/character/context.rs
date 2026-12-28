@@ -152,6 +152,15 @@ pub enum HaloText {
     GoodWithArrowUp(String),
 }
 
+/// `IsoZombieGiblets.GibletType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GibletKind {
+    A,
+    B,
+    Eye,
+}
+
+
 /// Side effects the original performs through other singletons, in the
 /// order it performs them.
 #[derive(Clone, Debug)]
@@ -185,6 +194,8 @@ pub enum SimEvent {
     /// `splatBloodFloor()`/`splatBloodFloorBig()` (the draws are made by
     /// [`super::GameCharacter::splat_blood_floor`]).
     AddBloodSplat { kind: i32 },
+    /// `getChunk().addBloodSplat(x, y, z, type)` at a point.
+    BloodSplatAt { x: f32, y: f32, z: f32, kind: i32 },
     /// `addBlood(BloodBodyPartType.FromIndex(part), scratched, bitten,
     /// allLayers)`.
     AddBlood { part: i32, scratched: bool, bitten: bool, all_layers: bool },
@@ -216,15 +227,11 @@ pub enum SimEvent {
     /// headless original's dummy emitter draws `Rand.Next(Long.MAX_VALUE)`
     /// for the instance.
     ObstacleSound { name: String, parameter: &'static str, value: f32, movement_speed: bool },
-    /// `playWeaponHitArmourSound(part, bullet)`.
-    WeaponHitArmourSound { part: i32, bullet: bool },
     /// `WorldSoundManager.instance.addSound(chr, x, y, z, radius, volume,
     /// false)` (with `stressAnimals = false`), from a sneeze or cough.
     SneezeCoughSound { radius: i32, volume: i32 },
     /// `GameServer.sendSneezingCoughing(player, sneezingCoughing, var)`.
     SendSneezingCoughing { sneezing_coughing: i32, var: i32 },
-    /// `LuaManager.caller.pcallvoid(thread, OnEat function, pill, chr)`.
-    CallOnEat(String),
     /// `getNetworkCharacterAI().syncDamage()` / `syncVisuals()` on a server.
     SyncDamage,
     /// `LuaEventManager.triggerEvent("OnAIStateChange", chr, current,
@@ -252,8 +259,6 @@ pub enum SimEvent {
     WeaponHitCharacter { wielder: i32, target: i32, damage: f32 },
     /// `addWorldSoundUnlessInvisible(radius, volume, false)`.
     WorldSound { radius: i32, volume: i32 },
-    /// `splatBlood(amount, speed)`.
-    SplatBlood { amount: i32, speed: f32 },
     /// `die()` after `Kill`: the corpse (`becomeCorpse`).
     Die,
     /// `getCharacterActions().get(0).forceStop()`.
@@ -276,16 +281,20 @@ pub enum SimEvent {
     /// `chr.addBlood(BloodBodyPartType.FromIndex(part), scratched, bitten,
     /// allLayers)` on a character other than the one updating.
     CharacterAddBlood { chr: i32, part: i32, scratched: bool, bitten: bool, all_layers: bool },
+    /// `chr.spikePart(part)`: a spiked piece of clothing hurts it there.
+    SpikePart { chr: i32, part: i32 },
+    /// `IsoZombie.helmetFallFromVisuals`: what a zombie wore falls off.
+    ClothesFall { chr: i32, visual: Box<pz_inventory::visual::ItemVisual> },
     /// `chr.splatBlood(dist, alpha)` (the square's blood splats).
     CharacterSplatBlood { chr: i32, dist: i32, alpha: f32 },
     /// `chr.splatBloodFloorBig()`.
     CharacterSplatBloodFloorBig { chr: i32 },
     /// `chr.playBloodSplatterSound()`.
     BloodSplatterSound { chr: i32 },
-    /// `new IsoZombieGiblets(type, cell, x, y, z, velX, velY)` (`eye`:
-    /// `GibletType.Eye`, else `A`): the giblet's own draws are made (`vel`
-    /// includes them; `invisible` is its `Rand.Next(3) != 0`).
-    Giblet { x: f32, y: f32, z: f32, vel_x: f32, vel_y: f32, invisible: bool, eye: bool },
+    /// `new IsoZombieGiblets(type, cell, x, y, z, velX, velY)`: the
+    /// giblet's own draws are made (`vel` includes them; `invisible` is its
+    /// `Rand.Next(3) != 0`).
+    Giblet { x: f32, y: f32, z: f32, vel_x: f32, vel_y: f32, invisible: bool, kind: GibletKind },
     /// `EffectsManager.startMuzzleFlash(chr, 1)`.
     MuzzleFlash { chr: i32 },
     /// `IsoBulletTracerEffects.addEffect(chr, range[, end, square])`: the
@@ -299,8 +308,6 @@ pub enum SimEvent {
     /// `UIManager.speedControls.SetCurrentGameSpeed(speed)`, which also sets
     /// `GameTime.multiplier = 1` at once (the rest of the update sees it).
     SetGameSpeed(i32),
-    /// `IsoReticle.trySetTargetReticleMode(playerIndex, RETICLE)`.
-    ReticleMode { player_index: i32 },
     /// `target.setReanimateTimer(...)`'s target and value (another
     /// character than the one updating, by id).
     ReanimateTimer { chr: i32, value: f32 },
@@ -327,6 +334,11 @@ pub enum SimEvent {
     GlobalObjectCall { system: &'static str, method: &'static str, square: (i32, i32, i32) },
     /// `LuaEventManager.triggerEvent("onItemFall", item)`.
     ItemFall(pz_inventory::shared::ItemRef),
+    /// `item.damageCheck(0, multiplier, care)`: a blow with this weapon,
+    /// which may lose its edge, its head or a point of condition, and break.
+    WeaponWear { weapon: pz_inventory::shared::ItemRef, multiplier: f32, care: bool },
+    /// `item.reduceCondition()`.
+    WearOut(pz_inventory::shared::ItemRef),
     /// `IsoPlayer.triggerMusicIntensityEvent(name)` (a local player).
     MusicIntensityEvent(&'static str),
     /// `createFallingItem(item)`: a worn item that fell off

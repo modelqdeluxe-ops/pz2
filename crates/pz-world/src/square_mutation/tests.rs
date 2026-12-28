@@ -565,6 +565,7 @@ fn body() -> IsoDeadBody {
         fake_dead: false,
         ragdoll: None,
         burn_timer: 0.0,
+        runtime_mod_data: None,
         runtime: None,
     }
 }

@@ -3,7 +3,7 @@
 
 use super::io::{err, Reader, SaveResult, Writer};
 use super::items::ItemRegistry;
-use super::lua_table::{LuaKey, LuaTable, LuaValue};
+use super::lua_table::LuaTable;
 use super::SaveTables;
 use crate::objects::ItemContainer;
 
@@ -146,7 +146,7 @@ pub struct AnimalGene {
 }
 
 /// The animal fields of an animal corpse.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnimalCorpse {
     pub animal_type: String,
     pub size: f32,
@@ -324,6 +324,9 @@ pub struct IsoDeadBody {
     pub ragdoll: Option<Vec<BoneTransform>>,
     /// `burnTimer`: seconds burnt on a burning square (not saved).
     pub burn_timer: f32,
+    /// What Lua keeps in the corpse, once it asked for it; `base.mod_data`
+    /// is empty then.
+    pub runtime_mod_data: Option<crate::object_mod_data::LiveModData>,
     /// The live container once Lua reached it; `container`, `worn_items`
     /// and `attached_items` are empty then.
     pub runtime: Option<crate::dead_body::inventory::CorpseInventory>,
@@ -367,6 +370,7 @@ impl IsoDeadBody {
             fake_dead: false,
             ragdoll: None,
             burn_timer: 0.0,
+            runtime_mod_data: None,
             runtime: None,
         }
     }
@@ -376,11 +380,7 @@ impl IsoDeadBody {
     /// `isSkeleton()`.
     pub fn is_skeleton(&self) -> bool {
         if self.animal.is_some() {
-            let key = LuaKey::Str("skeleton".into());
-            return matches!(
-                self.base.mod_data.as_ref().and_then(|t| t.rawget(&key)),
-                Some(LuaValue::Str(s)) if s.eq_ignore_ascii_case("true")
-            );
+            return self.says("skeleton");
         }
         self.was_skeleton
     }
@@ -529,13 +529,21 @@ impl IsoDeadBody {
             fake_dead,
             ragdoll,
             burn_timer: 0.0,
+            runtime_mod_data: None,
             runtime: None,
         })
     }
 
     /// `IsoDeadBody.save` (including the serialise and class bytes).
     pub fn save(&self, w: &mut Writer, class_id: i8, items: &dyn ItemRegistry) -> SaveResult<()> {
-        self.base.save(w, class_id);
+        match &self.runtime_mod_data {
+            Some(live) if live.0.is_empty() => self.base.save_with_mod_data_bytes(w, class_id, None),
+            Some(live) => {
+                let base = MovingBase { mod_data: Some(pz_inventory::moddata::live_to_archive(&live.0)?), ..self.base.clone() };
+                base.save(w, class_id);
+            }
+            None => self.base.save(w, class_id),
+        }
         w.bool(self.female);
         w.bool(self.was_zombie);
         match &self.animal {

@@ -130,7 +130,7 @@ impl IsoWorld {
             track_chance: wa.track_chance,
             sprites: &sprites,
             tables,
-            items: items.as_ref(),
+            items: items.as_deref(),
             files: files.as_deref(),
             save_dir,
             no_save: wa.no_save,

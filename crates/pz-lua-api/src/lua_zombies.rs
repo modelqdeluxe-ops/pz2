@@ -164,6 +164,27 @@ pub(crate) fn body(order: &Order<'_>) -> LuaResult<LuaGameCharacterRef> {
     Ok(Rc::new(RefCell::new(zombie)))
 }
 
+/// The corpse as a character, on its feet or on someone's hands: a whole
+/// zombie with its look, its clothes and its things.
+pub fn risen(body: &pz_world::save::visual::DeadBodyRef) -> LuaResult<LuaGameCharacter> {
+    let (x, y, z, female) = {
+        let b = body.try_borrow().map_err(|_| crate::bind_world_object::borrowed("IsoDeadBody"))?;
+        (b.base.x, b.base.y, b.base.z, b.female)
+    };
+    let made = self::body(&Order { x, y, z, female: Some(female), outfit: Some(""), ..Default::default() })?;
+    let made = Rc::try_unwrap(made).map_err(|_| LuaError::runtime("a new zombie is already in use"))?;
+    let mut zombie = made.into_inner();
+    zombie.rise_from_dead_body(body).map_err(|e| LuaError::runtime(e.to_string()))?;
+    Ok(zombie)
+}
+
+/// Puts a zombie made here into the world when the running call ends.
+pub(crate) fn enter(zombie: LuaGameCharacter) -> LuaGameCharacterRef {
+    let made = Rc::new(RefCell::new(zombie));
+    WAITING.with(|w| w.borrow_mut().made.push(made.clone()));
+    made
+}
+
 /// Several at once: `places` says where the `i`th goes and `chance` how
 /// many of a hundred are women.
 pub(crate) fn several(
@@ -199,6 +220,16 @@ fn zombie(c: &NativeCall<'_>, i: usize) -> LuaResult<LuaGameCharacterRef> {
 fn new_dead_body(c: &mut NativeCall<'_>) -> LuaResult<usize> {
     let chr = zombie(c, 0)?;
     let onto_the_map = c.nargs() < 3 || bool_arg(c, 2);
+    let body = dead_body(c.thread, &chr, bool_arg(c, 1), onto_the_map)?;
+    Ok(c.push(body.as_ref().map_or(Value::Nil, crate::bind_dead_body::dead_body_value)))
+}
+
+pub(crate) fn dead_body(
+    thread: &mut Thread,
+    chr: &LuaGameCharacterRef,
+    was_corpse_already: bool,
+    onto_the_map: bool,
+) -> LuaResult<Option<pz_world::save::visual::DeadBodyRef>> {
     let death_time = crate::bind_climate::shared_game_time().borrow().world_age_hours() as f32;
     let mut made = None;
     let done = chr
@@ -211,20 +242,29 @@ fn new_dead_body(c: &mut NativeCall<'_>) -> LuaResult<usize> {
             !onto_the_map || put_down(at, &body)
         });
     done.map_err(|e| LuaError::runtime(format!("IsoDeadBody: {e}")))?;
-    let Some(body) = made else { return Ok(c.push(Value::Nil)) };
-    if chr.borrow().is_zombie() {
-        leave(chr);
+    let Some(body) = made else { return Ok(None) };
+    let (is_zombie, is_animal) = {
+        let c = chr.borrow();
+        (c.is_zombie(), c.is_animal())
+    };
+    if is_animal {
+        crate::butchering::fill_body(thread, chr, &body)?;
+    }
+    if is_zombie {
+        leave(chr.clone());
     }
     let value = crate::bind_dead_body::dead_body_value(&body);
-    if onto_the_map {
-        crate::bind_character_sim::fire_event(c.thread, "OnContainerUpdate", std::slice::from_ref(&value));
-        crate::bind_character_sim::fire_event(c.thread, "OnDeadBodySpawn", std::slice::from_ref(&value));
+    if !was_corpse_already {
+        crate::bind_character_sim::fire_event(thread, "OnContainerUpdate", std::slice::from_ref(&value));
     }
-    Ok(c.push(value))
+    if onto_the_map {
+        crate::bind_character_sim::fire_event(thread, "OnDeadBodySpawn", std::slice::from_ref(&value));
+    }
+    Ok(Some(body))
 }
 
 /// The corpse on its square, counted for the smell and the flies.
-fn put_down((x, y, z): (i32, i32, i32), body: &pz_world::save::visual::DeadBodyRef) -> bool {
+pub(crate) fn put_down((x, y, z): (i32, i32, i32), body: &pz_world::save::visual::DeadBodyRef) -> bool {
     crate::bind_world::with_world_state_cell(|w| {
         let Ok(mut w) = w.try_borrow_mut() else { return false };
         let w = &mut *w;

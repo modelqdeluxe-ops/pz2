@@ -10,11 +10,11 @@
 //! [`StateWorld::context_door_or_window_object`]: crate::character::state::StateWorld::context_door_or_window_object
 //! [`StateWorld::context_toggle_door`]: crate::character::state::StateWorld::context_toggle_door
 
-use pz_inventory::floor_drop::{HostResult, RuntimeHostError};
+use pz_inventory::floor_drop::HostResult;
 use pz_world::square::IsoDirections;
 
 use super::{PlayerEvent, PlayerInput, PlayerUpdate};
-use crate::character::state::StateCx;
+use crate::character::state::{Ladder, StateCx, StateWorld};
 use crate::character::GameCharacter;
 
 /// `ContextualAction.Action`.
@@ -25,6 +25,8 @@ pub enum ContextualActionKind {
     ClimbOverFence,
     ClimbOverWall,
     ClimbSheetRope,
+    ClimbLadder,
+    ClimbLadderDown,
     ClimbThroughWindow,
     OpenButcherHook,
     OpenHutch,
@@ -44,8 +46,8 @@ impl ContextualActionKind {
         match self {
             None => 0,
             AnimalInteraction | OpenButcherHook | OpenHutch | RestOnFurniture => 90,
-            ClimbOverFence | ClimbOverWall | ClimbSheetRope | ClimbThroughWindow | ThrowGrappledTargetOutWindow
-            | ThrowGrappledOverFence | ThrowGrappledIntoContainer | ToggleCurtain | ToggleDoor | ToggleWindow => 100,
+            ClimbOverFence | ClimbOverWall | ClimbSheetRope | ClimbLadder | ClimbLadderDown | ClimbThroughWindow
+            | ThrowGrappledTargetOutWindow | ThrowGrappledOverFence | ThrowGrappledIntoContainer | ToggleCurtain | ToggleDoor | ToggleWindow => 100,
         }
     }
 }
@@ -56,7 +58,8 @@ pub struct ContextualAction {
     pub action: ContextualActionKind,
     pub dir: Option<IsoDirections>,
     pub square: Option<(i32, i32, i32)>,
-    /// The world's handle of the object (`IsoObject`), if any.
+    /// The world's handle of the object (`IsoObject`), if any; of an
+    /// animal, its character's.
     pub object: Option<i64>,
     pub priority: i32,
     pub behind: bool,
@@ -74,6 +77,8 @@ impl ContextualAction {
 pub struct ContextQuery {
     pub chr: i32,
     pub square: (i32, i32, i32),
+    /// `getDir()`: where the player looks.
+    pub facing: IsoDirections,
     pub x: f32,
     pub y: f32,
     pub shift: bool,
@@ -112,13 +117,15 @@ pub fn have_this_key_id(container: &pz_inventory::shared::ContainerRef, key_id: 
 }
 
 /// The square checks of `doContextHutch`, `doContextButcherHook`,
-/// `doContextAnimalInteraction` and `doContextRestOnFurniture`.
+/// `doContextAnimalInteraction`, `doContextRestOnFurniture` and
+/// `doContextToggleCurtain` (the sheet on a door).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContextSpecial {
     Hutch,
     ButcherHook,
     AnimalInteraction,
     RestOnFurniture,
+    DoorCurtain,
 }
 
 /// `pickBestContextualAction`.
@@ -144,9 +151,18 @@ pub fn pick_best(actions: &[ContextualAction]) -> Option<&ContextualAction> {
     }
 }
 
-/// The unported branches fail like this rather than offering nothing.
-fn unsupported<T>(operation: &'static str) -> HostResult<T> {
-    Err(RuntimeHostError::Unsupported { operation, kind: None })
+/// `getClimbLadder(square)`: the ladder that starts from its floor.
+pub fn climb_ladder<I: 'static>(world: &dyn StateWorld<I>, square: (i32, i32, i32)) -> Option<Ladder> {
+    world.ladder(square).filter(|_| world.square_solid_floor(square))
+}
+
+/// `getClimbLadderDown(square)`: the ladder that ends at it, unless it goes
+/// on or a floor covers it.
+pub fn climb_ladder_down<I: 'static>(world: &dyn StateWorld<I>, square: (i32, i32, i32)) -> Option<Ladder> {
+    world.ladder_under(square).filter(|l| {
+        let above = (l.object.x, l.object.y, l.object.z + 1);
+        !world.square_solid_floor(above) && world.ladder(above).is_none()
+    })
 }
 
 impl<I: 'static> GameCharacter<I> {
@@ -155,7 +171,10 @@ impl<I: 'static> GameCharacter<I> {
         if self.player.ignore_context_key || self.vars.block_movement {
             return false;
         }
-        // TODO(grappling): isPickingUpBody / isPuttingDownBody.
+        // Not until the body in the hands is up, or down.
+        if self.is_picking_up_body() || self.is_putting_down_body() {
+            return false;
+        }
         let millis = (self.player.time_pressed_context * 1000.0).floor() as f64;
         if self.is_sitting() {
             out.events.push(PlayerEvent::ContextKey { millis });
@@ -173,6 +192,7 @@ impl<I: 'static> GameCharacter<I> {
         let q = ContextQuery {
             chr: self.id,
             square,
+            facing: dir,
             x: self.vars.x,
             y: self.vars.y,
             shift: self.player.input.is_shift_key_down(input),
@@ -303,7 +323,7 @@ impl<I: 'static> GameCharacter<I> {
         if cx.world.square(q.square.0 + dx, q.square.1 + dy, q.square.2).is_none() {
             return Ok(false);
         }
-        if self.do_context_climb_sheet_rope(q, dir, actions, cx) {
+        if self.do_context_climb(q, dir, actions, cx) {
             return Ok(true);
         }
         if let Some(obj) = cx.world.context_door_or_window_object(q, dir) {
@@ -318,12 +338,13 @@ impl<I: 'static> GameCharacter<I> {
             if Self::do_context_specials(q, dir, actions, cx, false)? {
                 return Ok(true);
             }
-            // `doContextToggleCurtain`: shift and the interact key on a
-            // curtain of a door or window frame.
-            return unsupported("IsoPlayer.doContextToggleCurtain");
+            if let Some(a) = cx.world.context_special(q, dir, ContextSpecial::DoorCurtain)? {
+                actions.push(a);
+                return Ok(true);
+            }
         }
         if q.grappling {
-            return unsupported("IsoPlayer.doContextThrowGrappledTargetOverFence");
+            return Ok(Self::do_context_throw_over_fence(q, dir, actions, cx));
         }
         if self.do_context_hop_over_fence(q, dir, actions, cx) {
             return Ok(true);
@@ -369,7 +390,45 @@ impl<I: 'static> GameCharacter<I> {
         Ok(false)
     }
 
-    /// `doContextClimbSheetRope(dir)`.
+    /// `doContextThrowGrappledTargetOverFence(dir)`: whoever drags a body
+    /// has the fence behind.
+    fn do_context_throw_over_fence(
+        q: &ContextQuery,
+        dir: IsoDirections,
+        actions: &mut Vec<ContextualAction>,
+        cx: &mut StateCx<'_, I>,
+    ) -> bool {
+        if q.time_pressed_context < 0.5 && !cx.world.context_safe_to_climb_over(q, dir) {
+            return false;
+        }
+        let back = dir.rot180();
+        let Some((square, object)) = cx.world.context_hoppable(q, back) else { return false };
+        actions.push(ContextualAction::new(ContextualActionKind::ThrowGrappledOverFence, Some(back), Some(square), object));
+        true
+    }
+
+    /// `doContextClimb(dir)`: a ladder from its foot, one from its top, and
+    /// then the ropes.
+    fn do_context_climb(
+        &self,
+        q: &ContextQuery,
+        dir: IsoDirections,
+        actions: &mut Vec<ContextualAction>,
+        cx: &mut StateCx<'_, I>,
+    ) -> bool {
+        if q.grappling {
+            return false;
+        }
+        let up = climb_ladder(cx.world, q.square).map(|l| (ContextualActionKind::ClimbLadder, l));
+        let down = || climb_ladder_down(cx.world, q.square).map(|l| (ContextualActionKind::ClimbLadderDown, l));
+        if let Some((kind, ladder)) = up.or_else(down) {
+            actions.push(ContextualAction::new(kind, Some(dir), Some(q.square), Some(i64::from(ladder.object.id))));
+            return true;
+        }
+        self.do_context_climb_sheet_rope(q, dir, actions, cx)
+    }
+
+    /// The ropes of `doContextClimb(dir)`.
     fn do_context_climb_sheet_rope(
         &self,
         q: &ContextQuery,
@@ -463,7 +522,7 @@ mod tests {
             obj: ObjectRef,
         ) -> HostResult<Vec<ContextualAction>> {
             if self.refuse {
-                return unsupported("test");
+                return Err(pz_inventory::floor_drop::RuntimeHostError::Unsupported { operation: "test", kind: None });
             }
             Ok(vec![ContextualAction::new(ContextualActionKind::ToggleDoor, Some(dir), Some(q.square), Some(obj.id as i64))])
         }

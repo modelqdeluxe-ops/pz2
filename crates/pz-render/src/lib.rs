@@ -195,6 +195,9 @@ pub enum DrawCmd {
     /// the uploaded texture's setting; nearest disables mip sampling.
     /// Ordinary sprites keep their existing sampler.
     SampledSprite { sprite: Sprite, nearest: bool, repeat: bool },
+    /// The game's `sdf` shader, for what is written on the map: `soft` is
+    /// its `sdfThreshold` and `outline` its `sdfOutlineThick` (0.5: none).
+    Distance { sprite: Sprite, soft: f32, outline: f32 },
     SetBlend(Blend),
     /// `glBlendFunc(src, dst)` with GL enum values.
     BlendFunc(u32, u32),
@@ -261,6 +264,10 @@ pub enum DrawCmd {
     /// quad `x, y, w, h` from its texel rectangle `tex` (x, y, w, h) with
     /// the `screen` shader.
     ScreenPass { x: f32, y: f32, w: f32, h: f32, tex: [f32; 4], params: ScreenParams },
+    /// The game's `isocursor`: `texture` over the screen rectangle, in the
+    /// opposite colour of the world the last [`DrawCmd::ScreenPass`] showed
+    /// under it (white over grey), `alpha` strong.
+    WorldCursor { texture: Texture, x: f32, y: f32, w: f32, h: f32, alpha: f32 },
     /// A `VBORenderer` quad already projected: corners in GL normalised
     /// device coordinates with window depth (`vboRenderer_PositionColorUV`
     /// after its `userDepth` adjustment), texture coordinates and colour.

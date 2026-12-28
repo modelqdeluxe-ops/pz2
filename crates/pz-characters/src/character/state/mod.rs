@@ -44,7 +44,7 @@ pub mod params;
 pub mod vars;
 
 pub use cx::{
-    BehaviorResult, CorpseInfo, EatTarget, FenceClimb, FenceInfo, FootFloor, GroundInfo, NullWorld, SheetRopeExit, SheetRopeSquare, SquareInfo,
+    BehaviorResult, CorpseInfo, EatTarget, FenceClimb, FenceInfo, FootFloor, Forceable, GroundInfo, Ladder, NullWorld, SheetRopeExit, SheetRopeSquare, SquareInfo,
     StairsPieces, StateCx, StateFailure, StateResult, StateWorld, TestResults, ThumpInfo, ThumpKind, ThumpTarget, VehicleAttackHit, VehicleAttackView, WindowClimb, WindowInfo,
 };
 pub use action::ActionGroups;

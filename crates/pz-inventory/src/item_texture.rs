@@ -312,6 +312,10 @@ fn replace_slot_ref(item: &ItemRef, index: usize, new: Option<&TextureRef>) -> H
 pub fn set_texture_ref(item: &ItemRef, new: Option<&TextureRef>) -> HostResult<()> {
     replace_slot_ref(item, 0, new)
 }
+/// `Food.setTexturerotten(texture)`.
+pub fn set_rotten_texture_ref(item: &ItemRef, new: Option<&TextureRef>) -> HostResult<()> {
+    replace_slot_ref(item, 3, new)
+}
 fn mask_ref(item: &ItemRef, index: usize, name: &str) -> HostResult<()> {
     // Native first publishes the try lookup, even null, before fallback.
     let first = pz_render::try_get_texture_ref(name).map_err(texture_host_error)?;

@@ -875,6 +875,7 @@ impl<I: 'static> GameCharacter<I> {
     pub fn add_blood_part(
         &mut self,
         sm: &ScriptManager,
+        chars: &crate::Characters,
         ctx: &dyn SimContext,
         part: Option<usize>,
         scratched: bool,
@@ -883,9 +884,30 @@ impl<I: 'static> GameCharacter<I> {
     ) {
         use crate::population::blood_visuals;
         use pz_core::random::outfit_rng;
-        let mut n = if scratched { 5 } else if bitten { 20 } else { 1 };
+        let weapon = self.items.primary_hand_item().filter(|i| matches!(i.borrow().kind, pz_inventory::item::ItemKind::Weapon(_)));
+        let mut n = if scratched {
+            5
+        } else if bitten {
+            20
+        } else if let Some(w) = &weapon {
+            let splats = script_item(sm, &w.borrow()).map_or(1, |s| s.borrow().splat_number);
+            let deft = outfit_rng::next(15) < self.weapon_level(sm, chars);
+            splats - i32::from(deft)
+        } else {
+            1
+        };
         if self.is_zombie() {
             n += 8;
+        }
+        if let (None, Some(w)) = (part, &weapon) {
+            let mut w = w.borrow_mut();
+            if let pz_inventory::item::ItemKind::Weapon(data) = &mut w.kind {
+                for _ in 0..n {
+                    if data.blood_level < 1.0 {
+                        data.blood_level += 0.02;
+                    }
+                }
+            }
         }
         let degradation = ctx.clothing_degradation();
         self.with_worn_visuals(|human, visuals| {

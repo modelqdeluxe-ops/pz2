@@ -312,6 +312,9 @@ pub fn restore_components(
                         | ComponentType::CraftBenchSounds
                         | ComponentType::SpriteOverlayConfig
                         | ComponentType::WallCoveringConfig
+                        | ComponentType::Resources
+                        | ComponentType::CraftLogic
+                        | ComponentType::DryingCraftLogic
                         | ComponentType::Script
                 )
                 .then_some(kind)
@@ -324,7 +327,7 @@ pub fn restore_components(
     let ctx = ctx.ok_or_else(|| unsupported("save entity registries"))?;
     let owner = EntityOwner::from_ref(obj);
     let mut retired = pz_entity::RetiredComponents::new();
-    let result = (|| {
+    let result = (|| -> LuaResult<()> {
         for kind in kinds {
             let mut p = obj
                 .try_borrow_mut()
@@ -366,5 +369,9 @@ pub fn restore_components(
     pz_world::object_slot::observe_object(obj, class_of(obj)?);
     retired.push_owner(owner);
     pz_inventory::component_host::retire_components(retired);
-    result
+    result?;
+    if crate::bind_craft_recipe_manager::machine::is_making(obj)? {
+        crate::bind_craft_recipe_manager::machine::wake(obj);
+    }
+    Ok(())
 }

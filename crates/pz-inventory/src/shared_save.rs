@@ -434,20 +434,9 @@ fn comparison_prechecks(first: &ItemRef, candidate: &ItemRef) -> Result<bool> {
         (None, None) => {}
         _ => return Ok(false),
     }
-    let a = first
-        .try_borrow()
-        .map_err(|_| RuntimeHostError::Borrowed("actual comparison first ByteData"))?
-        .byte_data
-        .is_some();
-    let b = candidate
-        .try_borrow()
-        .map_err(|_| RuntimeHostError::Borrowed("actual comparison second ByteData"))?
-        .byte_data
-        .is_some();
-    if a {
-        return Err(unsupported("actual ByteData ByteBuffer position/limit comparison").into());
-    }
-    Ok(!b)
+    let first = first.try_borrow().map_err(|_| RuntimeHostError::Borrowed("actual comparison first ByteData"))?;
+    let candidate = candidate.try_borrow().map_err(|_| RuntimeHostError::Borrowed("actual comparison second ByteData"))?;
+    Ok(first.byte_data == candidate.byte_data)
 }
 fn attributes_identical(a: &ComponentRef, b: &ComponentRef) -> Result<bool> {
     let first = {

@@ -8,9 +8,11 @@ use pz_scripts::objects::entity::components::attributes::AttributesScript;
 use pz_scripts::objects::entity::components::combat::{DurabilityScript, MaterialType};
 use pz_scripts::objects::entity::components::crafting::{CraftBenchScript, CraftLogicScript};
 use pz_scripts::objects::entity::components::fluids::FluidContainerScript;
+use pz_scripts::objects::entity::components::resources::{ResourceType, ResourcesScript};
 use pz_scripts::objects::entity::components::ui::UiConfigScript;
 use pz_scripts::objects::entity::{ComponentScript, ComponentType, GameEntityScript};
 
+use crate::components::resources::{Resource, ResourceBody, ResourceGroup, Resources};
 use crate::components::*;
 use crate::context::{EntityContext, FluidInfo, Lookup, ScriptRegister};
 use crate::entity::{Component, Components};
@@ -242,14 +244,13 @@ impl FluidContainer {
                 return false;
             }
         }
-        !(self
-            .whitelist
-            .as_ref()
-            .is_some_and(|w| !w.allows(fluid, info.as_ref()))
-            || self
-                .blacklist
-                .as_ref()
-                .is_some_and(|b| !b.allows(fluid, info.as_ref())))
+        self.lets_in(fluid, ctx)
+    }
+
+    /// Whether its two lists allow the liquid.
+    pub fn lets_in(&self, fluid: &FluidRef, ctx: &dyn EntityContext) -> bool {
+        let info = lookup_ref(ctx, fluid);
+        [&self.whitelist, &self.blacklist].into_iter().flatten().all(|list| list.allows(fluid, info.as_ref()))
     }
 
     /// `readFromScript(FluidContainerScript)` on a fresh container,
@@ -446,8 +447,43 @@ pub struct FactoryInput<'a> {
     pub dictionary: &'a DictionaryLookup<'a>,
 }
 
+/// `Resources.readFromScript`: its slots, empty. Only those for items: no
+/// furniture of the game has any other.
+pub fn resources_from_script(script: &ResourcesScript) -> Resources {
+    let mut out = Resources::default();
+    let mut ids: Vec<&str> = Vec::new();
+    for name in script.group_names() {
+        for bp in script.blueprint_group(name).unwrap_or_default() {
+            let id = bp.id().unwrap_or_default();
+            if bp.resource_type() != ResourceType::Item || ids.contains(&id) {
+                continue;
+            }
+            ids.push(id);
+            let slot = Resource {
+                id: id.to_string(),
+                resource_type: bp.resource_type().id(),
+                resource_io: bp.io().id(),
+                is_locked: false,
+                progress: 0.0,
+                channel: bp.channel().byte_id(),
+                flags: bp.flag_bits(),
+                body: ResourceBody::Item {
+                    capacity: bp.capacity(),
+                    stack_any_item: bp.is_stack_any_item(),
+                    stored_items: Default::default(),
+                },
+            };
+            match out.groups.iter_mut().find(|g| g.name == *name) {
+                Some(group) => group.resources.push(slot),
+                None => out.groups.push(ResourceGroup { name: name.clone(), resources: vec![slot] }),
+            }
+        }
+    }
+    out
+}
+
 /// `CreateComponentFromScript` for one component script. Components whose
-/// script data is not ported (`Attributes`, `Resources`, the furnace,
+/// script data is not ported (the furnace,
 /// mashing and drying logics) come out in their reset state.
 ///
 /// `entity_full_type` is the owning entity script's full type, which the
@@ -502,6 +538,10 @@ pub fn component_from_script(
                     wetness: Vec::new(),
                 })
             }
+        }
+        ComponentType::Resources => {
+            let s = any.downcast_ref::<ResourcesScript>()?;
+            Component::Resources(resources_from_script(s))
         }
         ComponentType::Durability => {
             let s = any.downcast_ref::<DurabilityScript>()?;

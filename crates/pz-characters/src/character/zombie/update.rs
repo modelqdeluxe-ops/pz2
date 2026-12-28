@@ -584,6 +584,15 @@ impl<I: 'static> GameCharacter<I> {
         let path2_blocks = self.path.path2.is_some() && !climbing;
         // On a path the walk itself takes the step, as long as this one.
         self.path.deferred_movement = cx.world.deferred_movement(self.id);
+        if self.zombie.is_reanimated_for_grapple_only() {
+            // A body does not walk: it is where the one who carries it puts
+            // it and, thrown, where its own animation takes it.
+            let step = cx.world.deferred_movement_step(self.id, &Default::default());
+            if let Some((dx, dy)) = step.filter(|_| self.is_thrown_body()) {
+                self.put_at(self.vars.x + dx, self.vars.y + dy, self.vars.z);
+            }
+            return;
+        }
         let walk_toward = (walk && !path2_blocks).then(|| {
             let (tx, ty, _) = self.path_target_f(cx);
             (tx - self.vars.x, ty - self.vars.y)
@@ -593,7 +602,7 @@ impl<I: 'static> GameCharacter<I> {
             animation_updating_this_frame: true,
             path2_blocks,
             walk_toward,
-            grapple_offset: None,
+            grapple_offset: self.take_grapple_offset(),
             deferred_movement_enabled: self.vars.deferred_movement_enabled,
         };
         let step = cx.world.deferred_movement_step(self.id, &input);
@@ -642,7 +651,8 @@ impl<I: 'static> GameCharacter<I> {
     /// nothing to do and nowhere to go.
     pub fn stays_as_it_is(&self) -> bool {
         let (v, z) = (&self.vars, &self.zombie);
-        v.next_x == v.x
+        !z.is_reanimated_for_grapple_only()
+            && v.next_x == v.x
             && v.next_y == v.y
             && (v.impulse_x, v.impulse_y) == (0.0, 0.0)
             && v.z.fract() == 0.0

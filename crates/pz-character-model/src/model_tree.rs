@@ -121,6 +121,20 @@ impl ModelInstance {
         }
     }
 
+    /// The flash at the muzzle of a gun: the model `script` shown with
+    /// `texture`, put where the gun ends (`EffectsManager.initMuzzleFlashModel`).
+    pub fn muzzle_flash(script: ModelScriptRef, texture: &str) -> Self {
+        let (mesh, scale) = {
+            let s = script.borrow();
+            (s.mesh_name().unwrap_or_default().to_string(), s.scale)
+        };
+        let mut flash = ModelInstance::new(InstanceKind::WeaponPart, &mesh, Some(texture), true, None);
+        flash.attachment_name_parent = Some("muzzle".to_string());
+        flash.scale = scale;
+        flash.model_script = Some(script);
+        flash
+    }
+
     /// `getAttachmentById`.
     pub fn attachment(&self, id: Option<&str>) -> Option<Rc<RefCell<ModelAttachment>>> {
         attachment_by_id(&self.model_script.as_ref()?.borrow(), id?)

@@ -33,6 +33,28 @@ fn pos(sq: &IsoGridSquare) -> Pos {
 }
 
 impl StatesWorldAdapter<'_> {
+    /// The doors within `reach` squares of `at`, on its level, that `key`
+    /// opens, each with the squares of its two sides.
+    pub fn doors_with_key(&self, at: Pos, reach: i32, key: i32) -> Vec<(pz_world::IsoObjectRef, Pos, Option<Pos>)> {
+        let mut found = Vec::new();
+        for x in at.0 - reach..at.0 + reach {
+            for y in at.1 - reach..at.1 + reach {
+                let Some(sq) = self.at((x, y, at.2)) else { continue };
+                let sq = sq.borrow();
+                for slot in &sq.objects {
+                    let o = slot.borrow();
+                    let Some(door) = door_state(&o) else { continue };
+                    let its = if door.built { o.key_id } else { self.check_key_id(&sq, &o, door.north, door.locked) };
+                    if its == key && key != -1 {
+                        let other = if door.north { (x, y - 1, at.2) } else { (x - 1, y, at.2) };
+                        found.push((slot.ref_handle(), (x, y, at.2), self.at(other).map(|_| other)));
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// `getNorth()` of anything that stands on a square's edge.
     pub fn opening_north(&self, r: ObjectRef) -> Option<bool> {
         let o = self.object_ref(r)?;
@@ -287,16 +309,23 @@ impl StatesWorldAdapter<'_> {
     pub fn is_facing_sheet(&self, r: ObjectRef, chr: Option<Pos>, dir: IsoDirections) -> bool {
         let Some(chr) = chr else { return false };
         let Some(o) = self.object_ref(r) else { return false };
-        let (north, inside) = match &o.borrow().kind {
-            ObjectKind::Door(d) if d.has_curtain => (d.north, d.curtain_inside),
+        let o = o.borrow();
+        let (north, inside, open) = match &o.kind {
+            ObjectKind::Door(d) if d.has_curtain => (d.north, d.curtain_inside, d.open),
             _ => return false,
         };
         let side = if inside { Some((r.x, r.y, r.z)) } else { self.opposite_square(r) };
-        let toward = match (north, inside) {
-            (true, true) => IsoDirections::N,
-            (true, false) => IsoDirections::S,
-            (false, true) => IsoDirections::W,
-            (false, false) => IsoDirections::E,
+        use IsoDirections as D;
+        // An open door hangs across its frame.
+        let toward = match (self.sprite_edge(&o, false), open, north, inside) {
+            (Some(D::E), _, _, true) => D::W,
+            (Some(D::E), _, _, false) => D::E,
+            (Some(D::S), _, _, true) => D::N,
+            (Some(D::S), _, _, false) => D::S,
+            (_, false, true, true) | (_, true, false, false) => D::N,
+            (_, false, true, false) | (_, true, false, true) => D::S,
+            (_, false, false, true) | (_, true, true, false) => D::W,
+            (_, false, false, false) | (_, true, true, true) => D::E,
         };
         side == Some(chr) && (dir as i32 - toward as i32 + 1) & 7 <= 2
     }

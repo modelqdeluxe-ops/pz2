@@ -421,7 +421,8 @@ pub(crate) fn register_classes(thread: &mut Thread) {
     hutch::register(thread);
     trough::register(thread);
     appliances::register(thread);
-    butcher_tracks::register(thread);
+    crate::live_objects::hook::register(thread);
+    crate::animal_tracks::register(thread);
     making::register(thread);
     object.method("getOverlaySprite", |c| {
         let object = receiver_object(c)?;
@@ -875,7 +876,7 @@ mod tests;
 mod sprite_edit;
 mod outline;
 mod thumpable;
-mod construction;
+pub(crate) mod construction;
 mod hearth;
 pub mod map_entity;
 mod compost;
@@ -883,4 +884,3 @@ pub mod hutch;
 mod making;
 pub mod trough;
 pub mod appliances;
-pub mod butcher_tracks;

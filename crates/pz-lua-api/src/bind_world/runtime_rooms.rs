@@ -18,6 +18,24 @@ pub(super) fn building_value(index: BuildingIdx) -> LuaResult<Value> {
     Ok(opt(Some(Key::IsoBuilding(index))))
 }
 
+/// The building of a Lua `IsoBuilding`.
+pub(crate) fn building_index(v: &Value) -> Option<u64> {
+    match key_of(v) {
+        Ok(Key::IsoBuilding(b)) => Some(u64::from(b.0)),
+        _ => None,
+    }
+}
+
+/// Lights or darkens the room of a square, for as long as it is on the map.
+pub(crate) fn set_room_light((x, y, z): (i32, i32, i32), on: bool) {
+    if let Ok(Some(room)) = square_room(x, y, z) {
+        let _ = grid(|g| {
+            g.room_defs[room.0 as usize].lights_active.set(on);
+            Ok(())
+        });
+    }
+}
+
 fn room_arg(c: &NativeCall<'_>) -> LuaResult<RoomIdx> {
     match key_of(&c.arg(0))? {
         Key::IsoRoom(room) => Ok(room),

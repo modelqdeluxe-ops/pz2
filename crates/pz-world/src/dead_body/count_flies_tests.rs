@@ -163,6 +163,7 @@ impl World {
                 fake_dead: false,
                 ragdoll: None,
                 burn_timer: 0.0,
+                runtime_mod_data: None,
                 runtime: None,
             })));
         corpse_count::corpse_added(&mut self.cell, &self.meta, x, y, 0).unwrap();

@@ -312,11 +312,7 @@ impl<I: 'static> GameCharacter<I> {
         }
         self.vars.attack_variation_y = 0.0;
         // calculateHitInfoList.
-        if let Some(f) = firearm.as_ref().filter(|f| f.ranged) {
-            self.calculate_ranged_hit_info_list(cx, f)?;
-        } else {
-            self.hit_info_list = self.melee_hit_list(cx);
-        }
+        self.calculate_hit_info_list(cx)?;
         let bare = weapon_id.is_none();
         let closest = self.hit_info_list.first().map(|h| h.target);
         let Some(target) = closest else {
@@ -442,17 +438,24 @@ impl<I: 'static> GameCharacter<I> {
         }
         let Some(id) = self.vars.use_hand_weapon else { return true };
         let Some(item) = self.items.item(id) else { return true };
-        let item = &*item.borrow();
-        if item.condition <= 0 {
-            // TODO(items): drop the broken weapon from the hands.
+        let (broken, tires) = {
+            let item = &*item.borrow();
+            let script = crate::character::items::script_item(sm, item);
+            (item.condition <= 0, script.is_some_and(|s| s.borrow().cant_attack_with_lowest_endurance))
+        };
+        if broken {
+            // It falls out of use: nothing is held any more.
             self.vars.use_hand_weapon = None;
+            if self.items.primary_hand_item == self.items.secondary_hand_item {
+                self.set_secondary_hand_item(sm, None);
+            }
+            self.set_primary_hand_item(sm, None);
             return false;
         }
         if !self.is_weapon_ready(cx) {
             return false;
         }
-        // TODO(items): isCantAttackWithLowestEndurance.
-        true
+        !tires || !self.moodles.moodle_level_of(sm, "ENDURANCE").is_ok_and(|level| level >= 4)
     }
 
     /// `AttemptAttack`'s `bareHands` test: no hand weapon in the primary

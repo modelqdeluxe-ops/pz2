@@ -850,10 +850,19 @@ fn register_globals(t: &mut Thread) {
     });
 }
 
+/// `Mouse.setCursorVisible(false)` until the next frame, unless the UI
+/// wants to see it.
+pub fn hide_cursor() {
+    if !pz_ui::UIManager::is_force_cursor_visible() {
+        MS.with(|m| m.borrow_mut().cursor_visible = false);
+    }
+}
+
 /// Window requests (`setMouseXY`, cursor visibility, grabbing) for the
 /// window layer.
 pub fn take_window_requests() -> Vec<WindowRequest> {
-    let vis = MS.with(|m| m.borrow().cursor_visible);
+    // `GameWindow.logic` shows it again every frame.
+    let vis = MS.with(|m| std::mem::replace(&mut m.borrow_mut().cursor_visible, true));
     with_input(|i| {
         let mut r = std::mem::take(&mut i.requests);
         r.push(WindowRequest::SetCursorVisible(vis));

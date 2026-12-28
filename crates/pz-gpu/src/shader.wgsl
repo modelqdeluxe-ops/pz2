@@ -75,3 +75,58 @@ fn fs_fog_circle(in: VsOut) -> @location(0) vec4<f32> {
     }
     return c;
 }
+
+struct DistanceOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) col: vec4<f32>,
+    @location(1) uv: vec2<f32>,
+    // How soft the edge is, and how far out the outline goes (0.5: none).
+    @location(2) @interpolate(flat) look: vec2<f32>,
+};
+
+@vertex
+fn vs_distance(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) col: vec4<f32>, @location(3) look: vec2<f32>) -> DistanceOut {
+    var o: DistanceOut;
+    let p = g.mvp * vec4<f32>(pos.x, pos.y, 0.0, 1.0);
+    o.pos = vec4<f32>(p.x, p.y, g.clip_z, p.w);
+    o.col = col;
+    o.uv = uv;
+    o.look = look;
+    return o;
+}
+
+// What is written on the map (the game's `sdf`). The alpha of the texture is
+// how far the point is from the edge of the letter, which lies at a half, so
+// a letter has the same crisp edge at any size. The outline is black.
+@fragment
+fn fs_distance(in: DistanceOut) -> @location(0) vec4<f32> {
+    let far = textureSample(diffuse, diffuse_sampler, in.uv).a;
+    let soft = max(in.look.x, 0.0001);
+    let letter = smoothstep(0.5 - soft, 0.5 + soft, far);
+    var c = vec4<f32>(in.col.rgb, in.col.a * letter);
+    if (in.look.y != 0.5) {
+        let reach = smoothstep(in.look.y - soft, in.look.y + soft, far);
+        c = vec4<f32>(in.col.rgb * letter, in.col.a * reach);
+    }
+    if (c.a == 0.0 || !alpha_pass(c.a)) {
+        discard;
+    }
+    return c;
+}
+
+// The world on the screen, for the cursor over it.
+@group(2) @binding(0) var world: texture_2d<f32>;
+@group(2) @binding(1) var world_sampler: sampler;
+
+// The game's `isocursor`: the opposite colour of what is under it, or white
+// where that would hardly be seen.
+@fragment
+fn fs_cursor(in: DistanceOut) -> @location(0) vec4<f32> {
+    let shape = textureSample(diffuse, diffuse_sampler, in.uv).a;
+    let under = textureSample(world, world_sampler, in.look).rgb;
+    if (shape < 0.1) {
+        discard;
+    }
+    let seen = length(under - vec3<f32>(0.5)) >= 0.2;
+    return vec4<f32>(select(vec3<f32>(1.0), 1.0 - under, seen), in.col.a);
+}

@@ -80,7 +80,11 @@ mod climb;
 pub(crate) mod control;
 mod crafting_surface;
 pub(crate) mod everyday;
-mod deeds;
+pub(crate) mod deeds;
+/// `SetOnFire()` of a character that was burning when it was saved.
+pub fn set_on_fire(chr: &LuaGameCharacterRef) {
+    deeds::burn(chr, true);
+}
 mod sleeping;
 pub(crate) use sleeping::update_asleep_player;
 pub use sleeping::wake_up_ui as sleeping_event_wake_up_ui;
@@ -568,7 +572,7 @@ pub(crate) fn with_ctx<R>(
     chr: &Value,
     f: impl FnOnce(&dyn SimContext) -> Result<R, ScriptError>,
 ) -> LuaResult<R> {
-    with_ctx_result(c, chr, |_, ctx| f(ctx), java_error)
+    with_ctx_result(c.thread, chr, |_, ctx| f(ctx), java_error)
 }
 
 pub(crate) fn with_ctx_host<R>(
@@ -576,7 +580,7 @@ pub(crate) fn with_ctx_host<R>(
     chr: &Value,
     f: impl FnOnce(&dyn SimContext) -> HostResult<R>,
 ) -> LuaResult<R> {
-    with_ctx_result(c, chr, |_, ctx| f(ctx), crate::bind_world_object::host_error)
+    with_ctx_result(c.thread, chr, |_, ctx| f(ctx), crate::bind_world_object::host_error)
 }
 
 pub(crate) fn state_error(error: pz_characters::character::state::StateFailure) -> LuaError {
@@ -604,7 +608,21 @@ pub(crate) fn with_ctx_state<R>(
     chr: &Value,
     f: impl FnOnce(&dyn SimContext) -> pz_characters::character::state::StateResult<R>,
 ) -> LuaResult<R> {
-    with_ctx_result(c, chr, |_, ctx| f(ctx), state_error)
+    with_ctx_result(c.thread, chr, |_, ctx| f(ctx), state_error)
+}
+
+/// A script's fault as Lua sees it.
+pub(crate) fn script_error(error: ScriptError) -> LuaError {
+    java_error(error)
+}
+
+/// [`with_ctx_state`] from Rust.
+pub(crate) fn with_ctx_state_in<R>(
+    thread: &mut Thread,
+    chr: &Value,
+    f: impl FnOnce(&dyn SimContext) -> pz_characters::character::state::StateResult<R>,
+) -> LuaResult<R> {
+    with_ctx_result(thread, chr, |_, ctx| f(ctx), state_error)
 }
 
 fn character_action_error(error: CharacterActionError) -> LuaError {
@@ -620,7 +638,7 @@ pub(crate) fn with_ctx_action<R>(
     chr: &Value,
     f: impl FnOnce(&dyn SimContext) -> CharacterActionResult<R>,
 ) -> LuaResult<R> {
-    with_ctx_result(c, chr, |_, ctx| f(ctx), character_action_error)
+    with_ctx_result(c.thread, chr, |_, ctx| f(ctx), character_action_error)
 }
 
 fn with_ctx_action_thread<R>(
@@ -628,11 +646,11 @@ fn with_ctx_action_thread<R>(
     chr: &Value,
     f: impl FnOnce(&Thread, &dyn SimContext) -> CharacterActionResult<R>,
 ) -> LuaResult<R> {
-    with_ctx_result(c, chr, f, character_action_error)
+    with_ctx_result(c.thread, chr, f, character_action_error)
 }
 
 fn with_ctx_result<R, E>(
-    c: &mut NativeCall<'_>,
+    thread: &mut Thread,
     chr: &Value,
     f: impl FnOnce(&Thread, &dyn SimContext) -> Result<R, E>,
     convert: impl FnOnce(E) -> LuaError,
@@ -643,14 +661,14 @@ fn with_ctx_result<R, E>(
         game_time: crate::bind_climate::shared_game_time(),
         globals: ZOMBOID_GLOBALS.with(|g| g.borrow().clone()),
     };
-    let r = f(c.thread, &ctx);
+    let r = f(thread, &ctx);
     let events = ctx.events.into_inner();
     let sink = SINK.with(|s| s.borrow().clone());
     for e in events {
         if let Value::Object(o) = chr {
             if let Some(actor) = o.as_any().downcast_ref::<CharacterObject>() {
                 if crate::bind_eat::apply_audio_event(&actor.0, &e)?
-                    || crate::bind_zombie::character_noise(c.thread, &actor.0, &e)? { continue; }
+                    || crate::bind_zombie::character_noise(thread, &actor.0, &e)? { continue; }
             }
         }
         let Some(sink) = &sink else { continue };
@@ -695,8 +713,8 @@ fn with_ctx_result<R, E>(
             SimEvent::Killed { victim, .. } => {
                 let zombie = chr_from_value(chr).filter(|z| z.try_borrow().is_ok_and(|z| z.is_zombie() && z.id == victim));
                 let Some(zombie) = zombie else { continue };
-                crate::zombie_inventory::do_zombie_inventory(c.thread, &mut zombie.borrow_mut()).map_err(java_error)?;
-                sink(c.thread, "OnZombieDead", std::slice::from_ref(chr));
+                crate::zombie_inventory::do_zombie_inventory(thread, &mut zombie.borrow_mut()).map_err(java_error)?;
+                sink(thread, "OnZombieDead", std::slice::from_ref(chr));
                 ("OnCharacterDeath", vec![chr.clone()])
             }
             SimEvent::ItemFall(item) => {
@@ -704,7 +722,7 @@ fn with_ctx_result<R, E>(
             }
             _ => continue,
         };
-        sink(c.thread, name, &args);
+        sink(thread, name, &args);
     }
     r.map_err(convert)
 }

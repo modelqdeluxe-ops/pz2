@@ -2,14 +2,12 @@
 //! picked up or petted, how it is doing and what it eats.
 //!
 //! The answers that need a rule of the game (age, seasons, milk, wool) are
-//! `pz-animals`'; the rest is read off the animal's definition. Where the
-//! original's rule is not known, the simplest one stands for it and the
-//! comment says so.
+//! `pz-animals`'; the rest is read off the animal's definition.
 
 use pz_characters::character::animal::CtxClock;
 use pz_characters::pz_animals::{Animal, AnimalCharacter, AnimalCtx, AnimalDefinitions, AnimalStat};
 use pz_inventory::item::{InventoryItem, ItemKind};
-use pz_inventory::shared::{ContainerRef, ItemRef};
+use pz_inventory::shared::ItemRef;
 
 use super::*;
 use crate::live_animals::{self, view, LiveAnimals};
@@ -31,15 +29,8 @@ pub(super) fn ask<R>(
     Ok(chr.with_animal(|a, me| f(a, me, ctx, &adef)))
 }
 
-/// `Translator.getText(key)`, or our own words when the game has no such
-/// text.
-fn text(key: &str, spanish: &str, english: &str) -> String {
-    let found = crate::item_tooltip::tr(key);
-    if found != key {
-        return found;
-    }
-    let es = crate::bind_text::with_translator(|t| t.get_language().name.starts_with("ES")).unwrap_or(false);
-    (if es { spanish } else { english }).to_string()
+fn text(key: &str) -> String {
+    crate::item_tooltip::tr(key)
 }
 
 fn filled(s: &Option<String>) -> bool {
@@ -55,119 +46,185 @@ fn strings(list: Option<&Vec<String>>) -> Value {
     list_value(list.into_iter().flatten().map(|s| Value::str(s)).collect())
 }
 
-/// Whether the animal takes `item` out of a hand.
-pub(super) fn takes_from_hand(d: &AnimalDefinitions, item: &InventoryItem) -> bool {
-    let Some(types) = d.feed_by_hand_type.as_ref() else { return false };
-    if matches!(item.kind, ItemKind::Food(_)) && item.is_rotten() {
-        return false;
+/// `getEatTypePossibleFromHand()`.
+fn eats_from_hand(a: &Animal, d: &AnimalDefinitions) -> Vec<String> {
+    let mut all: Vec<String> = d.feed_by_hand_type.iter().flatten().cloned().collect();
+    all.extend(d.eat_type_trough.iter().flatten().cloned());
+    if a.is_baby().unwrap_or(false) {
+        all.extend(a.breed().and_then(|b| b.milk_type.clone()).filter(|m| !m.is_empty()));
     }
-    let has = |s: Option<&str>| s.is_some_and(|s| types.iter().any(|t| t == s));
+    all.push("AnimalMilk".into());
+    all
+}
+
+/// `Food.isSpice()`: its script's `Spice`.
+fn is_spice(item: &InventoryItem) -> bool {
+    item.template.script.as_ref().is_some_and(|s| s.0.try_borrow().is_ok_and(|s| s.spice))
+}
+
+/// `canEatThis(item)`: what it takes from a trough.
+pub(super) fn eats_from_trough(d: &AnimalDefinitions, item: &InventoryItem) -> bool {
+    let eats = |s: Option<&str>| s.is_some_and(|s| d.eat_type_trough.iter().flatten().any(|t| t == s));
     let food_type = || match view::AnimalView::feed_kind(item) {
         pz_characters::pz_animals::env::FeedItemKind::Food { food_type, .. } => food_type,
         _ => None,
     };
-    has(Some("All"))
-        || has(Some(&item.get_full_type()))
-        || has(Some(item.get_type()))
-        || has(live_animals::farm::animal_feed_type(item).as_deref())
-        || has(food_type().as_deref())
+    eats(Some("All"))
+        || eats(Some(&item.get_full_type()))
+        || eats(live_animals::farm::animal_feed_type(item).as_deref())
+        || eats(food_type().as_deref())
 }
 
-/// The items in `container` and its bags that `f` wants.
-fn collect(container: &ContainerRef, f: &dyn Fn(&InventoryItem) -> bool, out: &mut Vec<ItemRef>) {
-    let Ok(items) = container.try_borrow().map(|c| c.items.clone()) else { return };
-    for item in items {
-        let bag = {
-            let Ok(i) = item.try_borrow() else { continue };
-            if f(&i) {
-                out.push(item.clone());
-            }
-            pz_inventory::shared::inventory_of(&i)
+/// The name an item goes by in those lists, and its second one: `None` for
+/// what no animal eats out of a hand (`getAllFoodsForAnimals`).
+fn as_animal_food(item: &InventoryItem) -> Option<(String, Option<String>)> {
+    let feed = live_animals::farm::animal_feed_type(item).filter(|f| !f.is_empty());
+    let food = match (&item.kind, view::AnimalView::feed_kind(item)) {
+        (ItemKind::Food(f), pz_characters::pz_animals::env::FeedItemKind::Food { food_type, hunger_change, .. }) => {
+            Some((f.milk_type.clone(), food_type, hunger_change))
+        }
+        _ => None,
+    };
+    let edible = food.as_ref().is_some_and(|(milk, kind, hunger)| {
+        (matches!(kind.as_deref(), Some("Fruits" | "Vegetables")) || milk.is_some())
+            && *hunger < 0.0
+            && !item.is_rotten()
+            && !is_spice(item)
+    });
+    if feed.is_none() && !edible {
+        return None;
+    }
+    let (milk, kind) = food.map_or((None, None), |(milk, kind, _)| (milk, kind));
+    Some((feed.or(milk).unwrap_or_else(|| item.get_full_type()), kind))
+}
+
+/// What `chr` carries that the animal eats from a hand
+/// (`getAllPossibleFoodFromInv`).
+pub(super) fn food_of(animal: &LuaGameCharacterRef, chr: &LuaGameCharacterRef) -> LuaResult<Vec<ItemRef>> {
+    let Some(eats) = ask(animal, |a, _, _, d| eats_from_hand(a, d))? else { return Ok(Vec::new()) };
+    let bag = chr.try_borrow().map_err(|_| busy())?.items.inventory.clone();
+    let items = bag.try_borrow().map_err(|_| busy())?.items.clone();
+    let wanted = |i: &ItemRef| {
+        let food = i.try_borrow().ok().and_then(|i| as_animal_food(&i));
+        food.is_some_and(|(name, kind)| eats.contains(&name) || kind.is_some_and(|k| eats.contains(&k)))
+    };
+    Ok(items.into_iter().filter(wanted).collect())
+}
+
+/// `Float.toString(PZMath.roundFloat(v, 2))`.
+fn rounded(v: f32) -> String {
+    pz_kahlua::exec::java_value_of(&Value::Num(f64::from((v * 100.0).round() / 100.0)))
+}
+
+/// The age in words: who knows little of animals only tells the young from
+/// the grown.
+fn age_text(a: &Animal, me: &LuaGameCharacter, cx: AnimalCtx<'_>, d: &AnimalDefinitions, cheat: bool, skill: i32) -> String {
+    let days = a.days_survived(me);
+    let unskilled = skill < 4 && !crate::bind_core::shared_core().borrow().animal_cheat;
+    let mut words = String::new();
+    let mut until = String::new();
+    if a.is_baby().unwrap_or(false) {
+        let stage = d.stages.iter().find(|s| s.stage == a.animal_type && filled(&s.next_stage));
+        if let Some(stage) = stage {
+            let grown = stage.age_to_grow_for(a.used_gene("ageToGrow").map(|g| g.current_value));
+            let half = days < grown / 2;
+            words = text(if half && !unskilled { "IGUI_Animal_Baby" } else { "IGUI_Animal_Juvenile" });
+            until = format!("/ {}", if half { grown / 2 } else { grown });
+        }
+    } else {
+        let weaned = a.min_age_for_baby(cx);
+        (words, until) = if days > d.min_age * 2 {
+            let old = a.is_geriatric(me, cx);
+            let last = ((a.max_age_geriatric(cx) - d.min_age as f32) * 0.8) as i32;
+            (text(if old { "IGUI_Animal_Geriatric" } else { "IGUI_Animal_Adult" }), format!("/ {last}"))
+        } else if days < weaned {
+            (text("IGUI_Animal_JuvenileWeaned"), format!("/ {weaned}"))
+        } else {
+            (text("IGUI_Animal_Adolescent"), format!("/ {}", d.min_age * 2))
         };
-        if let Some(bag) = bag {
-            collect(&bag, f, out);
+        if unskilled {
+            words = text("IGUI_Animal_Adult");
         }
     }
-}
-
-/// What `chr` carries that the animal eats from a hand.
-pub(super) fn food_of(animal: &LuaGameCharacterRef, chr: &LuaGameCharacterRef) -> LuaResult<Vec<ItemRef>> {
-    let Some(d) = animal.try_borrow().map_err(|_| busy())?.animal_fields().and_then(|f| f.def.as_ref()).map(|d| d.adef.clone())
-    else {
-        return Ok(Vec::new());
-    };
-    let bag = chr.try_borrow().map_err(|_| busy())?.items.inventory.clone();
-    let mut out = Vec::new();
-    collect(&bag, &|i| takes_from_hand(&d, i), &mut out);
-    Ok(out)
-}
-
-/// The age in words. With enough husbandry, or cheating, the days too.
-fn age_text(a: &Animal, me: &LuaGameCharacter, cx: AnimalCtx<'_>, cheat: bool, skill: i32) -> String {
-    let stage = if a.is_baby().unwrap_or(false) {
-        text("IGUI_Animal_Baby", "Cría", "Baby")
-    } else if a.is_geriatric(me, cx) {
-        text("IGUI_Animal_Geriatric", "Viejo", "Old")
-    } else {
-        text("IGUI_Animal_Adult", "Adulto", "Adult")
-    };
-    if !cheat && skill < 5 {
-        return stage;
-    }
-    format!("{stage} ({} {})", a.age(), text("IGUI_Gametime_days", "días", "days"))
-}
-
-fn health_text(health: f32, cheat: bool, skill: i32) -> String {
-    let words = match health {
-        h if h >= 0.8 => text("IGUI_Animal_Healthy", "Sano", "Healthy"),
-        h if h >= 0.5 => text("IGUI_Animal_Weak", "Débil", "Weak"),
-        h if h >= 0.25 => text("IGUI_Animal_Sick", "Enfermo", "Sick"),
-        h if h > 0.0 => text("IGUI_Animal_Dying", "Moribundo", "Dying"),
-        _ => text("IGUI_health_Deceased", "Muerto", "Dead"),
-    };
-    if cheat || skill >= 7 {
-        format!("{words} ({}%)", (health * 100.0).round() as i32)
-    } else {
-        words
-    }
-}
-
-/// How fed it looks.
-fn appearance_text(hunger: f32, thirst: f32, cheat: bool) -> String {
-    let words = match hunger.max(thirst) {
-        n if n < 0.3 => text("IGUI_Animal_WellFed", "Bien alimentado", "Well fed"),
-        n if n < 0.6 => text("IGUI_Animal_Hungry", "Con hambre o sed", "Hungry or thirsty"),
-        n if n < 0.9 => text("IGUI_Animal_VeryHungry", "Con mucha hambre o sed", "Very hungry or thirsty"),
-        _ => text("IGUI_Animal_Starving", "Desnutrido", "Starving"),
-    };
     if cheat {
-        format!("{words} ({:.0}% / {:.0}%)", hunger * 100.0, thirst * 100.0)
-    } else {
-        words
+        words += &format!(" ( {days}{until})({:?} hrs)", me.hours_survived);
     }
+    words
+}
+
+fn health_text(a: &Animal, me: &LuaGameCharacter, cx: AnimalCtx<'_>, cheat: bool, skill: i32) -> String {
+    let health = f64::from(me.health);
+    let mut words = text(if skill < 5 {
+        if health < 0.7 { "IGUI_Animal_Sickly" } else { "IGUI_Animal_Healthy" }
+    } else if health > 0.8 {
+        "IGUI_Animal_Healthy"
+    } else if health > 0.55 {
+        "IGUI_Animal_OffColor"
+    } else if health > 0.3 {
+        "IGUI_Animal_Sickly"
+    } else {
+        "IGUI_Animal_Dying"
+    });
+    if cheat {
+        words += &format!(" ({})", rounded(me.health));
+        if a.is_geriatric(me, cx) {
+            words += " losing health due to age.";
+        }
+    }
+    words
+}
+
+/// How fed and watered it looks.
+fn appearance_text(hunger: f32, thirst: f32, cheat: bool) -> String {
+    let of = |v: f32, names: [&str; 3]| {
+        let v = f64::from(v);
+        text(names[if v < 0.3 { 0 } else if v < 0.6 { 1 } else { 2 }])
+    };
+    let mut words = format!(
+        "{}, {}",
+        of(hunger, ["IGUI_Animal_WellFed", "IGUI_Animal_Underfed", "IGUI_Animal_Starving"]),
+        of(thirst, ["IGUI_Animal_FullyWatered", "IGUI_Animal_Thirsty", "IGUI_Animal_DyingThirst"])
+    );
+    if cheat {
+        let short = |v: f32| ((v * 100.0).round() / 100.0).to_string();
+        words += &format!(" ({},{})", short(hunger), short(thirst));
+    }
+    words
 }
 
 fn stress_text(stress: f32, cheat: bool, skill: i32) -> String {
-    let words = match stress {
-        s if s < 20.0 => text("IGUI_Animal_Calm", "Tranquilo", "Calm"),
-        s if s < 40.0 => text("IGUI_Animal_Unnerved", "Inquieto", "Uneasy"),
-        s if s < 70.0 => text("IGUI_Animal_Stressed", "Estresado", "Stressed"),
-        _ => text("IGUI_Animal_Panicked", "Aterrado", "Terrified"),
-    };
-    if cheat || skill >= 7 {
-        format!("{words} ({}%)", stress.round() as i32)
-    } else {
-        words
+    let mut words = text(match stress {
+        s if skill < 4 => if s > 40.0 { "IGUI_Animal_Stressed" } else { "IGUI_Animal_Calm" },
+        s if s > 80.0 => "IGUI_Animal_Agitated",
+        s if s > 60.0 => "IGUI_Animal_Stressed",
+        s if s > 40.0 => "IGUI_Animal_Unnerved",
+        _ => "IGUI_Animal_Calm",
+    });
+    if cheat {
+        words += &format!(" ({})", rounded(stress));
     }
+    words
 }
 
-/// Half of the fleece, which is when it starts to be seen.
-fn fleece_is_grown(a: &Animal, cx: AnimalCtx<'_>) -> bool {
-    a.can_be_sheared(cx) && a.data.wool_qty >= a.max_wool(cx) / 2.0
-}
-
-fn gives_milk(a: &Animal, d: &AnimalDefinitions) -> bool {
-    d.can_be_milked && a.data.can_have_milk
+/// `getFullName()`.
+pub(crate) fn full_name(a: &Animal) -> String {
+    let mut name = match &a.custom_name {
+        Some(name) if !name.is_empty() => name.clone(),
+        _ => {
+            let kind = text(&format!("IGUI_AnimalType_{}", a.animal_type.as_deref().unwrap_or("null")));
+            match a.breed() {
+                Some(b) => {
+                    let breed = text(&format!("IGUI_Breed_{}", b.name.as_deref().unwrap_or("null")));
+                    crate::item_tooltip::tr_args("IGUI_AnimalFullName", &[&breed, &kind])
+                }
+                None => kind,
+            }
+        }
+    };
+    if a.is_wild() {
+        name += &format!(" ({})", text("IGUI_Animal_Wild"));
+    }
+    name
 }
 
 fn icon(a: &Animal, me: &LuaGameCharacter) -> Option<String> {
@@ -190,23 +247,36 @@ pub(super) fn register(b: &crate::expose::ClassBuilder, data: &crate::expose::Cl
     // ---- what can be done with it ----
     ask!(b, "canBeFeedByHand", |_, _, _, d, _c| d.can_be_feed_by_hand);
     ask!(b, "canBeKilledWithoutWeapon", |_, _, _, d, _c| d.can_be_killed_without_weapon);
-    ask!(b, "canBeMilked", |a, _, _, d, _c| gives_milk(a, d));
-    // A tenth of a litre is what is worth sitting down for: our number.
-    ask!(b, "readyToBeMilked", |a, _, _, d, _c| gives_milk(a, d) && a.data.milk_qty >= 0.1);
+    ask!(b, "canBeMilked", |_, _, _, d, _c| d.can_be_milked);
+    ask!(b, "readyToBeMilked", |a, _, _, d, _c| a.data.milk_qty > 1.0 && d.can_be_milked);
     ask!(b, "canBeSheared", |a, _, cx, _, _c| a.can_be_sheared(cx));
-    ask!(b, "readyToBeSheared", |a, _, cx, _, _c| fleece_is_grown(a, cx));
+    ask!(b, "readyToBeSheared", |a, _, cx, _, _c| a.data.wool_qty > 1.0 && a.can_be_sheared(cx));
     ask!(b, "canBePet", |_, _, _, d, _c| d.can_be_pet);
-    ask!(b, "canBePicked", |a, me, _, d, _c| d.can_be_picked && !me.is_dead() && !a.on_hook);
+    b.method("canBePicked", |c| {
+        let (animal, chr) = (animal_of(c)?, c.arg(1));
+        for anything in ["isUnlimitedCarry", "isGodMod"] {
+            if method(c.thread, &chr, anything, &[])?.truthy() {
+                return Ok(c.push(true));
+            }
+        }
+        let strength = crate::item_tooltip::chr::perk_level(c.thread, &chr, "Strength")?;
+        let can = ask(&animal, |a, _, _, d| d.can_be_picked && a.data.weight < (40 + strength * 7) as f32)?;
+        Ok(c.push(can == Some(true)))
+    });
     ask!(b, "canClimbStairs", |_, _, _, d, _c| d.can_climb_stairs);
     ask!(b, "canClimbFences", |_, _, _, d, _c| d.can_climb_fences);
-    ask!(b, "canHaveEggs", |_, me, _, d, _c| d.eggs_per_day > 0 && AnimalCharacter::is_female(me));
-    ask!(b, "canPoop", |_, _, _, d, _c| filled(&d.dung));
+    ask!(b, "canHaveEggs", |_, _, _, d, _c| d.eggs_per_day > 0);
+    ask!(b, "canPoop", |_, _, _, d, _c| d.dung.is_some());
     ask!(b, "hasUdder", |_, _, _, d, _c| d.udder);
     ask!(b, "needMom", |_, _, _, d, _c| d.need_mom);
     ask!(b, "needHutch", |_, _, _, d, _c| d.hutches.as_ref().is_some_and(|h| !h.is_empty()));
-    ask!(b, "attackOtherMales", |_, me, _, d, _c| !d.dont_attack_other_male && !AnimalCharacter::is_female(me));
+    ask!(b, "attackOtherMales", |a, me, _, d, _c| {
+        !a.is_baby().unwrap_or(false) && !AnimalCharacter::is_female(me) && !d.dont_attack_other_male
+    });
     ask!(b, "haveHappyAnim", |_, _, _, d, _c| d.happy_anim > 0);
-    ask!(b, "canDoAction", |a, me, _, _, _c| !me.animal_is_sitting() && !me.animal_is_moving() && !a.behavior.block_movement);
+    ask!(b, "canDoAction", |a, me, _, d, _c| {
+        !attacking(me, d) && !me.animal_is_sitting() && !a.behavior.block_movement && !me.animal_is_moving()
+    });
     ask!(b, "canBePutInHutch", |a, _, _, d, c| {
         let hutch = crate::bind_world_object::object_from_value(&c.arg(1)).map(|o| o.object.clone());
         let kind = hutch.as_ref().and_then(crate::bind_world_object::hutch::kind);
@@ -239,8 +309,11 @@ pub(super) fn register(b: &crate::expose::ClassBuilder, data: &crate::expose::Cl
     ask!(b, "getMilkAnimPreset", |_, _, _, d, _c| opt_str(&d.milk_anim_preset));
     ask!(b, "getFeedByHandAnim", |_, _, _, d, _c| opt_str(&d.feed_by_hand_anim));
     ask!(b, "getFeatherItem", |a, _, _, _, _c| opt_str(&a.breed().and_then(|b| b.feather_item.clone())));
-    ask!(b, "getFeatherNumber", |a, _, _, _, _c| a.breed().map_or(0, |b| b.max_feather));
-    ask!(b, "getEatTypePossibleFromHand", |_, _, _, d, _c| strings(d.feed_by_hand_type.as_ref()));
+    ask!(b, "getFeatherNumber", |a, _, _, _, _c| {
+        let breed = a.breed().filter(|b| !a.is_baby().unwrap_or(false) && filled(&b.feather_item));
+        breed.map_or(0, |b| (b.max_feather.max(0) as f32 * a.data.size) as i32)
+    });
+    ask!(b, "getEatTypePossibleFromHand", |a, _, _, d, _c| strings(Some(&eats_from_hand(a, d))));
     ask!(b, "getMinAgeForBaby", |a, _, cx, _, _c| a.min_age_for_baby(cx));
     ask!(b, "getEggsPerDay", |_, _, _, d, _c| d.eggs_per_day);
     ask!(b, "getMinClutchSize", |_, _, _, d, _c| d.min_clutch_size);
@@ -254,27 +327,32 @@ pub(super) fn register(b: &crate::expose::ClassBuilder, data: &crate::expose::Cl
     ask!(b, "getLastCellSavedToY", |a, _, _, _, _c| a.last_cell_saved_to_y);
     // The room it takes grows with it, as its corpse does.
     ask!(b, "getAnimalTrailerSize", |a, _, _, d, _c| trailer_size(a, d));
-    ask!(b, "getCorpseSize", |a, _, _, d, _c| d.corpse_size * a.data.size);
-    ask!(b, "getCorpseLength", |a, _, _, d, _c| d.corpse_length * a.data.size);
-    ask!(b, "getBloodQuantity", |a, _, _, d, _c| d.min_blood + (d.max_blood - d.min_blood) * a.data.size.clamp(0.0, 1.0));
+    ask!(b, "getCorpseSize", |_, _, _, d, _c| d.corpse_size);
+    ask!(b, "getCorpseLength", |_, _, _, d, _c| d.corpse_length);
+    ask!(b, "getBloodQuantity", |a, _, _, d, _c| {
+        let weight = a.data.weight;
+        let grown = (weight - d.min_weight) / (d.max_weight - weight);
+        (d.min_blood + (d.max_blood - d.min_blood) * grown) / 100.0
+    });
+    ask!(b, "shouldAnimalStressAboveGround", |_, me, _, d, _c| d.stress_above_ground && me.vars.z > 0.0);
+    b.method("getFullName", |c| {
+        let animal = animal_of(c)?;
+        let name = animal.try_borrow().map_err(|_| busy())?.animal_fields().map(|f| full_name(&f.animal));
+        Ok(c.push(name.map_or(Value::Nil, Value::from)))
+    });
 
     // ---- how it is ----
     ask!(b, "haveMatingSeason", |a, _, cx, _, _c| a.have_mating_season(cx));
     ask!(b, "isInMatingSeason", |a, _, cx, _, _c| a.is_in_mating_season(cx));
     ask!(b, "isGeriatric", |a, me, cx, _, _c| a.is_geriatric(me, cx));
-    ask!(b, "isHappy", |a, me, _, _, _c| {
-        a.stress_level < 10.0 && need(me, AnimalStat::Hunger) < 0.3 && need(me, AnimalStat::Thirst) < 0.3
-    });
+    ask!(b, "isHappy", |_, me, _, _, _c| me.variable_string("idleAction").starts_with("happy"));
     ask!(b, "isHeld", |a, _, _, _, _c| a.held_by.is_some());
-    ask!(b, "isAnimalAttacking", |_, me, _, _, _c| me.animal_fields().is_some_and(|f| f.atk_target.is_some() || f.thump_target.is_some()));
-    ask!(b, "isSkinRemoved", |a, _, _, _, _c| matches!(
-        a.mod_data.rawget(&pz_world::save::lua_table::LuaKey::Str("skinned".into())),
-        Some(pz_world::save::lua_table::LuaValue::Bool(true))
-    ));
+    ask!(b, "isAnimalAttacking", |_, me, _, d, _c| attacking(me, d));
+    ask!(b, "isSkinRemoved", |_, me, _, _, _c| me.says("skinned"));
     ask!(b, "shouldBeSkeleton", |a, _, _, _, _c| a.should_be_skeleton);
     ask!(b, "shouldFollowWall", |a, _, _, _, _c| a.should_follow_wall);
-    ask!(b, "getAgeText", |a, me, cx, _, c| Value::str(&age_text(a, me, cx, bool_arg(c, 1), int_arg(c, 2))));
-    ask!(b, "getHealthText", |_, me, _, _, c| Value::str(&health_text(me.health, bool_arg(c, 1), int_arg(c, 2))));
+    ask!(b, "getAgeText", |a, me, cx, d, c| Value::str(&age_text(a, me, cx, d, bool_arg(c, 1), int_arg(c, 2))));
+    ask!(b, "getHealthText", |a, me, cx, _, c| Value::str(&health_text(a, me, cx, bool_arg(c, 1), int_arg(c, 2))));
     ask!(b, "getAppearanceText", |_, me, _, _, c| {
         Value::str(&appearance_text(need(me, AnimalStat::Hunger), need(me, AnimalStat::Thirst), bool_arg(c, 1)))
     });
@@ -400,7 +478,7 @@ pub(super) fn register(b: &crate::expose::ClassBuilder, data: &crate::expose::Cl
     ask!(data, "getMaxWool", |a, _, cx, _, _c| a.max_wool(cx));
     ask!(data, "getWoolInc", |a, _, cx, _, _c| a.data_wool_inc(cx));
     ask!(data, "getLastTimeMilkedInHour", |a, _, cx, _, _c| a.data_last_time_milked_in_hour(cx));
-    ask!(data, "getLastImpregnatePeriod", |a, _, _, _, _c| a.data.last_impregnate_time);
+    ask!(data, "getLastImpregnatePeriod", |a, me, cx, _, _c| a.data_last_impregnate_period(me, cx));
     ask!(data, "getGrowStage", |_, _, _, d, _c| list_value(
         d.stages.iter().cloned().map(crate::bind_animals::stage_value).collect()
     ));
@@ -414,6 +492,11 @@ pub(super) fn register(b: &crate::expose::ClassBuilder, data: &crate::expose::Cl
         let tree = with_live(|live| at.and_then(|t| live.object(t)));
         Ok(c.push(tree.as_ref().map(crate::bind_world_object::object_value).transpose()?.unwrap_or(Value::Nil)))
     });
+}
+
+/// `isAnimalAttacking()`.
+fn attacking(me: &LuaGameCharacter, d: &AnimalDefinitions) -> bool {
+    me.animal_fields().is_some_and(|f| f.atk_target.is_some() || d.can_thump && f.thump_target.is_some())
 }
 
 /// How much of a trailer it fills.

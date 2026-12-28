@@ -22,6 +22,7 @@ use std::rc::Rc;
 
 mod benches;
 mod map_things;
+mod odds;
 pub(crate) use benches::{bench_makes, part_value};
 
 const OBJECT: &str = "zombie.iso.IsoObject";
@@ -427,11 +428,22 @@ thread_local! {
     static AT_WORK: RefCell<Vec<(Value, Value)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// `entity.isUsingPlayer(player)`.
+pub(crate) fn is_using_player(entity: &Value, player: &Value) -> bool {
+    AT_WORK.with(|w| w.borrow().iter().any(|(e, p)| same(e, entity) && p.raw_equals(player)))
+}
+
 fn same(a: &Value, b: &Value) -> bool {
     match (object_from_value(a), object_from_value(b)) {
         (Some(a), Some(b)) => Rc::ptr_eq(&a.object, &b.object),
         _ => a.raw_equals(b),
     }
+}
+
+/// `UiConfig.getEntityDisplayName()`: the name its style gives it.
+fn style_name(t: &mut Thread, config: &Value) -> LuaResult<Value> {
+    let style = crate::item_tooltip::chr::call_or(t, config, "getEntityUiStyle", &[], Value::Nil)?;
+    crate::item_tooltip::chr::call_or(t, &style, "getDisplayName", &[], Value::Nil)
 }
 
 fn entities(t: &mut Thread) {
@@ -453,6 +465,15 @@ fn entities(t: &mut Thread) {
         let (skin, style) = on(c, |u| (u.skin.clone(), u.style.clone()))?;
         Ok(c.push(crate::bind_xui::entity_style_named(skin.as_deref(), style.as_deref())))
     });
+    b.method("getEntityStyleName", |c| {
+        let v = on(c, |u| u.style.as_deref().map_or(Value::Nil, Value::str))?;
+        Ok(c.push(v))
+    });
+    b.method("getEntityDisplayName", |c| {
+        let v = c.arg(0);
+        let v = style_name(c.thread, &v)?;
+        Ok(c.push(v))
+    });
     b.method("getSkinOrDefault", |c| {
         let name = on(c, |u| u.skin.clone())?;
         let v = crate::bind_xui::skin_named(name.as_deref());
@@ -460,6 +481,20 @@ fn entities(t: &mut Thread) {
     });
 
     let b = &expose_class(t, crate::bind_items::GAME_ENTITY_CLASS, None);
+    // What the menus and the windows of a piece of furniture call it.
+    b.method("getEntityDisplayName", |c| {
+        let config = ui_config_value(&c.arg(0))?;
+        let v = if config.is_nil() {
+            Value::str(&crate::bind_text::translate("EC_Entity_DisplayName_Default"))
+        } else {
+            style_name(c.thread, &config)?
+        };
+        Ok(c.push(v))
+    });
+    b.method("getEntityFullTypeDebug", |c| {
+        let v = script_name(&c.arg(0))?;
+        Ok(c.push(Value::str(v.as_deref().unwrap_or("<anonymous>"))))
+    });
     b.method("getEntityScript", |c| {
         let Some(name) = script_name(&c.arg(0))? else { return Ok(c.push(Value::Nil)) };
         let v = script_named(c.thread, &name)?;
@@ -472,8 +507,7 @@ fn entities(t: &mut Thread) {
     });
     b.method("isUsingPlayer", |c| {
         let (this, player) = (c.arg(0), c.arg(1));
-        let v = AT_WORK.with(|w| w.borrow().iter().any(|(e, p)| same(e, &this) && p.raw_equals(&player)));
-        Ok(c.push(v))
+        Ok(c.push(is_using_player(&this, &player)))
     });
     b.method("setUsingPlayer", |c| {
         let (this, player) = (c.arg(0), c.arg(1));
@@ -583,5 +617,6 @@ pub(crate) fn register(t: &mut Thread) {
     entities(t);
     benches::register(t);
     map_things::register(t);
+    odds::register(t);
     others(t);
 }

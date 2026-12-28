@@ -293,6 +293,10 @@ pub struct ZombieFields {
     pub attack_did_damage: bool,
     pub attack_outcome: String,
     pub(crate) reanimated_for_grapple_only: super::grapple::ZombieFlag,
+    /// The corpse it is, when it is one being carried.
+    pub carried: super::corpse::Carried,
+    /// `DepositInContainer`: a body thrown into a container is there.
+    pub deposited: bool,
     /// `spottedLast` (by id).
     pub spotted_last: Option<i32>,
     pub spot_sound_delay: i32,
@@ -438,6 +442,8 @@ impl Default for ZombieFields {
             attack_did_damage: false,
             attack_outcome: String::new(),
             reanimated_for_grapple_only: Default::default(),
+            carried: Default::default(),
+            deposited: false,
             spotted_last: None,
             spot_sound_delay: 0,
             movex: 0.0,

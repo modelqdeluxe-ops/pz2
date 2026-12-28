@@ -851,7 +851,7 @@ fn uses(f: &[ItemRef]) -> i32 {
 
 // ---- the parent -------------------------------------------------------------
 
-fn parent(c: &ContainerRef) -> Value {
+pub(crate) fn parent(c: &ContainerRef) -> Value {
     parent_of(&c.borrow())
 }
 

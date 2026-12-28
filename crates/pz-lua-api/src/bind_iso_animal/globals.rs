@@ -151,7 +151,7 @@ pub(super) fn register(thread: &mut Thread, b: &crate::expose::ClassBuilder) {
         let animal = behavior_of(c)?;
         let item = crate::bind_items::item_arg_value(&c.arg(1));
         let eats = ask::ask(&animal, |_, _, _, d| {
-            item.is_some_and(|i| i.try_borrow().is_ok_and(|i| ask::takes_from_hand(d, &i)))
+            item.is_some_and(|i| i.try_borrow().is_ok_and(|i| ask::eats_from_trough(d, &i)))
         })?;
         Ok(c.push(eats.unwrap_or(false)))
     });

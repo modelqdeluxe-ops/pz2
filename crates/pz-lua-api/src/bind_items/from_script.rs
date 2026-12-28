@@ -61,7 +61,6 @@ pub(super) fn register(t: &mut Thread) {
     write(b, "setCustomColor", |i, c| i.custom_color = bool_arg(c, 1));
     write(b, "setCustomName", |i, c| i.custom_name = bool_arg(c, 1));
     write(b, "setRemoteControlID", |i, c| i.remote_control_id = int_arg(c, 1));
-    write(b, "setBroken", |i, c| i.broken = bool_arg(c, 1));
     b.method("setColor", |c| {
         let color = c.arg(1);
         let mut v = [1.0f32; 4];
@@ -131,11 +130,13 @@ pub(super) fn register(t: &mut Thread) {
             if let Some(v) = &mut item.visual {
                 v.remove_patch(part);
             }
-            patch.is_some_and(|p| p.has_hole)
+            patch.filter(|p| p.has_hole).map(|p| (item.condition, p.condition_gain))
         };
-        if hole {
+        if let Some((condition, gain)) = hole {
             let visual = call_or(c.thread, &this, "getVisual", &[], Value::Nil)?;
             call_or(c.thread, &visual, "setHole", &[kind], Value::Nil)?;
+            let item = super::this(c)?;
+            super::outcomes::quietly(c.thread, &item, condition - i32::from(gain))?;
         }
         Ok(0)
     });

@@ -12,7 +12,7 @@ use super::super::handcraft::{DataState, OnTest, OutputItem, RecipeData, EPSILON
 use super::super::item_status::CraftItem;
 use super::super::{call_on_test, container_items, is_recipe_actually_known, LuaCraftItem, LuaRecipeCharacter};
 use super::{class_cast, logic, npe, object, recipe_arg, state, trigger_event, CRAFT_RECIPE_DATA_CLASS};
-use crate::bind_character_sim::CharacterObject;
+use crate::bind_character_sim::{CharacterObject, LuaGameCharacterRef};
 use crate::bind_items::ItemRef;
 use crate::bind_java_util::JavaList;
 use crate::bind_scripts::{script_list, script_value, ScriptHandle};
@@ -30,7 +30,7 @@ const INPUT_DATA_CLASS: &str = "zombie.entity.components.crafting.recipe.CraftRe
 const ISO_THUMPABLE: &str = "zombie.iso.objects.IsoThumpable";
 
 /// The logic's `CraftRecipeData`.
-pub(super) struct RecipeDataObject(pub Rc<dyn LuaObject>);
+pub(in super::super) struct RecipeDataObject(pub Rc<dyn LuaObject>);
 
 impl LuaObject for RecipeDataObject {
     fn class_name(&self) -> &str {
@@ -666,6 +666,15 @@ const CRAFT_HISTORY: usize = 200;
 /// `PlayerCraftHistory.addCraftHistoryCraftedEvent(name)`.
 fn add_craft_history_crafted_event(o: &Rc<dyn LuaObject>, name: &str) -> LuaResult<()> {
     let character = state(o).borrow().character.clone();
+    crafted(&character, name)
+}
+
+/// The same, for a player of Lua.
+pub(in super::super) fn add_to_craft_history(player: &Value, name: &str) -> LuaResult<()> {
+    crafted(&character_object(player)?.0, name)
+}
+
+fn crafted(character: &LuaGameCharacterRef, name: &str) -> LuaResult<()> {
     let mut chr = character.borrow_mut();
     if !chr.is_player() {
         // `(IsoPlayer) chr`.

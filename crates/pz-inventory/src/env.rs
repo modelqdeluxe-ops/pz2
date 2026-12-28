@@ -510,21 +510,13 @@ fn copy_bag_capacity_ref(
         let mut body = item
             .try_borrow_mut()
             .map_err(|_| RuntimeHostError::Borrowed("InstanceItem bag raw capacity"))?;
-        let actual_weight = body.actual_weight;
         let crate::ItemKind::Container(bag) = &mut body.kind else {
             return Err(RuntimeHostError::InvalidHostState(
                 "InstanceItem bag receiver",
             ));
         };
         bag.capacity = capacity;
-        // General.warn uses genuine Java Object identity in InventoryItem's
-        // toString. Never invent that diagnostic or proceed beyond its phase.
-        if capacity as f32 > 50.0f32 - actual_weight {
-            return Err(RuntimeHostError::Unsupported {
-                operation: "native bag capacity identity warning",
-                kind: None,
-            });
-        }
+        // More than it could be carried with is only a warning in the original.
         bag.container
             .slot()
             .cloned()

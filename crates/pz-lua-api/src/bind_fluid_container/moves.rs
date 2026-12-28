@@ -80,6 +80,24 @@ pub(crate) fn component_of(v: &Value) -> Option<ComponentRef> {
     }
 }
 
+/// `CanTransfer(source, target)`.
+pub(crate) fn can_transfer(from: &Value, to: &Value) -> LuaResult<bool> {
+    let (Some(from), Some(to)) = (component_of(from), component_of(to)) else { return Ok(false) };
+    if Rc::ptr_eq(&from, &to) {
+        return Ok(false);
+    }
+    let from = look(&from, |f, _| f.clone())?;
+    look(&to, |to, ctx| from.can_pour_into(to, ctx))
+}
+
+/// Whether `to` takes only some liquids and one of those in `from` is not
+/// among them.
+pub(crate) fn filtered(from: &Value, to: &Value) -> LuaResult<bool> {
+    let (Some(from), Some(to)) = (component_of(from), component_of(to)) else { return Ok(false) };
+    let from = look(&from, |f, _| f.clone())?;
+    look(&to, |to, ctx| from.fluids.iter().filter_map(|f| f.fluid.as_ref()).any(|f| !to.lets_in(f, ctx)))
+}
+
 // ---- poison ----
 
 /// How much a fluid of the mixture poisons: its script's strongest effect
@@ -563,13 +581,7 @@ pub(super) fn register(thread: &mut Thread, b: &ClassBuilder) {
         Ok(0)
     });
     b.static_fn("CanTransfer", |c| {
-        let (Some(from), Some(to)) = (component_of(&c.arg(0)), component_of(&c.arg(1))) else {
-            return Ok(c.push(false));
-        };
-        let can = !Rc::ptr_eq(&from, &to) && {
-            let from = look(&from, |f, _| f.clone())?;
-            look(&to, |to, ctx| from.can_pour_into(to, ctx))?
-        };
+        let can = can_transfer(&c.arg(0), &c.arg(1))?;
         Ok(c.push(can))
     });
     b.static_fn("CreateContainer", |c| {

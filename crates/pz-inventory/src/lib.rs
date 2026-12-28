@@ -16,6 +16,7 @@ pub mod context;
 pub mod device;
 pub mod device_sim;
 pub mod dictionary;
+pub mod edge;
 pub mod env;
 pub mod factory;
 pub mod floor_drop;

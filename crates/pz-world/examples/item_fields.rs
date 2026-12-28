@@ -280,7 +280,7 @@ fn main() {
         .get(6)
         .map(|s| s.parse().unwrap())
         .expect("world age hours");
-    env.world_age_hours = world_age;
+    env.world_age_hours.set(world_age);
     let settings = SaveSettings {
         world_age_hours: world_age,
         ..Default::default()

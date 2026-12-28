@@ -13,11 +13,11 @@ use pz_kahlua::TableRef;
 
 use crate::objects::{IsoObject, ObjectKind};
 use pz_inventory::moddata::ItemModData;
-use crate::save::lua_table::LuaTable;
+use crate::save::lua_table::{LuaKey, LuaTable, LuaValue};
 
 /// The live mod-data table. Equality is value equality of the saved form,
 /// as for the codec value.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LiveModData(pub TableRef);
 
 impl PartialEq for LiveModData {
@@ -67,6 +67,45 @@ impl IsoObject {
         match &self.runtime_mod_data {
             Some(LiveModData(table)) => Ok(Some(Cow::Owned(live_to_archive(table)?))),
             None => Ok(self.mod_data.as_ref().map(Cow::Borrowed)),
+        }
+    }
+}
+
+impl crate::save::visual::IsoDeadBody {
+    /// `getModData()` of a corpse: the live table, made on first use.
+    pub fn install_runtime_mod_data(&mut self) -> SaveResult<TableRef> {
+        if let Some(LiveModData(table)) = &self.runtime_mod_data {
+            return Ok(table.clone());
+        }
+        let table = match &self.base.mod_data {
+            Some(archive) => adopt_archive(archive)?,
+            None => TableRef::new(),
+        };
+        self.base.mod_data = None;
+        self.runtime_mod_data = Some(LiveModData(table.clone()));
+        Ok(table)
+    }
+
+    /// Whether what Lua keeps in the corpse says `key`: `true`, or "true"
+    /// as the butchering writes it.
+    pub fn says(&self, key: &str) -> bool {
+        if let Some(LiveModData(table)) = &self.runtime_mod_data {
+            let v = table.get_str(key);
+            return matches!(v, pz_kahlua::Value::Bool(true)) || v.as_str() == Some("true");
+        }
+        let key = LuaKey::Str(key.into());
+        match self.base.mod_data.as_ref().and_then(|t| t.rawget(&key)) {
+            Some(LuaValue::Bool(b)) => *b,
+            Some(LuaValue::Str(s)) => s == "true",
+            _ => false,
+        }
+    }
+
+    /// Writes `key` where Lua reads it.
+    pub fn say(&mut self, key: &str, value: impl Into<pz_kahlua::Value>) {
+        match self.install_runtime_mod_data() {
+            Ok(table) => table.set_str(key, value),
+            Err(e) => eprintln!("The mod data of a corpse: {e}"),
         }
     }
 }

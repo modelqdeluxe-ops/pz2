@@ -8,6 +8,7 @@
 use super::state::{Param, StateId, StateRef};
 
 pub mod animal;
+pub mod carrying;
 pub mod climb_fence;
 pub mod climb_rope;
 pub mod climb_wall;
@@ -31,10 +32,10 @@ pub mod ids {
     pub const ATTACK: StateId = StateId("zombie.ai.states.AttackState");
     pub const BUMPED: StateId = StateId("zombie.ai.states.BumpedState");
     pub const BURNT_TO_DEATH: StateId = StateId("zombie.ai.states.BurntToDeath");
-    pub const CLIMB_DOWN_SHEET_ROPE: StateId = StateId("zombie.ai.states.ClimbDownSheetRopeState");
+    pub const CLIMB_DOWN_SHEET_ROPE: StateId = StateId("zombie.ai.states.ClimbDownState");
     pub const CLIMB_OVER_FENCE: StateId = StateId("zombie.ai.states.ClimbOverFenceState");
     pub const CLIMB_OVER_WALL: StateId = StateId("zombie.ai.states.ClimbOverWallState");
-    pub const CLIMB_SHEET_ROPE: StateId = StateId("zombie.ai.states.ClimbSheetRopeState");
+    pub const CLIMB_SHEET_ROPE: StateId = StateId("zombie.ai.states.ClimbState");
     pub const CLIMB_THROUGH_WINDOW: StateId = StateId("zombie.ai.states.ClimbThroughWindowState");
     pub const CLOSE_WINDOW: StateId = StateId("zombie.ai.states.CloseWindowState");
     pub const COLLIDE_WITH_WALL: StateId = StateId("zombie.ai.states.CollideWithWallState");
@@ -143,6 +144,7 @@ pub fn all<I: 'static>() -> Vec<StateRef<I>> {
     ]
     .into_iter()
     .chain(everyday::all())
+    .chain(carrying::all())
     .chain(zombie::all())
     .chain(animal::all())
     .chain(super::vehicles::all())

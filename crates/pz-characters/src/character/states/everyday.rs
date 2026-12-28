@@ -340,7 +340,6 @@ mod tests {
         assert_eq!(
             without,
             [
-                "zombie.ai.states.PlayerDraggingCorpse",
                 "zombie.ai.states.player.PlayerMilkAnimalState",
                 "zombie.ai.states.player.PlayerPetAnimalState",
                 "zombie.ai.states.player.PlayerShearAnimalState",

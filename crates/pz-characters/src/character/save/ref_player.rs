@@ -229,51 +229,26 @@ fn main_items(container: &ContainerRef) -> CharacterPersistenceResult<Vec<ItemRe
         .items
         .clone())
 }
-fn unique_id(item: &ItemRef, inventory: &ContainerRef) -> CharacterPersistenceResult<i32> {
-    let id = item
-        .try_borrow()
-        .map_err(|_| RuntimeHostError::Borrowed("character saved item ID bridge"))?
-        .id;
-    let items = main_items(inventory)?;
-    let mut same_id = 0;
-    let mut actual_member = false;
-    for member in items {
-        if member
-            .try_borrow()
-            .map_err(|_| RuntimeHostError::Borrowed("character current member ID bridge"))?
-            .id
-            == id
-        {
-            same_id += 1;
-        }
-        actual_member |= Rc::ptr_eq(&member, item);
+/// The id the character knows an item it saved or loaded by; `None` when it is
+/// not in the inventory (its script is obsolete): it holds nothing then.
+fn member_id(item: &ItemRef, inventory: &ContainerRef) -> CharacterPersistenceResult<Option<i32>> {
+    if !main_items(inventory)?.iter().any(|member| Rc::ptr_eq(member, item)) {
+        return Ok(None);
     }
-    if same_id != 1 || !actual_member {
-        return Err(unsupported(
-            "actual character item reference outside unique main-inventory ID profile",
-        )
-        .into());
-    }
-    Ok(id)
+    let body = item.try_borrow().map_err(|_| RuntimeHostError::Borrowed("character saved item id"))?;
+    Ok(Some(body.id))
 }
-fn item_for_id(id: i32, inventory: &ContainerRef) -> CharacterPersistenceResult<ItemRef> {
-    let mut found = None;
+/// The item of the inventory with this id. What is in the hands or worn and
+/// is not in the inventory is written as the original writes what `indexOf`
+/// does not find: nothing, and the rest of the character is saved.
+fn item_for_id(id: i32, inventory: &ContainerRef) -> CharacterPersistenceResult<Option<ItemRef>> {
     for member in main_items(inventory)? {
-        if member
-            .try_borrow()
-            .map_err(|_| RuntimeHostError::Borrowed("character hand/worn current item"))?
-            .id
-            == id
-        {
-            if found.is_some() {
-                return Err(unsupported("actual character duplicate-ID hand/worn storage").into());
-            }
-            found = Some(member);
+        let its = member.try_borrow().map_err(|_| RuntimeHostError::Borrowed("character hand/worn current item"))?.id;
+        if its == id {
+            return Ok(Some(member));
         }
     }
-    found.ok_or_else(|| {
-        unsupported("actual character hand/worn reference outside main inventory").into()
-    })
+    Ok(None)
 }
 
 impl<I: ItemIdentity + 'static> GameCharacter<I> {
@@ -298,40 +273,9 @@ impl<I: ItemIdentity + 'static> GameCharacter<I> {
             .get(index)
             .cloned();
         entry
-            .map(|item| {
-                item.map(|item| unique_id(&item, &self.items.inventory))
-                    .transpose()
-            })
+            .map(|item| item.map_or(Ok(None), |item| member_id(&item, &self.items.inventory)))
             .transpose()
     }
-    /// `InventoryItem.setEquipParent(chr, register)` for a loaded hand item:
-    /// `equipParent` (not modelled, as in `setPrimaryHandItem`), then
-    /// `GameEntity.onEquip(register)`. `GameEntityManager.RegisterEntity`
-    /// returns for no components or only a `Script` component; the
-    /// manager branch is not ported. `addedToWorldOrEquipped` is not
-    /// modelled on inventory items.
-    pub(super) fn loaded_hand_on_equip(&self, id: i32, register: bool) -> CharacterPersistenceResult<()> {
-        if !register {
-            return Ok(());
-        }
-        let Some(item) = self.items.item(id) else {
-            return Ok(());
-        };
-        let body = item
-            .try_borrow()
-            .map_err(|_| RuntimeHostError::Borrowed("loaded hand item components"))?;
-        let script_only = body.components.len() == 1
-            && body
-                .components
-                .get_ref(pz_entity::ComponentType::Script)
-                .map_err(RuntimeHostError::Storage)?
-                .is_some();
-        if body.components.len() == 0 || script_only {
-            return Ok(());
-        }
-        Err(unsupported("actual loaded hand GameEntityManager.RegisterEntity").into())
-    }
-
     pub(super) fn persistence_base_item(
         &self,
         index: i32,
@@ -352,10 +296,7 @@ impl<I: ItemIdentity + 'static> GameCharacter<I> {
             .get(index)
             .cloned();
         entry
-            .map(|item| {
-                item.map(|item| unique_id(&item, &self.items.inventory))
-                    .transpose()
-            })
+            .map(|item| item.map_or(Ok(None), |item| member_id(&item, &self.items.inventory)))
             .transpose()
     }
     pub(super) fn persistence_saved_index(
@@ -366,9 +307,13 @@ impl<I: ItemIdentity + 'static> GameCharacter<I> {
         if !actual {
             return Ok(self.saved_index(id));
         }
-        let item = id
-            .map(|id| item_for_id(id, &self.items.inventory))
-            .transpose()?;
+        let item = match id {
+            None => None,
+            Some(id) => match item_for_id(id, &self.items.inventory)? {
+                Some(item) => Some(item),
+                None => return Ok(-1),
+            },
+        };
         let list = self
             .saved_inventory_items
             .actual_refs()
@@ -402,7 +347,7 @@ impl<I: ItemIdentity + 'static> GameCharacter<I> {
                 .position(|i| i.id() == id)
                 .map_or(-1, |i| i as i32));
         }
-        let item = item_for_id(id, &self.items.inventory)?;
+        let Some(item) = item_for_id(id, &self.items.inventory)? else { return Ok(-1) };
         Ok(main_items(&self.items.inventory)?
             .iter()
             .position(|i| Rc::ptr_eq(i, &item))

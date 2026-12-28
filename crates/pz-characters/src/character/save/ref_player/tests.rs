@@ -264,11 +264,9 @@ fn actual_saved_indices_use_pointer_identity_nulls_and_current_obsolete_list() {
     assert_eq!(body.persistence_main_index(None, true).unwrap(), -1);
     assert_eq!(body.persistence_base_item(1, true).unwrap(), Some(None));
     assert_eq!(body.persistence_saved_item(99, true).unwrap(), None);
+    // Two with one number: each is found by itself, not by its number.
     b.borrow_mut().id = 11;
-    assert!(body
-        .persistence_saved_item(1, true)
-        .unwrap_err()
-        .is_host_fault());
+    assert_eq!(body.persistence_saved_item(1, true).unwrap(), Some(Some(11)));
     body.items.primary_hand_item = None;
 }
 

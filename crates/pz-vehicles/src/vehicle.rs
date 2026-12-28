@@ -1443,7 +1443,7 @@ impl BaseVehicle {
     }
 
     /// `chooseRandomScript()`.
-    fn choose_random_script(&self) -> Option<ScriptRc> {
+    pub fn choose_random_script(&self) -> Option<ScriptRc> {
         let mut scripts = all_vehicle_scripts();
         if scripts.is_empty() {
             return None;

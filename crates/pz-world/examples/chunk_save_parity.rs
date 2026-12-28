@@ -708,7 +708,7 @@ fn main() {
         &std::fs::read_to_string(game.join("media/lua/shared/Translate/EN/ItemName.json")).unwrap(),
     );
     let mut registry = ScriptItems::new(&sm, dict, &names);
-    registry.world_age_hours = world_age;
+    registry.world_age_hours.set(world_age);
     registry.blood_body_parts = save_tables.blood_body_parts;
     registry.world_sprites = pz_world::save::items::moveable_sprites(&sprites);
     // Component blocks through pz-entity (set ITEM_COMPONENTS=opaque to keep bytes).

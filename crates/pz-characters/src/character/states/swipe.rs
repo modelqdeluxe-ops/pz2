@@ -83,6 +83,7 @@ pub(crate) fn bare_hands_stats() -> WeaponStats {
         max_angle: 1.0,
         max_hit_count: 1,
         splat_number: 1,
+        weapon_length: 0.4,
         use_endurance: true,
         categories: vec![],
         ..WeaponStats::default()
@@ -100,6 +101,14 @@ fn blow_sound(sm: &pz_scripts::ScriptManager, weapon: &InventoryItem, at_floor: 
     let script = script.borrow();
     let floor = if at_floor { script.hit_floor_sound.clone() } else { None };
     floor.or_else(|| script.hit_sound.clone())
+}
+
+/// What a blow at somebody on the floor lands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FloorBlow {
+    Head,
+    Body,
+    Legs,
 }
 
 impl<I: 'static> GameCharacter<I> {
@@ -395,17 +404,36 @@ impl<I: 'static> GameCharacter<I> {
             }
             let Some(t) = cx.world.character_mut(h.target) else { continue };
             let (tx, ty) = (t.vars.x, t.vars.y);
+            let at = [tx, ty, t.vars.z];
             let target_is_zombie = t.is_zombie();
             let distance = {
                 let dx = tx - self.vars.x;
                 let dy = ty - self.vars.y;
                 ((dx * dx + dy * dy) as f64).sqrt() as f32
             };
-            // Floor hits: the bone checks are TODO(anim bones); a floor
-            // attack hits the head like a missed leg check would not.
-            let (mut hit_head, hit_legs) = (0, false);
+            let (mut hit_head, mut hit_legs) = (0, false);
             if self.vars.aim_at_floor && !w.ranged {
-                hit_head = cx.ctx.rand_next_range(0, 3) + 1;
+                match self.floor_blow(cx, h.target, at, w.weapon_length) {
+                    Some(FloorBlow::Head) => {
+                        if let Some(t) = cx.world.take_character(h.target) {
+                            self.splash(cx.ctx, &t, w.splat_number);
+                            self.splash(cx.ctx, &t, w.splat_number);
+                            cx.world.put_character(t);
+                        }
+                        hit_head = cx.ctx.rand_next_range(0, 3) + 1;
+                    }
+                    Some(FloorBlow::Body) => {}
+                    Some(FloorBlow::Legs) => hit_legs = true,
+                    None => continue,
+                }
+            }
+            if target_is_zombie {
+                let t = cx.world.character_mut(h.target).expect("present above");
+                if t.is_current_state_id(ids::ZOMBIE_ON_GROUND) {
+                    t.vars.reanimate_timer += cx.ctx.rand_next(10) as f32;
+                } else if t.is_current_state_id(ids::ZOMBIE_GET_UP) {
+                    super::zombie::start_reanimate_timer(t, cx.ctx);
+                }
             }
             let (mut damage_split, mut range_del) = self.melee_damage_split(sm, chars, cx.ctx, &w, split, distance)?;
             split += 1;
@@ -452,7 +480,23 @@ impl<I: 'static> GameCharacter<I> {
                 };
                 let t = cx.world.character_mut(h.target).expect("present above");
                 damage_split = t.melee_hit_location_damage(sm, cx.ctx, &w, part, hit_head, hit_legs, damage_split);
-                // TODO(items): resolveSpikedArmorDamage, applyKnifeDeathEffect.
+                if !cx.ctx.is_client() {
+                    if hit_head > 0 {
+                        use crate::character::items::blood_part::{HEAD, TORSO_UPPER, UPPER_ARM_L, UPPER_ARM_R};
+                        for part in [HEAD, TORSO_UPPER, UPPER_ARM_L, UPPER_ARM_R] {
+                            let head = part == HEAD;
+                            cx.ctx.event(SimEvent::CharacterAddBlood { chr: h.target, part: part as i32, scratched: true, bitten: head, all_layers: head });
+                        }
+                    }
+                    if let Some(mut t) = cx.world.take_character(h.target) {
+                        self.spiked_armour(sm, chars, cx.ctx, &t, part)?;
+                        t.helmet_fall(hit_head > 0, cx);
+                        if target_is_zombie {
+                            self.knife_death(sm, chars, cx.ctx, &mut t)?;
+                        }
+                        cx.world.put_character(t);
+                    }
+                }
             }
             let Some(item) = weapon_item.as_ref() else { continue };
             let Some(mut target) = cx.world.take_character(h.target) else { continue };
@@ -468,12 +512,19 @@ impl<I: 'static> GameCharacter<I> {
                 });
             }
             let (health, close_killed, dead) = (target.health, target.vars.close_killed, target.is_dead());
+            let blow = !self.vars.do_shove || self.vars.aim_at_floor;
+            if blow && distance * distance < 2.0 && (self.vars.z - target.vars.z).abs() < 0.5 {
+                cx.ctx.event(SimEvent::AddBlood { part: -1, scratched: false, bitten: false, all_layers: false });
+            }
+            if blow && !dead && !target.is_player() {
+                self.splash(cx.ctx, &target, w.splat_number);
+            }
             cx.world.put_character(target);
             let damage = damage?;
             self.apply_melee_endurance_loss(sm, chars, &w, health, close_killed, damage)?;
             cx.ctx.event(SimEvent::WeaponHitXp { target: h.target, damage: damage_split });
             process_condition_loss = true;
-            self.process_maintenance_check(cx, &w)?;
+            self.process_maintenance_check(cx, &w, false)?;
             if dead {
                 self.stats.remove(&chars.sim.character_stats.field("STRESS")?, 0.02);
             }
@@ -483,11 +534,12 @@ impl<I: 'static> GameCharacter<I> {
         if let Some(item) = weapon_item.as_ref().filter(|_| at_objects) {
             let landed = cx.world.swing_at_objects(self, &ObjectBlow::of(sm, item));
             if landed != BlowLanded::Nothing {
-                if landed == BlowLanded::Tree {
+                let tree = landed == BlowLanded::Tree;
+                process_condition_loss = true;
+                self.process_maintenance_check(cx, &w, tree)?;
+                if tree {
                     cx.ctx.event(SimEvent::WeaponHitTree);
                 }
-                process_condition_loss = true;
-                self.process_maintenance_check(cx, &w)?;
             }
         }
         let process = self.check_for_condition_loss(&w, process_condition_loss);
@@ -496,13 +548,108 @@ impl<I: 'static> GameCharacter<I> {
         Ok(())
     }
 
-    /// `CombatManager.processMaintenanceCheck(owner, weapon, target)` for a
-    /// character target.
-    fn process_maintenance_check(&mut self, cx: &mut StateCx<'_, I>, w: &WeaponStats) -> ScriptResult {
+    /// `getHitData`'s bone checks for a blow at somebody on the floor: what
+    /// it lands on, `None` when it misses. Without a model the body is hit.
+    fn floor_blow(&self, cx: &StateCx<'_, I>, target: i32, at: [f32; 3], weapon_length: f32) -> Option<FloorBlow> {
+        let length = if self.vars.aim_at_floor && self.vars.do_shove { 0.3 } else { weapon_length + 0.5 };
+        if cx.world.bone_position(target, at, "Bip01_Head").is_none() {
+            return Some(FloorBlow::Body);
+        }
+        let reaches = |bone: &str, near: f32| {
+            cx.world.bone_position(target, at, bone).is_some_and(|at| {
+                (1..=10).any(|step| {
+                    let along = length * step as f32 / 10.0;
+                    let dx = at[0] - (self.vars.x + self.vars.forward_x * along);
+                    let dy = at[1] - (self.vars.y + self.vars.forward_y * along);
+                    (dx * dx + dy * dy).sqrt() < near
+                })
+            })
+        };
+        if reaches("Bip01_Head", 0.28) {
+            Some(FloorBlow::Head)
+        } else if reaches("Bip01_Spine", 0.28) {
+            Some(FloorBlow::Body)
+        } else {
+            [("Bip01_L_Calf", 0.13), ("Bip01_R_Calf", 0.13), ("Bip01_L_Foot", 0.23), ("Bip01_R_Foot", 0.23)]
+                .iter()
+                .any(|(bone, near)| reaches(bone, *near))
+                .then_some(FloorBlow::Legs)
+        }
+    }
+
+    /// `CombatManager.resolveSpikedArmorDamage(owner, weapon, target,
+    /// part)`: a shove, a stomp or a knife against spikes hurts who gives
+    /// it.
+    fn spiked_armour(&self, sm: &pz_scripts::ScriptManager, chars: &crate::Characters, ctx: &dyn crate::SimContext, target: &GameCharacter<I>, part: i32) -> ScriptResult {
+        let shove = self.vars.do_shove;
+        if !shove && self.weapon_type_of(sm) != WeaponType::Knife {
+            return Ok(());
+        }
+        let floor = self.vars.aim_at_floor;
+        let behind = if floor {
+            target.environment.fall_on_front
+        } else {
+            self.is_behind(target.vars.x, target.vars.y, (target.vars.forward_x, target.vars.forward_y))
+        };
+        let spiked = if behind { target.items.body_part_is_spiked_behind(sm, part) } else { target.items.body_part_is_spiked(sm, part) };
+        if !spiked {
+            return Ok(());
+        }
+        let bare = |item: Option<pz_inventory::shared::ItemRef>| item.map_or(true, |i| crate::character::items::is_hand_weapon(&i.borrow()));
+        let hurt: &[&str] = if floor && shove {
+            &["Foot_R"]
+        } else {
+            match (bare(self.items.primary_hand_item()), shove && bare(self.items.secondary_hand_item())) {
+                (true, true) => &["Hand_R", "Hand_L"],
+                (true, false) => &["Hand_R"],
+                (false, true) => &["Hand_L"],
+                (false, false) => &[],
+            }
+        };
+        for name in hurt {
+            ctx.event(SimEvent::CharacterAddBlood { chr: target.id, part, scratched: true, bitten: false, all_layers: false });
+            ctx.event(SimEvent::SpikePart { chr: self.id, part: chars.sim.body_part_types.index(name)? as i32 });
+        }
+        Ok(())
+    }
+
+    /// `CombatManager.applyKnifeDeathEffect(owner, zombie)`: the knife may
+    /// stay stuck in the jaw.
+    fn knife_death(&mut self, sm: &pz_scripts::ScriptManager, chars: &crate::Characters, ctx: &dyn crate::SimContext, zombie: &mut GameCharacter<I>) -> ScriptResult {
+        if self.get_variable_string("ZombieHitReaction") != "KnifeDeath" || ctx.is_tutorial() {
+            return Ok(());
+        }
+        let base = if zombie.is_current_state_id(ids::ATTACK) { 3 } else { 8 };
+        let skill = self.perk_level(chars.perks.constant("SmallBlade").as_ref()) + 1;
+        if crate::character::body_part::next_bool(ctx, base + skill * 2) {
+            if let Some(knife) = self.items.primary_hand_item() {
+                let id = knife.borrow().id;
+                self.remove_from_hands(sm, id);
+                pz_inventory::shared::remove_item(&self.items.inventory, &knife);
+                let knife = knife.borrow().clone();
+                zombie.set_attached_item(Some("JawStab"), knife, chars)?;
+                zombie.zombie.jaw_stab_attach = true;
+            }
+        }
+        zombie.zombie.knife_death = true;
+        Ok(())
+    }
+
+    /// `CombatManager.processMaintenanceCheck(owner, weapon, target)`.
+    fn process_maintenance_check(&mut self, cx: &mut StateCx<'_, I>, w: &WeaponStats, tree: bool) -> ScriptResult {
         if !self.is_actually_attacking_with_melee_weapon(cx.sm) || cx.ctx.is_client() {
             return Ok(());
         }
-        self.weapon_damage_check(cx, w.id, 0, 1.0);
+        // Wood is kinder to an axe.
+        let wears = !tree || {
+            let axe = if w.is_of_category(cx.sm, "AXE") { 2 } else { 1 };
+            let care = self.perk_level(cx.chars.perks.constant("Maintenance").as_ref()) + self.weapon_level(cx.sm, cx.chars) / 2;
+            cx.ctx.rand_next(w.condition_lower_chance * axe + care) == 0
+        };
+        if let Some(weapon) = self.items.item(w.id).filter(|_| wears) {
+            let multiplier = if self.vars.attack_type.eq_ignore_ascii_case("charge") { 1.0 / 1.5 } else { 1.0 };
+            cx.ctx.event(SimEvent::WeaponWear { weapon, multiplier, care: true });
+        }
         let next_bool = |n| crate::character::body_part::next_bool(cx.ctx, n);
         if next_bool(2) && !(self.vars.aim_at_floor && self.vars.do_shove) {
             if w.two_hand && !self.is_item_in_both_hands(w.id) && next_bool(3) {
@@ -526,24 +673,6 @@ impl<I: 'static> GameCharacter<I> {
             return false;
         }
         !self.vars.do_shove
-    }
-
-    /// `InventoryItem.damageCheck(skill, multiplier)` on the equipped
-    /// weapon `id` (sharpness and head condition are TODO(attributes)).
-    pub fn weapon_damage_check(&mut self, cx: &mut StateCx<'_, I>, id: i32, skill: i32, multiplier: f32) -> bool {
-        let multiplier = multiplier.max(0.0);
-        let equipped = self.items.primary_hand_item == Some(id) || self.items.secondary_hand_item == Some(id);
-        let mut skill = skill;
-        if equipped {
-            skill += self.perk_level(cx.chars.perks.constant("Maintenance").as_ref()) + self.weapon_level(cx.sm, cx.chars) / 2;
-        }
-        let Some(item) = self.items.item(id) else { return false };
-        let clc = WeaponStats::of(cx.sm, &item.borrow()).map_or(10, |w| w.condition_lower_chance);
-        if crate::character::body_part::next_bool(cx.ctx, (clc as f32 * multiplier + skill as f32) as i32) {
-            item.borrow_mut().condition -= 1;
-            return true;
-        }
-        false
     }
 }
 
@@ -738,6 +867,14 @@ impl<I: 'static> State<I> for SwipeStatePlayer {
             owner.clear_variable(v);
         }
         let attacked = ATTACKED.get(&mut owner.state.params);
+        // What was used up is nobody's any more.
+        let gone = |id: Option<i32>, items: &crate::character::items::CharacterItems| id.is_some_and(|id| items.item(id).is_none());
+        if gone(owner.items.primary_hand_item, &owner.items) {
+            owner.items.primary_hand_item = None;
+        }
+        if gone(owner.items.secondary_hand_item, &owner.items) {
+            owner.items.secondary_hand_item = None;
+        }
         if !w.bare_hands {
             let cond = owner.items.item(w.id).map_or(0, |i| i.borrow().condition);
             if cond <= 0 || (attacked && w.use_self) {

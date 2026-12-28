@@ -65,6 +65,20 @@ fn fs_seam(in: VsOut) -> DepthOut {
 fn fs_cutaway(in: VsOut) -> DepthOut {
     var c = textureSampleBias(diffuse, diffuse_sampler, in.uv, MIP_BIAS);
     let st = textureSample(seam_mask, seam_sampler, in.uv2);
+    if (g.extra > 1.5) {
+        // `CutawayAttached`: what hangs on the wall, only where the wall is
+        // left (the red of the stencil) and not over its outline.
+        let hung_depth = textureSample(depth_map, depth_sampler, in.uv1).r;
+        var hung = c * vec4<f32>(st.r, st.r, st.r, st.a) * in.col;
+        hung = vec4<f32>(hung.rgb * in.col.a, hung.a);
+        if (st.g + st.b > 0.0 || !(hung.a * hung_depth * st.a > 0.0) || !alpha_pass(hung.a)) {
+            discard;
+        }
+        var h: DepthOut;
+        h.color = hung;
+        h.depth = (in.depth.y - in.depth.x) * hung_depth + in.depth.x;
+        return h;
+    }
     if ((st.r > 0.0) != (g.extra > 0.0)) {
         discard;
     }

@@ -202,6 +202,20 @@ pub fn load_container_ref(
     })
 }
 
+/// `CompressIdenticalItems.load` for a list that belongs to no container (what
+/// a machine holds): the items it could make, with their saved ids.
+pub fn load_items_ref(
+    reader: &mut Reader<'_>,
+    world_version: i32,
+    env: &dyn ItemEnv,
+) -> HostResult<Vec<ItemRef>> {
+    let _depth = Depth::enter()?;
+    let list: ContainerRef = Rc::new(std::cell::RefCell::new(shared::SharedContainer::new(0, "none")));
+    let mut phase = ContainerLoadPhase::ClearMain;
+    let saved = compressed(&list, reader, world_version, env, &mut phase)?;
+    Ok(saved.into_iter().flatten().collect())
+}
+
 fn compressed(
     container: &ContainerRef,
     reader: &mut Reader<'_>,

@@ -257,7 +257,7 @@ impl<I: 'static> GameCharacter<I> {
 
     /// `processBallisticsTargets(owner, weapon, hitList)`.
     fn process_ballistics_targets(&mut self, cx: &mut StateCx<'_, I>, w: &FirearmStats, list: &mut Vec<HitInfo>) {
-        let (chars, ctx) = (cx.chars, cx.ctx);
+        let chars = cx.chars;
         for h in list.iter() {
             let Some(t) = cx.world.character_mut(h.target) else { continue };
             if t.is_animal() {
@@ -276,7 +276,7 @@ impl<I: 'static> GameCharacter<I> {
         }
         let Some(mut c) = self.ballistics_controller.take() else { return };
         if w.ranged {
-            ctx.event(SimEvent::ReticleMode { player_index: self.seen.player_index });
+            self.player.reticle.cross = true;
             let range = self.firearm_max_range(chars, w);
             c.set_range(self.id, range, cx.world.physics());
             if w.range_falloff {
@@ -601,7 +601,7 @@ impl<I: 'static> GameCharacter<I> {
                 vel_x: target.vars.hit_dir_x * ax + rx,
                 vel_y: target.vars.hit_dir_y * ay + ry,
                 invisible,
-                eye: false,
+                kind: crate::character::context::GibletKind::A,
             });
         }
     }
@@ -874,12 +874,8 @@ impl<I: 'static> GameCharacter<I> {
         }
         let process = self.check_for_condition_loss(&ws, process_condition_loss);
         if process && !ws.is_melee() {
-            // `weapon.damageCheck(0, 1f, false, true, owner)`.
-            if let Some(item) = self.items.item(w.id) {
-                let clc = ws.condition_lower_chance;
-                if crate::character::body_part::next_bool(cx.ctx, clc) {
-                    item.borrow_mut().condition -= 1;
-                }
+            if let Some(weapon) = self.items.item(w.id) {
+                cx.ctx.event(SimEvent::WeaponWear { weapon, multiplier: 1.0, care: false });
             }
         }
         LOWER_CONDITION.set(&mut self.state.params, process);

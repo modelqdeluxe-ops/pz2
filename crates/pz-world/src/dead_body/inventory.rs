@@ -129,6 +129,23 @@ impl IsoDeadBody {
         Some(container)
     }
 
+    /// Bones carry nothing: `wornItems`, `attachedItems` and the container
+    /// are emptied.
+    pub fn leave_nothing(&mut self) {
+        self.worn_items.clear();
+        self.attached_items.clear();
+        if let Some(container) = &mut self.container {
+            container.items.clear();
+        }
+        if let Some(r) = &mut self.runtime {
+            r.worn.clear();
+            r.attached.clear();
+            if let Ok(mut container) = r.container.try_borrow_mut() {
+                container.items.clear();
+            }
+        }
+    }
+
     /// `isEquipped(item)`: `isEquippedClothing(item)` (`wornItems`
     /// holds it) or `isHandItem(item)`. The port's corpses have no hand
     /// items. Call after [`Self::runtime_container`].

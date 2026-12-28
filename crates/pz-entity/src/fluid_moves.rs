@@ -154,9 +154,12 @@ impl FluidContainer {
 
     /// `CanTransfer(source, target)`.
     pub fn can_pour_into(&self, target: &FluidContainer, ctx: &dyn EntityContext) -> bool {
+        let new = |f: &FluidInstance| !target.fluids.iter().any(|t| t.fluid == f.fluid);
         !self.fluids.is_empty()
             && !target.is_full()
             && self.fluids.iter().filter_map(|f| f.fluid.as_ref()).all(|f| target.can_add_fluid(f, ctx))
+            // No more than eight in one container.
+            && self.fluids.iter().filter(|f| new(f)).count() + target.fluids.len() <= 8
     }
 
     /// `Transfer(source, target, amount, keepSource)`; returns the litres

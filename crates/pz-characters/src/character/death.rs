@@ -4,7 +4,7 @@
 use pz_scripts::ScriptManager;
 
 use super::combat::WeaponStats;
-use super::context::{SimContext, SimEvent};
+use super::context::{GibletKind, SimContext, SimEvent};
 use super::state::StateCx;
 use super::states::ids;
 use super::GameCharacter;
@@ -118,7 +118,7 @@ impl<I: 'static> GameCharacter<I> {
                 _ => {}
             }
             for _ in 0..n {
-                ctx.event(SimEvent::SplatBlood { amount: 3, speed: 0.3 });
+                ctx.event(SimEvent::CharacterSplatBlood { chr: self.id, dist: 3, alpha: 0.3 });
             }
             ctx.event(SimEvent::CharacterSplatBloodFloorBig { chr: self.id });
         }
@@ -140,13 +140,13 @@ impl<I: 'static> GameCharacter<I> {
                     }
                     let vx = i as f32 * ctx.rand_next_float(0.25, 0.5);
                     let vy = j as f32 * ctx.rand_next_float(0.25, 0.5);
-                    giblet(ctx, false, x, y, z, vx, vy);
+                    giblet(ctx, GibletKind::A, x, y, z, vx, vy);
                 }
             }
-            giblet(ctx, true, x, y, z, hx * 0.8, hy * 0.8);
+            giblet(ctx, GibletKind::Eye, x, y, z, hx * 0.8, hy * 0.8);
         } else if level > 1 && gory {
             ctx.event(SimEvent::BloodSplatterSound { chr: self.id });
-            giblet(ctx, false, x, y, z, hx * 1.5, hy * 1.5);
+            giblet(ctx, GibletKind::A, x, y, z, hx * 1.5, hy * 1.5);
             let (mut rand, mut rand2, mut repeat) = (3, 0, 1);
             match level {
                 1 => repeat = 0,
@@ -171,16 +171,16 @@ impl<I: 'static> GameCharacter<I> {
             for _ in 0..repeat {
                 for m in [1.5, 1.5, 1.8, 1.9] {
                     if a(ctx) {
-                        giblet(ctx, false, x, y, z, hx * m, hy * m);
+                        giblet(ctx, GibletKind::A, x, y, z, hx * m, hy * m);
                     }
                 }
                 for m in [3.5, 3.8, 3.9, 1.5, 3.8, 3.9] {
                     if b(ctx) {
-                        giblet(ctx, false, x, y, z, hx * m, hy * m);
+                        giblet(ctx, GibletKind::A, x, y, z, hx * m, hy * m);
                     }
                 }
                 if ctx.rand_next(if close { 9 } else { 6 }) == 0 {
-                    giblet(ctx, true, x, y, z, hx * 0.8, hy * 0.8);
+                    giblet(ctx, GibletKind::Eye, x, y, z, hx * 0.8, hy * 0.8);
                 }
             }
         }
@@ -211,11 +211,11 @@ impl<I: 'static> GameCharacter<I> {
 
 /// `new IsoZombieGiblets(type, cell, x, y, z, xvel, yvel)`: the
 /// constructor's draws (the velocity's spread and `invisible`).
-fn giblet(ctx: &dyn SimContext, eye: bool, x: f32, y: f32, z: f32, vel_x: f32, vel_y: f32) {
+pub(crate) fn giblet(ctx: &dyn SimContext, kind: GibletKind, x: f32, y: f32, z: f32, vel_x: f32, vel_y: f32) {
     let rx = ctx.rand_next(4000) as f32 / 10000.0 - 0.2;
     let ry = ctx.rand_next(4000) as f32 / 10000.0 - 0.2;
     let invisible = ctx.rand_next(3) != 0;
-    ctx.event(SimEvent::Giblet { x, y, z, vel_x: vel_x + rx, vel_y: vel_y + ry, invisible, eye });
+    ctx.event(SimEvent::Giblet { x, y, z, vel_x: vel_x + rx, vel_y: vel_y + ry, invisible, kind });
 }
 
 #[cfg(test)]

@@ -17,6 +17,8 @@ pub(super) struct InputNode {
     open_available: Cell<bool>,
     open_used: Cell<bool>,
     logic: Weak<dyn LuaObject>,
+    /// Of what is in a slot of a machine, not of what is at hand.
+    in_slot: bool,
 }
 
 struct InputNodeObject(Rc<InputNode>);
@@ -38,12 +40,27 @@ fn node(c: &NativeCall<'_>) -> LuaResult<Rc<InputNode>> {
 
 /// The nodes of the recipe's items, or of those an input takes.
 fn nodes(thread: &mut Thread, o: &Rc<dyn LuaObject>, input: Option<usize>) -> LuaResult<Value> {
+    nodes_among(thread, o, input, None)
+}
+
+/// The nodes of what is in a slot of a machine.
+pub(super) fn nodes_of(thread: &mut Thread, o: &Rc<dyn LuaObject>, items: &[ItemRef]) -> LuaResult<Value> {
+    nodes_among(thread, o, None, Some(items))
+}
+
+fn nodes_among(
+    thread: &mut Thread,
+    o: &Rc<dyn LuaObject>,
+    input: Option<usize>,
+    stored: Option<&[ItemRef]>,
+) -> LuaResult<Value> {
     if state(o).borrow().recipe.is_none() {
         return Ok(crate::bind_java_util::list_value(Vec::new()));
     }
-    let keys = with_data(thread, o, &[], |d, all, t| {
+    let given: Vec<usize> = stored.unwrap_or_default().iter().map(key).collect();
+    let keys = with_data(thread, o, stored.unwrap_or_default(), |d, all, t| {
         let mut out = Vec::new();
-        for &key in all {
+        for &key in if stored.is_some() { &given } else { all } {
             let inputs = match input {
                 Some(i) => i..i + 1,
                 None => 0..d.input_scripts().len(),
@@ -59,13 +76,17 @@ fn nodes(thread: &mut Thread, o: &Rc<dyn LuaObject>, input: Option<usize>) -> Lu
     })?;
     let sm = object(o).sm.clone();
     let mut found: Vec<Rc<InputNode>> = Vec::new();
-    for item in items_for_keys(o, &keys) {
+    let items = match stored {
+        Some(items) => items.iter().filter(|i| keys.contains(&key(i))).cloned().collect(),
+        None => items_for_keys(o, &keys),
+    };
+    for item in items {
         let full_type = item.borrow().get_full_type();
         if let Some(n) = found.iter().find(|n| n.full_type == full_type) {
             n.items.borrow_mut().push(item);
             continue;
         }
-        let known = state(o).borrow().input_nodes.iter().find(|n| n.full_type == full_type).cloned();
+        let known = state(o).borrow().input_nodes.iter().find(|n| n.full_type == full_type && n.in_slot == stored.is_some()).cloned();
         let node = match known {
             Some(n) => n,
             None => {
@@ -77,6 +98,7 @@ fn nodes(thread: &mut Thread, o: &Rc<dyn LuaObject>, input: Option<usize>) -> Lu
                     open_available: Cell::new(false),
                     open_used: Cell::new(false),
                     logic: Rc::downgrade(o),
+                    in_slot: stored.is_some(),
                 });
                 state(o).borrow_mut().input_nodes.push(n.clone());
                 n
@@ -133,9 +155,10 @@ pub(super) fn register_nodes(thread: &mut Thread) {
     b.method("getFirstMatchedInputScript", |c| {
         let n = node(c)?;
         let Some(o) = n.logic.upgrade() else { return Ok(c.push(Value::Nil)) };
-        let keys: Vec<usize> = n.items.borrow().iter().map(key).collect();
+        let items = n.items.borrow().clone();
+        let keys: Vec<usize> = items.iter().map(key).collect();
         let Some(recipe) = state(&o).borrow().recipe.clone() else { return Ok(c.push(Value::Nil)) };
-        let input = with_data(c.thread, &o, &[], |d, _, t| {
+        let input = with_data(c.thread, &o, &items, |d, _, t| {
             for i in 0..d.input_scripts().len() {
                 for &k in &keys {
                     if d.st.inputs[i].items.contains(&k) || d.accepts_input_item(i, k, t)? {

@@ -115,6 +115,27 @@ impl<I: 'static> GameCharacter<I> {
         Ok(())
     }
 
+    /// The fumes of a generator that runs indoors: they tire, and hurt the
+    /// chest and in the end the head, unless a mask is worn.
+    pub(super) fn breathe_fumes(&mut self, sm: &ScriptManager, chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
+        if !self.environment.building_toxic || self.items.is_protected_from_toxic_drain(sm, ctx)? {
+            return Ok(());
+        }
+        let fatigue = chars.sim.character_stats.field("FATIGUE")?;
+        let tired = self.stats.get(&fatigue);
+        let m = ctx.thirty_fps_multiplier();
+        if tired < 1.0 {
+            self.stats.add(&fatigue, 1.0e-4 * m);
+        }
+        let types = &chars.sim.body_part_types;
+        let (head, chest) = (types.index("Head")?, types.index("Torso_Upper")?);
+        if tired > 0.8 {
+            self.body_damage.parts[head].reduce_health(0.1 * m);
+        }
+        self.body_damage.parts[chest].reduce_health(0.1 * m);
+        Ok(())
+    }
+
     /// `updateBeardAndHair()`: they are one step longer after a night's
     /// sleep, some days after the last time.
     pub fn grow_hair(&mut self, population: &Population, ctx: &dyn SimContext) {

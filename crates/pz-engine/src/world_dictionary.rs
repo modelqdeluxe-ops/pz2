@@ -377,7 +377,7 @@ pub fn script_items(dictionary: WorldDictionary, inputs: RegistryInputs<'_>) -> 
     let sm = pz_lua_api::bind_registry::shared_script_manager();
     let names = item_names(&sm);
     let mut items = ScriptItems::new(&sm, dictionary, &names);
-    items.world_age_hours = inputs.world_age_hours;
+    items.world_age_hours.set(inputs.world_age_hours);
     items.blood_body_parts = inputs.save_tables.blood_body_parts;
     items.map_definitions = pz_lua_api::worldmap::map_definitions::definitions();
     if let Some(s) = inputs.sprites {

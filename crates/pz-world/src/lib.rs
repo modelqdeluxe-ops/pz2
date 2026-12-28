@@ -52,6 +52,7 @@ pub mod square_slot;
 pub mod streamer;
 pub mod tile_overlays;
 pub mod tiledef;
+pub mod wall_blood;
 pub mod world_objects;
 pub mod world_state;
 pub mod zone_save;

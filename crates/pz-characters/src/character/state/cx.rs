@@ -501,6 +501,11 @@ pub trait StateWorld<I> {
     fn aim_reticle_iso(&self, _chr: i32) -> (f32, f32) {
         (0.0, 0.0)
     }
+    /// `Model.boneToWorldCoords(chr, bone)`: where the bone of `chr`, who
+    /// stands `at`, is now; `None` without a model.
+    fn bone_position(&self, _chr: i32, _at: [f32; 3], _bone: &str) -> Option<[f32; 3]> {
+        None
+    }
     /// The animation player's bone transforms for a ballistics target;
     /// `None` without an animation player or bone transforms.
     fn ballistics_skeleton(&self, _chr: i32) -> Option<crate::character::firearm::TargetSkeleton> {
@@ -857,11 +862,33 @@ pub trait StateWorld<I> {
     fn chunk_levels(&self, _sq: (i32, i32, i32)) -> (i32, i32) {
         (0, 0)
     }
-    /// `ClimbSheetRopeState.calculateClimbOutcome`: what the top of a rope
+    /// `ClimbState.calculateClimbOutcome`: what the top of a rope
     /// at `target` leads to when facing `dir` (a shut window there is
     /// opened, `ToggleWindow`).
     fn sheet_rope_exit(&mut self, _chr: &GameCharacter<I>, _target: (i32, i32, i32), _dir: IsoDirections) -> SheetRopeExit {
         SheetRopeExit::Undefined
+    }
+    /// `square.getLadder()`.
+    fn ladder(&self, _sq: (i32, i32, i32)) -> Option<Ladder> {
+        None
+    }
+    /// `square.getLadderUnder()`: the one on the level below that ends at
+    /// this square.
+    fn ladder_under(&self, _sq: (i32, i32, i32)) -> Option<Ladder> {
+        None
+    }
+    /// `square.isSolidFloor()`.
+    fn square_solid_floor(&self, _sq: (i32, i32, i32)) -> bool {
+        false
+    }
+    /// Whether who climbs a ladder up to `top` finds where to step past it
+    /// (`calculateClimbOutcome`).
+    fn can_leave_ladder(&self, _top: (i32, i32, i32), _dir: IsoDirections) -> bool {
+        false
+    }
+    /// A door or a window to force (`None`: it is gone, or neither).
+    fn forceable(&self, _object: pz_pathfind::mover::ObjectRef) -> Option<Forceable> {
+        None
     }
     /// `IsoPlayer.canClimbOverWall(dir)` without its `isSprinting()` test.
     fn can_climb_over_wall(&self, _chr: &GameCharacter<I>, _dir: IsoDirections) -> bool {
@@ -932,7 +959,7 @@ pub struct SheetRopeSquare {
     pub e: bool,
 }
 
-/// `ClimbSheetRopeState.ClimbStatus`, with the object it climbs through.
+/// `ClimbState.ClimbStatus`, with the object it climbs through.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SheetRopeExit {
     #[default]
@@ -942,6 +969,29 @@ pub enum SheetRopeExit {
     OpenWindow(pz_pathfind::mover::ObjectRef),
     WindowFrame(pz_pathfind::mover::ObjectRef),
     Fence,
+    /// Nothing to step on past the end of the ladder.
+    LadderIdle,
+    LadderOffTop,
+}
+
+/// A ladder on a square (`getLadder()`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ladder {
+    pub object: pz_pathfind::mover::ObjectRef,
+    /// The side of the square it leans on.
+    pub side: IsoDirections,
+    pub wood: bool,
+}
+
+/// A door or a window that a crowbar can force (`IForceablePortal`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Forceable {
+    pub locked: bool,
+    /// `isNotValidForForcing()`: gone, open, barricaded or never to be
+    /// opened.
+    pub spoilt: bool,
+    pub square: (i32, i32, i32),
+    pub north: bool,
 }
 
 /// The ground of a square (`hasNaturalFloor`, `hasSand`,
@@ -995,7 +1045,8 @@ impl ObjectBlow {
     pub fn of(sm: &pz_scripts::ScriptManager, weapon: &pz_inventory::InventoryItem) -> ObjectBlow {
         crate::character::items::script_item(sm, weapon).map_or_else(ObjectBlow::default, |s| {
             let s = s.borrow();
-            ObjectBlow { door_damage: s.door_damage, tree_damage: s.tree_damage, door_sound: s.door_hit_sound.clone() }
+            let edged = |damage: i32| (damage as f32 * weapon.edge_multiplier()) as i32;
+            ObjectBlow { door_damage: edged(s.door_damage), tree_damage: edged(s.tree_damage), door_sound: s.door_hit_sound.clone() }
         })
     }
 }

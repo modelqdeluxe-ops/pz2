@@ -21,6 +21,13 @@ impl<I: 'static> GameCharacter<I> {
         self.mod_data.get_or_insert_with(TableRef::new).clone()
     }
 
+    /// Whether what Lua keeps in the character says `key`: `true`, or
+    /// "true" as the butchering writes it.
+    pub fn says(&self, key: &str) -> bool {
+        let v = self.mod_data.as_ref().map(|t| t.get_str(key)).unwrap_or_default();
+        matches!(v, Value::Bool(true)) || v.as_str() == Some("true")
+    }
+
     /// `hasModData()`: allocating an empty table does not count.
     pub fn has_mod_data(&self) -> bool {
         self.mod_data.as_ref().is_some_and(|table| !table.is_empty())

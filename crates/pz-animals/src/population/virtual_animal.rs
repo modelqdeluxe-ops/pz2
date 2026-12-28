@@ -415,6 +415,7 @@ impl<A: super::HerdAnimal> AnimalPopulation<A> {
         let tt = track.type_.as_deref().unwrap_or("");
         let chunk = self.chunk(key);
         if chunk.animal_tracks.iter().any(|t| {
+            let t = t.borrow();
             crate::java::eq_ignore_case(&t.animal_type, group) && crate::java::eq_ignore_case(&t.track_type, tt)
         }) {
             return Ok(());

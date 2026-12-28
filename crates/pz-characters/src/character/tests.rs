@@ -217,8 +217,9 @@ pub(crate) fn give_item<I>(
     it.init_load_pp(sm, ty);
     script(&mut it);
     sm.add_runtime_script(ScriptRef::new(it)).unwrap();
-    assert!(get_item(sm, &format!("Base.{ty}")).is_some());
+    let script = get_item(sm, &format!("Base.{ty}")).unwrap();
     let mut t = ItemTemplate::new(class, "Base", ty);
+    t.script = Some(pz_inventory::template::ScriptItemRef(script));
     tpl(&mut t);
     let mut item = InventoryItem::create(Rc::new(t), 0);
     item.id = id;

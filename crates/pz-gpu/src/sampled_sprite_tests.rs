@@ -209,3 +209,33 @@ fn captured_sampler_uses_actual_combined_image_and_reused_sampler_baseline() {
     near(pixel(&gpu.read_pixels(), 2, 0), [0, 0, 255]);
     assert!(gpu.sampled.contains_key(&(id, (true, true, false, true))));
 }
+
+/// Whoever aims sees the cursor in the opposite colour of the world under
+/// it, the row under it and no other, and in white over grey.
+#[test]
+fn the_cursor_shows_against_what_is_under_it() {
+    const N: u32 = 8;
+    let Some(mut gpu) = gpu(N, N) else { return };
+    let mut textures = TextureManager::new();
+    let shape = [[255u8, 255, 255, 255], [255, 255, 255, 0]].concat();
+    let texture = textures.texture_from_pixels("cursor", 2, 1, shape, flags::CLAMP_TO_EDGE);
+    let mut list = DrawList::default();
+    list.cmds.push(DrawCmd::OffscreenBegin { width: N, height: N });
+    let rows = [(0, pz_render::Rgba(1.0, 0.0, 0.0, 1.0)), (4, pz_render::Rgba(0.5, 0.5, 0.5, 1.0))];
+    for (y, colour) in rows {
+        list.render_rect(0, y, N as i32, 4, colour);
+    }
+    list.cmds.push(DrawCmd::OffscreenEnd);
+    let whole = [0.0, 0.0, N as f32, N as f32];
+    list.cmds.push(DrawCmd::ScreenPass { x: 0.0, y: 0.0, w: N as f32, h: N as f32, tex: whole, params: Default::default() });
+    list.cmds.push(DrawCmd::GlEnable(0x0BE2));
+    list.cmds.push(DrawCmd::BlendFunc(770, 771));
+    list.cmds.push(DrawCmd::WorldCursor { texture, x: 0.0, y: 0.0, w: N as f32, h: N as f32, alpha: 1.0 });
+    gpu.render_frame(&[(params(N, N), &list)], &mut textures);
+    let pixels = gpu.read_pixels();
+    let at = |x: usize, y: usize| pixel(&pixels[y * N as usize * 4..], N as usize, x);
+    let looks = |p: [u8; 4], q: [u8; 3]| p[..3].iter().zip(q).all(|(a, b)| a.abs_diff(b) < 12);
+    assert!(looks(at(1, 1), [0, 255, 255]), "{:?}", at(1, 1));
+    assert!(looks(at(1, 6), [255, 255, 255]), "{:?}", at(1, 6));
+    assert!(looks(at(6, 1), [255, 0, 0]), "nothing where the cursor has no shape: {:?}", at(6, 1));
+}

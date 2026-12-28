@@ -17,7 +17,7 @@ use pz_character_model::combine::run_jobs;
 use pz_character_model::data::{HumanModel, HumanVisual, ResolvedItemVisual};
 use pz_character_model::items::{ActionHandModels, AttachedModel, EquippedModels, HeldItem};
 use pz_character_model::lights::{LightContext, PlayerLightData};
-use pz_character_model::model_tree::{CharacterModelInput, ModelSlot, TextureSource};
+use pz_character_model::model_tree::{CharacterModelInput, ModelInstance, ModelSlot, TextureSource};
 use pz_character_model::scene::{
     character_shadow, render_character_object, ShadowInput, ShadowSmoothing,
 };
@@ -478,6 +478,15 @@ impl WorldModels {
         Some(crate::world_ragdolls::pack_target_skeleton(&model.player))
     }
 
+    /// `Model.boneToWorldCoords(chr, bone)`.
+    pub fn bone_position(&mut self, id: i32, chr_pos: [f32; 3], bone: &str) -> Option<[f32; 3]> {
+        let model = self.characters.get_mut(&id)?;
+        model.player.ensure_pose();
+        let bone = model.player.skeleton().bone_index(bone)?;
+        let at = pz_ragdoll::controller::bone_to_world(&model.player, pz_ragdoll::Vec3::new(chr_pos[0], chr_pos[1], chr_pos[2]), None, bone);
+        Some([at.x, at.y, at.z])
+    }
+
     /// Primary hand model's `MUZZLE` attachment world position/direction for
     /// `StateWorld::muzzle_attachment`.
     pub fn muzzle_attachment(
@@ -805,13 +814,38 @@ impl WorldModels {
                 view.thirty_fps_multiplier,
             )),
         );
-        Some(render_character_object(
-            slot,
+        let mut fires = None;
+        if let (Some((model, texture)), Some(gun)) = (crate::gore::flash_of(chr.id), slot.primary_hand) {
+            let sm = pz_lua_api::bind_registry::shared_script_manager();
+            if let Some(script) = pz_character_model::model_tree::ModelScripts::model_script(&*sm, &format!("Base.{model}")) {
+                let mut with_flash = slot.clone();
+                let mut flash = ModelInstance::muzzle_flash(script, &texture);
+                flash.parent = Some(gun);
+                with_flash.instances.push(flash);
+                let last = with_flash.instances.len() - 1;
+                with_flash.instances[gun].sub.push(last);
+                fires = Some((with_flash, pz_character_model::render::ModelResources::texture_file(&assets.res, &texture)));
+            }
+        }
+        let mut drawn = render_character_object(
+            fires.as_ref().map_or(slot, |f| &f.0),
             &frame,
             shadow,
             view.camera,
             &assets.res,
-        ))
+        );
+        // The flash gives light, it takes none.
+        if let Some(texture) = fires.and_then(|f| f.1) {
+            for d in &mut drawn.draws {
+                if let pz_render::DrawCmd::Model(m) = d {
+                    if m.texture.as_ref().is_some_and(|t| t.name == texture.name) {
+                        m.ambient = [1.0; 3];
+                        m.lights = Default::default();
+                    }
+                }
+            }
+        }
+        Some(drawn)
     }
 
     /// World unload. `prepare` must run once more with the owning GPU to

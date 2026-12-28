@@ -311,7 +311,6 @@ fn getters(b: &ClassBuilder, p: &ClassBuilder) {
             Ok(0)
         });
     }
-    b.method("getGrapplingTarget", |c| Ok(c.push(Value::Nil)));
     b.method("setDoContinueGrapple", |c| {
         let v = bool_arg(c, 1);
         chr_of(c)?.borrow().set_do_continue_grapple(v);
@@ -328,7 +327,7 @@ fn getters(b: &ClassBuilder, p: &ClassBuilder) {
 
 /// The square ahead of a character towards `dir`, and what can be climbed
 /// or forced between both.
-fn between(chr: &LuaGameCharacterRef, dir: IsoDirections) -> LuaResult<Option<pz_pathfind::mover::ObjectRef>> {
+pub(crate) fn between(chr: &LuaGameCharacterRef, dir: IsoDirections) -> LuaResult<Option<pz_pathfind::mover::ObjectRef>> {
     use pz_characters::character::state::StateWorld;
     let Some((x, y, z)) = chr.borrow().path.current_square else { return Ok(None) };
     let (dx, dy) = dir.delta();
@@ -451,7 +450,7 @@ fn deeds(b: &ClassBuilder, p: &ClassBuilder) {
     });
 }
 
-fn burn(chr: &LuaGameCharacterRef, on: bool) {
+pub(super) fn burn(chr: &LuaGameCharacterRef, on: bool) {
     let mut o = chr.borrow_mut();
     o.vars.on_fire = on;
     o.body_damage.is_on_fire = on;
@@ -503,7 +502,6 @@ fn player(p: &ClassBuilder) {
         p.method(name, |c| Ok(c.push(false)));
     }
     p.method("getRole", |c| Ok(c.push(Value::Nil)));
-    p.method("getAnimalVisual", |c| Ok(c.push(Value::Nil)));
     for name in [
         "addSelectedZoneForHighlight", "resetSelectedZonesForHighlight", "setSeeNonPvpZone", "setRole",
         "setOffSetXUI", "setOffSetYUI", "startReceivingBodyDamageUpdates", "stopReceivingBodyDamageUpdates",

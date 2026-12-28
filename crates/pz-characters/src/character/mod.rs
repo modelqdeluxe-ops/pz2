@@ -231,6 +231,8 @@ pub enum CharacterKind {
 pub struct GameCharacter<I: 'static> {
     /// Stable BaseGrappleable identity, independent of Vec relocation.
     grapple: Rc<std::cell::RefCell<grapple::GrappleState>>,
+    /// `$GrappledTarget`, while it holds someone.
+    grappled_target: Option<Box<grapple::GrappledTarget>>,
     /// The real `Stack<BaseAction>`, distinct from Lua's pending-action queue.
     pub character_actions: Rc<std::cell::RefCell<Vec<timed_action::ActionRef>>>,
     pub character_actions_handle: Option<pz_kahlua::Value>,
@@ -513,6 +515,7 @@ impl<I: 'static> GameCharacter<I> {
         let grapple = grapple::GrappleState::new(kind, zombie.reanimated_for_grapple_only.shared());
         GameCharacter {
             grapple,
+            grappled_target: None,
             character_actions: Rc::default(),
             character_actions_handle: None,
             timed_action_to_retrigger: None,

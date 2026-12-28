@@ -9,23 +9,19 @@
 //! (`pz_characters::character::player::context`); this module answers what
 //! each branch sees of the cell.
 //!
-//! Not ported, and failing with `RuntimeHostError::Unsupported` where the
-//! original would have looked: the curtains of doors, windows and frames
-//! (shift + interact), the animal on a square, and grappled targets.
+//! The ladders of a square are here too (`getLadder`, `getLadderUnder`),
+//! and what a crowbar can force.
 
 use pz_characters::character::player::context::{ContextQuery, ContextSpecial};
 use pz_characters::character::player::{ContextualAction, ContextualActionKind};
-use pz_inventory::floor_drop::{HostResult, RuntimeHostError};
+use pz_characters::character::state::{Forceable, Ladder};
+use pz_inventory::floor_drop::HostResult;
 use pz_pathfind::mover::ObjectRef;
 use pz_world::object_slot::IsoObjectRef;
 use pz_world::objects::{IsoObject, ObjectKind};
 use pz_world::{EdgeFacing, IsoDirections, IsoGridSquare, SquareRef};
 
 use crate::{StatesWorldAdapter, Thumper};
-
-fn unsupported<T>(operation: &'static str) -> HostResult<T> {
-    Err(RuntimeHostError::Unsupported { operation, kind: None })
-}
 
 fn oref(sq: &IsoGridSquare, o: &IsoObject) -> ObjectRef {
     ObjectRef { x: sq.x, y: sq.y, z: sq.z, id: o.id }
@@ -184,16 +180,6 @@ impl StatesWorldAdapter<'_> {
         }
     }
 
-    /// The `doContextThrowGrappledTargetOutWindow` test the window
-    /// branches run first: with a grappled target it throws it out the
-    /// window, which is not ported.
-    fn context_grapple_guard(q: &ContextQuery) -> HostResult<()> {
-        if q.grappling {
-            return unsupported("IsoPlayer.doContextThrowGrappledTargetOutWindow");
-        }
-        Ok(())
-    }
-
     /// With shift, the curtain of a window or a window frame the player
     /// reaches, if it has one.
     fn context_curtain(&self, q: &ContextQuery, dir: IsoDirections, opening: ObjectRef) -> Vec<ContextualAction> {
@@ -228,6 +214,8 @@ impl StatesWorldAdapter<'_> {
         let safe = |dir| self.is_safe_to_climb_over(q.square, dir);
         let one = |kind| Ok(vec![action(kind, dir, obj)]);
         let long_press = q.time_pressed_context >= 0.5;
+        // A body in the hands goes out instead of the player.
+        let through = if q.grappling { K::ThrowGrappledTargetOutWindow } else { K::ClimbThroughWindow };
         match &o.kind {
             ObjectKind::Door(_) | ObjectKind::Thumpable(_) if matches!(&o.kind, ObjectKind::Door(_)) || matches!(&o.kind, ObjectKind::Thumpable(t) if t.is_door) => {
                 // doContextDoor / doContextThumpableDoor
@@ -235,14 +223,14 @@ impl StatesWorldAdapter<'_> {
                     if q.shift
                         && d.has_curtain
                         && q.ticks_since_pressed_movement > 15.0
-                        && self.is_facing_sheet(obj, Some(q.square), dir)
+                        && self.is_facing_sheet(obj, Some(q.square), q.facing)
                     {
                         return one(K::ToggleCurtain);
                     }
                 }
                 if long_press && o.is_hoppable(self.sprites) && !q.ignore_auto_vault {
                     if q.grappling {
-                        return unsupported("IsoPlayer.doContextThrowGrappledTargetOverFence");
+                        return Ok(vec![action(K::ThrowGrappledOverFence, dir.rot180(), obj)]);
                     }
                     return one(K::ClimbOverFence);
                 }
@@ -256,8 +244,7 @@ impl StatesWorldAdapter<'_> {
                 let barricaded = env.hooks().object_barricaded(&sq, &o);
                 if long_press {
                     if self.window_can_climb_through(&sq, &o, Some(&thumper)) {
-                        Self::context_grapple_guard(q)?;
-                        return one(K::ClimbThroughWindow);
+                        return one(through);
                     }
                     if !w.perma_locked && !barricaded && !w.open && !w.destroyed {
                         return one(K::ToggleWindow);
@@ -266,13 +253,14 @@ impl StatesWorldAdapter<'_> {
                 }
                 if w.health > 0 && !w.destroyed {
                     if self.barricade_for_character(&sq, w.north, Some(&thumper)).is_none() {
-                        Self::context_grapple_guard(q)?;
+                        if q.grappling && self.window_can_climb_through(&sq, &o, Some(&thumper)) {
+                            return one(through);
+                        }
                         return one(K::ToggleWindow);
                     }
                 } else if w.glass_removed && !barricaded {
-                    Self::context_grapple_guard(q)?;
-                    if safe(dir) || sq.have_sheet_rope || rope_top {
-                        return one(K::ClimbThroughWindow);
+                    if q.grappling || safe(dir) || sq.have_sheet_rope || rope_top {
+                        return one(through);
                     }
                 }
                 Ok(Vec::new())
@@ -285,9 +273,8 @@ impl StatesWorldAdapter<'_> {
                 if !self.thumpable_can_climb_through(&sq, &o, Some(&thumper)) {
                     return Ok(Vec::new());
                 }
-                Self::context_grapple_guard(q)?;
-                if long_press || safe(dir) || sq.have_sheet_rope || rope_top {
-                    return one(K::ClimbThroughWindow);
+                if q.grappling || long_press || safe(dir) || sq.have_sheet_rope || rope_top {
+                    return one(through);
                 }
                 Ok(Vec::new())
             }
@@ -296,9 +283,10 @@ impl StatesWorldAdapter<'_> {
                 if q.shift {
                     return Ok(self.context_curtain(q, dir, obj));
                 }
-                if (long_press || safe(dir) || rope_top) && self.frame_can_climb_through(&sq, *north, Some(&thumper)) {
-                    Self::context_grapple_guard(q)?;
-                    return one(K::ClimbThroughWindow);
+                if (q.grappling || long_press || safe(dir) || rope_top)
+                    && self.frame_can_climb_through(&sq, *north, Some(&thumper))
+                {
+                    return one(through);
                 }
                 Ok(Vec::new())
             }
@@ -346,11 +334,10 @@ impl StatesWorldAdapter<'_> {
                         .engine
                         .moving_objects_on_square(here)
                         .into_iter()
-                        .any(|id| self.thumper(id).is_some_and(|c| c.animal));
-                    // TODO(animals): `getAnimals()` leaves out an animal on a
-                    // hook; the action needs the animal's object.
-                    if animal {
-                        return unsupported("IsoPlayer.doContextAnimalInteraction");
+                        .find(|&id| self.thumper(id).is_some_and(|c| c.animal));
+                    if let Some(id) = animal {
+                        let found = ContextualAction::new(K::AnimalInteraction, Some(dir), Some(here), Some(i64::from(id)));
+                        return Ok(Some(found));
                     }
                 }
             }
@@ -361,6 +348,24 @@ impl StatesWorldAdapter<'_> {
                     let bed = sq.objects.iter().find(|o| env.obj_has_flag(&o.borrow(), "bed"));
                     if let Some(b) = bed {
                         return Ok(Some(action(K::RestOnFurniture, dir, oref(&sq, &b.borrow()))));
+                    }
+                }
+            }
+            ContextSpecial::DoorCurtain => {
+                let hooks = self.env().hooks();
+                let here = [(1, EdgeFacing::NorthSouth), (1, EdgeFacing::EastWest)];
+                let beyond = match dir {
+                    IsoDirections::E => Some((0, EdgeFacing::NorthSouth)),
+                    IsoDirections::S => Some((0, EdgeFacing::EastWest)),
+                    _ => None,
+                };
+                for (which, facing) in here.into_iter().chain(beyond) {
+                    let Some(sq) = &squares[which] else { continue };
+                    let sq = sq.borrow();
+                    let Some(door) = sq.get_door_facing(facing, &hooks) else { continue };
+                    let door = oref(&sq, &door.borrow());
+                    if self.is_facing_sheet(door, Some(q.square), q.facing) {
+                        return Ok(Some(action(K::ToggleCurtain, dir, door)));
                     }
                 }
             }
@@ -396,5 +401,74 @@ impl StatesWorldAdapter<'_> {
             _ => return false,
         };
         self.at(q.square).is_some_and(|sq| self.env().sq_has(&sq.borrow(), flag))
+    }
+
+    /// `square.getLadder()`.
+    pub fn ladder_at(&self, p: (i32, i32, i32)) -> Option<Ladder> {
+        let owner = self.at(p)?;
+        let sq = owner.borrow();
+        let env = self.env();
+        let sides = [("ladderN", IsoDirections::N), ("ladderW", IsoDirections::W), ("ladderS", IsoDirections::S), ("ladderE", IsoDirections::E)];
+        sq.objects.iter().find_map(|slot| {
+            let o = slot.borrow();
+            let (_, side) = sides.into_iter().find(|(name, _)| env.obj_has_prop(&o, name))?;
+            let wood = env.obj_prop(&o, "Material").is_some_and(|m| m.eq_ignore_ascii_case("Wood"));
+            Some(Ladder { object: oref(&sq, &o), side, wood })
+        })
+    }
+
+    /// `square.getLadderUnder()`: the ladder on the level below, on the side
+    /// it leans on.
+    pub fn ladder_under_at(&self, p: (i32, i32, i32)) -> Option<Ladder> {
+        [IsoDirections::N, IsoDirections::W, IsoDirections::S, IsoDirections::E].into_iter().find_map(|dir| {
+            self.adjacent_of(p, dir)?;
+            let (dx, dy) = dir.delta();
+            self.ladder_at((p.0 + dx, p.1 + dy, p.2 - 1)).filter(|l| l.side == dir.rot180())
+        })
+    }
+
+    /// `square.isSolidFloor()`.
+    pub fn solid_floor_at(&self, p: (i32, i32, i32)) -> bool {
+        self.at(p).is_some_and(|sq| sq.borrow().has(self.sprites.tables.flag.solidfloor))
+    }
+
+    /// The ladder's part of `calculateClimbOutcome`: past the top there is a
+    /// floor, or another ladder, and nothing closes the way.
+    pub fn can_leave_ladder_at(&self, top: (i32, i32, i32), dir: IsoDirections) -> bool {
+        let (Some(from), Some(to)) = (self.at(top), self.adjacent_of(top, dir)) else { return false };
+        let (from, exit) = (from.borrow(), to.borrow());
+        let landing = exit.treat_as_solid_floor(self.sprites) || self.ladder_at((exit.x, exit.y, exit.z)).is_some();
+        landing
+            && !exit.has(self.sprites.tables.flag.solidtrans)
+            && (!from.is_wall_to(Some(&exit), self.sprites, self.cell) || self.env().collide().is_hoppable_to(&from, Some(&exit)))
+    }
+
+    /// What a crowbar finds of a door or a window (`isLocked()`,
+    /// `isNotValidForForcing()`).
+    pub fn forceable_at(&self, r: ObjectRef) -> Option<Forceable> {
+        let (sq_owner, o_owner) = self.find(r)?;
+        let (sq, o) = (sq_owner.borrow(), o_owner.borrow());
+        let env = self.env();
+        let barricaded = env.hooks().object_barricaded(&sq, &o);
+        let door = |open: bool| open || barricaded || env.obj_has_prop(&o, "forceLocked");
+        let (locked, north, spoilt) = match &o.kind {
+            ObjectKind::Door(d) => (d.locked, d.north, door(d.open)),
+            ObjectKind::Thumpable(t) if t.is_door => (t.locked, t.north, door(t.open)),
+            ObjectKind::Window(w) => {
+                let opens = !barricaded && !w.destroyed && w.open_sprite.is_some();
+                (w.locked, w.north, w.open || !opens || self.window_invincible(&sq, &o, w.north))
+            }
+            _ => return None,
+        };
+        Some(Forceable { locked, spoilt, square: (r.x, r.y, r.z), north })
+    }
+
+    /// Whether a body can be thrown from `square` over what is on its side
+    /// `dir` (`IsoWindow.canClimbThroughHelper`).
+    pub fn can_throw_over(&self, t: &Thumper, square: (i32, i32, i32), dir: IsoDirections) -> bool {
+        let (Some(from), to) = (self.at(square), self.adjacent_of(square, dir)) else { return false };
+        let north = matches!(dir, IsoDirections::N | IsoDirections::S);
+        let (from, to) = (from.borrow(), to.as_ref().map(|s| s.borrow()));
+        self.can_climb_through_helper(t, &from, to.as_deref(), north)
     }
 }

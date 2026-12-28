@@ -84,6 +84,12 @@ impl<I: 'static> GameCharacter<I> {
             self.vars.on_floor = false;
             self.vars.knocked_down = false;
             self.sit_on_ground = false;
+        } else if is("SetSharedGrappleType") {
+            self.set_shared_grapple_type(Some(param.unwrap_or("")));
+        } else if is("GrapplerLetGo") {
+            self.let_go(param.unwrap_or(""));
+        } else if is("DepositInContainer") {
+            self.zombie.deposited = true;
         } else if is("KilledByAttacker") {
             cx.ctx.event(SimEvent::Kill { attacker: self.vars.attacked_by });
             self.kill(cx);

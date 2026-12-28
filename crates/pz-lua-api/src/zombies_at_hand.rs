@@ -120,6 +120,7 @@ pub fn adopt(cell: &LuaGameCharacterRef, id: i32) -> Option<Box<LuaGameCharacter
     let mut body = blank(id);
     std::mem::swap(&mut *cell.try_borrow_mut().ok()?, &mut body);
     body.id = id;
+    body.tell_grappler_id();
     CELLS.with(|c| c.borrow_mut().insert(id, Known { cell: cell.clone(), at: usize::MAX }));
     Some(Box::new(body))
 }
@@ -226,6 +227,11 @@ pub fn all() -> Vec<Value> {
 /// The zombies whose square is `(x, y, z)`.
 pub fn on_square(x: i32, y: i32, z: i32) -> Vec<Value> {
     values(places(|c| c.path.current_square == Some((x, y, z))))
+}
+
+/// The zombies `keep` chooses.
+pub(crate) fn which(keep: impl Fn(&LuaGameCharacter) -> bool) -> Vec<Value> {
+    values(places(keep))
 }
 
 /// The Lua object of zombie `id`, if it is at hand.

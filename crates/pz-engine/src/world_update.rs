@@ -751,6 +751,9 @@ impl StatesEngine for EngineStates<'_> {
             .map(|p| p.reticle_iso)
             .unwrap_or((0.0, 0.0))
     }
+    fn bone_position(&self, chr: i32, at: [f32; 3], bone: &str) -> Option<[f32; 3]> {
+        self.models.with(|m| m.bone_position(chr, at, bone))
+    }
     fn ballistics_skeleton(
         &self,
         chr: i32,
@@ -1122,6 +1125,18 @@ type PopulationCall<'a, R> = &'a mut dyn FnMut(
     &PopulationFrame<'_, i32>,
 ) -> R;
 
+/// The square a player aims at, on its own level: where what it throws goes.
+fn where_it_points(chr: &LuaGameCharacterRef, sim: &FrameSim) -> Option<(f32, f32)> {
+    use pz_characters::character::player::PlayerInput;
+    let c = chr.try_borrow().ok()?;
+    if !c.is_player() {
+        return None;
+    }
+    let input = sim.player_input();
+    let (x, y) = (c.aiming_reticle_x(input), c.aiming_reticle_y(input));
+    Some(input.screen_to_iso(c.player.player_index, x, y, c.vars.z.floor()))
+}
+
 /// The weapon a character fights with: the one in its hand, or its bare
 /// hands.
 fn weapon_in_hands(chr: &LuaGameCharacterRef) -> Value {
@@ -1283,7 +1298,7 @@ impl IsoWorld {
         // `ProcessStaticUpdaters`: world `IsoRadio` / `IsoTelevision` and
         // local players' equipped radio items.
         self.update_radio_devices(lua);
-        self.process_static_updaters(sim);
+        self.process_static_updaters(lua, sim);
         // Corpses change over game hours, and looking for them visits every
         // loaded square: once a game minute is enough.
         let minutes = sim.world_age_hours * 60.0;
@@ -1446,6 +1461,7 @@ impl IsoWorld {
     }
 
     fn process_iso_objects(&mut self, lua: &mut LuaManager, sim: &FrameSim) {
+        self.update_gore(lua);
         let lists = with_world(|w| w.cell.as_ref().map(|c| c.process_objects.clone()));
         let Some(lists) = lists else { return };
         let retired = lists.borrow_mut().drain_removed();
@@ -1454,22 +1470,40 @@ impl IsoWorld {
         // Pending removal is applied on the next frame. Additions during
         // update run next frame too, matching the native captured list size.
         let size = lists.borrow().process().len();
-        for index in 0..size {
-            let object = lists.borrow().process().get(index).cloned();
-            let Some(object) = object else { break };
-            if matches!(object.borrow().kind, pz_world::ObjectKind::FeedingTrough(_)) {
-                if let Err(error) = pz_lua_api::bind_world_object::trough::update(&mut lua.thread, &object) {
-                    self.log_update_error(format!("feeding trough update: {error}"));
+        let mut errors = Vec::new();
+        // A bomb looks for who is near it.
+        Self::with_zombies_at_hand(Some(&mut *self), || {
+            for index in 0..size {
+                let object = lists.borrow().process().get(index).cloned();
+                let Some(object) = object else { break };
+                if matches!(object.borrow().kind, pz_world::ObjectKind::FeedingTrough(_)) {
+                    if let Err(error) = pz_lua_api::bind_world_object::trough::update(&mut lua.thread, &object) {
+                        errors.push(format!("feeding trough update: {error}"));
+                    }
+                    continue;
                 }
-                continue;
+                match pz_lua_api::live_objects::update(&mut lua.thread, &object) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => {
+                        errors.push(format!("{} update: {error}", object.borrow().kind.class_name()));
+                        continue;
+                    }
+                }
+                let _ = pz_world::object_update::update_iso_object(&mut object.borrow_mut(), &ctx);
             }
-            let _ = pz_world::object_update::update_iso_object(&mut object.borrow_mut(), &ctx);
+            if let Err(error) = pz_lua_api::live_objects::end_frame(&mut lua.thread) {
+                errors.push(format!("live objects: {error}"));
+            }
+        });
+        for error in errors {
+            self.log_update_error(error);
         }
     }
 
     /// `IsoCell.ProcessStaticUpdaters`: tick objects registered in
     /// `IsoCell.StaticUpdaterObjectList`.
-    fn process_static_updaters(&mut self, sim: &FrameSim) {
+    fn process_static_updaters(&mut self, lua: &mut LuaManager, sim: &FrameSim) {
         let lists = with_world(|w| w.cell.as_ref().map(|c| c.process_objects.clone()));
         let Some(lists) = lists else { return };
         let ctx = self.object_update_context(sim);
@@ -1477,6 +1511,14 @@ impl IsoWorld {
         for index in 0..size {
             let object = lists.borrow().static_updaters().get(index).cloned();
             let Some(object) = object else { break };
+            match pz_lua_api::live_objects::update(&mut lua.thread, &object) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    self.log_update_error(format!("{} update: {error}", object.borrow().kind.class_name()));
+                    continue;
+                }
+            }
             let _ = pz_world::object_update::update_iso_object(&mut object.borrow_mut(), &ctx);
         }
     }
@@ -1495,48 +1537,71 @@ impl IsoWorld {
     /// removes decomposed/burnt corpses (`HoursForCorpseRemoval`), and
     /// reanimates corpses whose `reanimate_time` has elapsed into live zombies.
     pub(crate) fn update_dead_bodies(&mut self, lua: &mut LuaManager, sim: &FrameSim) {
-        let hours_for_corpse_removal = crate::iso_world::sandbox(lua)
-            .and_then(|sb| {
-                let sb = sb.borrow();
-                sb.option_by_name("HoursForCorpseRemoval")
-                    .and_then(|o| o.config.get_value_as_string().parse::<f32>().ok())
-            })
-            .unwrap_or(216.0);
+        let options = crate::iso_world::sandbox(lua);
+        let option = |name: &str, or: f32| {
+            let options = options.as_ref().and_then(|o| o.try_borrow().ok());
+            let value = options.and_then(|o| Some(o.option_by_name(name)?.config.get_value_as_string()));
+            value.and_then(|v| v.parse::<f32>().ok()).unwrap_or(or)
+        };
+        let season = pz_lua_api::bind_climate::shared_game_time().try_borrow().ok().and_then(|g| g.climate.get_season_name());
+        let spawn = option("MaggotSpawn", 1.0) as i32;
+        let players: Vec<_> = local_players().into_iter().enumerate().filter_map(|(i, p)| Some((i as i32, p?))).collect();
         let cfg = pz_world::dead_body::update::DeadBodyUpdateConfig {
             world_age_hours: sim.world_age_hours as f32,
-            hours_for_corpse_removal,
+            hours_for_corpse_removal: option("HoursForCorpseRemoval", 216.0),
+            fake_dead: option("ZombieLore.DisableFakeDead", 1.0) as i32,
+            maggots: match season {
+                _ if spawn == 3 => None,
+                Some("Winter") => None,
+                Some("Summer") => Some(3),
+                _ => Some(5),
+            },
+            maggots_around: spawn != 2,
+            player_near: &|x, y, (sx, sy, sz)| {
+                players.iter().any(|(i, p)| {
+                    let Ok(p) = p.try_borrow() else { return false };
+                    let away = (p.vars.x - x).powi(2) + (p.vars.y - y).powi(2);
+                    (4.0..=16.0).contains(&away)
+                        && !p.is_dead()
+                        && !p.is_ghost_mode(sim)
+                        && !p.environment.in_vehicle
+                        && pz_lua_api::bind_world::square_queries::square_vis(*i, sx, sy, sz) & 2 != 0
+                })
+            },
+            rand: &pz_core::random::next,
         };
-        let Some(report) = with_world(|w| {
-            w.cell
-                .as_mut()
-                .map(|cell| pz_world::dead_body::update::update_bodies(cell, cfg))
+        let Some(mut report) = with_world(|w| {
+            let (cell, meta) = (w.cell.as_mut()?, w.meta_grid.as_ref());
+            let report = pz_world::dead_body::update::update_bodies(cell, cfg);
+            for &(x, y, z) in &report.removed {
+                let Some(meta) = meta else { break };
+                if let Err(e) = pz_world::dead_body::corpse_count::corpse_removed(cell, meta, x, y, z) {
+                    eprintln!("CorpseCount.corpseRemoved: {e:?}");
+                }
+            }
+            Some(report)
         }) else {
             return;
         };
+        for &(x, y, z) in &report.removed {
+            self.flies_sound.corpse_removed(x, y, z);
+        }
+        for (place, poisonous) in std::mem::take(&mut report.maggots) {
+            if let Err(e) = pz_lua_api::carrying::maggots(&mut lua.thread, place, poisonous) {
+                self.log_update_error(format!("The maggots of a corpse: {e}"));
+            }
+        }
         if !report.reanimated.is_empty() {
-            let sm = pz_lua_api::bind_registry::shared_script_manager();
             for body_ref in report.reanimated {
-                let Ok(body) = body_ref.try_borrow() else {
-                    continue;
+                let mut z = match pz_lua_api::lua_zombies::risen(&body_ref) {
+                    Ok(z) => z,
+                    Err(e) => {
+                        self.log_update_error(format!("IsoDeadBody.reanimate: {e}"));
+                        continue;
+                    }
                 };
-                let mut z = LuaGameCharacter::new(&sm, pz_characters::character::CharacterKind::Zombie);
                 self.next_object_id = self.next_object_id.wrapping_add(1);
                 z.id = self.next_object_id;
-                z.vars.x = body.base.x;
-                z.vars.y = body.base.y;
-                z.vars.z = body.base.z;
-                z.vars.last_x = body.base.x;
-                z.vars.last_y = body.base.y;
-                z.vars.last_z = body.base.z;
-                z.vars.dir = pz_world::IsoDirections::ALL
-                    .get(body.base.dir as usize)
-                    .copied()
-                    .unwrap_or(pz_world::IsoDirections::S);
-                z.vars.crawling = body.crawling;
-                z.zombie.female = body.female;
-                z.zombie.persistent_outfit_id = body.persistent_outfit_id;
-                z.zombie.fake_dead = body.fake_dead;
-                z.zombie.reanimated_player = !body.was_zombie;
                 self.zombies.push(Box::new(z));
             }
         }
@@ -1967,6 +2032,15 @@ impl IsoWorld {
         let chars = shared_characters();
         // Each player's events go to Lua with that player (its state
         // changes here can kill it: `PlayerFallDownState.enter`).
+        let (outlined, hides) = {
+            let core = pz_lua_api::bind_core::shared_core();
+            let mut core = core.borrow_mut();
+            let bad = core.get_bad_highlited_color();
+            (
+                core.get_option_melee_outline().then_some([bad.r, bad.g, bad.b]),
+                !core.get_option_show_cursor_while_aiming() && core.get_iso_cursor_visibility() != 0,
+            )
+        };
         for p in local_players().into_iter().flatten().filter(|p| !p.borrow().vars.died_body) {
             let prey = self.lend_prey();
             let IsoWorld { sprites, states_runtime, models, floor_world, zombies, pathfind, .. } = self;
@@ -1979,10 +2053,17 @@ impl IsoWorld {
                 pz_lua_api::bind_players::set_player_instance(Some(p.clone()));
                 let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
                 p.borrow_mut().postupdate_player(&mut cx);
+                cx.state_result()?;
+                p.borrow_mut().update_reticle(&mut cx, outlined)?;
                 cx.state_result()
             }));
             self.return_prey(prey);
             let died = died_since(sim, from);
+            // `updateCursorVisibility()`: who aims has the cursor on the
+            // map instead.
+            if hides && p.borrow().player.player_index == 0 && p.borrow().is_aiming() && !p.borrow().is_dead() {
+                pz_lua_api::bind_input::hide_cursor();
+            }
             if let Some(Err(error)) = result {
                 return self.finish_state_host_fault(lua, Some(&p), sim, Vec::new(), error);
             }
@@ -2534,12 +2615,27 @@ impl IsoWorld {
                 // `addBlood`, `addHole`, `addHoleFromZombieAttacks`: the
                 // stains and tears of a wound on the clothes.
                 SimEvent::AddBlood { part, scratched, bitten, all_layers } => {
-                    if let Some(actor) = chr {
-                        let sm = pz_lua_api::bind_registry::shared_script_manager();
-                        let part = usize::try_from(part).ok();
-                        actor.borrow_mut().add_blood_part(&sm, sim, part, scratched, bitten, all_layers);
+                    if let Some(id) = chr.map(|c| c.borrow().id) {
+                        self.blood_on(lua, chr, id, sim, part, scratched, bitten, all_layers);
                     }
                 }
+                SimEvent::CharacterAddBlood { chr: id, part, scratched, bitten, all_layers } => {
+                    self.blood_on(lua, chr, id, sim, part, scratched, bitten, all_layers);
+                }
+                SimEvent::SpikePart { chr: id, part } => self.spikes_hurt(chr, id, sim, part),
+                SimEvent::ClothesFall { chr: id, visual } => self.clothes_fall(id, *visual),
+                SimEvent::CharacterSplatBlood { chr: id, dist, .. } => self.blood_on_walls(chr, id, dist),
+                SimEvent::BloodSplatAt { x, y, z, kind } => {
+                    let square = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+                    if let Err(e) = self.splat_blood_floor_kind(Some(square), x, y, z, kind) {
+                        self.log_update_error(format!("IsoChunk.addBloodSplat: {e:?}"));
+                    }
+                }
+                SimEvent::Giblet { x, y, z, vel_x, vel_y, invisible, kind } => {
+                    self.bit_flies([x, y, z], (vel_x, vel_y), invisible, kind);
+                }
+                SimEvent::MuzzleFlash { chr: id } => self.gun_flashes(chr, id),
+                SimEvent::BulletTracer { chr: id, range, end, square } => self.bullet_flies(chr, id, range, end, square),
                 SimEvent::AddHole { part, all_layers } => {
                     if let (Some(actor), Ok(part)) = (chr, usize::try_from(part)) {
                         let sm = pz_lua_api::bind_registry::shared_script_manager();
@@ -2575,7 +2671,11 @@ impl IsoWorld {
                 }
                 SimEvent::WeaponSwingHitPoint if chr.is_some() => {
                     let wv = weapon_in_hands(chr.unwrap());
-                    lua.trigger_event("OnWeaponSwingHitPoint", &[cv.clone(), wv]);
+                    lua.trigger_event("OnWeaponSwingHitPoint", &[cv.clone(), wv.clone()]);
+                    let at = where_it_points(chr.unwrap(), sim);
+                    if let Err(e) = pz_lua_api::live_objects::swing(&mut lua.thread, &cv, &wv, at) {
+                        self.log_update_error(format!("IsoGameCharacter.Throw: {e}"));
+                    }
                 }
                 SimEvent::PlayerAttackFinished if chr.is_some() => {
                     let wv = weapon_in_hands(chr.unwrap());
@@ -2587,6 +2687,17 @@ impl IsoWorld {
                             actor,
                             &SimEvent::PlaySound(name),
                         );
+                    }
+                }
+                SimEvent::WeaponWear { weapon, multiplier, care } => {
+                    let worn = pz_lua_api::bind_items::outcomes::damage_check(&mut lua.thread, &weapon, 0, multiplier, care, true, &cv);
+                    if let Err(e) = worn {
+                        self.log_update_error(format!("InventoryItem.damageCheck: {e}"));
+                    }
+                }
+                SimEvent::WearOut(item) => {
+                    if let Err(e) = pz_lua_api::bind_items::outcomes::reduce_condition(&mut lua.thread, &item) {
+                        self.log_update_error(format!("InventoryItem.reduceCondition: {e}"));
                     }
                 }
                 SimEvent::ItemFall(item) => {
@@ -2704,25 +2815,8 @@ impl IsoWorld {
                             c.vars.z.floor() as i32,
                         ))
                     });
-                    if let (Some((x, y, z)), Some(floor)) = (pos, self.floor_world.clone()) {
-                        use pz_inventory::floor_drop::FloorWorld;
-                        if let Ok(mut floor) = floor.try_borrow_mut() {
-                            match floor.solid_floor_ref_at(x, y, z) {
-                                Ok(Some(sq)) => {
-                                    if let Err(e) =
-                                        pz_inventory::floor_drop::drop_on_floor(&mut *floor, &sq, &item)
-                                    {
-                                        self.log_update_error(format!(
-                                            "IsoGameCharacter.createFallingItem: {e:?}"
-                                        ));
-                                    }
-                                }
-                                Ok(None) => {}
-                                Err(e) => self.log_update_error(format!(
-                                    "IsoGameCharacter.createFallingItem: {e:?}"
-                                )),
-                            }
-                        }
+                    if let Some(pos) = pos {
+                        self.falls_off(pos, &item);
                     }
                 }
                 // `PersistentOutfits.instance.setFallenHat(chr, true)`.
@@ -2736,10 +2830,23 @@ impl IsoWorld {
                             );
                     }
                 }
-                // TODO(port): remaining visual/network `SimEvent`s (
-                // Giblet, MuzzleFlash, BulletTracer, ReticleMode).
                 _ => {}
             }
+        }
+    }
+
+    /// `createFallingItem`: the item lies on the floor under the square.
+    pub(crate) fn falls_off(&mut self, (x, y, z): (i32, i32, i32), item: &pz_inventory::shared::ItemRef) {
+        use pz_inventory::floor_drop::FloorWorld;
+        let Some(floor) = self.floor_world.clone() else { return };
+        let Ok(mut floor) = floor.try_borrow_mut() else { return };
+        let dropped = match floor.solid_floor_ref_at(x, y, z) {
+            Ok(Some(sq)) => pz_inventory::floor_drop::drop_on_floor(&mut *floor, &sq, item).map(|_| ()),
+            Ok(None) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = dropped {
+            self.log_update_error(format!("IsoGameCharacter.createFallingItem: {e:?}"));
         }
     }
 
@@ -2775,7 +2882,7 @@ impl IsoWorld {
 
     /// Adds a specific blood splat `kind` on `current`'s chunk and notifies the
     /// renderer when kept.
-    fn splat_blood_floor_kind(
+    pub(crate) fn splat_blood_floor_kind(
         &mut self,
         current: Option<(i32, i32, i32)>,
         x: f32,
@@ -2828,22 +2935,31 @@ impl IsoWorld {
     /// The zombies Lua made since the last time join the others, and those
     /// it took off the world leave ([`pz_lua_api::lua_zombies`]).
     pub(crate) fn take_in_lua_zombies(&mut self) {
+        for (x, y, z) in pz_lua_api::carrying::take_changed() {
+            self.flies_sound.corpse_removed(x, y, z);
+        }
         let (made, gone) = pz_lua_api::lua_zombies::take();
         for cell in made {
             self.next_object_id = self.next_object_id.wrapping_add(1);
             self.zombies.extend(pz_lua_api::zombies_at_hand::adopt(&cell, self.next_object_id));
         }
         for id in gone {
-            let Some(at) = self.zombies.iter().position(|z| z.id == id) else { continue };
-            let mut z = self.zombies.remove(at);
-            if let Some(mut bullet) = crate::world_vehicles::shared_bullet() {
-                if let Some(mut target) = z.ballistics_target.take() {
-                    target.release(z.id, Some(&mut bullet));
-                }
-            }
-            z.clear_aggro_list();
-            z.clear_path2();
+            self.take_zombie_out(id);
         }
+    }
+
+    /// The zombie leaves the world, and nothing of it stays behind.
+    pub(crate) fn take_zombie_out(&mut self, id: i32) -> Option<Box<LuaGameCharacter>> {
+        let at = self.zombies.iter().position(|z| z.id == id)?;
+        let mut z = self.zombies.remove(at);
+        if let Some(mut bullet) = crate::world_vehicles::shared_bullet() {
+            if let Some(mut target) = z.ballistics_target.take() {
+                target.release(z.id, Some(&mut bullet));
+            }
+        }
+        z.clear_aggro_list();
+        z.clear_path2();
+        Some(z)
     }
 
     /// Runs `f`, which runs Lua, with the horde at hand and `self` out of
@@ -2876,6 +2992,8 @@ impl IsoWorld {
         if dying.is_empty() {
             return Ok(());
         }
+        // A body somebody carried is no new corpse.
+        let again: Vec<i32> = self.zombies.iter().filter(|z| z.is_carried_body() && dying.contains(&z.id)).map(|z| z.id).collect();
         // `GameTime.getWorldAgeHours()`.
         let death_time = sim.world_age_hours as f32;
         let (placed, errors) = self.place_new_corpses(&dying, death_time);
@@ -2922,11 +3040,13 @@ impl IsoWorld {
         if let Some(Err(error)) = result {
             return self.finish_state_host_fault(lua, None, sim, Vec::new(), error);
         }
-        for body in placed.iter().filter_map(|(_, body)| body.as_ref()) {
+        for (id, body) in placed.iter().filter_map(|(id, body)| Some((id, body.as_ref()?))) {
             // `IsoDeadBody(chr, false, true)`: both with the body.
             let body = pz_lua_api::bind_dead_body::dead_body_value(body);
             lua.trigger_event("OnContainerUpdate", std::slice::from_ref(&body));
-            lua.trigger_event("OnDeadBodySpawn", &[body]);
+            if !again.contains(id) {
+                lua.trigger_event("OnDeadBodySpawn", &[body]);
+            }
         }
         Ok(())
     }
@@ -3003,6 +3123,25 @@ impl IsoWorld {
                         None => continue,
                     },
                 };
+                if z.is_carried_body() {
+                    let (x, y) = (z.vars.x.floor() as i32, z.vars.y.floor() as i32);
+                    let Some(floor) = crate::world_drag::floor_below(&env, x, y, z.vars.z.floor() as i32) else {
+                        errors.push(format!("IsoDeadBody: no loaded square for the body {id}"));
+                        continue;
+                    };
+                    // Only on stairs does anything lie between two floors.
+                    let stairs = env.cell.get_grid_square(x, y, floor).is_some_and(|s| s.borrow().has_stairs(env.sprites));
+                    if !stairs {
+                        z.vars.z = floor as f32;
+                    }
+                    let Some(body) = z.lie_down_again() else { continue };
+                    match env.put_corpse_back((x, y, floor), &body) {
+                        Ok(_) => flies_sound.corpse_added(x, y, floor),
+                        Err(e) => errors.push(format!("IsoDeadBody: {e:?}")),
+                    }
+                    placed.push((*id, Some(body)));
+                    continue;
+                }
                 let ragdoll_bones = models
                     .as_mut()
                     .and_then(|m| m.corpse_ragdoll_bones(*id, z.vars.ragdoll_fall));
@@ -3255,6 +3394,7 @@ impl IsoWorld {
                 None => self.call_back_lent(),
             }
         }
+        self.join_carried(&mut models, dt);
         let mut host_error = None;
         // A zombie's attack events reach its target player: the players are
         // lent to the list and each zombie is out of it for its events.
@@ -3391,6 +3531,7 @@ impl IsoWorld {
         for e in errors {
             self.log_update_error(format!("ModelManager.update: {e}"));
         }
+        self.store_thrown_bodies(lua);
         self.zombies_become_corpses(lua, sim, dying)
     }
 
@@ -3773,6 +3914,11 @@ impl IsoWorld {
                 settings,
                 hooks: &mut hooks,
             };
+            for at in pz_lua_api::bind_fire::take_burns() {
+                if let Err(e) = pz_world::fire::burn::burn(fire, &mut fw, rand, at) {
+                    eprintln!("ERROR: IsoGridSquare.Burn: {e}");
+                }
+            }
             let res = fire.update(&mut fw, rand, frame);
             (res, hooks.deferred)
         });
@@ -4457,8 +4603,7 @@ impl pz_world::dead_body::flies_sound::FliesWorld for EngineFliesWorld<'_> {
 }
 
 /// The parts of the character's `CharacterEnvironment` the world answers
-/// from `getCurrentSquare()`, refreshed before its update. TODO(port): the
-/// building toxicity, can-see, and the vehicle.
+/// from `getCurrentSquare()`, refreshed before its update.
 pub(crate) fn fill_square_environment(
     chr: &mut LuaGameCharacter,
     cell: &IsoCell,
@@ -4506,6 +4651,7 @@ pub(crate) fn fill_square_environment(
             .borrow()
             .get_stress_from_sounds(x, y, z)
     });
+    chr.environment.building_toxic = chr.environment.square_building.is_some_and(pz_lua_api::live_objects::is_toxic);
     let heat = match (cur, heat_sources) {
         (Some((x, y, z)), Some(reg)) if !reg.is_empty() => {
             reg.query_for_square(x, y, z, cell, meta, sprites, regions.as_deref())
@@ -4936,6 +5082,7 @@ impl IsoWorld {
         thumbnail: Option<ThumbnailCapture<'_>>,
     ) -> pz_characters::character::save::CharacterPersistenceResult<()> {
         let sim = FrameSim::capture();
+        self.put_bodies_down(lua, &sim);
         let sandbox = self.sandbox_save_bytes(lua);
         // `PlayerDB.saveLocalPlayersForce()`, then `canSavePlayers = false`.
         self.save_local_players(&sim, "PlayerDB.saveLocalPlayersForce")?;
@@ -4985,7 +5132,7 @@ impl IsoWorld {
             if let Some(tables) = self.save_tables.as_ref() {
                 for (n, p) in local_players().iter().enumerate() {
                     let Some(p) = p else { continue };
-                    let items: &dyn pz_inventory::env::ItemEnv = self.items.as_ref().ok_or(
+                    let items: &dyn pz_inventory::env::ItemEnv = self.items.as_deref().ok_or(
                         pz_inventory::floor_drop::RuntimeHostError::Unsupported {
                             operation: "actual player save item environment", kind: None,
                         })?;
@@ -5066,7 +5213,7 @@ impl IsoWorld {
     /// for `reanimated.bin`. Returns `None` if save tables/items are absent
     /// or serialization throws (logged).
     pub(crate) fn reanimated_players_to_save(&mut self, sim: &FrameSim) -> Option<Vec<Vec<u8>>> {
-        let (Some(tables), Some(items)) = (self.save_tables.as_ref(), self.items.as_ref()) else {
+        let (Some(tables), Some(items)) = (self.save_tables.as_ref(), self.items.as_deref()) else {
             return None;
         };
         let sm = pz_lua_api::bind_registry::shared_script_manager();
@@ -5131,9 +5278,10 @@ impl IsoWorld {
             Some(Ok(mut report)) => {
                 if report.saved {
                     lua.trigger_event("OnSave", &[]);
+                    let carried: Vec<_> = self.zombies.iter().filter_map(|z| z.carried_corpse()).collect();
                     self.with_stream(|s, cell, ctx| {
                         s.wait_for_saves(ctx);
-                        s.save_chunk_maps(cell, ctx);
+                        crate::world_drag::lying(cell, &carried, |cell| s.save_chunk_maps(cell, ctx));
                     });
                     self.hand_off_events();
                     self.wait_for_files();
@@ -5906,6 +6054,7 @@ mod quit_save_tests {
                     fake_dead: false,
                     ragdoll: None,
                     burn_timer: 0.0,
+                    runtime_mod_data: None,
                     runtime: None,
                 })));
             }

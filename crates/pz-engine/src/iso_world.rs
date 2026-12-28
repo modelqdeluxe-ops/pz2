@@ -191,7 +191,7 @@ pub struct IsoWorld {
     pub dictionary_new_game: bool,
     /// The save's item registry: `WorldDictionary.data` over the scripts
     /// (`None` until `WorldDictionary.init()` read a `WorldDictionary.bin`).
-    pub items: Option<pz_inventory::factory::ScriptItems>,
+    pub items: Option<Rc<pz_inventory::factory::ScriptItems>>,
     /// `ItemConfigurator` selector ID tables populated after `OnLoadedMapZones`.
     pub item_configurator: pz_inventory::item_configurator::ItemConfigurator,
     /// `WorldStreamer.instance` with the chunk maps.
@@ -596,13 +596,15 @@ impl IsoWorld {
             ..
         } = self;
         // `GameTime.getWorldAgeHours()` as the item loads read it.
-        if let Some(items) = items.as_mut() {
-            items.world_age_hours = pz_lua_api::bind_climate::shared_game_time()
-                .borrow()
-                .world_age_hours();
+        if let Some(items) = items.as_ref() {
+            items.world_age_hours.set(
+                pz_lua_api::bind_climate::shared_game_time()
+                    .borrow()
+                    .world_age_hours(),
+            );
         }
         let dictionary = items.as_ref().map(|i| &i.dictionary);
-        let items: &dyn pz_world::save::items::ItemRegistry = match items.as_ref() {
+        let items: &dyn pz_world::save::items::ItemRegistry = match items.as_deref() {
             Some(i) => i,
             None => &AllItems,
         };
@@ -1057,10 +1059,11 @@ impl IsoWorld {
                     recorded_media: self.radio.as_ref().map(|r| r.recorded_media_names()),
                     channels: self.radio.as_ref().map(|r| r.channel_lists()),
                 };
-                Some(crate::world_dictionary::script_items(d, inputs))
+                Some(Rc::new(crate::world_dictionary::script_items(d, inputs)))
             }
             _ => None,
         };
+        pz_lua_api::machines::install_items(self.items.clone().map(|items| items as Rc<dyn pz_inventory::ItemEnv>));
         pz_lua_api::hud::world_markers::with_markers(|m| m.init());
         pz_lua_api::ghost_tiles::set_draw_world(true);
         // TODO(port): `FishSchoolManager.init`;
@@ -1878,7 +1881,7 @@ end
             };
             // Actual receiver entry requires the production factory/assets environment.
             // AllItems is an archive fixture and would falsely turn every record into null.
-            let items: &dyn pz_inventory::env::ItemEnv = self.items.as_ref()
+            let items: &dyn pz_inventory::env::ItemEnv = self.items.as_deref()
                 .ok_or("pz.host.Unsupported: actual player item factory environment")?;
             let env = SaveEnv { items, tables };
             let mut on_fire = false;
@@ -1904,9 +1907,7 @@ end
                 self.player_sql_ids[0] = data.sql_id;
             }
             if on_fire {
-                // TODO(port): `SetOnFire()` (`pz_world::fire::character::set_on_fire`
-                // needs the world's `IsoFireManager`).
-                self.log_error("IsoPlayer.load: the player is on fire (SetOnFire is not ported)");
+                pz_lua_api::bind_character_sim::set_on_fire(&chr);
             }
             res.map(|()| r.pos)
         };
@@ -1962,7 +1963,7 @@ end
                 return;
             }
         };
-        let (Some(tables), Some(items)) = (self.save_tables.as_ref(), self.items.as_ref()) else {
+        let (Some(tables), Some(items)) = (self.save_tables.as_ref(), self.items.as_deref()) else {
             self.log_error("ReanimatedPlayers.loadReanimatedPlayers: missing save_tables or items");
             return;
         };
