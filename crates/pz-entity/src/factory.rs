@@ -326,7 +326,7 @@ fn lookup_ref(ctx: &dyn EntityContext, r: &FluidRef) -> Option<FluidInfo> {
 }
 
 /// `Fluid.canBlendWith(other)`.
-fn can_blend_with(
+pub fn can_blend_with(
     this: &FluidRef,
     this_info: Option<&FluidInfo>,
     other: &FluidRef,

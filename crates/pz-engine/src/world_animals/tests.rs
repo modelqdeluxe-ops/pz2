@@ -270,3 +270,55 @@ fn a_goat_goes_at_the_pace_of_its_walk() {
     assert!(furthest < 1.6 / 60.0 * 1.3, "{furthest} in a frame");
     assert!(changes < 20, "{changes} changes of state in 15 seconds");
 }
+
+#[test]
+fn an_egg_hatches_in_the_nest_and_the_hutch_gets_dirty() {
+    use pz_world::objects::{HutchMaster, HutchRuntime, IsoHutch, NestBox, ObjectKind};
+    let mut h = farm();
+    let live = h.world.animals.as_ref().unwrap().live().clone();
+    let egg = |hours| {
+        let kind = pz_inventory::ItemTemplate::new(pz_inventory::ItemClass::Food, "Base", "Egg");
+        let mut egg = pz_inventory::InventoryItem::create(Rc::new(kind), 7);
+        let pz_inventory::ItemKind::Food(f) = &mut egg.kind else { panic!() };
+        f.fertilized = true;
+        f.egg = Some(pz_inventory::item::EggData {
+            time_to_hatch: hours,
+            fertilized_time: 0,
+            animal_hatch: "goat".into(),
+            animal_hatch_breed: "brown".into(),
+            genome: Vec::new(),
+            mother_id: 3,
+        });
+        pz_inventory::SavedItem::Item(Box::new(egg))
+    };
+    let master = HutchMaster {
+        nest_boxes: vec![NestBox { eggs: vec![egg(1), egg(2)], animal: None }],
+        ..Default::default()
+    };
+    let kind = ObjectKind::Hutch(Box::new(IsoHutch { linked_x: 0, linked_y: 0, linked_z: 0, master: Some(master) }));
+    let mut body = pz_world::IsoObject::new(0, kind, None);
+    let rules = pz_kahlua::TableRef::new();
+    rules.set_str("maxAnimals", pz_kahlua::Value::Num(5.0));
+    let definition = Some(pz_world::object_mod_data::LiveModData(rules));
+    body.hutch_runtime = Some(Box::new(HutchRuntime { definition, ..Default::default() }));
+    let square = pz_lua_api::bind_world::with_world(|w| w.cell.as_ref().unwrap().get_grid_square(80, 80, 0)).unwrap();
+    body.replace_square(Some(&square), &mut pz_entity::RetiredComponents::new());
+    let hutch = pz_world::ObjectSlot::new(body).ref_handle();
+    let look = || match &hutch.borrow().kind {
+        ObjectKind::Hutch(h) => {
+            let m = h.master.as_ref().unwrap();
+            (m.nest_boxes[0].eggs.len(), m.animals.len(), m.hutch_dirt)
+        }
+        _ => panic!(),
+    };
+    let hour = |h: &mut Horde| {
+        live.hutch_hour.set(-1);
+        settle::hutch_hour(&mut h.lua.thread, &live, std::slice::from_ref(&hutch), || 900);
+    };
+    hour(&mut h);
+    assert_eq!(look(), (1, 1, 0.0), "the kid is inside, not outside");
+    hour(&mut h);
+    let (eggs, kids, dirt) = look();
+    assert_eq!((eggs, kids), (0, 2));
+    assert!(dirt > 1.0 && dirt < 1.3, "{dirt}");
+}

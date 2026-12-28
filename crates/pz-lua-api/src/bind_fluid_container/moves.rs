@@ -175,6 +175,14 @@ lua_object!(LuaConsume, FluidConsume, CONSUME_CLASS);
 lua_object!(LuaSample, Vec<FluidInstance>, SAMPLE_CLASS);
 lua_object!(LuaProperties, SealedFluidProperties, PROPERTIES_CLASS);
 
+/// `Fluid.getProperties()`: nil for one that does nothing to who drinks it.
+pub(crate) fn fluid_properties(fluid: &FluidRef) -> Value {
+    match with_entities(|ctx| ctx.fluid_properties(fluid)) {
+        Lookup::Found(Some(p)) => LuaProperties::value(p),
+        _ => Value::Nil,
+    }
+}
+
 /// A `FluidSample` of a mixture.
 pub(crate) fn sample_value(fluids: Vec<FluidInstance>) -> Value {
     LuaSample::value(fluids)

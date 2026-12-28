@@ -5,14 +5,15 @@ use crate::bind_java_util::JavaList;
 use crate::bind_misc_classes::color_value_of;
 use crate::bind_world_object::{object_from_value, ISO_OBJECT};
 use crate::expose::{expose_class, JavaEnum};
-use pz_entity::{FluidRef, Lookup};
+use pz_entity::{FluidInfo, FluidRef, Lookup};
 use pz_kahlua::value::LuaObject;
-use pz_kahlua::{LuaError, LuaResult, Thread, Value};
-use pz_scripts::objects::definitions::{FluidCategory, FluidType, PoisonEffect};
+use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
+use pz_scripts::objects::definitions::{FluidCategory, FluidDefinitionScript, FluidType, PoisonEffect};
+use pz_scripts::ScriptType;
 use pz_world::objects::{IsoBarricade as WorldBarricade, ObjectKind};
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 pub const FLUID_CLASS: &str = "zombie.entity.components.fluids.Fluid";
@@ -26,142 +27,50 @@ pub const METAL_BAR_HEALTH: i32 = 3000;
 pub const METAL_HEALTH: i32 = 5000;
 pub const METAL_HEALTH_DAMAGED: i32 = 2500;
 
-/// The 27 public static `Fluid` fields declared on Build 42.22 `Fluid.class`.
-const STATIC_FLUIDS: &[&str] = &[
-    "Water",
-    "TaintedWater",
-    "Petrol",
-    "Alcohol",
-    "PoisonPotent",
-    "Beer",
-    "Whiskey",
-    "SodaPop",
-    "Coffee",
-    "Tea",
-    "Wine",
-    "Bleach",
-    "Blood",
-    "Honey",
-    "Mead",
-    "Acid",
-    "SpiffoJuice",
-    "SecretFlavoring",
-    "CarbonatedWater",
-    "CleaningLiquid",
-    "CowMilk",
-    "SheepMilk",
-    "AnimalBlood",
-    "AnimalGrease",
-    "Dye",
-    "HairDye",
-    "AnimalMilk",
+/// The static fields of `Fluid`: a field's name and the fluid's own.
+const STATIC_FLUIDS: [(&str, FluidType); 27] = [
+    ("Water", FluidType::Water),
+    ("TaintedWater", FluidType::TaintedWater),
+    ("Petrol", FluidType::Petrol),
+    ("Alcohol", FluidType::RubbingAlcohol),
+    ("PoisonPotent", FluidType::PoisonPotent),
+    ("Beer", FluidType::Beer),
+    ("Whiskey", FluidType::Whiskey),
+    ("SodaPop", FluidType::SodaPop),
+    ("Coffee", FluidType::Coffee),
+    ("Tea", FluidType::Tea),
+    ("Wine", FluidType::Wine),
+    ("Bleach", FluidType::Bleach),
+    ("Blood", FluidType::Blood),
+    ("Honey", FluidType::Honey),
+    ("Mead", FluidType::Mead),
+    ("Acid", FluidType::Acid),
+    ("SpiffoJuice", FluidType::SpiffoJuice),
+    ("SecretFlavoring", FluidType::SecretFlavoring),
+    ("CarbonatedWater", FluidType::CarbonatedWater),
+    ("CleaningLiquid", FluidType::CleaningLiquid),
+    ("CowMilk", FluidType::CowMilk),
+    ("SheepMilk", FluidType::SheepMilk),
+    ("AnimalBlood", FluidType::AnimalBlood),
+    ("AnimalGrease", FluidType::AnimalGrease),
+    ("Dye", FluidType::Dye),
+    ("HairDye", FluidType::HairDye),
+    ("AnimalMilk", FluidType::AnimalMilk),
 ];
 
-#[derive(Clone, Debug)]
-struct FluidEntry {
+/// A `Fluid`. All it knows is which one it is: the rest is in the game's
+/// scripts, read when it is asked.
+struct LuaFluid {
+    fluid: FluidRef,
     name: String,
-    fluid_type: FluidType,
-    vanilla: bool,
-    color: [f32; 4],
-    categories: Vec<FluidCategory>,
-    poisonous: bool,
 }
-
-impl FluidEntry {
-    fn builtin(name: &str) -> Self {
-        let fluid_type = if name == "Alcohol" {
-            FluidType::RubbingAlcohol
-        } else {
-            FluidType::from_name_lower(name).unwrap_or(FluidType::Modded)
-        };
-        let (color, categories, poisonous) = match name {
-            "Water" => (
-                [0.0, 0.5, 1.0, 1.0],
-                vec![FluidCategory::Water, FluidCategory::Beverage],
-                false,
-            ),
-            "TaintedWater" => ([0.35, 0.55, 0.35, 1.0], vec![FluidCategory::Water], true),
-            "Petrol" => (
-                [0.85, 0.72, 0.25, 1.0],
-                vec![FluidCategory::Fuel, FluidCategory::Hazardous],
-                true,
-            ),
-            "Alcohol" => (
-                [0.9, 0.9, 0.95, 1.0],
-                vec![FluidCategory::Alcoholic, FluidCategory::Medical],
-                false,
-            ),
-            "PoisonPotent" => (
-                [0.25, 0.75, 0.2, 1.0],
-                vec![FluidCategory::Poisons, FluidCategory::Hazardous],
-                true,
-            ),
-            "Bleach" => (
-                [0.92, 0.95, 0.85, 1.0],
-                vec![FluidCategory::Hazardous, FluidCategory::Poisons],
-                true,
-            ),
-            "CleaningLiquid" => (
-                [0.4, 0.8, 0.9, 1.0],
-                vec![FluidCategory::Hazardous],
-                true,
-            ),
-            "Acid" => (
-                [0.6, 0.9, 0.1, 1.0],
-                vec![FluidCategory::Hazardous, FluidCategory::Poisons],
-                true,
-            ),
-            "Blood" | "AnimalBlood" => (
-                [0.65, 0.05, 0.05, 1.0],
-                vec![FluidCategory::Hazardous],
-                false,
-            ),
-            "CowMilk" | "SheepMilk" | "AnimalMilk" => (
-                [0.97, 0.97, 0.95, 1.0],
-                vec![FluidCategory::Beverage],
-                false,
-            ),
-            "Beer" | "Whiskey" | "Wine" | "Mead" => (
-                [0.75, 0.45, 0.15, 1.0],
-                vec![FluidCategory::Alcoholic, FluidCategory::Beverage],
-                false,
-            ),
-            "Coffee" | "Tea" | "SodaPop" | "SpiffoJuice" | "CarbonatedWater" => (
-                [0.45, 0.28, 0.15, 1.0],
-                vec![FluidCategory::Beverage],
-                false,
-            ),
-            "Honey" => ([0.9, 0.7, 0.1, 1.0], vec![FluidCategory::Beverage], false),
-            _ => ([1.0, 1.0, 1.0, 1.0], Vec::new(), false),
-        };
-        Self {
-            name: name.to_owned(),
-            fluid_type,
-            vanilla: fluid_type != FluidType::Modded,
-            color,
-            categories,
-            poisonous,
-        }
-    }
-}
-
-impl FluidEntry {
-    fn reference(&self) -> FluidRef {
-        match self.fluid_type {
-            FluidType::Modded | FluidType::None => FluidRef::Modded(self.name.clone()),
-            kind => FluidRef::of(kind),
-        }
-    }
-}
-
-struct LuaFluid(FluidEntry);
 
 impl LuaObject for LuaFluid {
     fn class_name(&self) -> &str {
         FLUID_CLASS
     }
     fn to_lua_string(&self) -> String {
-        self.0.name.clone()
+        self.name.clone()
     }
     fn as_any(&self) -> &dyn Any {
         self
@@ -169,79 +78,58 @@ impl LuaObject for LuaFluid {
 }
 
 thread_local! {
-    static FLUID_CACHE: RefCell<BTreeMap<String, Value>> = RefCell::new(BTreeMap::new());
+    /// One object per fluid: Lua compares them with `==`.
+    static FLUIDS: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
 }
 
-fn ensure_default_fluids() {
-    FLUID_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if !cache.is_empty() {
-            return;
-        }
-        for &name in STATIC_FLUIDS {
-            let entry = FluidEntry::builtin(name);
-            cache.insert(name.to_owned(), Value::Object(Rc::new(LuaFluid(entry))));
-        }
-    });
+type FluidScript = Rc<RefCell<FluidDefinitionScript>>;
+
+/// The fluids the scripts define, in the order they were read, with the
+/// name `Fluid.Get` knows each by.
+fn defined() -> Vec<(FluidRef, FluidScript)> {
+    let sm = crate::bind_registry::shared_script_manager();
+    let of = |script: FluidScript| {
+        let fluid = {
+            let script = script.borrow();
+            match script.fluid_type() {
+                FluidType::Modded => FluidRef::Modded(script.fluid_type_string()?.to_string()),
+                kind => FluidRef::of(kind),
+            }
+        };
+        Some((fluid, script))
+    };
+    sm.get_all::<FluidDefinitionScript>(ScriptType::FluidDefinition).into_iter().filter_map(of).collect()
 }
 
-fn lookup_fluid_value(name: &str) -> Option<Value> {
-    ensure_default_fluids();
-    if let Some(found) = FLUID_CACHE.with(|c| {
-        let c = c.borrow();
-        if let Some(v) = c.get(name) {
-            return Some(v.clone());
-        }
-        let lower = name.to_ascii_lowercase();
-        c.iter()
-            .find(|(k, _)| k.to_ascii_lowercase() == lower)
-            .map(|(_, v)| v.clone())
-    }) {
-        return Some(found);
-    }
+fn info(fluid: &FluidRef) -> Option<FluidInfo> {
     let env = crate::bind_items::item_env();
-    let info = env.entity().and_then(|ctx| match ctx.fluid_by_name(name) {
+    match env.entity()?.fluid_by_name(&fluid.name()) {
         Lookup::Found(info) => Some(info),
         _ => None,
-    });
-    if let Some(info) = info {
-        let entry = FluidEntry {
-            name: info.name.clone(),
-            fluid_type: FluidType::from_name_lower(&info.name).unwrap_or(FluidType::Modded),
-            vanilla: FluidType::from_name_lower(&info.name).is_some(),
-            color: info.color,
-            categories: info.categories,
-            poisonous: false,
-        };
-        let val = Value::Object(Rc::new(LuaFluid(entry)));
-        FLUID_CACHE.with(|c| c.borrow_mut().insert(info.name, val.clone()));
-        return Some(val);
     }
-    if let Some(ft) = FluidType::from_name_lower(name) {
-        let entry = FluidEntry::builtin(ft.name());
-        let val = Value::Object(Rc::new(LuaFluid(entry)));
-        FLUID_CACHE.with(|c| c.borrow_mut().insert(ft.name().to_owned(), val.clone()));
-        return Some(val);
-    }
-    None
 }
 
-/// The entry with what the game's scripts say of the fluid, when they are
-/// loaded: the entry made for the static fields only knows the name.
-fn with_fluid<R>(v: &Value, f: impl FnOnce(&FluidEntry) -> R) -> Option<R> {
-    let Value::Object(o) = v else { return None };
-    let fl = o.as_any().downcast_ref::<LuaFluid>()?;
-    let mut entry = fl.0.clone();
-    let env = crate::bind_items::item_env();
-    let fluid = entry.reference();
-    if let Some(Lookup::Found(info)) = env.entity().map(|ctx| ctx.fluid_by_name(&fluid.name())) {
-        entry.color = info.color;
-        entry.categories = info.categories;
-        if let Some(script) = crate::bind_item_name::fluid_script(&fluid) {
-            entry.poisonous = script.borrow().poison_max_effect() != PoisonEffect::None;
-        }
-    }
-    Some(f(&entry))
+fn fluid_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<FluidRef> {
+    fluid_ref_of(&c.arg(i)).ok_or_else(|| LuaError::runtime("expected a Fluid"))
+}
+
+/// `f` on the script of the fluid the call is about.
+fn script_of<R>(c: &NativeCall<'_>, f: impl FnOnce(&FluidDefinitionScript) -> R) -> LuaResult<Option<R>> {
+    let script = crate::bind_item_name::fluid_script(&fluid_arg(c, 0)?);
+    Ok(script.map(|s| f(&s.borrow())))
+}
+
+/// `Fluid.getAllFluids()` the filter of a recipe's line lets through: those
+/// it names, and of the categories it names.
+pub(crate) fn fluids_of_line(any: bool, names: &[String], categories: &[String]) -> Vec<Value> {
+    let allowed = |fluid: &FluidRef, script: &FluidDefinitionScript| {
+        let name = fluid.name();
+        (names.is_empty() || names.iter().any(|n| n.eq_ignore_ascii_case(&name)))
+            && (categories.is_empty()
+                || script.categories().iter().any(|c| categories.iter().any(|n| n == c.name())))
+    };
+    let fluids = defined().into_iter().filter(|(fluid, script)| any || allowed(fluid, &script.borrow()));
+    fluids.map(|(fluid, _)| fluid_of_ref(&fluid)).collect()
 }
 
 /// The fluid a `Fluid`, a `FluidType` or a name stands for.
@@ -252,7 +140,7 @@ pub(crate) fn fluid_ref_of(v: &Value) -> Option<FluidRef> {
             crate::bind_fluid_container::moves::is_registered(&fluid.name()).then_some(fluid)
         }
         Value::Object(o) => match o.as_any().downcast_ref::<LuaFluid>() {
-            Some(fl) => Some(fl.0.reference()),
+            Some(fl) => Some(fl.fluid.clone()),
             None => o
                 .as_any()
                 .downcast_ref::<JavaEnum>()
@@ -266,9 +154,8 @@ pub(crate) fn fluid_ref_of(v: &Value) -> Option<FluidRef> {
 /// The `Fluid` object of a fluid.
 pub(crate) fn fluid_of_ref(fluid: &FluidRef) -> Value {
     let name = fluid.name();
-    // `Fluid.Alcohol` is the field of `RubbingAlcohol`.
-    let name = if name == "RubbingAlcohol" { "Alcohol" } else { name.as_str() };
-    lookup_fluid_value(name).unwrap_or(Value::Nil)
+    let object = |name: String| Value::Object(Rc::new(LuaFluid { fluid: fluid.clone(), name }));
+    FLUIDS.with(|all| all.borrow_mut().entry(name.clone()).or_insert_with(|| object(name)).clone())
 }
 
 /// A `FluidCategory` or its name.
@@ -291,37 +178,24 @@ pub fn register(thread: &mut Thread) {
 }
 
 fn register_fluid(thread: &mut Thread) {
-    ensure_default_fluids();
     let fl = expose_class(thread, FLUID_CLASS, Some("java.lang.Object"));
-
-    for &name in STATIC_FLUIDS {
-        if let Some(v) = lookup_fluid_value(name) {
-            fl.field(name, v);
-        }
+    for (name, kind) in STATIC_FLUIDS {
+        fl.field(name, fluid_of_ref(&FluidRef::of(kind)));
     }
 
     fl.static_fn("Get", |c| {
-        let arg = c.arg(0);
-        let key: Option<String> = match &arg {
-            Value::Str(s) => Some(s.to_string()),
-            Value::Object(o) => o
-                .as_any()
-                .downcast_ref::<JavaEnum>()
-                .filter(|e| e.class == FLUID_TYPE_CLASS)
-                .map(|e| e.name.to_owned()),
-            _ => None,
+        let fluid = match &c.arg(0) {
+            Value::Str(name) => {
+                let known = crate::bind_fluid_container::moves::is_registered(name);
+                known.then(|| FluidRef::named(name))
+            }
+            other => fluid_ref_of(other),
         };
-        let out = key
-            .as_deref()
-            .and_then(lookup_fluid_value)
-            .unwrap_or(Value::Nil);
-        Ok(c.push(out))
+        Ok(c.push(fluid.map_or(Value::Nil, |f| fluid_of_ref(&f))))
     });
     fl.static_fn("getAllFluids", |c| {
-        ensure_default_fluids();
-        let items: Vec<Value> =
-            FLUID_CACHE.with(|cache| cache.borrow().values().cloned().collect());
-        Ok(c.push(Value::Object(Rc::new(JavaList::new(items)))))
+        let all = fluids_of_line(true, &[], &[]);
+        Ok(c.push(Value::Object(Rc::new(JavaList::new(all)))))
     });
     fl.static_fn("getAllFluidItemsDebug", |c| {
         Ok(c.push(Value::Object(Rc::new(JavaList::new(Vec::new())))))
@@ -330,75 +204,77 @@ fn register_fluid(thread: &mut Thread) {
     fl.static_fn("Reset", |_c| Ok(0));
 
     fl.method("isVanilla", |c| {
-        let v = with_fluid(&c.arg(0), |f| f.vanilla).unwrap_or(false);
+        let v = script_of(c, |s| s.is_vanilla())?.unwrap_or(false);
         Ok(c.push(v))
     });
-    fl.method("toString", |c| {
-        let s = with_fluid(&c.arg(0), |f| f.name.clone()).unwrap_or_default();
-        Ok(c.push(Value::str(&s)))
-    });
-    fl.method("getFluidTypeString", |c| {
-        let s = with_fluid(&c.arg(0), |f| f.name.clone()).unwrap_or_default();
-        Ok(c.push(Value::str(&s)))
-    });
+    for name in ["toString", "getFluidTypeString"] {
+        fl.method(name, |c| {
+            let name = fluid_arg(c, 0)?.name();
+            Ok(c.push(Value::str(&name)))
+        });
+    }
     fl.method("getFluidType", |c| {
-        let ft = with_fluid(&c.arg(0), |f| f.fluid_type).unwrap_or(FluidType::None);
-        let val = c
-            .thread
-            .globals()
-            .get_str("FluidType")
-            .as_table()
-            .map(|tbl| tbl.get_str(ft.name()))
-            .unwrap_or_else(|| {
-                Value::Object(Rc::new(JavaEnum {
-                    class: FLUID_TYPE_CLASS,
-                    name: ft.name(),
-                    ordinal: ft.id() as i32,
-                }))
-            });
-        Ok(c.push(val))
+        let kind = match fluid_arg(c, 0)? {
+            FluidRef::Type(id) => pz_entity::fluids::fluid_type_from_id(id).unwrap_or(FluidType::None),
+            FluidRef::Modded(_) => FluidType::Modded,
+        };
+        let class = c.thread.globals().get_str("FluidType");
+        let v = match class.as_table().map(|t| t.get_str(kind.name())) {
+            Some(v) if !v.is_nil() => v,
+            _ => Value::Object(Rc::new(JavaEnum {
+                class: FLUID_TYPE_CLASS,
+                name: kind.name(),
+                ordinal: FluidType::ALL.iter().position(|k| *k == kind).unwrap_or(0) as i32,
+            })),
+        };
+        Ok(c.push(v))
     });
     fl.method("getColor", |c| {
-        let [r, g, b, a] = with_fluid(&c.arg(0), |f| f.color).unwrap_or([1.0, 1.0, 1.0, 1.0]);
+        let [r, g, b, a] = info(&fluid_arg(c, 0)?).map_or([1.0; 4], |i| i.color);
         Ok(c.push(color_value_of(r, g, b, a)))
     });
     fl.method("isCategory", |c| {
-        let target = fluid_category(&c.arg(1));
-        let matched = target.is_some_and(|cat| {
-            with_fluid(&c.arg(0), |f| f.categories.contains(&cat)).unwrap_or(false)
+        let v = match fluid_category(&c.arg(1)) {
+            Some(k) => script_of(c, |s| s.categories().contains(&k))?.unwrap_or(false),
+            None => false,
+        };
+        Ok(c.push(v))
+    });
+    fn shown(c: &NativeCall<'_>) -> LuaResult<String> {
+        let key = script_of(c, |s| s.display_name().to_string())?;
+        Ok(key.map_or("<unknown_fluid>".to_string(), |k| crate::bind_item_name::fluid_text(&k)))
+    }
+    for name in ["getDisplayName", "getTranslatedName"] {
+        fl.method(name, |c| {
+            let v = shown(c)?;
+            Ok(c.push(Value::str(&v)))
         });
-        Ok(c.push(matched))
-    });
-    fl.method("getDisplayName", |c| {
-        let name = with_fluid(&c.arg(0), |f| f.name.clone()).unwrap_or_default();
-        let key = format!("Fluid_Name_{name}");
-        let translated = crate::item_tooltip::tr(&key);
-        let out = if translated == key { name } else { translated };
-        Ok(c.push(Value::str(&out)))
-    });
-    fl.method("getTranslatedName", |c| {
-        let name = with_fluid(&c.arg(0), |f| f.name.clone()).unwrap_or_default();
-        let key = format!("Fluid_Name_{name}");
-        let translated = crate::item_tooltip::tr(&key);
-        let out = if translated == key { name } else { translated };
-        Ok(c.push(Value::str(&out)))
-    });
+    }
     fl.method("getTranslatedNameLower", |c| {
-        let name = with_fluid(&c.arg(0), |f| f.name.clone()).unwrap_or_default();
-        let key = format!("Fluid_Name_{name}");
-        let translated = crate::item_tooltip::tr(&key);
-        let out = if translated == key { name } else { translated };
-        let lower = out.to_ascii_lowercase();
-        Ok(c.push(Value::str(&lower)))
+        let v = shown(c)?.to_lowercase();
+        Ok(c.push(Value::str(&v)))
     });
     fl.method("canBlendWith", |c| {
-        let ok = with_fluid(&c.arg(0), |_| true).unwrap_or(false)
-            && with_fluid(&c.arg(1), |_| true).unwrap_or(false);
-        Ok(c.push(ok))
+        let (one, other) = (fluid_arg(c, 0)?, fluid_arg(c, 1)?);
+        let v = pz_entity::factory::can_blend_with(&one, info(&one).as_ref(), &other, info(&other).as_ref());
+        Ok(c.push(v))
     });
     fl.method("isPoisonous", |c| {
-        let p = with_fluid(&c.arg(0), |f| f.poisonous).unwrap_or(false);
-        Ok(c.push(p))
+        let v = script_of(c, |s| s.poison_max_effect() != PoisonEffect::None)?.unwrap_or(false);
+        Ok(c.push(v))
+    });
+    fl.method("getProperties", |c| {
+        let v = crate::bind_fluid_container::moves::fluid_properties(&fluid_arg(c, 0)?);
+        Ok(c.push(v))
+    });
+    fl.method("getScript", |c| {
+        let v = match crate::bind_item_name::fluid_script(&fluid_arg(c, 0)?) {
+            Some(script) => {
+                crate::bind_scripts::script_value(Some(&pz_scripts::ScriptRef::from_shared(script)))
+            }
+            None => Value::Nil,
+        };
+        Ok(c.push(v))
     });
 }
 
@@ -480,9 +356,32 @@ mod tests {
     use super::*;
     use pz_kahlua::{stdlib, TableRef};
 
+    /// What a fluid is comes from the scripts: here two of the game's own
+    /// kinds and one nobody knows.
+    fn scripts() -> pz_scripts::ScriptManager {
+        let sm = pz_scripts::ScriptManager::new();
+        sm.parse_script(
+            pz_scripts::ScriptLoadMode::Init,
+            "module Base {
+                fluid Water { r = 0.1, g = 0.2, b = 0.9, DisplayName = Agua,
+                    Categories { Beverage, Water, } }
+                fluid Bleach { r = 1, g = 1, b = 1, DisplayName = Lejia,
+                    Categories { Hazardous, }
+                    Poison { maxEffect = Extreme, minAmount = 0.1, diluteRatio = 0.25, } }
+                fluid Lemonade { r = 1, g = 1, b = 0, DisplayName = Limonada,
+                    Categories { Beverage, } }
+            }",
+        )
+        .unwrap();
+        let base = sm.get_module("Base").unwrap();
+        base.bucket(ScriptType::FluidDefinition).load_scripts(&sm, pz_scripts::ScriptLoadMode::Init);
+        sm
+    }
+
     #[test]
     fn fluid_and_iso_barricade_lua() {
         reset_session_handles();
+        crate::bind_registry::install_script_manager(Rc::new(scripts()));
         let mut t = Thread::new(TableRef::new());
         stdlib::install(&mut t, None).unwrap();
         crate::bind_java_util::register(&mut t);
@@ -495,19 +394,18 @@ mod tests {
                 if not v then error(msg or "assertion failed") end
             end
 
-            assert(Fluid.Water ~= nil)
-            assert(Fluid.TaintedWater ~= nil)
-            assert(Fluid.Petrol ~= nil)
-            assert(Fluid.Bleach ~= nil)
-            assert(Fluid.AnimalMilk ~= nil)
-            assert(Fluid.Get("Water") == Fluid.Water)
-            assert(Fluid.Get("petrol") == Fluid.Petrol)
+            assert(Fluid.Petrol ~= nil and Fluid.AnimalMilk ~= nil)
+            assert(Fluid.Alcohol:getFluidTypeString() == "RubbingAlcohol")
             assert(Fluid.Water:getFluidTypeString() == "Water")
-            assert(Fluid.Water:isVanilla() == true)
-            assert(Fluid.Water:isPoisonous() == false)
-            assert(Fluid.Bleach:isPoisonous() == true)
-            assert(Fluid.Water:getColor():getB() > 0.5)
-            assert(Fluid.getAllFluids():size() >= 27)
+            assert(Fluid.Water:getDisplayName() == 'Agua', Fluid.Water:getDisplayName())
+            assert(Fluid.Water:isPoisonous() == false and Fluid.Bleach:isPoisonous() == true, 'poison')
+            assert(Fluid.Water:getScript() ~= nil and Fluid.Petrol:getScript() == nil, 'script')
+            assert(Fluid.Petrol:getDisplayName() == '<unknown_fluid>')
+            local all = Fluid.getAllFluids()
+            assert(all:size() == 3, 'three')
+            local found = {}
+            for i=0,all:size()-1 do found[all:get(i):getFluidTypeString()] = all:get(i) end
+            assert(found.Water == Fluid.Water and found.Lemonade ~= nil, 'the same object')
             assert(Fluid.FluidsInitialized() == true)
 
             assert(IsoBarricade.MAX_PLANKS == 4)
@@ -516,5 +414,11 @@ mod tests {
         "#;
         let f = stdlib::load_string(src, Some("fluid_barricade"), t.globals().clone()).unwrap();
         t.pcall(&f, &[]).unwrap();
+
+        let names = |v: Vec<Value>| v.iter().map(|v| fluid_ref_of(v).unwrap().name()).collect::<Vec<_>>();
+        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(names(fluids_of_line(false, &words(&["Bleach"]), &[])), ["Bleach"]);
+        assert_eq!(names(fluids_of_line(false, &[], &words(&["Water"]))), ["Water"]);
+        assert_eq!(names(fluids_of_line(false, &words(&["Lemonade"]), &words(&["Water"]))), Vec::<String>::new());
     }
 }

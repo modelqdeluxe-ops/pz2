@@ -33,7 +33,7 @@ use pz_scripts::objects::entity::components::crafting::{
 use pz_scripts::objects::entity::components::resources::ResourceType;
 use pz_scripts::objects::entity::ComponentType;
 use pz_scripts::objects::items::Item;
-use pz_scripts::{ScriptManager, ScriptType};
+use pz_scripts::ScriptManager;
 use std::rc::Rc;
 
 pub const INPUT_SCRIPT_CLASS: &str = "zombie.scripting.entity.components.crafting.InputScript";
@@ -452,28 +452,15 @@ fn flag_arg<F: Copy>(c: &NativeCall<'_>, all: &[F], name: fn(F) -> &'static str)
 /// `hasPossibleFrozenFoodInputItems`: a possible input is food that can freeze.
 /// The fluids an input takes: the ones its line names, those of its
 /// categories, or any.
-pub(crate) fn possible_input_fluids(sm: &ScriptManager, input: &InputScript) -> Vec<Value> {
-    use pz_scripts::objects::definitions::FluidDefinitionScript;
+pub(crate) fn possible_input_fluids(input: &InputScript) -> Vec<Value> {
     if input.resource_type() != ResourceType::Fluid {
         return Vec::new();
     }
-    let any = input.is_accepts_any_fluid();
-    let named = |name: &str| input.loaded_fluids().iter().any(|f| f.eq_ignore_ascii_case(name));
-    let mut out = Vec::new();
-    for script in sm.get_all::<FluidDefinitionScript>(ScriptType::FluidDefinition) {
-        let script = script.borrow();
-        let Some(name) = script.fluid_type_string() else { continue };
-        let of_category = || {
-            script.categories().iter().any(|c| input.categories().iter().any(|i| i.eq_ignore_ascii_case(c.name())))
-        };
-        if any || named(name) || of_category() {
-            let fluid = crate::bind_fluid_barricade_regions::fluid_of_ref(&pz_entity::FluidRef::named(name));
-            if !fluid.is_nil() {
-                out.push(fluid);
-            }
-        }
-    }
-    out
+    crate::bind_fluid_barricade_regions::fluids_of_line(
+        input.is_accepts_any_fluid(),
+        input.loaded_fluids(),
+        input.categories(),
+    )
 }
 
 fn frozen_food(sm: &ScriptManager, i: &InputScript) -> bool {
@@ -590,10 +577,7 @@ fn register_input(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         method(&b, name, |_, _| Ok(Value::Nil));
     }
     method(&b, "getPossibleInputEnergies", |_, _| Ok(list(Vec::new())));
-    let s = sm.clone();
-    method(&b, "getPossibleInputFluids", move |_, h| {
-        h.read(|i: &InputScript| list(possible_input_fluids(&s, i)))
-    });
+    method(&b, "getPossibleInputFluids", |_, h| h.read(|i: &InputScript| list(possible_input_fluids(i))));
     let s = sm.clone();
     method(&b, "hasPossibleFrozenFoodInputItems", move |_, h| h.read(|i: &InputScript| frozen_food(&s, i).into_lua()));
     let s = sm.clone();

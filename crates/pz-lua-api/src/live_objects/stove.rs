@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::expose::{bool_arg, expose_class, int_arg, num_arg};
-use crate::item_tooltip::chr::static_field;
 use pz_world::objects::IsoStove;
 
 const CLASS: &str = "zombie.iso.objects.IsoStove";
@@ -172,7 +171,7 @@ fn activate(t: &mut Thread, this: &Value, object: &IsoObjectRef, main: Option<&C
         s.seconds_timer
     })?;
     let metal = on && sort == Sort::Microwave && match main {
-        Some(c) => has_metal(t, c)?,
+        Some(c) => has_metal(c),
         None => false,
     };
     live(object, |l| {
@@ -223,18 +222,12 @@ fn sounds(t: &mut Thread, object: &IsoObjectRef, main: Option<&ContainerRef>, so
     Ok(())
 }
 
-fn has_metal(t: &mut Thread, c: &ContainerRef) -> LuaResult<bool> {
-    let items: Vec<_> = c.borrow().items.clone();
-    let tag = static_field(t, "ItemTag", "HAS_METAL");
-    for item in items {
-        let item = crate::bind_items::item_value(&item);
-        if number(t, &item, "getMetalValue")? > 0.0
-            || !tag.is_nil() && call_or(t, &item, "hasTag", &[tag.clone()], Value::Bool(false))?.truthy()
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+/// `hasMetal()` of anything in it.
+fn has_metal(c: &ContainerRef) -> bool {
+    c.borrow().items.iter().any(|item| {
+        let valued = crate::bind_items::as_loot::script(item, |s| s.metal_value > 0.0).unwrap_or(false);
+        valued || item.borrow().has_tag("base:hasmetal")
+    })
 }
 
 /// The other squares of the same stove do the same.

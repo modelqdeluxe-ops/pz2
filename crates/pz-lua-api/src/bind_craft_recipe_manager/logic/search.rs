@@ -133,9 +133,8 @@ impl Search {
     fn of_fluids(&self, thread: &mut Thread, recipe: &CraftRecipe) -> LuaResult<Option<Fit>> {
         let mut fluids: Vec<Value> = Vec::new();
         if self.place == Place::Inputs {
-            let sm = crate::bind_registry::shared_script_manager();
             for input in recipe.io_lines().iter().filter_map(|l| l.as_input()) {
-                fluids.extend(crate::bind_scripts::crafting::possible_input_fluids(&sm, input));
+                fluids.extend(crate::bind_scripts::crafting::possible_input_fluids(input));
             }
         } else {
             for output in recipe.io_lines().iter().filter_map(|l| l.as_output()) {

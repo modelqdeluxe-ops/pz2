@@ -378,7 +378,11 @@ pub(crate) fn lay(live: &LiveAnimals, hutch: &IsoObjectRef, animal: &mut Animal)
     let egg = with_env(live, IN_HUTCH, None, |env| animal.create_egg(env))?.transpose().map_err(java)?.flatten();
     let Some(egg) = egg.and_then(|e| live.item(e)) else { return Ok(false) };
     let egg = egg.try_borrow().map_err(|_| borrowed("egg"))?.clone();
-    view::with_hutch(hutch, |m, _| m.nest_boxes[nest].eggs.push(SavedItem::Item(Box::new(egg))));
+    view::with_hutch(hutch, |m, _| {
+        m.nest_boxes[nest].eggs.push(SavedItem::Item(Box::new(egg)));
+        // While she sits there.
+        m.nest_box_dirt = (m.nest_box_dirt + 2.0).min(100.0);
+    });
     Ok(true)
 }
 
@@ -403,6 +407,10 @@ pub fn hutch_hour(
     }
 }
 
+/// The frames of an hour of the game at 60 a second: in each of them the
+/// original throws the dice.
+const FRAMES_AN_HOUR: f32 = 9000.0;
+
 fn one_hutch(
     live: &LiveAnimals,
     hutch: &IsoObjectRef,
@@ -426,7 +434,20 @@ fn one_hutch(
                 animal.data_grow_up(false, chr, env)?;
             }
             let now = env.ctx.clock.calendar_millis();
-            animal.data_check_eggs(now, false, chr, env)
+            animal.data_check_eggs(now, false, chr, env)?;
+            let dirt = env.world.hutch_dirt(handle);
+            let better = if dirt < 20.0 {
+                animal.data_health_loss(Some(1.0), env.ctx)
+            } else {
+                // Each frame it may lose a little.
+                -FRAMES_AN_HOUR / (250.0 - dirt) * 0.01 * dirt / 1000.0 * 0.8
+            };
+            let health = (chr.health + better).clamp(0.0, 1.0);
+            animal.set_health(chr, health);
+            if open {
+                animal.check_killed_by_meta_predator(hour, chr, env)?;
+            }
+            Ok(())
         })?
         .transpose()
         .map_err(java)?;
@@ -456,10 +477,7 @@ fn one_hutch(
         new.animal.hutch = None;
         new.animal.data.hutch_position = place;
         let grown = record(live, &new)?;
-        // How much is our own measure: a full henhouse is dirty in a week.
-        let dirt = new.animal.data.size.max(0.2) * 0.5;
         view::with_hutch(hutch, |m, _| {
-            m.hutch_dirt = (m.hutch_dirt + dirt).min(100.0);
             if let Some((_, a)) = m.animals.iter_mut().find(|(p, _)| *p == place) {
                 *a = grown;
             }
@@ -467,6 +485,42 @@ fn one_hutch(
         let def = new.animal.animal_type.as_deref().and_then(|t| live.defs.def(t));
         if open && new.chr.health > 0.0 && def.is_some_and(|d| !d.is_inside_hutch_time(hour)) {
             come_out(live, hutch, place, ids())?;
+        }
+    }
+    view::with_hutch(hutch, |m, _| {
+        if !m.animals.is_empty() {
+            let one_in = (8000.0 - m.animals.len() as f32 * 100.0).max(4500.0);
+            m.hutch_dirt = (m.hutch_dirt + FRAMES_AN_HOUR / one_in).min(100.0);
+        }
+    });
+    hatch(live, hutch)
+}
+
+/// `NestBox.update(hutch)`: an hour more for the eggs in the nests, and the
+/// chicks that come out stay in the hutch.
+fn hatch(live: &LiveAnimals, hutch: &IsoObjectRef) -> LuaResult<()> {
+    let ready = view::with_hutch(hutch, |m, _| {
+        let mut ready = Vec::new();
+        for nest in &mut m.nest_boxes {
+            nest.eggs.retain_mut(|egg| {
+                let SavedItem::Item(item) = egg else { return true };
+                let pz_inventory::ItemKind::Food(f) = &mut item.kind else { return true };
+                let Some(egg) = f.egg.as_mut().filter(|e| f.fertilized && !e.animal_hatch.is_empty()) else { return true };
+                egg.fertilized_time += 1;
+                let due = egg.fertilized_time >= egg.time_to_hatch;
+                if due {
+                    ready.push(egg.clone());
+                }
+                !due
+            });
+        }
+        ready
+    });
+    let (x, y, z) = view::position(hutch).unwrap_or_default();
+    for egg in ready.unwrap_or_default() {
+        let at = (x as f32, y as f32, z as f32);
+        if let Some(chick) = crate::bind_process_items::eggs::chick(&egg, at)? {
+            go_in(live, hutch, &chick)?;
         }
     }
     Ok(())

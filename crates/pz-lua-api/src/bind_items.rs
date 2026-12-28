@@ -1155,6 +1155,16 @@ fn register_inventory_item(thread: &mut Thread) {
     get!(b, "getBloodLevel", |i| f(
         crate::bind_item_name::blood_level(&i, env().context().assets())
     ));
+    b.method("getMetalValue", |c| {
+        let item = this(c)?;
+        let v = as_loot::script(&item, |s| s.metal_value).unwrap_or(0.0);
+        Ok(c.push(f64::from(v)))
+    });
+    b.method("hasMetal", |c| {
+        let item = this(c)?;
+        let v = as_loot::script(&item, |s| s.metal_value > 0.0).unwrap_or(false) || as_loot::has_tag(&item, "base:hasmetal");
+        Ok(c.push(v))
+    });
     get!(b, "isCustomWeight", |i| Value::from(i.custom_weight));
     get!(b, "isCustomName", |i| Value::from(i.custom_name));
     get!(b, "isFavorite", |i| Value::from(i.favorite));

@@ -155,15 +155,22 @@ fn register_common_hearth(class: &crate::expose::ClassBuilder) {
         };
         Ok(c.push(smouldering))
     });
-    class.method("getTemperature", |c| {
+    fn heat(c: &pz_kahlua::NativeCall<'_>) -> LuaResult<(f32, bool)> {
         let obj = receiver_object(c)?;
         let body = obj.try_borrow().map_err(|_| borrowed("hearth"))?;
-        let temp = match &body.kind {
-            ObjectKind::Fireplace(f) => f.temperature(),
-            ObjectKind::Barbecue(b) => b.temperature(),
-            _ => 1.0,
-        };
+        Ok(match &body.kind {
+            ObjectKind::Fireplace(f) => (f.temperature(), f.lit),
+            ObjectKind::Barbecue(b) => (b.temperature(), b.lit),
+            _ => (1.0, false),
+        })
+    }
+    class.method("getTemperature", |c| {
+        let (temp, _) = heat(c)?;
         Ok(c.push(temp as f64))
+    });
+    class.method("isTemperatureChanging", |c| {
+        let (temp, lit) = heat(c)?;
+        Ok(c.push(temp != if lit { 1.8 } else { 0.0 }))
     });
 }
 

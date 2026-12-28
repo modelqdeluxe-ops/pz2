@@ -132,7 +132,7 @@ pub struct LiveAnimals {
     /// While they are lent: each one's id and how hard it hits what is
     /// built.
     lent: RefCell<Vec<(i32, i32)>>,
-    pub(crate) hutch_hour: Cell<i32>,
+    pub hutch_hour: Cell<i32>,
     stand_ins: RefCell<CharacterList<LuaItem>>,
     /// What Lua told them to do, done when they next update: only then is
     /// the whole world at hand.
