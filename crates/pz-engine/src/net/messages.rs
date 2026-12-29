@@ -19,7 +19,7 @@ use pz_lua_api::live_animals::Asked;
 use pz_vehicles::elsewhere::Motion;
 
 /// Both ends must speak the same: it goes up with every change here.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// The most a whole character, a chunk or a file may be, unpacked.
 pub const MOST: usize = 64 << 20;

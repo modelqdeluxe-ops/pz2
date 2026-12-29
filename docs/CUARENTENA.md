@@ -554,8 +554,13 @@ vivos con sus granjas, los secaderos y el cuero, la pesca con sus bancos, las es
 choques de los coches, los golpes y tiros a coches, puertas, ventanas y árboles, y las historias al azar de casas,
 carreteras y claros. También los despertadores que suenan y despiertan, las vallas altas que una multitud dobla y acaba
 tumbando, las zonas de bosque donde se busca comida y las sendas por las que pasan los animales salvajes
-(`pz-worldgen/src/zone_generator.rs`), los parches de la ropa que protegen y la ropa que se ensucia de verdad. Tras morir se puede seguir en el mismo mundo con otro personaje, y al cambiar de mods, de idioma o
-de tamaño de letra el programa se cierra y se vuelve a abrir solo donde estaba.
+(`pz-worldgen/src/zone_generator.rs`), que ahora se ponen antes de repartirlos y por eso los hay; los parches de la ropa
+que protegen y la ropa que se ensucia de verdad; los zombis que no se pisan y van en grupos; subir, bajar y cambiarse de
+asiento con sus gestos y la tecla E, y mirar, apuntar y disparar desde el coche; los zooms de 25 % y 250 %; y las heridas
+que deja cada arma en el cuerpo.
+
+Tras morir se puede seguir en el mismo mundo con otro personaje, y al cambiar de mods, de idioma o de tamaño de letra el
+programa se cierra y se vuelve a abrir solo donde estaba.
 
 **Los mods** ponen también sus baldosas y muebles (`tiledef`), modelos, animaciones, mapas y habilidades (`perks.txt`):
 lo que trae el último mod ocupa el sitio de lo que traen el juego y los anteriores. Lo que no se mezcla son los
@@ -583,6 +588,10 @@ Se sabe y se ha dejado así:
 - Las zonas de bosque se hacen para una celda entera (256 casillas) al acercarse a ella.
 - El sonido de un despertador sale de la casilla donde está, no de la mano que lo lleva.
 - Un zombi, un cadáver o un objeto cuyo modelo no se había leído aparece unos fotogramas después, mientras se lee.
+- Los grupos de zombis se repasan por partes, una vuelta por segundo, y dan como mucho 30 órdenes por segundo. Los
+  empujones entre personajes solo se calculan a menos de 60 casillas de un jugador.
+- Una partida guardada antes de la 21 no recibe animales salvajes en las celdas que ya se habían visitado.
+- Las mecánicas del original que solo corren con su modo de depuración no están.
 - `GameTime.getHoursSurvived` siempre responde 0.
 - Los guardados de versiones hasta la 19 se abren; las piezas de los coches que guardaron se hacen de nuevo.
 

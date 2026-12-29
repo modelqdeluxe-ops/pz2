@@ -23,24 +23,22 @@ que ponga en «Historial de protección».
 
 ## Qué funciona y qué falta
 
-El motor todavía no es el juego completo. Lo que se sabe de cada parte está en
-[docs/STATUS.md](docs/STATUS.md) y [docs/ENGINE-WIRING.md](docs/ENGINE-WIRING.md); lo que añadimos nosotros, en
-[docs/CUARENTENA.md](docs/CUARENTENA.md).
+Lo comprobado con el juego 42.23 en Linux, sin tarjeta gráfica, haciendo de jugador con guiones. **Falta jugarlo en
+Windows**: si algo falla, `registros\ultimo.log` (junto a las partidas) dice qué. Lo que se sabe de cada parte está en
+[docs/CUARENTENA.md](docs/CUARENTENA.md), y lo que no es exactamente como el original, en el mismo sitio.
 
 | | |
 | --- | --- |
-| Crear un mundo, moverse, hacer una acción, guardar y volver a cargar | Comprobado por el autor en macOS con el juego instalado |
-| Lo mismo en Windows y Linux | Compila y pasa las pruebas; **falta jugarlo con el juego instalado** |
-| Generación de fotogramas ×2, ×3 y ×4 | Hecha, para cualquier tarjeta gráfica |
-| Dibujar el mundo más pequeño y ampliarlo | Hecho, para cualquier tarjeta gráfica; los menús no pierden nitidez. Por defecto se ajusta solo |
-| Gráficas integradas y antiguas | Vulkan, DirectX 12 u OpenGL. Medido con gráficos por software; **falta jugarlo en una** |
-| Ciudades grandes y hordas | Medidas con una ciudad y hordas de prueba: ver «Rendimiento» en [docs/CUARENTENA.md](docs/CUARENTENA.md) |
-| DLSS (superresolución), para NVIDIA RTX | Hecho; se enciende en una RTX 4070, **falta verlo en partida**. Apagado por defecto |
-| Project Zomboid 42.23 (la última) | Entra al menú y deja crear la partida, confirmado por un jugador. La versión 15 arregla el cierre al entrar al mapa; **falta confirmarlo en partida** |
-| Vídeos del menú, conducir y el resto de los menús | Hechos con pruebas propias; **falta jugarlos con el juego instalado** |
-| Animales vivos | Hechos con pruebas propias; **falta verlos en partida** |
-| Sonido y música | Arreglados en la versión 15 con pruebas propias; **falta oírlos con el juego instalado** |
-| Multijugador | Falta |
+| Crear personaje y mundo, moverse, pelear, morir, seguir con otro, guardar y cargar | Visto en el juego |
+| Saquear, comer, curarse, leer, fabricar, construir, cultivar, cocinar, pescar, cazar, criar animales | Visto en el juego |
+| Coches: entrar, conducir, repararlos, repostar, disparar desde ellos | Visto en el juego |
+| Jugar con amigos, hasta cuatro | Visto con dos y tres copias en el mismo equipo; **falta por internet**. Ver [docs/MULTIJUGADOR.md](docs/MULTIJUGADOR.md) |
+| Sonido y música | Grabado y comparado con el motor de sonido original; **falta oírlo en un altavoz** |
+| Mods con muebles, objetos, modelos, animaciones, mapas y habilidades | Visto con un mod de prueba |
+| Generación de fotogramas ×2, ×3 y ×4, y dibujar el mundo más pequeño y ampliarlo | Hechos, para cualquier tarjeta gráfica |
+| Gráficas integradas y antiguas | Vulkan, DirectX 12 u OpenGL 4.0. Probado con gráficos por software; **falta jugarlo en una** |
+| Ciudades grandes y hordas | Medidas: ver «Rendimiento» en [docs/CUARENTENA.md](docs/CUARENTENA.md) |
+| DLSS (superresolución), para NVIDIA RTX | Hecho; se enciende en una RTX 4070. Apagado por defecto |
 
 ## Compilar
 
