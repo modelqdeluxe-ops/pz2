@@ -140,6 +140,7 @@ by_place!(Program:
     Program::VboLines,
     Program::Distance,
     Program::Cursor,
+    Program::ProjectedOutline,
 );
 
 impl<T: Code> Code for Option<T> {

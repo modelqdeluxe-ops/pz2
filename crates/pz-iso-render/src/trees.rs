@@ -148,9 +148,169 @@ impl DepthStagger {
     }
 }
 
+/// The stencil value of what the trees in front of the player are seen
+/// through.
+const SEEN_THROUGH: i32 = 128;
+/// How far a tree in front of the player fades away.
+const FADED: f32 = 0.05;
+
+/// `IsoCell.StencilArea`: a picture whose opaque part marks where trees are
+/// seen through, and where it goes on the offscreen view (left, top, right,
+/// bottom).
+#[derive(Clone, Debug)]
+pub struct SeenThrough {
+    pub texture: Texture,
+    pub rect: [f32; 4],
+}
+
+impl SeenThrough {
+    /// `texture` at twice its size around `(x, y)`.
+    pub fn around(texture: Texture, x: f32, y: f32) -> Self {
+        let (w, h) = (texture.width as f32, texture.height as f32);
+        SeenThrough { rect: [x - w, y - h, x + w, y + h], texture }
+    }
+}
+
+/// What a frame's player lets the trees in front of them hide
+/// (`FBORenderCell.isTranslucentTree`, `IsoTree.render`).
+#[derive(Clone, Debug, Default)]
+pub struct TreeView {
+    /// The pictures drawn by `IsoCell.drawStencilMask`.
+    pub masks: Vec<SeenThrough>,
+    pub aiming: bool,
+    /// In a vehicle: the way it goes, for a player looking `forward`.
+    pub driving: Option<[f32; 2]>,
+    /// `getRectsBounds()` of the room the player is in (x, y, w, h).
+    pub room: Option<[i32; 4]>,
+    /// `numNearbyBuildingsRooms != 0`.
+    pub near_rooms: bool,
+    /// `getThirtyFPSMultiplier()`.
+    pub step: f32,
+}
+
+/// Each tree's `fadeAlpha` and `cutawayAlpha`, for the ones that are not as
+/// opaque as they can be.
+pub type TreeFades = HashMap<(i32, i32, i32), [f32; 2]>;
+
+/// What a tree looks like in this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeLook {
+    pub stencil: bool,
+    pub fade: f32,
+    /// The whole tree gives way (`transparent`), and how much is left of it.
+    pub cut: bool,
+    pub cutaway: f32,
+}
+
+impl TreeView {
+    /// `IsoCell.drawStencilMask`.
+    pub fn draw_masks(&self, out: &mut Vec<DrawCmd>) {
+        if self.masks.is_empty() {
+            return;
+        }
+        out.extend([
+            DrawCmd::PushAttrib,
+            DrawCmd::GlEnable(gl::STENCIL_TEST),
+            DrawCmd::GlEnable(gl::ALPHA_TEST),
+            DrawCmd::GlDisable(gl::DEPTH_TEST),
+            DrawCmd::DepthMask(false),
+            DrawCmd::StencilMask(0xFF),
+            DrawCmd::AlphaFunc(gl::GREATER, 0.1),
+            DrawCmd::StencilFunc(gl::ALWAYS, SEEN_THROUGH, 0xFF),
+            DrawCmd::StencilOp(gl::KEEP, gl::KEEP, gl::REPLACE),
+            DrawCmd::ColorMask(false, false, false, false),
+        ]);
+        let mut dl = pz_render::DrawList::default();
+        for m in &self.masks {
+            let [x1, y1, x2, y2] = m.rect;
+            dl.render(Some(&m.texture), x1, y1, x2 - x1, y2 - y1, pz_render::Rgba(1.0, 1.0, 1.0, 1.0));
+        }
+        out.append(&mut dl.cmds);
+        out.push(DrawCmd::PopAttrib);
+    }
+
+    /// `FBORenderCell.isTranslucentTree`, for a tree on `(x, y, z)`.
+    fn in_front(&self, cam: &Camera, x: i32, y: i32, z: i32) -> bool {
+        if !(self.aiming || self.driving.is_some() || x >= fastfloor(cam.x) && y >= fastfloor(cam.y)) {
+            return false;
+        }
+        let sx = x_to_screen(x as f32, y as f32) - cam.off_x as f32;
+        let sy = iso::y_to_screen(x as f32, y as f32, z as f32, 0) - cam.off_y as f32;
+        self.masks.iter().any(|m| sx + 64.0 > m.rect[0] && sx - 64.0 < m.rect[2] && sy + 64.0 > m.rect[1] && sy - 192.0 < m.rect[3])
+    }
+
+    /// Whether a very big tree gives way altogether, trunk aside: `sees`
+    /// tells if the player sees a square next to it.
+    fn gives_way(&self, cam: &Camera, x: i32, y: i32, sees: impl Fn(i32, i32) -> bool) -> bool {
+        let (dx, dy) = (x as f32 - cam.x, y as f32 - cam.y);
+        let near = |d: f32| dx * dx + dy * dy <= d * d;
+        if self.aiming {
+            let around = || (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))).filter(|&(i, j)| sees(i, j)).count();
+            if sees(0, 0) || around() >= 4 {
+                return true;
+            }
+        }
+        match self.room {
+            Some([rx, ry, w, h]) => {
+                if x >= rx && y >= ry && (x <= rx + w + 8 && y <= ry + h + 8 || near(24.0)) {
+                    return true;
+                }
+            }
+            None => {
+                if self.near_rooms && near(9.0) {
+                    return true;
+                }
+            }
+        }
+        let Some([fx, fy]) = self.driving else { return false };
+        let angle = ((fx * dx + fy * dy) / (fx.hypot(fy) * dx.hypot(dy))).clamp(-1.0, 1.0).acos();
+        near(22.0) && angle <= 100f32.to_radians() || near(64.0) && angle <= 30f32.to_radians()
+    }
+
+    /// `IsoTree.render`: one frame more of a tree's fading. `most` is how
+    /// opaque it is when nothing is behind.
+    pub fn look(&self, fades: &mut TreeFades, cam: &Camera, at: (i32, i32, i32), very_big: bool, most: f32, sees: impl Fn(i32, i32) -> bool) -> TreeLook {
+        let step = if self.driving.is_some() { 0.09 } else { 0.045 } * self.step;
+        let [mut fade, mut cutaway] = fades.get(&at).copied().unwrap_or([most; 2]);
+        let through = self.in_front(cam, at.0, at.1, at.2);
+        let stencil = through || fade < most;
+        if through {
+            if fade > FADED {
+                fade = (fade - step).max(FADED);
+            }
+        } else if fade < most {
+            fade = (fade + step).min(most);
+        }
+        let cut = very_big && self.gives_way(cam, at.0, at.1, sees);
+        cutaway = if cut { (cutaway - step).max(0.0) } else { (cutaway + step).min(most) };
+        if fade < most || cutaway < most {
+            fades.insert(at, [fade, cutaway]);
+        } else {
+            fades.remove(&at);
+        }
+        TreeLook { stencil, fade, cut, cutaway }
+    }
+}
+
+/// The pictures of a very big tree's trunk and top alone
+/// (`IsoTreeJumbo.Jumbos`), by the name of the whole one's.
+pub fn trunk_and_top(name: &str) -> Option<[String; 2]> {
+    let (kind, picture) = name.rsplit_once("_1_")?;
+    if !kind.ends_with("JUMBOXL") && !kind.ends_with("JUMBOXXL") {
+        return None;
+    }
+    let picture: usize = picture.parse().ok().filter(|p| *p < 6)?;
+    Some([format!("{kind}_1_{}", picture.min(2) + 12), format!("{kind}_1_{}", picture + 6)])
+}
+
 /// One `FBORenderTrees.Tree`.
 #[derive(Clone, Debug)]
 pub struct Tree {
+    /// Seen through where the masks were drawn.
+    pub stencil: bool,
+    /// `getObjectRenderEffectsToApply()`: how far each corner is moved, in
+    /// widths and heights of a small tree's picture.
+    pub sway: Option<[[f32; 2]; 4]>,
     pub texture: Option<Texture>,
     pub texture2: Option<Texture>,
     pub x: f32,
@@ -175,7 +335,7 @@ pub struct Trees {
 impl Trees {
     /// `addTree`, with the tree's square position.
     #[allow(clippy::too_many_arguments)]
-    pub fn add(&mut self, texture: Option<Texture>, texture2: Option<Texture>, x: f32, y: f32, z: f32, color: [f32; 4], transparent: bool, cutaway_alpha: f32, fade_alpha: f32) {
+    pub fn add(&mut self, texture: Option<Texture>, texture2: Option<Texture>, x: f32, y: f32, z: f32, color: [f32; 4], sway: Option<[[f32; 2]; 4]>, look: TreeLook) {
         let (x, y) = (x + 1.0, y + 1.0);
         let key = fastfloor(x) as i64 + fastfloor(y) as i64 * (1 << 20);
         let depth_offset = match self.depth_done.get(&key) {
@@ -189,7 +349,8 @@ impl Trees {
                 d
             }
         };
-        self.trees.push(Tree { texture, texture2, x, y, z, color, transparent, cutaway_alpha, fade_alpha, depth_offset });
+        let TreeLook { stencil, fade: fade_alpha, cut: transparent, cutaway: cutaway_alpha } = look;
+        self.trees.push(Tree { stencil, sway, texture, texture2, x, y, z, color, transparent, cutaway_alpha, fade_alpha, depth_offset });
     }
 
     /// `FBORenderTrees.render` in the per-frame pass, for a camera whose
@@ -198,6 +359,7 @@ impl Trees {
         let sw = width / 1920.0;
         let sh = height / 1920.0;
         let projection = Mat4::ortho(-sw / 2.0, sw / 2.0, -sh / 2.0, sh / 2.0, -10.0, 10.0);
+        let mut testing = false;
         for t in &self.trees {
             out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
             out.push(DrawCmd::DepthMask(true));
@@ -209,21 +371,43 @@ impl Trees {
             }
             let mv = model_view(cam, t.x, t.y, t.z);
             let mvp = projection.mul(&mv);
-            self.render_tree_textures(cam, t, &mvp, color, out);
+            if !t.stencil {
+                if testing {
+                    out.push(DrawCmd::GlDisable(gl::STENCIL_TEST));
+                    testing = false;
+                }
+                self.render_tree_textures(cam, t, &mvp, color, false, out);
+                continue;
+            }
+            // Whole outside of the masks; inside of them faded, with the
+            // outline of its leaves on top.
+            testing = true;
+            out.push(DrawCmd::GlEnable(gl::STENCIL_TEST));
+            out.push(DrawCmd::StencilFunc(gl::NOTEQUAL, SEEN_THROUGH, SEEN_THROUGH as u32));
+            out.push(DrawCmd::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA));
+            self.render_tree_textures(cam, t, &mvp, color, false, out);
+            out.push(DrawCmd::StencilFunc(gl::EQUAL, SEEN_THROUGH, SEEN_THROUGH as u32));
+            let faded = [color[0], color[1], color[2], color[3].min(t.fade_alpha)];
+            self.render_tree_textures(cam, t, &mvp, faded, false, out);
+            self.render_tree_textures(cam, t, &mvp, color, !t.transparent, out);
+            out.push(DrawCmd::StencilFunc(gl::ALWAYS, 0xFF, 0xFF));
+        }
+        if testing {
+            out.push(DrawCmd::GlDisable(gl::STENCIL_TEST));
         }
     }
 
-    fn render_tree_textures(&self, cam: &Camera, t: &Tree, mvp: &Mat4, color: [f32; 4], out: &mut Vec<DrawCmd>) {
+    fn render_tree_textures(&self, cam: &Camera, t: &Tree, mvp: &Mat4, color: [f32; 4], outline: bool, out: &mut Vec<DrawCmd>) {
         let dy_floor = (32 * iso::TILE_SCALE) as f32 / 2.0;
         if let Some(tex) = &t.texture {
             let y1 = tex.offset_y;
             let y2 = (tex.height_orig() as f32 - dy_floor).min(tex.offset_y + tex.height as f32);
             let y3 = tex.offset_y + tex.height as f32;
-            render_texture(cam, t, tex, false, y1, y2, mvp, color, out);
-            render_texture(cam, t, tex, false, y2, y3, mvp, color, out);
+            render_texture(cam, t, tex, false, y1, y2, mvp, color, outline, out);
+            render_texture(cam, t, tex, false, y2, y3, mvp, color, outline, out);
         }
         if let Some(tex) = &t.texture2 {
-            render_texture(cam, t, tex, true, tex.offset_y, tex.offset_y + tex.height as f32, mvp, color, out);
+            render_texture(cam, t, tex, true, tex.offset_y, tex.offset_y + tex.height as f32, mvp, color, outline, out);
         }
     }
 }
@@ -249,7 +433,7 @@ fn model_view(cam: &Camera, ox: f32, oy: f32, oz: f32) -> Mat4 {
 
 /// `FBORenderTrees.renderTexture`: one textured slice of the billboard.
 #[allow(clippy::too_many_arguments)]
-fn render_texture(cam: &Camera, t: &Tree, tex: &Texture, second: bool, top: f32, bottom: f32, mvp: &Mat4, color: [f32; 4], out: &mut Vec<DrawCmd>) {
+fn render_texture(cam: &Camera, t: &Tree, tex: &Texture, second: bool, top: f32, bottom: f32, mvp: &Mat4, color: [f32; 4], outline: bool, out: &mut Vec<DrawCmd>) {
     let sqrt2 = std::f32::consts::SQRT_2;
     let (units_x, units_y) = match tex.width_orig() {
         w if w == JUMBO_L_WIDTH => (6, 8),
@@ -280,7 +464,15 @@ fn render_texture(cam: &Camera, t: &Tree, tex: &Texture, second: bool, top: f32,
     let y_start = tex.y_start + (top - tex.offset_y) / tex.height as f32 * (tex.y_end - tex.y_start);
     let y_end = tex.y_start + (bottom - tex.offset_y) / tex.height as f32 * (tex.y_end - tex.y_start);
     let k = 0.816_496_7f32;
-    let corners = [[x_l, y_t * k], [x_r, y_t * k], [x_r, y_b * k], [x_l, y_b * k]];
+    let mut corners = [[x_l, y_t * k], [x_r, y_t * k], [x_r, y_b * k], [x_l, y_b * k]];
+    if let Some(sway) = &t.sway {
+        let at = [[x1, top], [x2, top], [x2, bottom], [x1, bottom]];
+        for (c, at) in corners.iter_mut().zip(at) {
+            let [mx, my] = moved(sway, at[0] / wo, at[1] / ho);
+            c[0] += px(mx * 128.0);
+            c[1] -= py(my * 256.0) * k;
+        }
+    }
     let pos = corners.map(|[x, y]| {
         let c = mvp.transform([x, y, 0.0]);
         let clip = (c[2] + 1.0) / 2.0 + target;
@@ -288,12 +480,73 @@ fn render_texture(cam: &Camera, t: &Tree, tex: &Texture, second: bool, top: f32,
     });
     let uv = [[tex.x_start, y_start], [tex.x_end, y_start], [tex.x_end, y_end], [tex.x_start, y_end]];
     let col = crate::color::to_abgr(color[0], color[1], color[2], color[3]);
-    out.push(DrawCmd::ProjectedQuad { texture: tex.clone(), pos, uv, color: col, nearest: true });
+    out.push(if outline { DrawCmd::ProjectedOutline { texture: tex.clone(), pos, uv, color: LEAVES } } else { DrawCmd::ProjectedQuad { texture: tex.clone(), pos, uv, color: col, nearest: true } });
+}
+
+/// The colour of the outline of the leaves seen through (0.1, 0.8 strong).
+const LEAVES: u32 = 0xCC1A_1A1A;
+
+/// How far a point of a picture moves (`u`, `v` from its top left corner)
+/// when its corners do: each half of it, cut from the top left to the bottom
+/// right, on its own.
+fn moved(corners: &[[f32; 2]; 4], u: f32, v: f32) -> [f32; 2] {
+    let [tl, tr, br, bl] = *corners;
+    std::array::from_fn(|i| if u >= v { tl[i] * (1.0 - u) + tr[i] * (u - v) + br[i] * v } else { tl[i] * (1.0 - v) + br[i] * u + bl[i] * (v - u) })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tree_in_front_gives_way_and_comes_back() {
+        let cam = Camera::player(100.5, 100.5, 0.0, 1280, 720, 1.0);
+        let mask = |r| SeenThrough { texture: Texture::empty("mask"), rect: r };
+        let view = TreeView { masks: vec![mask([200.0, 100.0, 1080.0, 620.0])], step: 0.5, ..Default::default() };
+        let mut fades = TreeFades::default();
+        let mut look = |view: &TreeView, x, y| view.look(&mut fades, &cam, (x, y, 0), false, 1.0, |_, _| false);
+        // Behind the player nothing changes.
+        assert_eq!(look(&view, 99, 101), TreeLook { stencil: false, fade: 1.0, cut: false, cutaway: 1.0 });
+        // In front, it fades down to almost nothing.
+        assert_eq!(look(&view, 101, 102), TreeLook { stencil: true, fade: 1.0 - 0.0225, cut: false, cutaway: 1.0 });
+        for _ in 0..60 {
+            look(&view, 101, 102);
+        }
+        assert_eq!(look(&view, 101, 102).fade, FADED);
+        // Far from the mask, or with none, it comes back.
+        let away = TreeView { masks: vec![mask([0.0, 0.0, 10.0, 10.0])], step: 0.5, ..Default::default() };
+        assert_eq!(look(&away, 101, 102), TreeLook { stencil: true, fade: FADED + 0.0225, cut: false, cutaway: 1.0 });
+        for _ in 0..60 {
+            look(&away, 101, 102);
+        }
+        assert_eq!(look(&away, 101, 102), TreeLook { stencil: false, fade: 1.0, cut: false, cutaway: 1.0 });
+        assert!(fades.is_empty());
+    }
+
+    #[test]
+    fn very_big_trees_give_way_near_a_house_and_ahead_of_a_car() {
+        let cam = Camera::player(100.5, 100.5, 0.0, 1280, 720, 1.0);
+        let gives = |v: &TreeView, x, y| v.gives_way(&cam, x, y, |_, _| false);
+        let indoors = TreeView { room: Some([98, 98, 5, 5]), ..Default::default() };
+        assert!(gives(&indoors, 110, 110) && gives(&indoors, 115, 99) && !gives(&indoors, 97, 110));
+        let outside = TreeView { near_rooms: true, ..Default::default() };
+        assert!(gives(&outside, 105, 105) && !gives(&outside, 112, 100));
+        let car = TreeView { driving: Some([1.0, 0.0]), ..Default::default() };
+        assert!(gives(&car, 150, 100) && gives(&car, 101, 115) && !gives(&car, 90, 100) && !gives(&car, 170, 100));
+        let aiming = TreeView { aiming: true, ..Default::default() };
+        assert!(!gives(&aiming, 101, 101) && aiming.gives_way(&cam, 101, 101, |x, _| x == 0));
+        assert_eq!(trunk_and_top("e_redmapleJUMBOXL_1_1"), Some(["e_redmapleJUMBOXL_1_13".into(), "e_redmapleJUMBOXL_1_7".into()]));
+        assert_eq!(trunk_and_top("e_redmapleJUMBOXXL_1_5").unwrap()[0], "e_redmapleJUMBOXXL_1_14");
+        assert_eq!(trunk_and_top("e_redmapleJUMBO_1_1"), None);
+    }
+
+    #[test]
+    fn a_picture_moves_with_its_corners() {
+        let c = [[1.0, 0.0], [2.0, 0.0], [3.0, 0.0], [4.0, 0.0]];
+        for (u, v, x) in [(0.0, 0.0, 1.0), (1.0, 0.0, 2.0), (1.0, 1.0, 3.0), (0.0, 1.0, 4.0), (0.5, 0.5, 2.0)] {
+            assert_eq!(moved(&c, u, v)[0], x);
+        }
+    }
 
     #[test]
     fn stagger_offsets_alternate() {

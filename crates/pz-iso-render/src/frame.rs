@@ -265,6 +265,9 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
         out.push(DrawCmd::Ortho { left: 0.0, right: w as f32 * z, bottom: h as f32 * z, top: 0.0, width: w, height: h });
     }
     r.composite(&recorded, w, h, &mut out);
+    if let Some((view, _)) = &r.tree_view {
+        view.draw_masks(&mut out);
+    }
     let squares: Vec<&crate::world::RenderSquare> = chunks.iter().flat_map(|c| c.levels.iter().flat_map(|(_, l)| l.iter().flatten().copied())).collect();
     // FBORenderCell.performRenderTiles after the chunk composite
     // (FBORenderChunkManager.endFrame), in its order:

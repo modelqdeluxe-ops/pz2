@@ -36,6 +36,8 @@ pub enum Program {
     Screen,
     /// `vboRenderer_PositionColorUV` for projected quads.
     Projected,
+    /// `vboRenderer_Tree`: the outline of the leaves of a tree seen through.
+    ProjectedOutline,
     /// `vboRenderer_PositionColorUVDepth` for projected quads with
     /// per-corner depth.
     ProjectedDepth,
@@ -67,7 +69,7 @@ pub enum Program {
 
 impl Program {
     pub fn uses_world_shader(self) -> bool {
-        matches!(self, Program::WorldDefault | Program::TileDepth | Program::OpaqueDepth | Program::Composite | Program::Projected | Program::ProjectedDepth | Program::Seam | Program::Cutaway | Program::DepthAtlas | Program::Surface(_) | Program::Particles(_) | Program::CutawayNoDepth | Program::ProjectedF32 | Program::Fog | Program::VboTriangles | Program::VboLines)
+        matches!(self, Program::WorldDefault | Program::TileDepth | Program::OpaqueDepth | Program::Composite | Program::Projected | Program::ProjectedOutline | Program::ProjectedDepth | Program::Seam | Program::Cutaway | Program::DepthAtlas | Program::Surface(_) | Program::Particles(_) | Program::CutawayNoDepth | Program::ProjectedF32 | Program::Fog | Program::VboTriangles | Program::VboLines)
     }
 }
 
@@ -325,7 +327,7 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
         Program::Seam | Program::Cutaway | Program::CutawayNoDepth => (&programs.world_tile, &programs.seam_layout),
         Program::Surface(_) => (&programs.surface, &programs.seam_layout),
         Program::Particles(_) => (&programs.particles, &programs.sprite_layout),
-        Program::WorldDefault | Program::Projected | Program::ProjectedDepth | Program::ProjectedF32 | Program::VboTriangles | Program::VboLines => (&programs.world_tile, &programs.sprite_layout),
+        Program::WorldDefault | Program::Projected | Program::ProjectedOutline | Program::ProjectedDepth | Program::ProjectedF32 | Program::VboTriangles | Program::VboLines => (&programs.world_tile, &programs.sprite_layout),
         Program::Default | Program::Distance | Program::Clear | Program::FogCircle => (&programs.sprite, &programs.sprite_layout),
         Program::Cursor => (&programs.sprite, &programs.tile_layout),
         Program::Screen => (&programs.screen, &programs.sprite_layout),
@@ -344,6 +346,7 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
         Program::Composite => ("vs_world", "fs_composite"),
         Program::Screen => ("vs_screen", "fs_screen"),
         Program::Projected => ("vs_world", "fs_projected"),
+        Program::ProjectedOutline => ("vs_world", "fs_projected_outline"),
         Program::ProjectedDepth => ("vs_world", "fs_projected_depth"),
         Program::Seam => ("vs_world", "fs_seam"),
         Program::Cutaway => ("vs_world", "fs_cutaway"),

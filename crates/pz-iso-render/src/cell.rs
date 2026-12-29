@@ -167,6 +167,9 @@ pub struct ChunkRenderer<'a> {
     pub view_size: (u32, u32),
     /// This frame's trees (`FBORenderTrees`, with its depth stagger).
     pub trees: std::cell::RefCell<crate::trees::Trees>,
+    /// Which trees are seen through, and how far they have faded; `None`
+    /// draws them all whole.
+    pub tree_view: Option<(crate::trees::TreeView, &'a std::cell::RefCell<crate::trees::TreeFades>)>,
     /// Water, puddles, snow and blood; `None` draws none of them.
     pub surfaces: Option<crate::weather::Surfaces<'a>>,
     /// Where each drawn object's `ObjectRenderInfo` goes, and the player
@@ -176,12 +179,17 @@ pub struct ChunkRenderer<'a> {
 
 impl<'a> ChunkRenderer<'a> {
     pub fn new(cam: Camera, depth_maps: &'a dyn DepthMaps, view_size: (u32, u32)) -> Self {
-        ChunkRenderer { cam, depth_maps, view_size, trees: Default::default(), cutaways: None, surfaces: None, render_infos: None }
+        ChunkRenderer { cam, depth_maps, view_size, trees: Default::default(), tree_view: None, cutaways: None, surfaces: None, render_infos: None }
     }
 
     /// This renderer with this frame's water, puddles, snow and blood.
     pub fn with_surfaces(self, surfaces: Option<crate::weather::Surfaces<'a>>) -> Self {
         ChunkRenderer { surfaces, ..self }
+    }
+
+    /// This renderer with the trees in front of the player seen through.
+    pub fn with_tree_view(self, view: crate::trees::TreeView, fades: &'a std::cell::RefCell<crate::trees::TreeFades>) -> Self {
+        ChunkRenderer { tree_view: Some((view, fades)), ..self }
     }
 
     /// This renderer with this frame's cutaways.
@@ -351,7 +359,7 @@ impl ChunkRenderer<'_> {
                 for &(i, _) in found.objects[of.clone()].iter().filter(|(_, l)| *l == layer) {
                     let obj = &sq.objects[i];
                     if obj.kind == ObjectKind::Tree {
-                        add_tree(&mut trees, sq, obj);
+                        self.add_tree(&mut trees, sq, obj);
                         continue;
                     }
                     if !trees.trees.is_empty() {
@@ -365,6 +373,41 @@ impl ChunkRenderer<'_> {
         flush_trees(&mut trees, &self.cam, vw, vh, ctx.out);
         ctx.out.push(DrawCmd::DepthMask(false));
         ctx.out.push(DrawCmd::DepthFunc(gl::ALWAYS));
+    }
+
+    /// `IsoTree.render` in the per-frame pass: the trunk/base texture and
+    /// the first attached sprite's (foliage) texture as one billboard, lit
+    /// by the square. The trunk of a very big tree that gives way stays.
+    fn add_tree(&self, trees: &mut crate::trees::Trees, sq: &RenderSquare, obj: &RenderObject) {
+        let base = obj.sprite.as_ref().and_then(|s| s.texture.clone());
+        let foliage = obj.attached.first().and_then(|a| a.sprite.texture.clone());
+        let c = sq.light_info;
+        let (x, y, z) = (sq.x as f32, sq.y as f32, sq.z as f32);
+        let color = [c.r, c.g, c.b, c.a];
+        let sway = obj.render_effect.as_deref().copied();
+        let whole = crate::trees::TreeLook { stencil: false, fade: obj.alpha, cut: false, cutaway: 1.0 };
+        let Some((view, fades)) = self.tree_view.as_ref() else {
+            trees.add(base, foliage, x, y, z, color, sway, whole);
+            return;
+        };
+        let name = obj.sprite.as_ref().map_or("", |s| &s.name);
+        let sees = |dx: i32, dy: i32| match self.cutaways.as_ref() {
+            _ if (dx, dy) == (0, 0) => sq.cut.can_see,
+            Some(cv) => cv.world.square(sq.x + dx, sq.y + dy, sq.z).is_some_and(|s| s.cut.can_see),
+            None => false,
+        };
+        let look = view.look(&mut fades.borrow_mut(), &self.cam, (sq.x, sq.y, sq.z), name.contains("XL"), obj.alpha, sees);
+        let parts = |name: &str| crate::trees::trunk_and_top(name).map(|names| names.map(|n| pz_render::get_shared_texture(&n)));
+        if look.cut {
+            if let Some([trunk, top]) = parts(name) {
+                let more = obj.attached.first().and_then(|a| parts(&a.sprite.name));
+                let [trunk2, top2] = more.unwrap_or_default();
+                trees.add(trunk, trunk2, x, y, z, color, sway, crate::trees::TreeLook { cut: false, cutaway: 1.0, ..look });
+                trees.add(top, top2, x, y, z, color, sway, look);
+                return;
+            }
+        }
+        trees.add(base, foliage, x, y, z, color, sway, crate::trees::TreeLook { cut: look.cutaway < 1.0, ..look });
     }
 
     /// `renderOneChunk_AnimatedAttachments`: the flames and smoke of the
@@ -706,16 +749,6 @@ fn render_attached(ctx: &mut SpriteCtx<'_>, obj: &RenderObject, x: f32, y: f32, 
         );
     }
     ctx.out.push(DrawCmd::DepthMask(true));
-}
-
-/// `IsoTree.render` in the per-frame pass: the trunk/base texture and the
-/// first attached sprite's (foliage) texture as one billboard, lit by the
-/// square.
-fn add_tree(trees: &mut crate::trees::Trees, sq: &RenderSquare, obj: &RenderObject) {
-    let base = obj.sprite.as_ref().and_then(|s| s.texture.clone());
-    let foliage = obj.attached.first().and_then(|a| a.sprite.texture.clone());
-    let c = sq.light_info;
-    trees.add(base, foliage, sq.x as f32, sq.y as f32, sq.z as f32, [c.r, c.g, c.b, c.a], false, 1.0, obj.alpha);
 }
 
 /// `SpriteRenderer.drawGeneric(FBORenderTrees.current)`, then the GL state

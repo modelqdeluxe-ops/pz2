@@ -76,6 +76,22 @@ fn fs_projected(in: VsOut) -> @location(0) vec4<f32> {
     return in.col * texel;
 }
 
+// `vboRenderer_Tree`: how much more opaque a texel is than the four around it,
+// in the vertex colour.
+@fragment
+fn fs_projected_outline(in: VsOut) -> @location(0) vec4<f32> {
+    let d = 1.0 / 1024.0;
+    let around = textureSampleBias(diffuse, diffuse_sampler, in.uv + vec2(d, 0.0), MIP_BIAS).a
+        + textureSampleBias(diffuse, diffuse_sampler, in.uv - vec2(d, 0.0), MIP_BIAS).a
+        + textureSampleBias(diffuse, diffuse_sampler, in.uv + vec2(0.0, d), MIP_BIAS).a
+        + textureSampleBias(diffuse, diffuse_sampler, in.uv - vec2(0.0, d), MIP_BIAS).a;
+    let a = (4.0 * textureSampleBias(diffuse, diffuse_sampler, in.uv, MIP_BIAS).a - around) * in.col.a;
+    if (a < 0.01) {
+        discard;
+    }
+    return vec4(in.col.rgb, a);
+}
+
 // `vboRenderer_PositionColor` / `vboRenderer_PositionNormalColor`:
 // `gl_FragColor = vColor`.
 @fragment

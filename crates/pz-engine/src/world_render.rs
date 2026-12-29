@@ -97,10 +97,48 @@ pub struct RenderView {
     pub right_click_pan: (f32, f32),
     /// `isAiming()`.
     pub aiming: bool,
+    /// In a vehicle: the way it goes, for a player looking `forward`.
+    pub driving: Option<[f32; 2]>,
+    /// `numNearbyBuildingsRooms != 0`.
+    pub near_rooms: bool,
     /// What the mouse of an aiming player points at, on their level.
     pub mouse: Option<[f32; 2]>,
     pub tick: i64,
     pub multiplier: f32,
+}
+
+/// `IsoCell.drawStencilMask` and what `IsoTree.render` asks of the player.
+fn seen_through(view: &WorldView<'_>, v: &RenderView, cam: &pz_iso_render::Camera) -> pz_iso_render::trees::TreeView {
+    use pz_iso_render::trees::{SeenThrough, TreeView};
+    let around = |name: &str, x: f32, y: f32| pz_render::get_shared_texture(name).map(|t| SeenThrough::around(t, x, y));
+    let (w, h) = (v.width as f32 * v.zoom, v.height as f32 * v.zoom);
+    let (rx, ry) = v.right_click_pan;
+    let at = |c: f32| c.floor() as i32;
+    let mut masks = Vec::new();
+    masks.extend(around("media/mask_transparency_player.png", (w / 2.0).floor() - rx.floor(), (h / 2.0).floor() - ry.floor()));
+    if let Some([x, y]) = v.mouse.filter(|_| v.aiming) {
+        let sx = pz_render::iso::x_to_screen(x, y) - cam.off_x as f32;
+        let sy = pz_render::iso::y_to_screen(x, y, v.z.floor(), 0) - cam.off_y as f32;
+        masks.extend(around("media/mask_transparency_cursor.png", sx, sy));
+    }
+    TreeView {
+        masks,
+        aiming: v.aiming,
+        driving: v.driving,
+        room: view
+            .cell
+            .get_grid_square(at(v.x), at(v.y), at(v.z))
+            .and_then(|sq| sq.borrow().room_def(view.meta).map(room_bounds)),
+        near_rooms: v.near_rooms,
+        step: v.multiplier / 1.6,
+    }
+}
+
+/// `IsoRoom.getRectsBounds()` (x, y, w, h).
+fn room_bounds(room: &pz_world::defs::RoomDef) -> [i32; 4] {
+    let of = |f: fn(&pz_world::defs::RoomRect) -> i32| room.rects.iter().map(f);
+    let (x, y) = (of(|r| r.x).min().unwrap_or(0), of(|r| r.y).min().unwrap_or(0));
+    [x, y, of(|r| r.get_x2()).max().unwrap_or(0) - x, of(|r| r.get_y2()).max().unwrap_or(0) - y]
 }
 
 /// The render side of the world: the tile depth tables, the render
@@ -122,6 +160,8 @@ pub struct WorldRender {
     surface_textures: GroundTextures,
     surface_checks: [pz_iso_render::weather::SurfaceChecks; MAX_PLAYERS],
     pub splashes: crate::world_surfaces::WorldSplashes,
+    /// How far the trees in front of each player have faded.
+    tree_fades: [std::cell::RefCell<pz_iso_render::trees::TreeFades>; MAX_PLAYERS],
     winter: [bool; MAX_PLAYERS],
     puddle_geometry_settings: Option<(i32, bool)>,
     sprites: SpriteCache,
@@ -421,6 +461,7 @@ impl WorldRender {
             drop_shadow: tm.shared_texture_flags(fs, "media/textures/NewShadow.png", 0),
             surface_checks: Default::default(),
             splashes: crate::world_surfaces::WorldSplashes::new(),
+            tree_fades: Default::default(),
             winter: Default::default(),
             puddle_geometry_settings: None,
             surface_textures: GroundTextures(
@@ -1671,6 +1712,7 @@ impl WorldRender {
         let r = ChunkRenderer::new(cam, &maps, (v.width, v.height))
             .with_cutaways(Some(cv))
             .with_render_infos(&self.infos, p)
+            .with_tree_view(seen_through(view, v, &cam), &self.tree_fades[p])
             .with_surfaces(Some(surfaces));
         // `WeatherFxMask.initMask()` before the cell; `renderWeatherFX`
         // (`renderFxMask`) draws after it, in the world projection. The

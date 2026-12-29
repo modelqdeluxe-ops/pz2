@@ -456,6 +456,13 @@ impl IngameState {
             .map_or(1.0, |at| (now - at).as_secs_f32() * 60.0);
         let (rx, ry) =
             self.update_right_click_pan(n, aiming, pan_while_aiming, width, height, zoom, frames);
+        // Looking the way the car goes, backwards when it reverses.
+        let driving = crate::world_vehicles::local_player_seat(n).map(|(v, _)| {
+            let (speed, ahead) = (v.linear_velocity(), v.forward_vector());
+            let (fx, fy) = { let c = p.borrow(); (c.vars.forward_x, c.vars.forward_y) };
+            let backwards = speed.x.hypot(speed.z) > 1.0 && ahead.x * speed.x + ahead.z * speed.z < 0.0;
+            if backwards { [-fx, -fy] } else { [fx, fy] }
+        });
         let mut view = RenderView {
             player: n,
             x,
@@ -471,6 +478,8 @@ impl IngameState {
             screen,
             right_click_pan: (rx, ry),
             aiming,
+            driving,
+            near_rooms: p.borrow().player.num_nearby_buildings_rooms != 0.0,
             mouse: (aiming && n == 0 && !joypad).then(|| {
                 let (mx, my) = pz_lua_api::bind_input::mouse_in_window();
                 let (mx, my) = pz_lua_api::hud::screen_iso::screen_to_iso(n, mx as f32, my as f32, z.floor());
