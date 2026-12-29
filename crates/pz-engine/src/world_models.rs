@@ -310,7 +310,11 @@ impl WorldModels {
         if self.assets.is_none() {
             self.assets = Some(Assets::load(&self.game_dir, &self.fs, &self.tm).ok_or("character media index could not be loaded")?);
         }
-        self.prepare_person(chr, world_age_days)?;
+        if chr.kind == CharacterKind::Animal {
+            self.prepare_animal(chr)?;
+        } else {
+            self.prepare_person(chr, world_age_days)?;
+        }
         let model = self.characters.get_mut(&chr.id).expect("model inserted above");
         if let Some(p) = chr.zombie.puppet.as_mut() {
             if std::mem::take(&mut p.new) || !model.player.is_mirror() {

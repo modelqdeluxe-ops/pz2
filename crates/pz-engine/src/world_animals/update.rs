@@ -34,7 +34,7 @@ impl IsoWorld {
     /// list; [`Self::return_animals`] undoes it.
     fn lend_animals(&mut self, live: &LiveAnimals) -> Lent {
         let animals = live.lend(&mut self.zombies);
-        let players: Vec<LuaGameCharacterRef> = local_players().into_iter().flatten().collect();
+        let players: Vec<LuaGameCharacterRef> = crate::net::people::everyone().into_iter().flatten().collect();
         let lent = self.lend_players(&players);
         (players, lent, animals)
     }
@@ -65,8 +65,12 @@ impl IsoWorld {
     /// `preupdate` and `update`.
     pub(crate) fn update_animals(&mut self, lua: &mut LuaManager, sim: &FrameSim) -> StateResult<()> {
         let Some(live) = self.live_animals() else { return Ok(()) };
-        if let Some(Err(e)) = self.with_herds(sim, |pop, cx| pop.update_virtual_animals(cx)) {
-            self.log_update_error(format!("AnimalPopulationManager.update: {e}"));
+        // The herds are where the world lives.
+        let ours = !crate::net::is_guest();
+        if ours {
+            if let Some(Err(e)) = self.with_herds(sim, |pop, cx| pop.update_virtual_animals(cx)) {
+                self.log_update_error(format!("AnimalPopulationManager.update: {e}"));
+            }
         }
         trailer::update(&mut lua.thread, &live);
         if !live.is_empty() {
@@ -76,7 +80,9 @@ impl IsoWorld {
         let players: Vec<(f32, f32)> =
             local_players().into_iter().flatten().map(|p| (p.borrow().vars.x, p.borrow().vars.y)).collect();
         voice::update(&live, &players);
-        self.look_for_tracks(sim, &live, &players);
+        if ours {
+            self.look_for_tracks(sim, &live, &players);
+        }
         Ok(())
     }
 
@@ -139,6 +145,17 @@ impl IsoWorld {
                         let mut errors = Vec::new();
                         for &id in &lent.2 {
                             let Some(mut a) = StateWorld::<LuaItem>::take_character(w, id) else { continue };
+                            if a.is_puppet() {
+                                let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
+                                for order in live.orders(id) {
+                                    order(&mut a, &mut cx);
+                                }
+                                a.update_animal_puppet(sim.multiplier / 48.0, &mut cx);
+                                let state = cx.state_result();
+                                StateWorld::<LuaItem>::put_character(w, a);
+                                state?;
+                                continue;
+                            }
                             a.preupdate_player();
                             if let Err(error) = fill_square_environment(
                                 &mut a,
@@ -218,6 +235,10 @@ impl IsoWorld {
                     let chars = chars.borrow();
                     for &id in &lent.2 {
                         let Some(mut a) = StateWorld::<LuaItem>::take_character(w, id) else { continue };
+                        if a.is_puppet() {
+                            StateWorld::<LuaItem>::put_character(w, a);
+                            continue;
+                        }
                         let from = sim.events.borrow().len();
                         let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
                         a.postupdate_player(&mut cx);
@@ -266,7 +287,8 @@ impl IsoWorld {
         for animal in live.list() {
             let mut a = animal.borrow_mut();
             ids.push(a.id);
-            match models.update_character(&mut a, dt, days) {
+            let moved = if a.is_puppet() { models.update_puppet(&mut a, dt, days).map(|()| Vec::new()) } else { models.update_character(&mut a, dt, days) };
+            match moved {
                 Ok(events) if events.is_empty() => (),
                 Ok(events) => happened.push((a.id, events)),
                 Err(e) => errors.push(format!("ModelManager.update: {e}")),
@@ -328,7 +350,10 @@ impl IsoWorld {
         let sm = pz_lua_api::bind_registry::shared_script_manager();
         let chars = shared_characters();
         for (id, attack) in attacks {
-            let Some(p) = local_players().into_iter().flatten().find(|p| p.borrow().id == id) else { continue };
+            let Some(p) = local_players().into_iter().flatten().find(|p| p.borrow().id == id) else {
+                crate::net::horde::rams(id, attack);
+                continue;
+            };
             let IsoWorld { sprites, states_runtime, models, floor_world, zombies, .. } = self;
             let Some(sprites) = sprites.as_ref() else { return Ok(()) };
             let from = sim.events.borrow().len();
@@ -359,7 +384,7 @@ impl IsoWorld {
     }
 
     /// `IsoAnimal.becomeCorpse()` for the ones that died.
-    fn animals_become_corpses(&mut self, lua: &mut LuaManager, sim: &FrameSim, mut dying: Vec<i32>) {
+    pub(crate) fn animals_become_corpses(&mut self, lua: &mut LuaManager, sim: &FrameSim, mut dying: Vec<i32>) {
         let Some(live) = self.live_animals() else { return };
         dying.sort_unstable();
         dying.dedup();
@@ -398,6 +423,9 @@ impl IsoWorld {
         let hutches = look_at_world(|w| w.hutches.clone());
         let next_object_id = &mut self.next_object_id;
         settle::settle(&mut lua.thread, live);
+        if crate::net::is_guest() {
+            return;
+        }
         settle::hutch_hour(&mut lua.thread, live, &hutches, || {
             *next_object_id = next_object_id.wrapping_add(1);
             *next_object_id

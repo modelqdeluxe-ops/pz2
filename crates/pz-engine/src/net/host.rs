@@ -27,6 +27,8 @@ const CHUNKS: usize = 4;
 const ON_THE_WAY: usize = 256 << 10;
 /// Cars that are new to somebody, in a beat.
 const NEW_CARS: usize = 6;
+/// Beats between two looks at the tracks around each.
+const TRACKS_IN: u32 = 50;
 
 struct Visitor {
     peer: PeerId,
@@ -223,6 +225,17 @@ impl Host {
                     self.say_car(Some(peer), crash.car, Way::Sure, &ToGuest::Crashes { crash });
                 }
             }
+            ToHost::Animal { now } => {
+                if self.visitors[i].person.is_none() {
+                    return;
+                }
+                let who = |place: u8| super::people::everyone().get(usize::from(place)).cloned().flatten();
+                if let Some((id, looks)) = world.animal_changed_elsewhere(&now, &who) {
+                    self.visitors[i].flock.knows(id, looks);
+                }
+            }
+            ToHost::NoAnimal { id } => world.animal_taken(id),
+            ToHost::Asks { asked } => world.animal_asked(lua, &asked),
         }
     }
 
@@ -424,7 +437,7 @@ impl Host {
     fn tell_deeds(&self) {
         for deed in super::horde::deeds() {
             use super::horde::Deed;
-            let (Deed::Grab { who, .. } | Deed::Kill { who }) = deed else { continue };
+            let (Deed::Grab { who, .. } | Deed::Kill { who } | Deed::Ram { who, .. }) = deed else { continue };
             let is_them = |v: &&Visitor| v.place.and_then(pz_lua_api::bind_players::other).is_some_and(|p| p.borrow().id == who);
             let Some(v) = self.visitors.iter().find(is_them) else { continue };
             match deed {
@@ -433,6 +446,7 @@ impl Host {
                         self.say(v.peer, Way::Sure, &ToGuest::Grab { zombie, how });
                     }
                 }
+                Deed::Ram { attack, .. } => self.say(v.peer, Way::Sure, &ToGuest::Rammed { attack }),
                 _ => self.say(v.peer, Way::Sure, &ToGuest::Killed {}),
             }
         }
@@ -451,6 +465,10 @@ impl Host {
             }
             for m in news.now {
                 self.say(peer, Way::Now, &m);
+            }
+            if self.turn % TRACKS_IN == i as u32 {
+                let data = world.tracks_for((at.0, at.1));
+                self.say(peer, Way::Sure, &ToGuest::Tracks { data });
             }
             let noises = world.noises_near([at.0, at.1, at.2]);
             for some in noises.chunks(20) {

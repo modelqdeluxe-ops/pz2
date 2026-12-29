@@ -8,7 +8,7 @@ use super::*;
 use crate::expose::global;
 use crate::live_animals::{self, settle};
 
-const BEHAVIOR_CLASS: &str = "zombie.characters.animals.behavior.BaseAnimalBehavior";
+pub(super) const BEHAVIOR_CLASS: &str = "zombie.characters.animals.behavior.BaseAnimalBehavior";
 const CELL_CLASS: &str = "zombie.iso.IsoCell";
 
 /// `animal:getBehavior()`.
@@ -54,7 +54,7 @@ pub(crate) fn made(
     settle::embody(&live, new, id).map(Some)
 }
 
-fn behavior_of(c: &NativeCall<'_>) -> LuaResult<LuaGameCharacterRef> {
+pub(super) fn behavior_of(c: &NativeCall<'_>) -> LuaResult<LuaGameCharacterRef> {
     let o = this::<LuaBehavior>(c)?;
     let animal = o.as_any().downcast_ref::<LuaBehavior>().unwrap().0.clone();
     Ok(animal)

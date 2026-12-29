@@ -96,6 +96,8 @@ pub fn update(thread: &mut Thread, live: &LiveAnimals) {
                     follow(&mut a, v);
                 }
             }
+            // Where the world lives it is known.
+            None if crate::shared_world::is_guest() => {}
             // It was saved with them.
             None => {
                 live.leaves(id);
@@ -106,6 +108,9 @@ pub fn update(thread: &mut Thread, live: &LiveAnimals) {
 
 /// The vehicles that leave the loaded world take theirs along.
 pub fn gone(live: &LiveAnimals, vehicles: impl Iterator<Item = i16>) {
+    if crate::shared_world::is_guest() {
+        return;
+    }
     let gone: HashSet<i16> = vehicles.collect();
     let theirs: Vec<i32> =
         live.vehicles.borrow().iter().filter(|(_, v)| gone.contains(v)).map(|(id, _)| *id).collect();

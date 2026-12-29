@@ -121,19 +121,19 @@ fn new_vehicle(thread: &mut Thread, script: &str) -> Option<VehicleRef> {
         }
     };
     v.set_script_name(&script);
-    v.set_script(&script);
+    pz_vehicles::lua::with_thread(thread, || v.set_script(&script));
     Some(v)
 }
 
 /// `IsoChunk.doSpawnedVehiclesInInvalidPosition(v)`, which answers whether
 /// the vehicle can be there: outside or on a parking space, and not on top of
 /// another one. If it can, it enters the world.
-fn enters_the_world(v: &VehicleRef) -> bool {
-    enters(v, false)
+fn enters_the_world(thread: &mut Thread, v: &VehicleRef) -> bool {
+    enters(thread, v, false)
 }
 
 /// The same; `crashed`, nobody left its key in a drawer.
-pub(crate) fn enters(v: &VehicleRef, crashed: bool) -> bool {
+pub(crate) fn enters(thread: &mut Thread, v: &VehicleRef, crashed: bool) -> bool {
     let (x, y, z) = (v.x().floor() as i32, v.y().floor() as i32, v.z().floor() as i32);
     let parking = || crate::bind_world::read_world(|w| w.meta_grid.as_ref().is_some_and(|m| m.vehicle_zone_at(x, y, z).is_some())) == Some(true);
     let outside = crate::bind_world::square_queries::square_is_outside(x, y, z);
@@ -142,7 +142,8 @@ pub(crate) fn enters(v: &VehicleRef, crashed: bool) -> bool {
     if !(outside || parking()) || !pz_vehicles::spawn::fits(v) {
         return false;
     }
-    pz_vehicles::manager::add_crashed_to_world(v, crashed);
+    // Lua makes its parts.
+    pz_vehicles::lua::with_thread(thread, || pz_vehicles::manager::add_crashed_to_world(v, crashed));
     true
 }
 
@@ -363,7 +364,7 @@ pub fn register(thread: &mut Thread) {
             p.map_or((0.0, 0.0, 0.0), |p| (p.vars.x, p.vars.y, 0.0))
         };
         pz_vehicles::spawn::put(&v, at, None);
-        if !enters_the_world(&v) {
+        if !enters_the_world(c.thread, &v) {
             (c.thread.log)(&format!("{} cannot be at {}, {}, {}", v.script_name(), at.0, at.1, at.2));
         }
         Ok(c.push(vehicle_value(&v)))
@@ -379,7 +380,7 @@ pub fn register(thread: &mut Thread) {
             return Err(pz_kahlua::LuaError::runtime("addVehicleDebug: there is no such square"));
         };
         pz_vehicles::spawn::put(&v, (x as f32, y as f32, z as f32), Some(dir));
-        enters_the_world(&v);
+        enters_the_world(c.thread, &v);
         for part in v.parts() {
             part.set_general_condition(None, 1.3, 10.0);
         }

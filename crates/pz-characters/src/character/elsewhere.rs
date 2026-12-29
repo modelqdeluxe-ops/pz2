@@ -233,6 +233,28 @@ impl<I: 'static> GameCharacter<I> {
         Ok(())
     }
 
+    /// The same for an animal: what it wants and how it lives go on where it
+    /// is. The rope that ties it is seen here too.
+    pub fn update_animal_puppet(&mut self, seconds: f32, cx: &mut StateCx<'_, I>) {
+        let Some(p) = self.zombie.puppet.as_mut() else { return };
+        p.since += seconds;
+        let ([x, y, z], is) = (p.now(), p.to);
+        let v = &mut self.vars;
+        (v.last_x, v.last_y) = (v.x, v.y);
+        (v.x, v.y, v.z) = (x, y, z);
+        (v.next_x, v.next_y) = (x, y);
+        (v.forward_x, v.forward_y) = (is.angle.cos(), is.angle.sin());
+        v.on_floor = is.on_floor;
+        v.stagger_back = false;
+        v.hit_reaction.clear();
+        self.path.current_square = Some((x.floor() as i32, y.floor() as i32, z.floor() as i32));
+        self.path.collidable = true;
+        self.animal_reattach_back_to_hook(cx);
+        self.animal_check_tree_exists(cx);
+        self.animal_reattach_to_tree(cx);
+        self.animal_reattach_back_to_mom(cx);
+    }
+
     fn tell_what_was_done(&mut self, cx: &mut StateCx<'_, I>) {
         let Some(number) = self.zombie.puppet.as_ref().map(|p| p.number) else { return };
         if !self.vars.stagger_back && self.vars.hit_reaction.is_empty() && self.vars.bump_type.is_empty() {

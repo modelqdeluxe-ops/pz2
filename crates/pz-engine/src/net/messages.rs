@@ -1,16 +1,19 @@
 //! What the computers of a game say to each other. The host's world is the
 //! one that counts; the others play in a copy of it.
 
+use super::animals::AnimalNow;
 use super::cars::{CarNow, Crash};
 use super::sky::{Clock, Sky, Thunder};
 use super::squares::SquareNow;
 use super::wire::{get_angle, put_angle, wire_enum, wire_struct, Bytes, Wire};
 use pz_anim::player::mirror::{Facing, TrackLook};
+use pz_characters::character::animal::hurt::AnimalAttack;
 use pz_characters::character::elsewhere::{Blow, Grab, Push};
+use pz_lua_api::live_animals::Asked;
 use pz_vehicles::elsewhere::Motion;
 
 /// Both ends must speak the same: it goes up with every change here.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The most a whole character, a chunk or a file may be, unpacked.
 pub const MOST: usize = 64 << 20;
@@ -158,6 +161,11 @@ wire_enum! {
         /// One that is told of and is not there.
         14 WhichCar { id: i16 },
         15 Crashes { crash: Crash },
+        /// An animal they have done something to, or put there.
+        16 Animal { now: AnimalNow },
+        /// One they have taken.
+        17 NoAnimal { id: i32 },
+        18 Asks { asked: Asked },
     }
 }
 
@@ -206,6 +214,13 @@ wire_enum! {
         /// Somebody was already sitting there.
         24 NoSeat {},
         25 Crashes { crash: Crash },
+        /// Packed, a list of [`super::animals::Arrival`]s. Where they are
+        /// and that they are gone comes with the zombies.
+        26 Animals { data: Bytes },
+        /// An animal has hit them.
+        27 Rammed { attack: AnimalAttack },
+        /// The tracks around them, packed.
+        28 Tracks { data: Bytes },
     }
 }
 
@@ -305,6 +320,19 @@ impl Wire for Grab {
     }
     fn get(from: &mut &[u8]) -> Option<Self> {
         Some(Option::<String>::get(from)?.map_or(Grab::Hold, Grab::Bite))
+    }
+}
+
+impl Wire for AnimalAttack {
+    fn put(&self, out: &mut Vec<u8>) {
+        (self.damage, self.from).put(out);
+        (self.knocks_down, self.lacerates).put(out);
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        let (damage, at) = Wire::get(from)?;
+        let (knocks_down, lacerates) = Wire::get(from)?;
+        // Who it was has another id there.
+        Some(AnimalAttack { damage, from: at, attacker: i32::MIN, knocks_down, lacerates })
     }
 }
 

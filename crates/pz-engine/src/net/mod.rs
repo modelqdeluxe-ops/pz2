@@ -5,6 +5,7 @@
 //! ([`guest::Guest`]). For every copy the players that are somewhere else
 //! are characters of the world ([`people`]) that their own copies move.
 
+pub mod animals;
 pub mod cars;
 pub mod guest;
 pub mod horde;

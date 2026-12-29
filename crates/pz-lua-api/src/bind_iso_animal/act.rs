@@ -840,7 +840,7 @@ pub(super) fn register(thread: &mut Thread, b: &ClassBuilder, data: &ClassBuilde
 }
 
 /// `setAttachedPlayer(chr)`: the leash changes hands.
-pub(super) fn leash(animal: &LuaGameCharacterRef, holder: Option<&LuaGameCharacterRef>) -> LuaResult<()> {
+pub(crate) fn leash(animal: &LuaGameCharacterRef, holder: Option<&LuaGameCharacterRef>) -> LuaResult<()> {
     let (id, before) = {
         let mut a = animal.try_borrow_mut().map_err(|_| busy())?;
         let id = a.id;

@@ -174,6 +174,99 @@ pub fn with_env<R>(
     })
 }
 
+/// `animal` comes to be as another copy of the game says it is (`new`), but
+/// for where it stands and what it was about to do. `rope` is who leads it,
+/// `lured` whom it follows for what they offer.
+pub fn becomes(
+    animal: &LuaGameCharacterRef,
+    new: NewAnimal,
+    rope: Option<&LuaGameCharacterRef>,
+    lured: Option<&LuaGameCharacterRef>,
+) -> LuaResult<()> {
+    {
+        let mut a = animal.try_borrow_mut().map_err(|_| borrowed("IsoAnimal"))?;
+        let mod_data = new.animal.mod_data.clone();
+        let (mut now, mut chr) = (new.animal, new.chr);
+        if let Some(f) = a.animal_fields_mut() {
+            let was = &mut f.animal;
+            // How it is, over what goes on inside it.
+            let (d, n) = (&mut was.data, &mut now.data);
+            d.breed = n.breed.take().or(d.breed.take());
+            (d.milk_qty, d.max_milk_actual, d.can_have_milk) = (n.milk_qty, n.max_milk_actual, n.can_have_milk);
+            (d.wool_qty, d.weight, d.age) = (n.wool_qty, n.weight, n.age);
+            (d.size, d.original_size) = (n.size, n.original_size);
+            (d.current_stage_nbr, d.current_stage) = (n.current_stage_nbr, n.current_stage.take());
+            (d.pregnant, d.pregnant_time, d.last_pregnancy_time) = (n.pregnant, n.pregnant_time, n.last_pregnancy_time);
+            (d.fertilized, d.fertilized_time, d.male_genome) = (n.fertilized, n.fertilized_time, n.male_genome.take());
+            (d.eggs_today, d.clutch_size) = (n.eggs_today, n.clutch_size);
+            (d.last_milk_timer, d.last_impregnate_time) = (n.last_milk_timer, n.last_impregnate_time);
+            (d.hutch_position, d.preferred_hutch_position) = (n.hutch_position, n.preferred_hutch_position);
+            let tied = d.attached_tree.map(|_| (d.attached_tree_x, d.attached_tree_y)).unwrap_or((i32::MAX, i32::MAX));
+            let tree = (now.attach_back_to_tree_x, now.attach_back_to_tree_y);
+            if tied != tree {
+                was.data_set_attached_tree(None, None);
+                (was.attach_back_to_tree_x, was.attach_back_to_tree_y) = tree;
+            }
+            if was.mother_id != now.attach_back_to_mother {
+                was.attach_back_to_mother = now.attach_back_to_mother;
+            }
+            was.custom_name = now.custom_name;
+            was.full_genome = now.full_genome;
+            was.genetic_disorder = now.genetic_disorder;
+            was.milk_removed = now.milk_removed;
+            was.stress_level = now.stress_level;
+            was.player_acceptance = now.player_acceptance;
+            (was.pet_timer, was.wild, was.item_id) = (now.pet_timer, now.wild, now.item_id);
+            if was.on_hook != now.on_hook {
+                was.on_hook = now.on_hook;
+                was.hook = None;
+                was.attach_back_to_hook_x = now.attach_back_to_hook_x;
+                was.attach_back_to_hook_y = now.attach_back_to_hook_y;
+                was.attach_back_to_hook_z = now.attach_back_to_hook_z;
+            }
+        }
+        (chr.x, chr.y, chr.z) = (a.vars.x, a.vars.y, a.vars.z);
+        chr.dir = a.vars.dir as i32;
+        a.load_mod_data(&mod_data).map_err(|e| LuaError::runtime(e.to_string()))?;
+        a.apply_animal_character_values(&shared_characters().borrow(), &chr);
+    }
+    crate::bind_iso_animal::leash(animal, rope)?;
+    follows(animal, lured)
+}
+
+/// `setAttachedPlayer`: who has its rope.
+pub fn holds(animal: &LuaGameCharacterRef, whom: Option<&LuaGameCharacterRef>) -> LuaResult<()> {
+    crate::bind_iso_animal::leash(animal, whom)
+}
+
+/// `luredBy`: whom it goes after for what they hold.
+pub fn follows(animal: &LuaGameCharacterRef, whom: Option<&LuaGameCharacterRef>) -> LuaResult<()> {
+    let to = whom.and_then(|w| w.try_borrow().ok()).map(|w| w.id);
+    let me = {
+        let mut a = animal.try_borrow_mut().map_err(|_| borrowed("IsoAnimal"))?;
+        let me = a.id;
+        let Some(f) = a.animal_fields_mut() else { return Ok(()) };
+        if f.lured_by == to {
+            return Ok(());
+        }
+        f.lured_by = to;
+        f.lured_start_timer = if to.is_some() { pz_core::random::next_range(100, 200) as f32 } else { -1.0 };
+        f.walk_to_char_luring = false;
+        me
+    };
+    for i in 0..4 {
+        for p in [crate::bind_players::player(i), crate::bind_players::other(i)].into_iter().flatten() {
+            let Ok(mut p) = p.try_borrow_mut() else { continue };
+            p.player.lured_animals.retain(|a| *a != me);
+            if to == Some(p.id) {
+                p.player.lured_animals.push(me);
+                p.player.luring_animals = true;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The saved form of an animal, as a hutch, a trailer or a hand keeps it.
 pub fn record(live: &LiveAnimals, new: &NewAnimal) -> LuaResult<IsoAnimal> {
     let ctx = crate::bind_character_sim::current_sim_context();

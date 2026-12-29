@@ -11,6 +11,7 @@ mod act;
 mod ask;
 pub(crate) mod carry;
 mod globals;
+pub(crate) mod relay;
 pub(crate) use globals::made;
 
 use std::any::Any;
@@ -118,7 +119,7 @@ fn animal_of(c: &NativeCall<'_>) -> LuaResult<LuaGameCharacterRef> {
     animal_char(c)
 }
 
-pub(crate) use act::take_from_world;
+pub(crate) use act::{leash, take_from_world};
 pub(crate) use ask::{full_name, trailer_size};
 
 /// Nobody holds the animal's rope any more, nor any tree.
@@ -160,7 +161,8 @@ fn call_global(thread: &mut Thread, name: &str, args: &[Value]) -> LuaResult<Val
 }
 
 fn player_by_id(id: i32) -> Option<LuaGameCharacterRef> {
-    (0..4).filter_map(crate::bind_players::player).find(|p| p.try_borrow().is_ok_and(|p| p.id == id))
+    let all = (0..4).filter_map(crate::bind_players::player).chain((0..4).filter_map(crate::bind_players::other));
+    all.into_iter().find(|p| p.try_borrow().is_ok_and(|p| p.id == id))
 }
 
 /// Runs `f` on the animal with the whole environment of the animal logic.
@@ -745,6 +747,7 @@ fn register_iso_animal(thread: &mut Thread) {
     act::register(thread, &b, &data);
     globals::register(thread, &b);
     carry::register(thread);
+    relay::register(thread, &b);
 }
 
 #[cfg(test)]

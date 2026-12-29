@@ -5,7 +5,7 @@
 
 use std::cell::Ref;
 
-use pz_characters::pz_animals::{Animal, AnimalClock};
+use pz_characters::pz_animals::{Animal, AnimalClock, NewAnimal};
 use pz_inventory::carried_animal::{CarriedAnimal, LiveAnimal};
 use pz_inventory::item::{InventoryItem, ItemKind};
 use pz_inventory::shared::ItemRef;
@@ -32,7 +32,7 @@ impl LiveAnimal for Carried {
 }
 
 /// `IsoAnimal.save` without what says which kind of object it is.
-pub(crate) fn saved_form(live: &LiveAnimals, animal: &LuaGameCharacterRef) -> LuaResult<Vec<u8>> {
+pub fn saved_form(live: &LiveAnimals, animal: &LuaGameCharacterRef) -> LuaResult<Vec<u8>> {
     let saved = settle::record(live, &settle::disembody(animal)?)?;
     let sim = crate::bind_character_sim::current_sim_context();
     let now = pz_characters::character::animal::CtxClock(&*sim).calendar_millis();
@@ -44,6 +44,11 @@ pub(crate) fn saved_form(live: &LiveAnimals, animal: &LuaGameCharacterRef) -> Lu
 /// The animal of [`saved_form`]. The game writes the kind of object before
 /// it in some places: with or without, it is found.
 pub(crate) fn from_saved_form(live: &LiveAnimals, bytes: &[u8]) -> LuaResult<Option<LuaGameCharacterRef>> {
+    read_form(live, bytes)?.map(|new| settle::embody(live, new, live.next_id())).transpose()
+}
+
+/// The same before it is a character.
+pub fn read_form(live: &LiveAnimals, bytes: &[u8]) -> LuaResult<Option<NewAnimal>> {
     for skip in [0, 2] {
         let Some(body) = bytes.get(skip..) else { break };
         let read = settle::with_env(live, live.next_id(), None, |env| {
@@ -52,7 +57,7 @@ pub(crate) fn from_saved_form(live: &LiveAnimals, bytes: &[u8]) -> LuaResult<Opt
             Ok::<_, pz_characters::pz_animals::java::JavaException>(known.then_some(new))
         })?;
         if let Some(Ok(Some(new))) = read {
-            return settle::embody(live, new, live.next_id()).map(Some);
+            return Ok(Some(new));
         }
     }
     Ok(None)

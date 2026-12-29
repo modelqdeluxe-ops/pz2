@@ -651,10 +651,10 @@ fn smashed(t: &mut Thread, v: &VehicleRef, side: &str) -> LuaResult<VehicleRef> 
     v.permanently_remove();
     let wreck = BaseVehicle::new();
     wreck.set_script_name(&kind);
-    wreck.set_script(&kind);
+    vlua::with_thread(t, || wreck.set_script(&kind));
     wreck.set_skin_index(skin);
     pz_vehicles::spawn::like(&wreck, v);
-    crate::bind_spawn_debugger::enters(&wreck, true);
+    crate::bind_spawn_debugger::enters(t, &wreck, true);
     let value = vlua::vehicle_value(&wreck);
     crate::item_tooltip::chr::call_or(t, &value, "setGeneralPartCondition", &[Value::from(0.5), Value::from(60.0)], Value::Nil)?;
     if let Some(engine) = wreck.part_by_id("Engine") {

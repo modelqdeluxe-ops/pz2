@@ -12,6 +12,7 @@ use pz_inventory::moddata::ItemModData;
 use pz_inventory::shared::{ContainerRef, ItemRef};
 use pz_inventory::lua_table::{LuaKey, LuaTable, LuaValue};
 use pz_kahlua::{TableRef, Value};
+use pz_lua_api::bind_character_sim::LuaGameCharacter;
 use pz_world::chunk::IsoGridSquare;
 use pz_world::objects::{IsoObject, ItemContainer, ObjectKind};
 use pz_inventory::SavedItem;
@@ -371,6 +372,41 @@ pub(super) fn square(sq: &IsoGridSquare, sprites: &IsoSpriteManager) -> (u64, Id
     }
     put(&mut h, bodies);
     (h.finish(), ids)
+}
+
+/// How an animal is, without where it is or what it is about. What it feels
+/// and what grows on it goes in steps.
+pub(super) fn animal(a: &LuaGameCharacter) -> u64 {
+    let mut h = FxHasher::default();
+    let h = &mut h;
+    let Some(f) = a.animal_fields() else { return 0 };
+    let (an, d) = (&f.animal, &f.animal.data);
+    put(h, (an.animal_type.as_deref(), d.breed.as_ref().and_then(|b| b.name.as_deref()), an.custom_name.as_deref()));
+    put(h, a.descriptor.as_ref().is_some_and(|d| d.borrow().is_female()));
+    put(h, (d.can_have_milk, d.pregnant, d.fertilized, d.age, an.milk_removed, an.wild, an.on_hook, an.item_id));
+    put(h, (an.pet_timer > 0.0, an.mother_id, an.genetic_disorder.len(), an.full_genome.len()));
+    put(h, (d.attached_player.is_some(), d.attached_player.and_then(pz_lua_api::live_animals::view::character_id), f.lured_by));
+    let tied = d.attached_tree.is_some().then_some((d.attached_tree_x, d.attached_tree_y));
+    put(h, tied.unwrap_or((an.attach_back_to_tree_x, an.attach_back_to_tree_y)));
+    put(h, a.path.vehicle);
+    steps(h, a.health, 0.02);
+    steps(h, a.stats.get(&f.hunger), 0.1);
+    steps(h, a.stats.get(&f.thirst), 0.1);
+    steps(h, an.stress_level, 5.0);
+    steps(h, d.milk_qty, 0.5);
+    steps(h, d.wool_qty, 0.5);
+    steps(h, d.size, 0.02);
+    steps(h, d.weight.max(0.1).ln(), 0.05);
+    let mut trusts = 0u64;
+    for (who, much) in &an.player_acceptance {
+        let mut one = FxHasher::default();
+        put(&mut one, who);
+        steps(&mut one, *much, 5.0);
+        trusts = trusts.wrapping_add(one.finish());
+    }
+    put(h, trusts);
+    put(h, a.saved_mod_data().ok().flatten().as_ref().map_or(0, saved_table));
+    h.finish()
 }
 
 /// A part of a car: what it is like and what is in it. What wears out or

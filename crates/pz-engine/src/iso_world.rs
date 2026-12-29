@@ -215,6 +215,8 @@ pub struct IsoWorld {
     pub(crate) complete: rustc_hash::FxHashSet<(i32, i32)>,
     /// The squares that somebody has in another copy of the game.
     pub(crate) cars: crate::net::cars::Cars,
+    /// The animals of a shared world, for a guest.
+    pub(crate) herd: crate::net::animals::Herd,
     pub(crate) watch: crate::net::squares::Watch,
     /// Who plays on other computers.
     pub(crate) others: crate::net::people::Others,
@@ -447,6 +449,7 @@ impl IsoWorld {
             unfilled: Default::default(),
             complete: Default::default(),
             cars: Default::default(),
+            herd: Default::default(),
             watch: Default::default(),
             others: Default::default(),
             hot_saved: HotSaved::default(),

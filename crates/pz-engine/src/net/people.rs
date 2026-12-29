@@ -163,6 +163,8 @@ impl IsoWorld {
         self.others.0[place] = None;
         if let Some(chr) = bind_players::other(place) {
             super::cars::out(&chr);
+            let id = chr.borrow().id;
+            self.lets_animals_go(id);
         }
         bind_players::set_other(place, None);
         if !super::is_guest() && self.streamer.as_ref().is_some_and(|s| s.num_players() > place && place > 0) {
@@ -205,6 +207,10 @@ impl IsoWorld {
                 let old = old.borrow();
                 c.id = old.id;
                 c.turn.alpha = old.turn.alpha;
+                // Whose ropes it has.
+                c.player.attached_animals = old.player.attached_animals.clone();
+                c.player.lured_animals = old.player.lured_animals.clone();
+                c.player.luring_animals = old.player.luring_animals;
             }
         }
         let new = self.others.0[place].get_or_insert_with(|| {

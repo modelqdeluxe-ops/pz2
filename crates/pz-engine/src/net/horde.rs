@@ -6,17 +6,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use pz_anim::player::mirror::TrackLook;
+use pz_characters::character::animal::hurt::AnimalAttack;
 use pz_characters::character::elsewhere::{Blow, Grab, Puppet, Push, Whereabouts, DOING, VOICES};
 use pz_characters::character::state::{StateCx, StateWorld};
 use pz_characters::character::zombie::ZombieSpawn;
 use pz_characters::character::{GameCharacter, SimEvent};
 use pz_inventory::io::{Reader, Writer};
 use pz_inventory::visual::{HumanVisual, ItemVisual};
-use pz_lua_api::bind_character_sim::LuaGameCharacter;
+use pz_lua_api::bind_character_sim::{LuaGameCharacter, LuaGameCharacterRef};
 use pz_lua_api::bind_characters::LuaItem;
 use pz_lua_api::{bind_players, LuaManager};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::animals::Arrival;
 use super::messages::{Noise, ToGuest, DATAGRAM};
 use super::wire::{get_angle, put_angle, wire_struct, Bytes, Wire};
 use crate::iso_world::IsoWorld;
@@ -32,6 +34,8 @@ pub(crate) enum Deed {
     Grab { who: i32, zombie: i32, how: Grab },
     /// The player `who` has killed one with a car.
     Kill { who: i32 },
+    /// An animal has hit the player `who`.
+    Ram { who: i32, attack: AnimalAttack },
 }
 
 thread_local! {
@@ -44,6 +48,10 @@ pub(super) fn deeds() -> Vec<Deed> {
 
 pub(crate) fn kills(who: i32) {
     DEEDS.with(|d| d.borrow_mut().push(Deed::Kill { who }));
+}
+
+pub(crate) fn rams(who: i32, attack: AnimalAttack) {
+    DEEDS.with(|d| d.borrow_mut().push(Deed::Ram { who, attack }));
 }
 
 /// Keeps `e` for the others if it is for them.
@@ -203,6 +211,9 @@ fn gestures_mark(player: &pz_anim::AnimationPlayer) -> u64 {
 /// Tells when somebody who looks at `z` would see another body.
 fn looks_mark(z: &LuaGameCharacter) -> u64 {
     use std::hash::{Hash, Hasher};
+    if z.is_animal() {
+        return super::marks::animal(z);
+    }
     let mut h = rustc_hash::FxHasher::default();
     (z.zombie.item_visuals.len(), z.zombie.attached_items.len(), z.health.to_bits()).hash(&mut h);
     h.finish()
@@ -248,8 +259,16 @@ impl Flock {
         self.shown.get(&id).map(|s| s.number)
     }
 
+    /// The guest itself has made the animal `id` look like this.
+    pub fn knows(&mut self, id: i32, looks: u64) {
+        if let Some(s) = self.shown.get_mut(&id) {
+            s.looks = looks;
+        }
+    }
+
     fn free_number(&mut self) -> u16 {
-        while self.ids.contains_key(&self.next) {
+        // The last is that of those without one.
+        while self.next == u16::MAX || self.ids.contains_key(&self.next) {
             self.next = self.next.wrapping_add(1);
         }
         let number = self.next;
@@ -278,9 +297,15 @@ impl Flock {
         let mut gestures: Vec<(u16, Vec<TrackLook>)> = Vec::new();
         let mut gestured = 0;
         let mut changed: Vec<Newcomer> = Vec::new();
-        for (i, z) in world.zombies.iter().enumerate() {
+        let live = world.live_animals();
+        let animals = live.as_ref().map(|l| l.list()).unwrap_or_default();
+        let lent: Vec<_> = animals.iter().filter_map(|a| Some((a, a.try_borrow().ok()?))).collect();
+        let zombies = world.zombies.iter().map(|z| (None, &**z)).filter(|(_, z)| z.is_zombie());
+        let all: Vec<(Option<&LuaGameCharacterRef>, &LuaGameCharacter)> = zombies.chain(lent.iter().map(|(a, z)| (Some(*a), &**z))).collect();
+        let mut arrivals: Vec<Arrival> = Vec::new();
+        for (i, (animal, z)) in all.iter().enumerate() {
             let square = (z.vars.x.floor() as i32, z.vars.y.floor() as i32);
-            if !z.is_zombie() || !has.contains(&(square.0.div_euclid(width), square.1.div_euclid(width))) {
+            if !has.contains(&(square.0.div_euclid(width), square.1.div_euclid(width))) {
                 continue;
             }
             let away = (z.vars.x - at.0).hypot(z.vars.y - at.1);
@@ -303,7 +328,10 @@ impl Flock {
             let looks = looks_mark(z);
             if looks != shown.looks {
                 shown.looks = looks;
-                changed.extend(newcomer(shown.number, z, is, player.looks()));
+                match (animal, &live) {
+                    (Some(a), Some(live)) => arrivals.extend(super::animals::arrival(live, a, (shown.number, is, player.looks()), &place)),
+                    _ => changed.extend(newcomer(shown.number, z, is, player.looks())),
+                }
                 continue;
             }
             let mark = gestures_mark(player);
@@ -336,13 +364,21 @@ impl Flock {
                 new.truncate(NEW);
             }
             for (_, i) in new {
-                let z = &world.zombies[i];
+                let (animal, z) = all[i];
                 // Until it has a model it is not dressed either.
                 let Some((player, _)) = models.animation(z.id) else { continue };
                 let is = z.whereabouts(player.facing().angle, place);
                 let number = self.free_number();
-                let Some(n) = newcomer(number, z, is, player.looks()) else { continue };
-                changed.push(n);
+                match (animal, &live) {
+                    (Some(a), Some(live)) => {
+                        let Some(a) = super::animals::arrival(live, a, (number, is, player.looks()), &place) else { continue };
+                        arrivals.push(a);
+                    }
+                    _ => {
+                        let Some(n) = newcomer(number, z, is, player.looks()) else { continue };
+                        changed.push(n);
+                    }
+                }
                 self.ids.insert(number, z.id);
                 let shown = Shown { number, told: beat, is, gestures: gestures_mark(player), gestured: beat, looks: looks_mark(z), here: true };
                 self.shown.insert(z.id, shown);
@@ -350,6 +386,9 @@ impl Flock {
         }
         if !changed.is_empty() {
             out.sure.push(ToGuest::Zombies { data: Bytes::packed(&changed.to_bytes()) });
+        }
+        if !arrivals.is_empty() {
+            out.sure.push(ToGuest::Animals { data: Bytes::packed(&arrivals.to_bytes()) });
         }
         for some in moves.chunks(DATAGRAM / MOVE * MOVE) {
             out.now.push(ToGuest::Moves { turn: beat, base, list: Bytes(some.to_vec()) });
@@ -396,6 +435,7 @@ impl IsoWorld {
         let sm = pz_lua_api::bind_registry::shared_script_manager();
         let chars = pz_lua_api::bind_characters::shared_characters();
         let players: Vec<_> = super::people::everyone().into_iter().flatten().collect();
+        let prey = self.lend_prey();
         let lent = self.lend_players(&players);
         let IsoWorld { sprites, states_runtime, models, floor_world, zombies, pathfind, .. } = self;
         let done = sprites.as_mut().and_then(|sprites| {
@@ -405,6 +445,7 @@ impl IsoWorld {
             })
         });
         self.return_players(&players, lent);
+        self.return_prey(prey);
         done
     }
 
@@ -435,7 +476,10 @@ impl IsoWorld {
         let died = died_since(&sim, 0);
         super::trace(|| format!("golpe a {id} {blow:?}: {done:?}"));
         self.fire_sim_events(lua, Some(&player), &sim);
-        if died {
+        let is_animal = self.live_animals().is_some_and(|l| l.by_id(id).is_some());
+        if died && is_animal {
+            self.animals_become_corpses(lua, &sim, vec![id]);
+        } else if died {
             if let Err(e) = self.zombies_become_corpses(lua, &sim, vec![id]) {
                 self.log_update_error(format!("El zombi {id}: {e:?}"));
             }
@@ -553,8 +597,8 @@ impl IsoWorld {
         if heard.moves.is_empty() && heard.gestures.is_empty() {
             return;
         }
-        for z in self.zombies.iter_mut() {
-            let Some(p) = z.zombie.puppet.as_mut() else { continue };
+        let mut hears = |z: &mut LuaGameCharacter| {
+            let Some(p) = z.zombie.puppet.as_mut() else { return };
             if let Some((turn, is)) = heard.moves.remove(&p.number) {
                 if turn >= p.turn {
                     p.turn = turn;
@@ -564,6 +608,12 @@ impl IsoWorld {
             if let Some(tracks) = heard.gestures.remove(&p.number) {
                 p.tracks = tracks;
                 p.new = true;
+            }
+        };
+        self.zombies.iter_mut().for_each(|z| hears(z));
+        for a in self.live_animals().map(|l| l.list()).unwrap_or_default() {
+            if let Ok(mut a) = a.try_borrow_mut() {
+                hears(&mut a);
             }
         }
         // What is left is of some that are not here.

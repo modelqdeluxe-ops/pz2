@@ -54,13 +54,13 @@ impl Stage<'_> {
                     return Ok(None);
                 }
                 v.set_script_name(script);
-                v.set_script(script);
+                pz_vehicles::lua::with_thread(self.t, || v.set_script(script));
                 if let Some(skin) = car.skin {
                     v.set_skin_index(skin);
                 }
             }
             None => {
-                if !kind.as_ref().is_some_and(|kind| spawn::randomize_model(&v, kind)) {
+                if !kind.as_ref().is_some_and(|kind| pz_vehicles::lua::with_thread(self.t, || spawn::randomize_model(&v, kind))) {
                     return Ok(None);
                 }
             }
@@ -69,7 +69,7 @@ impl Stage<'_> {
             v.st_mut().do_color = false;
         }
         spawn::lay(&v, (x, y, z), direction, car.on_its_roof);
-        if !crate::bind_spawn_debugger::enters(&v, car.crashed || car.on_its_roof) {
+        if !crate::bind_spawn_debugger::enters(self.t, &v, car.crashed || car.on_its_roof) {
             return Ok(None);
         }
         self.worn(&v, 0.2)?;
@@ -123,10 +123,10 @@ impl Stage<'_> {
         let Some(kind) = car.kind.filter(|k| pz_vehicles::vehicle::find_vehicle_script(k).is_some()) else { return Ok(None) };
         let v = BaseVehicle::new();
         v.set_script_name(kind);
-        v.set_script(kind);
+        pz_vehicles::lua::with_thread(self.t, || v.set_script(kind));
         v.st_mut().key_spawned = 1;
         spawn::lay(&v, (x as f32 + 0.5, y as f32 + 0.5, z as f32), float(0.0, std::f32::consts::TAU), false);
-        if !crate::bind_spawn_debugger::enters(&v, car.crashed) {
+        if !crate::bind_spawn_debugger::enters(self.t, &v, car.crashed) {
             return Ok(None);
         }
         self.worn(&v, 0.3)?;

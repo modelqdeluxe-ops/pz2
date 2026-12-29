@@ -256,7 +256,19 @@ impl Guest {
                         None => eprintln!("Unos zombis de quien hospeda no se entienden"),
                     }
                 }
-                ToGuest::NoZombie { list } => world.no_puppets(&list),
+                ToGuest::NoZombie { list } => {
+                    world.no_puppets(&list);
+                    world.no_animals(&list);
+                }
+                ToGuest::Animals { data } => {
+                    let person = |place: u8| super::people::everyone()[*seats.get(usize::from(place))?].clone();
+                    match data.unpacked(MOST).and_then(|b| Vec::<super::animals::Arrival>::from_bytes(&b)) {
+                        Some(list) => world.animals_come(list, &person),
+                        None => eprintln!("Unos animales de quien hospeda no se entienden"),
+                    }
+                }
+                ToGuest::Rammed { attack } => world.rammed(attack),
+                ToGuest::Tracks { data } => world.tracks_are(&data),
                 ToGuest::Moves { turn, base, list } => self.heard.moves(turn, base, &list.0),
                 ToGuest::Gestures { data } => self.heard.gestures(&data),
                 ToGuest::Grab { zombie, how } => world.grabbed(lua, zombie, &how),
@@ -345,8 +357,23 @@ impl Guest {
             match deed {
                 super::horde::Deed::Blow(blow) => self.say(Way::Sure, &ToHost::Struck { blow }),
                 super::horde::Deed::Push(push) => self.say(Way::Sure, &ToHost::Pushed { push }),
-                super::horde::Deed::Grab { .. } | super::horde::Deed::Kill { .. } => {}
+                super::horde::Deed::Grab { .. } | super::horde::Deed::Kill { .. } | super::horde::Deed::Ram { .. } => {}
             }
+        }
+        let place = |id: i32| {
+            let seat = super::people::everyone().iter().position(|p| p.as_ref().is_some_and(|p| p.borrow().id == id))?;
+            Some(self.seat_of(seat as u8) as u8)
+        };
+        let (changed, gone) = world.animals_to_tell(&place);
+        for now in changed {
+            self.say(Way::Sure, &ToHost::Animal { now });
+        }
+        for id in gone {
+            self.say(Way::Sure, &ToHost::NoAnimal { id });
+        }
+        for asked in pz_lua_api::live_animals::orders_for_the_host() {
+            let asked = asked.with_people(|p| self.seat_of(p) as u8);
+            self.say(Way::Sure, &ToHost::Asks { asked });
         }
         for now in world.changed_squares(&super::people::where_we_are()) {
             self.say(Way::Long, &ToHost::Square { now });

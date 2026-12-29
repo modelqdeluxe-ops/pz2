@@ -428,7 +428,8 @@ impl IsoWorld {
             let head = r.bool().and_then(|_| r.i8());
             head.and_then(|_| saved::BaseVehicle::load(&mut r, WORLD_VERSION, (32.0 * scale, 96.0 * scale), ctx.items)).map_err(|e| e.0)
         });
-        done.unwrap_or_else(|| Err("no hay mapa".into()))
+        // Of its animals the messages about them tell.
+        done.unwrap_or_else(|| Err("no hay mapa".into())).map(|v| saved::BaseVehicle { animals: vec![0], ..v })
     }
 
     /// A car is what another copy says. Gives what they took from it that

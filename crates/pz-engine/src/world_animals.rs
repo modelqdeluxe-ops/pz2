@@ -113,7 +113,7 @@ impl IsoWorld {
     }
 
     /// Runs `f` with the population; the herds it lets go of come to life.
-    fn with_herds<R>(
+    pub(crate) fn with_herds<R>(
         &mut self,
         sim: &FrameSim,
         f: impl FnOnce(&mut AnimalPopulation<PopAnimal>, &mut PopCx<'_, PopAnimal>) -> R,
@@ -207,7 +207,8 @@ impl IsoWorld {
 
     /// `AnimalPopulationManager.addChunkToWorld(chunk)`.
     pub(crate) fn animals_chunk_added(&mut self, wx: i32, wy: i32) {
-        if self.animals.is_none() {
+        // Those of somebody else's world are told of one by one.
+        if self.animals.is_none() || crate::net::is_guest() {
             return;
         }
         let added = self.with_herds(&FrameSim::capture(), |pop, cx| pop.add_chunk_to_world(wx, wy, false, cx));
@@ -219,6 +220,9 @@ impl IsoWorld {
     /// `AnimalPopulationManager.removeChunkFromWorld(chunk)`: the animals
     /// on it go back to the population.
     pub(crate) fn animals_chunk_removed(&mut self, wx: i32, wy: i32) {
+        if crate::net::is_guest() {
+            return;
+        }
         let Some(wa) = self.animals.as_mut() else { return };
         if !wa.population.remove_chunk_from_world_begin(wx, wy) {
             return;
@@ -239,7 +243,7 @@ impl IsoWorld {
     /// The animals that followed their trail where nothing is loaded.
     fn animals_walk_off(&mut self, live: &LiveAnimals) {
         let gone = live.walked_off.take();
-        if !gone.is_empty() {
+        if !gone.is_empty() && !crate::net::is_guest() {
             self.animals_join_the_herds(gone.into_iter().filter_map(|id| live.by_id(id)).collect());
         }
     }
@@ -267,6 +271,9 @@ impl IsoWorld {
 
     /// `AnimalPopulationManager.save()`: the live animals and the herds.
     pub(crate) fn save_animals(&mut self, sim: &FrameSim) {
+        if crate::net::is_guest() {
+            return;
+        }
         let Some(wa) = self.animals.as_ref() else { return };
         let (mut ids, mut reals, mut errors) = (Vec::new(), Vec::new(), Vec::new());
         // What a trailer holds is saved with the trailer.

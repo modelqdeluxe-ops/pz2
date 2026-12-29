@@ -84,7 +84,8 @@ pub fn update(live: &LiveAnimals, players: &[(f32, f32)]) {
     drop(voices);
     for (name, at, calls) in now {
         crate::bind_audio::sound_system().borrow_mut().play_world_clip(&name, at, true);
-        if let Some(noise) = calls {
+        // It is heard by the zombies where it lives.
+        if let Some(noise) = calls.filter(|_| !crate::shared_world::is_guest()) {
             if let Err(e) = crate::bind_zombie::register_world_sound(noise, crate::bind_zombie::NoiseKind::Once) {
                 eprintln!("The noise of an animal: {e}");
             }
