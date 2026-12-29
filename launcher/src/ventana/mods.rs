@@ -57,6 +57,11 @@ impl Mods {
         self.activos.mods.iter().filter(|a| self.hay.values().flatten().any(|m| m.id == **a)).count()
     }
 
+    /// Los encendidos, como los lee el motor.
+    pub fn activos(&self) -> &[String] {
+        &self.activos.mods
+    }
+
     fn activo(&self, articulo: u64) -> bool {
         self.hay.get(&articulo).is_some_and(|l| l.iter().any(|m| self.activos.mods.contains(&m.id)))
     }
@@ -137,7 +142,7 @@ impl Launcher {
         cx.notify();
     }
 
-    fn fila_de_mod(&self, id: u64, nombre: SharedString, que_hace: SharedString, mb: Option<u32>, cx: &mut Context<Self>) -> Div {
+    fn tarjeta_de_mod(&self, id: u64, nombre: SharedString, que_hace: SharedString, mb: Option<u32>, cx: &mut Context<Self>) -> Div {
         let m = &self.mods;
         let instalado = m.hay.contains_key(&id);
         let parado = matches!(self.estado, Juego::Parado);
@@ -150,81 +155,92 @@ impl Launcher {
             .filter_map(|n| catalogo::de(*n).map(|f| f.nombre))
             .collect();
         let nota = if !falta.is_empty() {
-            Some((0xffb3a8, format!("Le falta: {}", falta.join(", "))))
-        } else if !instalado && !necesita.is_empty() {
-            Some((TENUE, format!("Se instala con: {}", necesita.join(", "))))
+            // Por su nombre, si está en la lista; si no, como lo llama el mod.
+            let cuales = if necesita.is_empty() { falta.join(", ") } else { necesita.join(", ") };
+            Some((SOBRE_ROJO, format!("Necesita {cuales}")))
         } else {
             None
         };
-        let mandos = div().flex().flex_none().items_center().gap(px(8.));
-        let mandos = match (instalado, bajando) {
+        let encendido = instalado && m.activo(id);
+        let mando = match (instalado, bajando) {
             (_, Some(d)) => {
                 let ahora = matches!(&d.paso, Paso::Bajando { ahora: Some(a), .. } if *a == id);
-                mandos.child(texto(14., FontWeight::MEDIUM, if ahora { VERDE } else { TENUE }).child(if ahora { "Bajando…" } else { "En la cola" }))
+                div().flex_none().child(if ahora { sello("Bajando", VERDE) } else { sello("En la cola", TENUE) })
             }
-            (true, None) => {
-                let si = m.activo(id);
-                let segura = m.por_quitar == Some(id);
-                let tono = if segura { Tono::Peligro } else { Tono::Normal };
-                mandos
-                    .when(m.nuevos.contains(&id), |d| {
-                        d.child(
-                            boton(("al-dia", id as usize), Tono::Normal, 32.)
-                                .child("Actualizar")
-                                .on_click(cx.listener(move |yo, _, _, cx| yo.bajar_mods(vec![id], cx))),
-                        )
-                    })
-                    .when(taller::es_mio(id) && parado, |d| {
-                        d.child(
-                            boton(("quitar", id as usize), tono, 32.)
-                                .child(if segura { "¿Seguro?" } else { "Quitar" })
-                                .on_click(cx.listener(move |yo, _, _, cx| yo.quitar_mod(id, cx))),
-                        )
-                    })
-                    .child(interruptor(("mod", id as usize), si).when(!parado, |d| d.opacity(0.4).cursor_default()).when(parado, |d| {
-                        d.on_click(cx.listener(move |yo, _, _, cx| {
-                            yo.cambiar_mod(id, !si);
-                            cx.notify();
-                        }))
-                    }))
-            }
-            (false, None) => mandos.child(
+            (true, None) => div().flex_none().child(interruptor(("mod", id as usize), encendido).when(!parado, |d| d.opacity(0.4).cursor_default()).when(parado, |d| {
+                d.on_click(cx.listener(move |yo, _, _, cx| {
+                    yo.cambiar_mod(id, !encendido);
+                    cx.notify();
+                }))
+            })),
+            (false, None) => div().flex_none().child(
                 con_icono(boton(("instalar", id as usize), Tono::Normal, 34.), "bajar", Tono::Normal, "Instalar")
                     .when(m.descarga.is_some(), |d| d.opacity(0.4).cursor_default())
                     .when(m.descarga.is_none(), |d| d.on_click(cx.listener(move |yo, _, _, cx| yo.bajar_mods(yo.con_lo_que_falta(&[id]), cx)))),
             ),
         };
-        div()
+        let segura = m.por_quitar == Some(id);
+        let pie = div()
             .flex()
             .items_center()
-            .gap(px(20.))
-            .py(px(12.))
-            .border_b_1()
-            .border_color(ca(TINTA, 0.08))
+            .gap(px(14.))
+            .pt(px(4.))
+            .children(mb.map(|n| texto(13., FontWeight::MEDIUM, TENUE).child(format!("{n} MB"))))
+            .child(
+                div()
+                    .id(("en-steam", id as usize))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .cursor_pointer()
+                    .child(texto(13., FontWeight::MEDIUM, SUAVE).hover(|s| s.text_color(c(VERDE))).child("Ver en Steam"))
+                    .child(icono("externo", 12., TENUE))
+                    .on_click(move |_, _, cx| cx.open_url(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"))),
+            )
+            .child(div().flex_1())
+            .when(instalado && bajando.is_none() && !falta.is_empty() && !necesita.is_empty() && m.descarga.is_none(), |d| {
+                d.child(
+                    boton(("lo-que-falta", id as usize), Tono::Principal, 30.)
+                        .child("Añadirlo")
+                        .on_click(cx.listener(move |yo, _, _, cx| yo.bajar_mods(yo.con_lo_que_falta(&[id]), cx))),
+                )
+            })
+            .when(instalado && bajando.is_none() && m.nuevos.contains(&id), |d| {
+                d.child(
+                    boton(("al-dia", id as usize), Tono::Normal, 30.)
+                        .child("Actualizar")
+                        .on_click(cx.listener(move |yo, _, _, cx| yo.bajar_mods(vec![id], cx))),
+                )
+            })
+            .when(instalado && bajando.is_none() && taller::es_mio(id) && parado, |d| {
+                d.child(
+                    boton(("quitar", id as usize), if segura { Tono::Peligro } else { Tono::Normal }, 30.)
+                        .px(px(9.))
+                        .child(icono("papelera", 14., if segura { SOBRE_ROJO } else { TENUE }))
+                        .when(segura, |d| d.child("¿Quitarlo?"))
+                        .on_click(cx.listener(move |yo, _, _, cx| yo.quitar_mod(id, cx))),
+                )
+            });
+        panel()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap(px(8.))
+            .p(px(18.))
+            .when(encendido, |d| d.border_color(ca(VERDE, 0.32)))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(texto(16., FontWeight::SEMIBOLD, TINTA).child(nombre))
-                            .children(mb.map(|n| texto(13., FontWeight::NORMAL, TENUE).child(format!("{n} MB")))),
-                    )
-                    .child(texto(14., FontWeight::NORMAL, TENUE).line_height(px(19.)).child(que_hace))
-                    .children(nota.map(|(color, n)| texto(13.5, FontWeight::MEDIUM, color).child(n))),
+                    .items_center()
+                    .h(px(34.))
+                    .gap(px(12.))
+                    .child(titular(16.).font_weight(FontWeight::SEMIBOLD).flex_1().min_w_0().truncate().child(nombre))
+                    .child(mando),
             )
-            .child(
-                boton(("en-steam", id as usize), Tono::Normal, 32.)
-                    .child("Ver en Steam")
-                    .on_click(move |_, _, cx| cx.open_url(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"))),
-            )
-            .child(mandos)
+            .child(texto(13.5, FontWeight::NORMAL, SUAVE).line_height(px(20.)).child(que_hace))
+            .children(nota.map(|(color, n)| texto(13., FontWeight::MEDIUM, color).line_height(px(18.)).child(n)))
+            .child(div().flex_1())
+            .child(pie)
     }
 
     /// Lo pedido y lo que necesita, sin lo que ya está.
@@ -235,7 +251,6 @@ impl Launcher {
     fn cabecera_de_mods(&self, cx: &mut Context<Self>) -> Div {
         let m = &self.mods;
         let faltan = m.sin_instalar();
-        let caja = div().flex().flex_col().gap(px(14.)).p(px(20.)).rounded(px(8.)).bg(c(PANEL));
         if let Some(d) = &m.descarga {
             let (dice, parte) = match &d.paso {
                 Paso::Bajando { hechos, total, ahora } => (
@@ -245,16 +260,16 @@ impl Launcher {
                     },
                     *hechos as f32 / (*total).max(1) as f32,
                 ),
-                _ => ("Preparando la herramienta de Steam. La primera vez tarda un minuto.".to_string(), 0.),
+                _ => ("Conectando con Steam. La primera vez tarda un minuto.".to_string(), 0.),
             };
-            return caja
-                .child(texto(17., FontWeight::SEMIBOLD, TINTA).child("Instalando mods"))
+            return panel()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .p(px(22.))
+                .child(titular(19.).child("Instalando mods"))
                 .child(parrafo(dice))
-                .child(
-                    div().h(px(6.)).w_full().rounded_full().bg(ca(0x000000, 0.4)).child(
-                        div().h_full().w(gpui::relative(parte.clamp(0.02, 1.))).rounded_full().bg(c(VERDE)),
-                    ),
-                )
+                .child(progreso(parte))
                 .child(div().flex().child(boton("parar-mods", Tono::Normal, 38.).child("Parar").on_click(cx.listener(|yo, _, _, _| {
                     if let Some(d) = &yo.mods.descarga {
                         d.descarga.parar();
@@ -273,7 +288,7 @@ impl Launcher {
                         boton("instalar-todos", Tono::Principal, 40.),
                         "bajar",
                         Tono::Principal,
-                        if m.hay.is_empty() { format!("Instalar todos ({peso})") } else { format!("Instalar los {} que faltan ({peso})", faltan.len()) },
+                        format!("Instalar todos · {peso}"),
                     )
                     .on_click(cx.listener(|yo, _, _, cx| {
                         let ids = yo.con_lo_que_falta(&yo.mods.sin_instalar());
@@ -284,7 +299,7 @@ impl Launcher {
             .when(!m.nuevos.is_empty(), |d| {
                 d.child(
                     boton("poner-al-dia", Tono::Normal, 40.)
-                        .child(format!("Actualizar {}", m.nuevos.len()))
+                        .child("Actualizar los que tienes")
                         .on_click(cx.listener(|yo, _, _, cx| yo.bajar_mods(yo.mods.nuevos.clone(), cx))),
                 )
             })
@@ -302,16 +317,7 @@ impl Launcher {
                     cx.notify();
                 })))
             });
-        caja.child(texto(17., FontWeight::SEMIBOLD, TINTA).child(match (m.hay.len(), m.cuantos()) {
-            (0, _) => "Todavía no hay mods instalados".to_string(),
-            (n, 0) => format!("{n} instalados, todos apagados"),
-            (n, a) => format!("{n} instalados, {a} encendidos"),
-        }))
-        .child(parrafo(
-            "Se bajan del Workshop de Steam, de la página de cada autor. Los encendidos valen para las partidas nuevas; \
-             a una que ya tengas se los pones en «Partidas».",
-        ))
-        .child(botones)
+        botones
     }
 
     pub(super) fn pagina_mods(&self, cx: &mut Context<Self>) -> Div {
@@ -327,29 +333,37 @@ impl Launcher {
                     cx.notify();
                 }))
             }));
-        let seccion = |titulo: &'static str| texto(19., FontWeight::BOLD, TINTA).pt(px(22.)).pb(px(4.)).child(titulo);
-        let mut lista = div().flex().flex_col();
+        let seccion = |titulo: &'static str| div().pt(px(12.)).child(espaciado(titulo, 12., 1.8, LETRA, VERDE));
+        let rejilla = || div().grid().grid_cols(2).gap(px(14.));
+        let mut lista = div().flex().flex_col().gap(px(14.));
         for (g, titulo) in Grupo::TODOS {
             if m.grupo.is_some_and(|x| x != g) {
                 continue;
             }
-            lista = lista.child(seccion(titulo));
+            let mut suyos = rejilla();
             for f in catalogo::TODOS.iter().filter(|f| f.grupo == g) {
                 let Ficha { id, nombre, que_hace, mb, .. } = *f;
-                lista = lista.child(self.fila_de_mod(id, nombre.into(), que_hace.into(), Some(mb), cx));
+                suyos = suyos.child(self.tarjeta_de_mod(id, nombre.into(), que_hace.into(), Some(mb), cx));
             }
+            lista = lista.child(seccion(titulo)).child(suyos);
         }
         // Lo que el jugador tenga por su cuenta en Steam.
         let otros: Vec<u64> = m.hay.keys().copied().filter(|id| catalogo::de(*id).is_none()).collect();
         if m.grupo.is_none() && !otros.is_empty() {
-            lista = lista.child(seccion("Otros que ya tenías en Steam"));
+            let mut suyos = rejilla();
             for id in otros {
                 let nombres: Vec<&str> = m.hay[&id].iter().map(|m| if m.nombre.is_empty() { m.id.as_str() } else { m.nombre.as_str() }).collect();
-                let nota = "No está en la lista probada con este motor.";
-                lista = lista.child(self.fila_de_mod(id, nombres.join(", ").into(), nota.into(), None, cx));
+                let nota = "Ya lo tenías en Steam.";
+                suyos = suyos.child(self.tarjeta_de_mod(id, nombres.join(", ").into(), nota.into(), None, cx));
             }
+            lista = lista.child(seccion("Los tuyos de Steam")).child(suyos);
         }
-        Self::hoja("mods", "Mods", div().flex().flex_col().gap(px(18.)).child(self.cabecera_de_mods(cx)).child(div().flex().child(grupos)).child(lista))
+        Self::hoja(
+            "mods",
+            "Mods",
+            "Haz tuyo el apocalipsis: instálalos y enciéndelos con un clic para tu próxima partida.",
+            div().flex().flex_col().gap(px(16.)).child(self.cabecera_de_mods(cx)).child(div().flex().child(grupos)).child(lista),
+        )
     }
 
     /// En «Partidas»: los mods de una, y el botón para ponerle los encendidos ahora.
@@ -358,7 +372,7 @@ impl Launcher {
         let suyos = Activos::de_partida(&carpeta);
         let iguales = suyos.mods.len() == ahora.mods.len() && suyos.mods.iter().all(|m| ahora.mods.contains(m));
         (!iguales && matches!(self.estado, Juego::Parado)).then(|| {
-            let letra = if ahora.mods.is_empty() { "Quitarle los mods".to_string() } else { format!("Ponerle los mods ({})", ahora.mods.len()) };
+            let letra = if ahora.mods.is_empty() { "Quitarle los mods" } else { "Usar mis mods" };
             boton(("mods-de", i), Tono::Normal, 38.).child(letra).on_click(cx.listener(move |yo, _, _, cx| {
                 if let Err(e) = yo.mods.activos.guardar_en_partida(&carpeta) {
                     yo.error = Some(format!("No se pudo cambiar los mods de la partida: {e}"));

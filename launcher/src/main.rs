@@ -11,6 +11,7 @@ mod mods;
 mod motor;
 mod novedades;
 mod partidas;
+mod precarga;
 #[cfg(test)]
 mod pruebas;
 mod rutas;
@@ -31,27 +32,46 @@ macro_rules! recursos {
 const ARCHIVOS: &[(&str, &[u8])] = recursos![
     "fondo.jpg",
     "marca.webp",
+    "marca-menu.webp",
     "nombre.webp",
+    "nombre-menu.webp",
+    "iconos/ajustes.svg",
+    "iconos/amigos.svg",
     "iconos/aviso.svg",
     "iconos/bajar.svg",
+    "iconos/calavera.svg",
     "iconos/carpeta.svg",
+    "iconos/casa.svg",
     "iconos/cerrar.svg",
+    "iconos/chevron.svg",
+    "iconos/consola.svg",
     "iconos/copiar.svg",
+    "iconos/externo.svg",
+    "iconos/flecha.svg",
+    "iconos/graficos.svg",
+    "iconos/hilos.svg",
+    "iconos/imagenes.svg",
     "iconos/jugar.svg",
     "iconos/mas.svg",
     "iconos/maximizar.svg",
-    "iconos/menu.svg",
+    "iconos/memoria.svg",
     "iconos/minimizar.svg",
+    "iconos/mods.svg",
+    "iconos/monitor.svg",
+    "iconos/nativo.svg",
     "iconos/papelera.svg",
+    "iconos/partidas.svg",
+    "iconos/rayo.svg",
     "iconos/recargar.svg",
 ];
 
-const LETRAS: [&[u8]; 5] = [
-    include_bytes!("../assets/fuentes/Barlow-400.ttf"),
-    include_bytes!("../assets/fuentes/Barlow-500.ttf"),
-    include_bytes!("../assets/fuentes/Barlow-600.ttf"),
-    include_bytes!("../assets/fuentes/Barlow-700.ttf"),
-    include_bytes!("../assets/fuentes/Titulos-700.ttf"),
+const LETRAS: [&[u8]; 6] = [
+    include_bytes!("../assets/fuentes/Outfit-400.ttf"),
+    include_bytes!("../assets/fuentes/Outfit-500.ttf"),
+    include_bytes!("../assets/fuentes/Outfit-600.ttf"),
+    include_bytes!("../assets/fuentes/Outfit-700.ttf"),
+    include_bytes!("../assets/fuentes/ChakraPetch-600.ttf"),
+    include_bytes!("../assets/fuentes/ChakraPetch-700.ttf"),
 ];
 
 impl AssetSource for Recursos {
@@ -72,7 +92,7 @@ fn main() {
             let bien = motor::preparar().and_then(|m| {
                 let r = std::process::Command::new(&m).arg("--help").output().map_err(|e| e.to_string())?;
                 let ayuda = String::from_utf8_lossy(&r.stdout).to_string();
-                ["--frame-gen", "--world-scale", "--dynamic-scale", "--dlss", "--max-fps", "--vsync", "--view", "--size", "--load-game", "--workshop"]
+                ["--frame-gen", "--world-scale", "--dynamic-scale", "--dlss", "--max-fps", "--vsync", "--view", "--size", "--load-game", "--choose-mode", "--workshop", "--prepare"]
                     .iter()
                     .all(|a| ayuda.contains(a))
                     .then_some(m)
@@ -92,8 +112,8 @@ fn main() {
     novedades::limpiar();
     gpui_platform::application().with_assets(Recursos).run(|cx: &mut App| {
         cx.text_system().add_fonts(LETRAS.iter().map(|l| Cow::Borrowed(*l)).collect()).expect("las letras del launcher");
-        let pedido = (1180., 740.);
-        // En un portátil al 150 % no caben 740 px de alto: como mucho, el 94 % de lo que quede libre.
+        let pedido = (1280., 800.);
+        // En un portátil al 150 % no caben 800 px de alto: como mucho, el 94 % de lo que quede libre.
         let bounds = match cx.primary_display().map(|d| d.visible_bounds()) {
             Some(util) => {
                 let tam = gpui::size(
@@ -111,7 +131,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(gpui::size(gpui::px(900.), gpui::px(580.))),
+                window_min_size: Some(gpui::size(gpui::px(980.), gpui::px(600.))),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Majestic Z".into()),
                     appears_transparent: true,

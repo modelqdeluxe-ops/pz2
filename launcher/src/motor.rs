@@ -15,6 +15,11 @@ pub fn huella(b: &[u8]) -> String {
     <sha2::Sha256 as sha2::Digest>::digest(b).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// La del motor de esta versión, para saber si ha cambiado.
+pub fn huella_esperada() -> &'static str {
+    HUELLA
+}
+
 /// Las carpetas donde puede estar el motor: al lado del launcher, como viene en el .zip, o en la del
 /// launcher, si alguien se llevó solo `MajesticZ.exe`.
 fn carpetas() -> Vec<PathBuf> {
@@ -194,23 +199,6 @@ impl Partida {
     }
 }
 
-/// La tarjeta gráfica («NVIDIA GeForce RTX 3060 (vulkan, driver 576.02)») sin el controlador.
-pub fn grafica(linea: &str) -> String {
-    linea.rfind(" (vulkan").or_else(|| linea.rfind(" (dx12")).or_else(|| linea.rfind(" (metal")).map_or(linea, |i| &linea[..i]).to_string()
-}
-
-/// El resumen del motor («9000 frames, 59.8 drawn per second, 1% low 54.2») en español.
-pub fn ritmo(resumen: &str) -> String {
-    let mut partes = resumen.split(", ");
-    let media = partes.find_map(|p| p.strip_suffix(" drawn per second"));
-    let peor = partes.find_map(|p| p.strip_prefix("1% low "));
-    let entero = |n: &str| n.parse::<f32>().ok().map(|n| n.round() as u32);
-    match (media.and_then(entero), peor.and_then(entero)) {
-        (Some(m), Some(p)) => format!("{m} dibujados por segundo, {p} en los peores momentos"),
-        _ => resumen.to_string(),
-    }
-}
-
 /// Cómo le fue a DLSS («on», o «off, it needs an NVIDIA RTX card…») en español.
 pub fn dlss(estado: &str) -> String {
     match estado.strip_prefix("off, ") {
@@ -296,14 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn la_grafica_y_el_ritmo_se_entienden() {
-        assert_eq!(grafica("NVIDIA GeForce RTX 3060 (vulkan, driver NVIDIA 576.02)"), "NVIDIA GeForce RTX 3060");
-        assert_eq!(
-            grafica("llvmpipe (LLVM 20.1.2, 256 bits) (vulkan, driver llvmpipe Mesa 25.2.8 (LLVM 20.1.2))"),
-            "llvmpipe (LLVM 20.1.2, 256 bits)"
-        );
-        assert_eq!(ritmo("9000 frames, 59.8 drawn per second, 1% low 54.2"), "60 dibujados por segundo, 54 en los peores momentos");
-        assert_eq!(ritmo("otra cosa"), "otra cosa");
+    fn lo_de_dlss_se_entiende() {
         assert!(dlss("on").contains("encendido"));
         assert!(dlss("off, it needs an NVIDIA RTX card, and this is a llvmpipe").contains("hace falta"));
         assert!(dlss("off, the driver lacks a Vulkan extension it needs").contains("Vulkan extension"));

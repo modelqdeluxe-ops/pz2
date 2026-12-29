@@ -66,6 +66,8 @@ pub struct Display {
     /// Frames of the world per second at most (0: no limit), instead of the
     /// game's options.
     pub max_fps: Option<u32>,
+    /// As many images as the monitor shows, instead of `max_fps`.
+    pub follow_monitor: bool,
     /// Show everything around ([`pz_world_render::lighting::set_full_view`])
     /// instead of what the character sees, as the game does.
     pub full_view: bool,
@@ -73,7 +75,7 @@ pub struct Display {
 
 impl Default for Display {
     fn default() -> Self {
-        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, dlss: None, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, full_view: false }
+        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, dlss: None, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, follow_monitor: false, full_view: false }
     }
 }
 
@@ -142,6 +144,16 @@ pub fn create_world(cache_dir: &std::path::Path, world_name: &str) -> Result<(),
         let name = pz_lua_api::bind_core::shared_core().borrow().game_save_world.clone();
         format!("createWorld {name}: {e}")
     })
+}
+
+/// Images for each frame drawn, and frames drawn a second, that fill a
+/// monitor of `hertz`, without drawing fewer than 60. `asked`: the images the player wants, or
+/// `None` to have those the card can afford (`usual`) where the monitor is
+/// fast enough for the frames drawn not to be too few.
+fn for_monitor(hertz: u32, asked: Option<u32>, usual: u32) -> (u32, u32) {
+    const FEWEST: u32 = 60;
+    let images = asked.unwrap_or(if hertz >= usual * FEWEST { usual } else { 1 }).max(1);
+    (images, hertz.div_ceil(images).max(FEWEST.min(hertz)))
 }
 
 const WINDOW_TITLE: &str = "Majestic Z";
@@ -866,7 +878,16 @@ impl ApplicationHandler for App {
                     None => {}
                 }
                 g.set_vsync(self.core.borrow().get_option_v_sync());
-                let images = self.display.images_per_frame.unwrap_or(if g.is_discrete() { 2 } else { 1 });
+                let usual = if g.is_discrete() { 2 } else { 1 };
+                let mut images = self.display.images_per_frame.unwrap_or(usual);
+                if self.display.follow_monitor {
+                    let monitor = window.current_monitor().or_else(|| window.primary_monitor());
+                    let hertz = monitor.and_then(|m| m.refresh_rate_millihertz()).map_or(60, |m| (m + 500) / 1000).max(24);
+                    let frames;
+                    (images, frames) = for_monitor(hertz, self.display.images_per_frame, usual);
+                    println!("monitor: {hertz} Hz, {frames} frames drawn");
+                    self.core.borrow_mut().limit_frame_rate(frames);
+                }
                 println!("images per frame: {images}");
                 g.set_frame_generation(images);
                 g.set_world_scale(self.display.world_scale);
@@ -981,6 +1002,16 @@ fn apply_window_requests(w: &Window, requests: Vec<pz_input::WindowRequest>) {
                 w.set_cursor_visible(!on);
             }
         }
+    }
+}
+
+/// Has the graphics driver compile what the game draws with, for the starts
+/// to come. Without a card there is nothing to do.
+pub fn prepare_shaders(cache_dir: &std::path::Path) {
+    let since = std::time::Instant::now();
+    match pz_gpu::Gpu::prepare_pipelines(cache_dir.join("pipelines.txt")) {
+        Ok(count) => println!("[precarga] {count} shaders: {} ms", since.elapsed().as_millis()),
+        Err(e) => println!("[precarga] sin shaders: {e}"),
     }
 }
 

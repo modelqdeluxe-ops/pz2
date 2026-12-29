@@ -1,4 +1,4 @@
-# Multijugador de «Cuarentena» (versión 21)
+# Multijugador de Majestic Z (versión 21)
 
 Cómo se juega entre varios con nuestro motor, y en qué orden se hace. Se
 marca aquí cada parte al terminarla.
@@ -11,7 +11,7 @@ Cada uno necesita su propia copia del juego: por la red no viaja nada del
 juego (ni mapas, ni imágenes, ni sonidos), solo lo que pasa en la partida.
 
 No sirve para entrar en servidores oficiales ni para que entren en la nuestra
-copias que no sean «Cuarentena» de la misma versión.
+copias que no sean Majestic Z de la misma versión.
 
 ## Cómo funciona
 

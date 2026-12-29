@@ -9,6 +9,7 @@ static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod again;
 mod by_id;
 pub mod boot;
+pub mod chosen_mode;
 pub mod failure;
 mod designation;
 mod floor_world;

@@ -114,8 +114,8 @@ pub fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     let queue = QUEUE.get_or_init(|| {
         let queue = Arc::new(Queue { jobs: Mutex::default(), some: Condvar::new() });
         // One core is left for the game; and each page being decoded takes
-        // some 40 MB.
-        for n in 0..(cores() - 1).clamp(1, 4) {
+        // some 40 MB, which who has that many cores has too.
+        for n in 0..(cores() - 1).clamp(1, 10) {
             let queue = queue.clone();
             let _ = std::thread::Builder::new().name(format!("background {n}")).spawn(move || {
                 lower_priority();

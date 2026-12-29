@@ -18,7 +18,7 @@ impl Grupo {
         (Self::Animales, "Animales"),
         (Self::Pantalla, "Menús y paneles"),
         (Self::Mundo, "Mundo y mecánicas"),
-        (Self::Librerias, "Librerías"),
+        (Self::Librerias, "Complementos"),
     ];
 }
 

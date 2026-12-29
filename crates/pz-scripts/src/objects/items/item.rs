@@ -1330,8 +1330,10 @@ impl Item {
 
     fn do_param_inner(&mut self, sm: &ScriptManager, param: &str, val: &str) -> ScriptResult {
         let p = java::trim(param);
-        let is = |k: &str| java::eq_ignore_case(p, k);
-        let is_raw = |k: &str| java::eq_ignore_case(param, k);
+        // The names are all ASCII: of another length, another name.
+        let (ascii, raw_ascii) = (p.is_ascii(), param.is_ascii());
+        let is = |k: &str| (p.len() == k.len() || !ascii) && java::eq_ignore_case(p, k);
+        let is_raw = |k: &str| (param.len() == k.len() || !raw_ascii) && java::eq_ignore_case(param, k);
         let vt = java::trim(val);
         if let Some(attribute) = attribute_type_from_name(p) {
             self.entity.load_attribute(sm, p, vt)?;

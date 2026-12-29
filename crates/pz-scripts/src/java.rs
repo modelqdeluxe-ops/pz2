@@ -23,7 +23,17 @@ pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// `String.equalsIgnoreCase`.
+#[inline]
 pub fn eq_ignore_case(a: &str, b: &str) -> bool {
+    // Nearly always: and the parameters of the items are looked for among
+    // hundreds of names, one after the other.
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    eq_ignore_case_any(a, b)
+}
+
+fn eq_ignore_case_any(a: &str, b: &str) -> bool {
     let mut x = a.encode_utf16();
     let mut y = b.encode_utf16();
     loop {
@@ -301,6 +311,14 @@ mod tests {
         assert_eq!(string_hash(""), 0);
         assert_eq!(string_hash("Base"), 2063089);
         assert_eq!(string_hash("Axe"), 66286);
+    }
+
+    #[test]
+    fn ignoring_case_is_java_s() {
+        for (a, b, same) in [("Icon", "iCON", true), ("Icon", "Icons", false), ("Ñu", "ñu", true), ("maß", "MASS", false), ("\u{17f}", "s", true), ("", "", true)] {
+            assert_eq!(eq_ignore_case(a, b), same, "{a} {b}");
+            assert_eq!(eq_ignore_case_any(a, b), same, "{a} {b}");
+        }
     }
 
     #[test]

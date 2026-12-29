@@ -3,20 +3,22 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-pub const LIMITES: [u32; 8] = [30, 60, 75, 90, 120, 144, 240, 0];
+/// El tope que sigue a la pantalla: tantas imágenes por segundo como enseña.
+pub const PANTALLA: u32 = 1;
+pub const TOPES: [u32; 8] = [PANTALLA, 30, 60, 120, 144, 165, 240, 0];
 pub const TAMANOS: [(u32, u32); 5] = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)];
 /// El motor enseña como mucho cuatro imágenes por cada una que dibuja.
 pub const IMAGENES_MAX: u32 = 4;
 /// A qué tamaño se dibuja el mundo antes de ampliarlo, en tantos por ciento de la pantalla.
-pub const RESOLUCIONES: [(u32, &str); 4] = [(100, "Completa"), (83, "Alta"), (67, "Media"), (50, "Baja")];
-/// Cómo lo llama el motor, el jugador, y qué parte de los píxeles se dibuja.
-pub const DLSS: [(&str, &str, &str); 6] = [
-    ("off", "Apagado", ""),
-    ("quality", "Calidad", "el 44 %"),
-    ("balanced", "Equilibrado", "el 34 %"),
-    ("performance", "Rendimiento", "el 25 %"),
-    ("ultra", "Ultra", "el 11 %"),
-    ("native", "Solo bordes", "todos"),
+pub const RESOLUCIONES: [(u32, &str); 4] = [(100, "Máxima"), (83, "Alta"), (67, "Media"), (50, "Baja")];
+/// Cómo lo llama el motor y el jugador, de más nítido a más rápido.
+pub const DLSS: [(&str, &str); 6] = [
+    ("off", "Apagado"),
+    ("native", "Máxima calidad"),
+    ("quality", "Calidad"),
+    ("balanced", "Equilibrado"),
+    ("performance", "Rendimiento"),
+    ("ultra", "Ultra rendimiento"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,8 +35,8 @@ pub struct Ajustes {
     pub dinamica: bool,
     /// Superresolución de NVIDIA ([`DLSS`]); donde la hay, en lugar de `resolucion`.
     pub dlss: String,
-    /// Fotogramas dibujados por segundo como mucho (0 = sin límite).
-    pub limite: u32,
+    /// Fotogramas dibujados por segundo como mucho ([`TOPES`]; 0 = sin límite).
+    pub tope: u32,
     pub vsync: bool,
     pub ver_fps: bool,
     /// Ver los 360 grados alrededor del personaje, también lo que tiene detrás, en lugar del cono
@@ -44,6 +46,8 @@ pub struct Ajustes {
     pub tamano: (u32, u32),
     /// Quitar el launcher de en medio mientras se juega.
     pub minimizar: bool,
+    /// Precargar sin que se lo pidan, cuando cambian el juego, el motor o los mods.
+    pub precargar: bool,
 }
 
 impl Default for Ajustes {
@@ -54,13 +58,14 @@ impl Default for Ajustes {
             resolucion: 100,
             dinamica: true,
             dlss: "off".into(),
-            limite: 60,
+            tope: PANTALLA,
             vsync: false,
             ver_fps: false,
             vista: false,
             completa: true,
             tamano: (1600, 900),
             minimizar: true,
+            precargar: true,
         }
     }
 }
@@ -70,7 +75,8 @@ impl Default for Ajustes {
 pub enum Inicio {
     Menu,
     Cargar(String),
-    Nueva { nombre: String, mapa: String, semilla: String },
+    /// El menú, abierto ya en ese modo ([`crate::partidas::MODOS`]).
+    Modo(&'static str),
 }
 
 impl Ajustes {
@@ -97,11 +103,11 @@ impl Ajustes {
         if !RESOLUCIONES.iter().any(|(n, _)| *n == self.resolucion) {
             self.resolucion = 100;
         }
-        if !DLSS.iter().any(|(n, ..)| *n == self.dlss) {
+        if !DLSS.iter().any(|(n, _)| *n == self.dlss) {
             self.dlss = "off".into();
         }
-        if !LIMITES.contains(&self.limite) {
-            self.limite = 60;
+        if !TOPES.contains(&self.tope) {
+            self.tope = PANTALLA;
         }
         if !TAMANOS.contains(&self.tamano) {
             self.tamano = (1600, 900);
@@ -116,7 +122,7 @@ impl Ajustes {
         par("--world-scale", self.resolucion.to_string());
         par("--dynamic-scale", if self.dinamica { "on" } else { "off" }.into());
         par("--dlss", self.dlss.clone());
-        par("--max-fps", self.limite.to_string());
+        par("--max-fps", if self.tope == PANTALLA { "monitor".into() } else { self.tope.to_string() });
         par("--vsync", if self.vsync { "on" } else { "off" }.into());
         par("--view", if self.vista { "all" } else { "cone" }.into());
         if !self.completa {
@@ -125,13 +131,7 @@ impl Ajustes {
         match inicio {
             Inicio::Menu => {}
             Inicio::Cargar(clave) => par("--load-game", clave.clone()),
-            Inicio::Nueva { nombre, mapa, semilla } => {
-                par("--new-game", nombre.clone());
-                par("--map", mapa.clone());
-                if !semilla.is_empty() {
-                    par("--seed", semilla.clone());
-                }
-            }
+            Inicio::Modo(modo) => par("--choose-mode", modo.to_string()),
         }
         if self.completa {
             a.push("--fullscreen".into());
@@ -141,29 +141,6 @@ impl Ajustes {
         }
         a
     }
-
-    /// Los fotogramas que llegan a la pantalla si el equipo dibuja los del límite, sin contar los
-    /// que genere el motor por su cuenta.
-    pub fn en_pantalla(&self) -> Option<u32> {
-        (self.limite > 0).then_some(self.limite * self.imagenes.max(1))
-    }
-}
-
-/// Los mapas con sitio donde aparecer: las carpetas de `media/maps` que tienen `spawnpoints.lua`.
-pub fn mapas(juego: &Path) -> Vec<String> {
-    let Ok(entradas) = std::fs::read_dir(juego.join("media/maps")) else { return Vec::new() };
-    let mut m: Vec<String> = entradas
-        .flatten()
-        .filter(|e| e.path().join("spawnpoints.lua").is_file())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
-    m.sort();
-    // Muldraugh es el mapa entero de Knox: el de siempre va el primero.
-    if let Some(i) = m.iter().position(|n| n == "Muldraugh, KY") {
-        let n = m.remove(i);
-        m.insert(0, n);
-    }
-    m
 }
 
 #[cfg(test)]
@@ -180,39 +157,22 @@ mod tests {
         let mut a = Ajustes::default();
         assert_eq!(
             texto(&a, &Inicio::Menu),
-            "--game-dir /juego --cache-dir /datos --frame-gen auto --world-scale 100 --dynamic-scale on --dlss off --max-fps 60 --vsync off --view cone --fullscreen"
+            "--game-dir /juego --cache-dir /datos --frame-gen auto --world-scale 100 --dynamic-scale on --dlss off --max-fps monitor --vsync off --view cone --fullscreen"
         );
-        a = Ajustes { completa: false, ver_fps: true, vsync: true, vista: true, limite: 0, imagenes: 1, resolucion: 67, dinamica: false, dlss: "quality".into(), ..a };
+        a = Ajustes { completa: false, ver_fps: true, vsync: true, vista: true, tope: 0, imagenes: 1, resolucion: 67, dinamica: false, dlss: "quality".into(), ..a };
         assert_eq!(
             texto(&a, &Inicio::Cargar("Sandbox/Casa".into())),
             "--game-dir /juego --cache-dir /datos --frame-gen 1 --world-scale 67 --dynamic-scale off --dlss quality --max-fps 0 --vsync on --view all --size 1600x900 --load-game Sandbox/Casa --show-fps"
         );
-        let nueva = Inicio::Nueva { nombre: "Uno".into(), mapa: "Riverside, KY".into(), semilla: String::new() };
-        assert!(texto(&a, &nueva).contains("--new-game Uno --map Riverside, KY --show-fps"));
+        assert!(texto(&a, &Inicio::Modo("Sandbox")).contains(" --choose-mode Sandbox --show-fps"));
     }
 
     #[test]
     fn un_archivo_roto_o_raro_no_impide_jugar() {
-        let raro: Ajustes = serde_json::from_str(r#"{"imagenes": 99, "resolucion": 3, "dlss": "mucho", "limite": 7, "tamano": [1, 1], "otro": true}"#).unwrap();
+        let raro: Ajustes = serde_json::from_str(r#"{"imagenes": 99, "resolucion": 3, "dlss": "mucho", "tope": 7, "limite": 60, "tamano": [1, 1], "otro": true}"#).unwrap();
         let bien = raro.en_orden();
-        assert_eq!((bien.imagenes, bien.resolucion, bien.limite, bien.tamano), (4, 100, 60, (1600, 900)));
+        assert_eq!((bien.imagenes, bien.resolucion, bien.tope, bien.tamano), (4, 100, PANTALLA, (1600, 900)));
         assert_eq!(bien.dlss, "off");
         // De una versión sin resolución dinámica ni vista completa.
         assert!(bien.dinamica && !bien.vista);
-        assert_eq!(bien.en_pantalla(), Some(240));
-        assert_eq!(Ajustes { limite: 0, ..bien }.en_pantalla(), None);
-    }
-
-    #[test]
-    fn los_mapas_salen_del_juego() {
-        let juego = crate::pruebas::carpeta("mapas");
-        for m in ["Riverside, KY", "Muldraugh, KY", "Sin puntos"] {
-            std::fs::create_dir_all(juego.join("media/maps").join(m)).unwrap();
-        }
-        for m in ["Riverside, KY", "Muldraugh, KY"] {
-            std::fs::write(juego.join("media/maps").join(m).join("spawnpoints.lua"), "").unwrap();
-        }
-        assert_eq!(mapas(&juego), ["Muldraugh, KY", "Riverside, KY"]);
-        assert!(mapas(&juego.join("nada")).is_empty());
-    }
-}
+    }}

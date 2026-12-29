@@ -1,7 +1,7 @@
 """La marca de Majestic Z: la M de Majestic (el launcher de Minecraft del mismo dueño), infectada. Escribe, a partir del
 mismo dibujo:
 - assets/icono.ico, el icono del .exe y de la ventana
-- assets/marca.webp y assets/nombre.webp, para la ventana del launcher
+- assets/marca*.webp y assets/nombre*.webp, para la ventana del launcher
 - ../crates/pz-gpu/src/marca.img, lo que pintan las pantallas de carga del motor (con su transparencia)
 Uso: python3 herramientas/marca.py   (con una carpeta detrás, deja ahí muestras en vez de escribirlo)"""
 import random
@@ -176,6 +176,9 @@ if MUESTRA:
 else:
     tamanos = (16, 24, 32, 48, 64, 128, 256)
     icono(256).save(AQUI / "assets/icono.ico", sizes=[(n, n) for n in tamanos], append_images=[icono(n) for n in tamanos[:-1]])
-    nombre(640).save(AQUI / "assets/nombre.webp", lossless=True)
-    emblema(560).save(AQUI / "assets/marca.webp", lossless=True)
+    # Al doble de como se ven: la ventana las reduce a la mitad justa, y no salen dentadas.
+    nombre(776).save(AQUI / "assets/nombre.webp", lossless=True)
+    nombre(284).save(AQUI / "assets/nombre-menu.webp", lossless=True)
+    emblema(432).save(AQUI / "assets/marca.webp", lossless=True)
+    emblema(96).save(AQUI / "assets/marca-menu.webp", lossless=True)
     lamina().save(MOTOR / "marca.img", format="PNG", optimize=True)

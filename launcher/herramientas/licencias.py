@@ -48,7 +48,9 @@ for (nombre, version), p in sorted(todos.items()):
         de_quien.setdefault(t, []).append(quien)
 
 partes = ["Majestic Z\n\n" + (RAIZ / "LICENSE").read_text("utf-8").strip(),
-          "Letras Barlow y Barlow Condensed\n\n" + (RAIZ / "launcher/assets/fuentes/OFL.txt").read_text("utf-8").strip()]
+          "Letra Chakra Petch\n\n" + (RAIZ / "launcher/assets/fuentes/OFL-ChakraPetch.txt").read_text("utf-8").strip(),
+          "Letra Outfit\n\n" + (RAIZ / "launcher/assets/fuentes/OFL-Outfit.txt").read_text("utf-8").strip(),
+          "Iconos del launcher: Lucide\n\n" + (RAIZ / "launcher/assets/iconos/LICENCIA.txt").read_text("utf-8").strip()]
 partes += ["\n".join(quienes) + "\n\n" + t for t, quienes in sorted(de_quien.items(), key=lambda x: x[1][0].lower())]
 if sin_texto:
     partes.append("Estas bibliotecas indican su licencia pero no traen el texto:\n\n" + "\n".join(sin_texto))

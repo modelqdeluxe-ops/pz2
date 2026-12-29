@@ -1,4 +1,4 @@
-# Cuarentena
+# Majestic Z
 
 Nuestro launcher de Project Zomboid (build 42) con el motor del juego reescrito en Rust: sin Java, sin
 Lua en C y con generación de fotogramas propia. Continúa [pz-rs](https://github.com/H4ZM47/pz-rs), de
@@ -9,11 +9,19 @@ lee de tu instalación de Steam. Proyecto no oficial, sin relación con The Indi
 
 ## Descargar y jugar
 
-1. Baja **[Cuarentena.zip](https://github.com/modelqdeluxe-ops/pz2/releases/download/cuarentena/Cuarentena.zip)**. El
+1. Baja **[MajesticZ.zip](https://github.com/modelqdeluxe-ops/pz2/releases/download/majestic-z/MajesticZ.zip)**. El
    enlace es siempre el de la última versión.
-2. Descomprímelo entero (clic derecho, «Extraer todo») y abre `Cuarentena.exe`. Encuentra Project Zomboid en tus
+2. Descomprímelo entero (clic derecho, «Extraer todo») y abre `MajesticZ.exe`. Encuentra Project Zomboid en tus
    bibliotecas de Steam; si no, elige la carpeta tú.
-3. «Jugar» abre el menú del juego. «Partidas» empieza una con un superviviente al azar o carga una guardada.
+3. «Jugar» abre el menú del juego. «Partidas» empieza en el modo que elijas (Apocalipsis, Brote, Alzamiento, Extinción,
+   Mundo abierto con todos sus ajustes o Desafíos), con amigos, o sigue con una guardada. «Mods» instala y enciende los del
+   Workshop de Steam.
+
+La primera vez, y cuando cambien el juego, el motor o los mods, el launcher prepara la **carga rápida**: deja hecho lo que el
+juego hace al abrir. Se puede jugar sin esperar a que acabe, y se apaga en «Ajustes», «General».
+
+Hasta la versión 20 se llamaba Cuarentena. Aquellos launchers buscan las novedades en otro sitio: esta hay que bajarla una vez
+a mano, y recoge sus ajustes.
 
 Las partidas van a `Zomboid-rs`, en tu carpeta de usuario. Las del juego original, en `Zomboid`, no se tocan.
 
@@ -24,7 +32,7 @@ que ponga en «Historial de protección».
 ## Qué funciona y qué falta
 
 Lo comprobado con el juego 42.23 en Linux, sin tarjeta gráfica, haciendo de jugador con guiones. **Falta jugarlo en
-Windows**: si algo falla, `registros\ultimo.log`, en `%LOCALAPPDATA%\Cuarentena`, dice qué. Lo que se sabe de cada parte está en
+Windows**: si algo falla, `registros\ultimo.log`, en `%LOCALAPPDATA%\MajesticZ`, dice qué. Lo que se sabe de cada parte está en
 [docs/CUARENTENA.md](docs/CUARENTENA.md), y lo que no es exactamente como el original, en el mismo sitio.
 
 | | |
@@ -64,11 +72,11 @@ cd launcher && CUARENTENA_MOTOR=../target/dist/pz-client cargo build --release
 Con DLSS hace falta además el SDK de NVIDIA: ver «DLSS» en [docs/CUARENTENA.md](docs/CUARENTENA.md).
 
 GitHub hace lo mismo con cada cambio en `main` (`.github/workflows/cuarentena.yml`) y deja el `.exe` en la Release
-`cuarentena`, siempre con el mismo enlace.
+`majestic-z`, siempre con el mismo enlace.
 
 ## Licencias
 
 El motor y el launcher son MIT ([LICENSE](LICENSE)). La DLL de DLSS que va en el `.zip` es de NVIDIA y tiene su
-propia licencia. Las letras del launcher son Barlow y Barlow Condensed, esta con otro nombre (SIL Open
-Font License, `launcher/assets/fuentes/OFL.txt`). Los avisos de lo que el motor adapta de otros están en cada módulo, y los
+propia licencia. Las letras del launcher son Chakra Petch y Outfit (SIL Open Font License, en
+`launcher/assets/fuentes`), y sus iconos, de Lucide (ISC, `launcher/assets/iconos/LICENCIA.txt`). Los avisos de lo que el motor adapta de otros están en cada módulo, y los
 de todas las bibliotecas que van en el programa, en su `LICENCIAS.txt`.

@@ -2,6 +2,30 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// Una manera de jugar de las del juego.
+pub struct Modo {
+    /// Cómo la llaman el juego y el motor.
+    pub clave: &'static str,
+    pub nombre: &'static str,
+    pub dice: &'static str,
+}
+
+pub const MODOS: [Modo; 6] = [
+    Modo { clave: "Apocalypse", nombre: "Apocalipsis", dice: "La experiencia auténtica. Ve despacio, no hagas ruido y cúbrete la espalda." },
+    Modo { clave: "Outbreak", nombre: "Brote", dice: "Más botín y todo más rápido, igual de mortal. Para partidas cortas." },
+    Modo { clave: "Rising", nombre: "Alzamiento", dice: "Menos zombis y más calma para levantar el refugio de tus sueños." },
+    Modo { clave: "Extinction", nombre: "Extinción", dice: "Todo te quiere muerto, y ya. Solo para veteranos." },
+    Modo { clave: "Sandbox", nombre: "Mundo abierto", dice: "Tus reglas: zombis, botín, clima, coches, animales… cámbialo todo." },
+    Modo { clave: "Challenges", nombre: "Desafíos", dice: "Situaciones límite. A ver cuánto aguantas." },
+];
+
+impl Modo {
+    /// Su dibujo, en la copia del juego del jugador.
+    pub fn dibujo(&self, juego: &Path) -> PathBuf {
+        juego.join("media/ui/playstyleIcons").join(self.clave).with_extension("png")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Partida {
     pub modo: String,
@@ -16,6 +40,11 @@ impl Partida {
     /// Lo que espera el motor en `--load-game`.
     pub fn clave(&self) -> String {
         format!("{}/{}", self.modo, self.nombre)
+    }
+
+    /// Su modo, como lo llama el jugador.
+    pub fn como(&self) -> &str {
+        MODOS.iter().find(|m| m.clave == self.modo).map_or(&self.modo, |m| m.nombre)
     }
 }
 
@@ -63,30 +92,6 @@ pub fn hace(cuando: SystemTime, ahora: SystemTime) -> String {
     }
 }
 
-/// Un nombre de partida que valga como carpeta en Windows, Linux y macOS.
-pub fn nombre_valido(escrito: &str) -> Option<String> {
-    let limpio: String = escrito
-        .chars()
-        .filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c))
-        .collect();
-    let limpio = limpio.trim().trim_end_matches('.').trim_start_matches('-').trim();
-    let base = limpio.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let reservado = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (base.len() == 4
-            && (base.starts_with("COM") || base.starts_with("LPT"))
-            && base.ends_with(|c: char| c.is_ascii_digit()));
-    (!limpio.is_empty() && !reservado).then(|| limpio.chars().take(60).collect())
-}
-
-/// El primer nombre libre: «Apocalipsis», «Apocalipsis 2»…
-pub fn nombre_libre(datos: &Path, modo: &str, base: &str) -> String {
-    let existe = |n: &str| datos.join("Saves").join(modo).join(n).exists();
-    if !existe(base) {
-        return base.to_string();
-    }
-    (2..).map(|i| format!("{base} {i}")).find(|n| !existe(n)).expect("hay números de sobra")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,19 +113,10 @@ mod tests {
         let lista = listar(&datos);
         assert_eq!(lista.iter().map(Partida::clave).collect::<Vec<_>>(), ["Survival/Nueva", "Sandbox/Vieja"]);
         assert!(lista[0].foto.is_some() && lista[1].foto.is_none());
-        assert_eq!(nombre_libre(&datos, "Sandbox", "Vieja"), "Vieja 2");
-        assert_eq!(nombre_libre(&datos, "Sandbox", "Otra"), "Otra");
+        assert_eq!(lista[1].como(), "Mundo abierto");
+        // Uno de otra versión, o de un mod, se dice como se llame.
+        assert_eq!(lista[0].como(), "Survival");
         assert!(listar(&datos.join("no existe")).is_empty());
-    }
-
-    #[test]
-    fn los_nombres_valen_en_todos_los_sistemas() {
-        assert_eq!(nombre_valido("  Día 1: ¡vivo! ").as_deref(), Some("Día 1 ¡vivo!"));
-        assert_eq!(nombre_valido("../../fuera").as_deref(), Some("....fuera"));
-        assert_eq!(nombre_valido("--seed").as_deref(), Some("seed"));
-        for malo in ["", "   ", "///", "con", "NUL.txt", "com1", "..."] {
-            assert_eq!(nombre_valido(malo), None, "{malo:?}");
-        }
     }
 
     #[test]

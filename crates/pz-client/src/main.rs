@@ -24,11 +24,13 @@
 //! there is an RTX card (and the build has it), `--show-fps` puts the frame
 //! rate in the window title and `--fullscreen` covers the monitor without a
 //! border.
+//! `--prepare` leaves ready what makes the first start slow, and ends.
 //! `--size WIDTHxHEIGHT`, `--vsync on|off` and `--max-fps N` (0: no limit)
 //! replace what the game's own options say.
 
 mod install;
 mod main_screen;
+mod prepare;
 
 use std::path::{Path, PathBuf};
 
@@ -76,6 +78,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut game_dir = None;
     let mut headless_frames = None;
+    let mut only_prepare = false;
     let mut cache_dir = None;
     let mut workshop = Vec::new();
     let mut png_out: Option<PathBuf> = None;
@@ -84,6 +87,7 @@ fn main() {
     let mut game_mode = "Sandbox".to_string();
     let mut map = "Muldraugh, KY".to_string();
     let mut spawn = None;
+    let mut choose_mode = None;
     let mut seed = String::new();
     let mut display = pz_engine::game_window::Display::default();
     let (mut host, mut join) = (None, None);
@@ -140,6 +144,7 @@ fn main() {
                 };
             }
             "--show-fps" => display.show_fps = true,
+            "--prepare" => only_prepare = true,
             "--size" => {
                 let value = option_value(&mut args, &a);
                 display.size = Some(parse_size(&value).unwrap_or_else(|| usage_error("--size takes WIDTHxHEIGHT, at least 640x480")));
@@ -153,8 +158,12 @@ fn main() {
             }
             "--max-fps" => {
                 let value = option_value(&mut args, &a);
+                if value == "monitor" {
+                    display.follow_monitor = true;
+                    continue;
+                }
                 display.max_fps = Some(value.parse().ok().filter(|n| *n == 0 || (24..=244).contains(n))
-                    .unwrap_or_else(|| usage_error("--max-fps takes a number from 24 to 244, or 0 for no limit")));
+                    .unwrap_or_else(|| usage_error("--max-fps takes monitor, a number from 24 to 244, or 0 for no limit")));
             }
             "--view" => {
                 display.full_view = match option_value(&mut args, &a).as_str() {
@@ -162,6 +171,13 @@ fn main() {
                     "cone" => false,
                     _ => usage_error("--view takes all or cone"),
                 };
+            }
+            "--choose-mode" => {
+                let mode = option_value(&mut args, &a);
+                if !pz_engine::chosen_mode::MODES.contains(&mode.as_str()) {
+                    usage_error(&format!("--choose-mode takes one of {}", pz_engine::chosen_mode::MODES.join(", ")));
+                }
+                choose_mode = Some(mode);
             }
             "--fullscreen" => display.fullscreen = true,
             "--host" => {
@@ -173,10 +189,10 @@ fn main() {
             "--name" => name = option_value(&mut args, &a),
             "--help" | "-h" => {
                 println!(
-                    "pz-client [--game-dir DIR] [--cache-dir DIR] [--workshop DIR]... [--headless-frames N] [--png OUT] \
-                     [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss off|native|quality|balanced|performance|ultra] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps N] [--view all|cone] \
+                    "pz-client [--game-dir DIR] [--cache-dir DIR] [--workshop DIR]... [--prepare] [--headless-frames N] [--png OUT] \
+                     [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss off|native|quality|balanced|performance|ultra] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps monitor|N] [--view all|cone] \
                      [--host PORT | --join ADDRESS[:PORT]] [--password P] [--name N] \
-                     [--new-game NAME [--game-mode MODE] [--map MAP] [--spawn X,Y,Z] [--seed S] | --load-game MODE/NAME]"
+                     [--choose-mode MODE | --new-game NAME [--game-mode MODE] [--map MAP] [--spawn X,Y,Z] [--seed S] | --load-game MODE/NAME]"
                 );
                 return;
             }
@@ -202,12 +218,22 @@ fn main() {
     pz_fs::set_workshop_dirs(workshop);
     pz_fs::keep_listing();
     pz_fs::kept::open(&cache_dir.join("arranque/juntos.idx"));
+    if !pz_fs::kept::any() {
+        pz_fs::kept::gather(prepare::folders(&dir));
+    }
+    if only_prepare {
+        if let Err(e) = prepare::run(dir, &cache_dir) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     use pz_engine::game_window::{DevGame, Launch, Start};
     use pz_engine::net::{self, guest::Guest, Plan};
     // This copy takes the place of another that had to be loaded again: what
     // was asked of that one was done, and it left what comes now.
     if pz_engine::again::comes_back() {
-        (new_game, load_game, host, join) = (None, None, None, None);
+        (new_game, load_game, host, join, choose_mode) = (None, None, None, None, None);
     }
     if host.is_some() && join.is_some() {
         usage_error("--host and --join exclude each other");
@@ -261,6 +287,9 @@ fn main() {
         }
         (None, None) => Start::MainMenu,
     };
+    if let Some(mode) = choose_mode.filter(|_| matches!(start, Start::MainMenu)) {
+        pz_engine::chosen_mode::choose(mode);
+    }
     let in_game = matches!(start, Start::Game(_));
     if let (Some(out), Some(frames)) = (png_out.clone(), headless_frames) {
         let cache = cache_dir.clone();

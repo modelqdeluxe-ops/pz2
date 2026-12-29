@@ -381,7 +381,6 @@ impl Warm {
     }
 
     /// Whether the thread still has some to build.
-    #[cfg(test)]
     pub fn busy(&self) -> bool {
         self.building.is_some()
     }

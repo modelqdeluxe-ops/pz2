@@ -1,4 +1,4 @@
-# Cuarentena · pz-rs
+# Majestic Z · pz-rs
 
 > **Español:** launcher propio de Project Zomboid con este motor en Rust. Descarga, estado y cómo compilar en
 > [LEEME.md](LEEME.md).

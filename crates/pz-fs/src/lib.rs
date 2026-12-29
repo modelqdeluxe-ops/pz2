@@ -11,7 +11,7 @@
 //! `LuaManager.LoadDirBase` ordering, and `.pack` reading
 //! (`zombie.fileSystem.TexturePackDevice`).
 
-pub use pz_jobs::kept;
+pub use pz_jobs::{kept, progress};
 pub mod java;
 pub mod jfile;
 pub mod mods;
@@ -184,10 +184,15 @@ impl GameFs {
 
     /// `new File(abs).isDirectory()`: under `media` the listing knows.
     fn is_folder(&self, abs: &str) -> bool {
-        match abs.strip_prefix(self.media_key.as_str()).filter(|_| !self.media_key.is_empty()) {
-            Some(rest) if rest.starts_with(SEP) && !rest.split(SEP).any(|p| p == "." || p == "..") => self.folders.folders.contains(&folder_key(abs)),
-            _ => Path::new(abs).is_dir(),
-        }
+        self.folder_of_media(abs).unwrap_or_else(|| Path::new(abs).is_dir())
+    }
+
+    /// Whether `abs`, as [`folder_key`] puts it, is a folder of `media`; `None` for what
+    /// is not in it.
+    fn folder_of_media(&self, abs: &str) -> Option<bool> {
+        let rest = abs.strip_prefix(self.media_key.as_str()).filter(|_| !self.media_key.is_empty())?;
+        let plain = rest.starts_with(SEP) && !rest.split(SEP).any(|p| p == "." || p == "..");
+        plain.then(|| self.folders.folders.contains(&folder_key(abs)))
     }
 
     fn relative_of(&self, root: &str, s: &str, abs: &str, is_dir: impl FnOnce() -> bool) -> String {
@@ -283,8 +288,10 @@ impl GameFs {
         if let Some(p) = self.lookup(rel) {
             return Some(PathBuf::from(p));
         }
-        let p = PathBuf::from(jfile::absolute(rel, &self.base_str));
-        p.exists().then_some(p)
+        let abs = jfile::absolute(rel, &self.base_str);
+        // What is in `media` is known: only its folders are left.
+        let there = self.folder_of_media(&folder_key(&abs)).unwrap_or_else(|| Path::new(&abs).exists());
+        there.then(|| PathBuf::from(abs))
     }
 
     /// `LuaManager.LoadDirBase(sub)` order: game files under

@@ -161,6 +161,7 @@ impl MainScreenState {
         pz_lua_api::bind_core::shared_core().borrow_mut().check_delay_reset_lua();
         lua.trigger_event("OnFETick", &[0.0.into()]);
         crate::net::lobby::turn(lua);
+        crate::chosen_mode::turn(lua);
         for e in &mut self.elements {
             e.update(multiplier);
         }
@@ -200,6 +201,7 @@ impl MainScreenState {
 
     /// `exit()`'s video part: closes the title video.
     pub fn exit_video(&mut self) {
+        crate::chosen_mode::forget();
         if let Some(v) = self.video_tex.take() {
             v.close_and_destroy();
         }

@@ -82,6 +82,9 @@ const ATTRIBUTE_TYPE_NAMES: &[&str] = &[
 /// `Attribute.TypeFromName`: case-insensitive lookup; returns the
 /// registered name.
 pub fn attribute_type_from_name(name: &str) -> Option<&'static str> {
+    if name.is_ascii() {
+        return ATTRIBUTE_TYPE_NAMES.iter().copied().find(|n| n.eq_ignore_ascii_case(name));
+    }
     let lower = java::to_lower(name);
     ATTRIBUTE_TYPE_NAMES
         .iter()

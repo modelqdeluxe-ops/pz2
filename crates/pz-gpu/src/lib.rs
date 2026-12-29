@@ -659,6 +659,26 @@ impl Gpu {
         Ok(Self::build(device, queue, Target::Headless { texture }, format, width, height))
     }
 
+    /// Builds the pipelines of `file` ([`Gpu::remember_pipelines`]) on the
+    /// card a window would use, and lets them go: the driver keeps what it
+    /// compiled, and the game finds it done. Gives how many there are.
+    pub fn prepare_pipelines(file: std::path::PathBuf) -> Result<usize, GpuError> {
+        let instance = wgpu::Instance::new(unchecked(wgpu::InstanceDescriptor::new_without_display_handle_from_env()));
+        let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() };
+        let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| GpuError::NoAdapter(e.to_string()))?;
+        let (device, queue) = request_device(&adapter)?;
+        // The one its windows have.
+        let format = if adapter.get_info().backend == wgpu::Backend::Gl { wgpu::TextureFormat::Rgba8Unorm } else { wgpu::TextureFormat::Bgra8Unorm };
+        let texture = headless_texture(&device, format, 64, 64);
+        let mut gpu = Self::build(device, queue, Target::Headless { texture }, format, 64, 64);
+        gpu.remember_pipelines(file);
+        while gpu.warm.busy() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            gpu.take_warmed();
+        }
+        Ok(gpu.warm.seen().len())
+    }
+
     fn build(device: wgpu::Device, queue: wgpu::Queue, target: Target, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
         let faults = Faults::watch(&device);
         let module = |label: &str, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });

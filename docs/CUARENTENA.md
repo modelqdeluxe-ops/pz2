@@ -1,4 +1,7 @@
-# Lo que añade Cuarentena a pz-rs
+# Lo que añade Majestic Z a pz-rs
+
+Hasta la versión 20 se llamaba Cuarentena; este documento y algún nombre de dentro (`CUARENTENA_*`, `cuarentena_mapa.txt`)
+siguen como estaban.
 
 Partimos de `main` de [H4ZM47/pz-rs](https://github.com/H4ZM47/pz-rs) en `1049195d`. Aquí está lo hecho encima, lo que
 es aproximado y lo que falta. El estado de cada parte del motor original sigue en [STATUS.md](STATUS.md) y
@@ -398,8 +401,8 @@ varias de esas clases y con la versión 12 el menú se quedaba en negro. Ahora:
   algo que no existe no devuelve nada y una función de Lua que falla devuelve el control a quien la llamó. Lo que va dentro
   de un `pcall` falla como siempre, y jugando también: ahí seguir a medias podría estropear la partida.
 - **El registro dice por su nombre lo que falta**: cada función a la que Lua llama y no está
-  (`Cuarentena: Lua llama a X, que no existe (Fichero.lua:línea)`) y, al llegar al menú, la lista de todo lo que usa el Lua
-  instalado y el motor no tiene (`Cuarentena: falta (...)`, `lua_census.rs`). Es una lista para mirar, no de errores.
+  (`Majestic Z: Lua llama a X, que no existe (Fichero.lua:línea)`) y, al llegar al menú, la lista de todo lo que usa el Lua
+  instalado y el motor no tiene (`Majestic Z: falta (...)`, `lua_census.rs`). Es una lista para mirar, no de errores.
 - **Si aun así el menú no se puede abrir, lo dice en pantalla**, con el error y la línea de Lua.
 
 Las pruebas usan `tests/juego-falso`: clases propias compiladas con `javac` que imitan esas formas. **Con la 42.23 de verdad
@@ -413,7 +416,7 @@ El primer registro de una partida empezada con la 42.23 traía tres fallos:
 - **Se cerraba al entrar al mapa** (`RefCell already borrowed`). Lua preguntaba por el mundo desde dentro de otra pregunta
   y la segunda lo pedía para escribir. Ahora `bind_world.rs` tiene `look_at_world` para leer, que se puede anidar, y
   `with_world` queda para cambiar cosas. Además, **un fallo del motor dentro de una función de Lua ya no cierra el
-  juego**: `exec.rs` lo convierte en un error de esa llamada y el registro lo cuenta (`Cuarentena: fallo del motor en X`).
+  juego**: `exec.rs` lo convierte en un error de esa llamada y el registro lo cuenta (`Majestic Z: fallo del motor en X`).
 - **El personaje parpadeaba** en los menús: cada cambio de ropa o de pose tiraba el modelo y se quedaba sin dibujar hasta
   tener el nuevo. `ui_models.rs` guarda el que se ve hasta que el siguiente está listo.
 - **No sonaba nada**: nadie avisaba de que los guiones de sonido ya estaban leídos, así que ningún nombre llevaba a un
@@ -479,7 +482,7 @@ Y lo que antes no hacía nada:
 - **Forrajear, el mapa con notas y calles** (las notas se guardan en `cuarentena_mapa.txt`, dentro de la partida),
   cargadores de batería, lámparas, barriles y generadores.
 - **Más nombres de Lua**. A lo que sigue sin estar, `stand_ins.rs` contesta algo neutro y lo apunta una vez en el registro
-  (`Cuarentena: Lua ha llamado a X.y, que aun no esta hecho`): esa lista dice qué falta por hacer.
+  (`Majestic Z: Lua ha llamado a X.y, que aun no esta hecho`): esa lista dice qué falta por hacer.
 
 ## El sonido, la guía y los menús (versión 17)
 
@@ -661,15 +664,25 @@ Vive en `launcher/`, con su propio `Cargo.toml`, y usa GPUI. No comparte código
 programa con sus opciones (`pz-client --help`).
 
 - `steam.rs` busca el juego; `partidas.rs`, las partidas; `ajustes.rs` guarda lo elegido y monta los argumentos.
-- `motor.rs` busca el motor: al lado del launcher, como viene en el `.zip`, o en `%LOCALAPPDATA%\Cuarentena\motor`. Solo
+- `motor.rs` busca el motor: al lado del launcher, como viene en el `.zip`, o en `%LOCALAPPDATA%\MajesticZ\motor`. Solo
   arranca el que tenga la huella (SHA-256) del que se compiló con él. Lo que dice queda en `registros\ultimo.log`.
-- `novedades.rs` mira `version.json` en la Release `cuarentena`, baja el `.zip` nuevo, lo comprueba con su SHA-256 y cambia
+- `novedades.rs` mira `version.json` en la Release `majestic-z`, baja el `.zip` nuevo, lo comprueba con su SHA-256 y cambia
   el launcher y el motor. Si al launcher le falta su motor, ofrece bajarlo igual. Solo funciona con el repositorio público:
   GitHub no deja bajar de una Release privada sin cuenta.
-- El fondo y el icono se dibujan con `launcher/herramientas/*.py`; no son del juego.
+- `ventana.rs` es la ventana: `ventana/marco.rs` (menú de la izquierda y barra de arriba), `inicio.rs`, `mods.rs` y `ajustes.rs`.
+  Los colores, las letras y los botones están en `estilo.rs`. La distribución es la del launcher Majestic de Minecraft, que es
+  del mismo dueño: se miró cómo es y se escribió aquí de nuevo, sin copiar su código (es LGPL).
+- `precarga.rs` arranca el motor con `--prepare`, sin ventana y cediendo el paso, y recuerda para qué motor, qué juego y qué
+  mods se hizo. Pasa solo al abrir el launcher si algo de eso ha cambiado, salvo que se apague en los ajustes. Jugar la corta.
+- «Partidas» no hace mundos por su cuenta: arranca el motor con `--choose-mode`, y `chosen_mode.rs` pulsa en el menú del juego
+  los mismos botones que el jugador. Los dibujos de los modos y el logo de Project Zomboid se leen de la copia del juego.
+- `--max-fps monitor`, lo normal, dibuja lo que enseña el monitor: con generación, la mitad y el resto se calcula, nunca menos
+  de 60 (`for_monitor`, en `game_window.rs`).
+- Los textos dicen qué gana el jugador, sin jerga ni cifras que caduquen: lo pidió el dueño.
+- El logo, el nombre, el icono y el fondo se dibujan con `launcher/herramientas/marca.py` y `fondo.py`; no son del juego.
 
 Para probarlo sin tocar nada tuyo: `CUARENTENA_CASA` y `CUARENTENA_DATOS` cambian sus carpetas, `CUARENTENA_MOTOR_RUTA`
-usa otro motor y `CUARENTENA_PAGINA` abre en otra página.
+usa otro motor, y `CUARENTENA_PAGINA` y `CUARENTENA_APARTADO` abren en otra página.
 
 ### Windows marcó la 19 como virus (versión 20)
 
@@ -688,8 +701,8 @@ el motor lleva su nombre y su versión. La compilación pasa Defender por todo a
 publica. El flujo «Antivirus» hace lo mismo con una compilación ya hecha. Eso no garantiza que no
 vuelva a pasar; lo que más ayudaría es firmar el programa, que se paga.
 
-Los launchers hasta la 19 solo saben cambiarse por otro `.exe`: por eso la Release sigue llevando `Cuarentena.exe`, el
-launcher solo, que al abrirse ofrece bajar el motor.
+Los launchers hasta la 20 buscan las novedades en otro repositorio: la primera Majestic Z se baja una vez a mano. La Release
+lleva también `MajesticZ.exe`, el launcher solo, que al abrirse ofrece bajar el motor.
 
 ## Lo siguiente
 

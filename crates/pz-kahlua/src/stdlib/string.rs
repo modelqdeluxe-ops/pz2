@@ -72,6 +72,24 @@ fn units(s: &str) -> Vec<u16> {
     }
 }
 
+/// [`units`] of a string a script may be going through: a text read whole and
+/// taken a letter at a time asks for the same one as many times as it has
+/// letters. The last long one is kept.
+fn units_kept(s: &Rc<str>) -> Rc<[u16]> {
+    thread_local!(static LAST: RefCell<Option<(Rc<str>, Rc<[u16]>)>> = const { RefCell::new(None) });
+    if s.len() < 256 {
+        return units(s).into();
+    }
+    LAST.with_borrow_mut(|last| match last {
+        Some((of, units)) if Rc::ptr_eq(of, s) => units.clone(),
+        _ => {
+            let units: Rc<[u16]> = units(s).into();
+            *last = Some((s.clone(), units.clone()));
+            units
+        }
+    })
+}
+
 /// Back to a Rust string; lone surrogates become U+FFFD.
 fn from_units(v: &[u16]) -> String {
     if v.iter().all(|&c| c < 0x80) {
@@ -180,7 +198,8 @@ fn sub(c: &mut NativeCall<'_>) -> LuaResult<usize> {
     let end = if c.nargs() >= 3 { number_arg(c, 3, "sub")? } else { -1.0 };
     let mut istart = start as i32;
     let mut iend = end as i32;
-    let len = java_len(&s) as i32;
+    let long = (s.len() >= 256).then(|| units_kept(&s));
+    let len = long.as_ref().map_or_else(|| java_len(&s), |us| us.len()) as i32;
     if istart < 0 {
         istart = len.wrapping_add(istart).wrapping_add(1).max(1);
     } else if istart == 0 {
@@ -195,6 +214,9 @@ fn sub(c: &mut NativeCall<'_>) -> LuaResult<usize> {
         return Ok(c.push(""));
     }
     let (a, b) = ((istart - 1) as usize, iend as usize);
+    if let Some(us) = long {
+        return Ok(c.push(from_units(&us[a..b])));
+    }
     if s.is_ascii() {
         let r: &str = &s[a..b];
         return Ok(c.push(r));
@@ -1348,7 +1370,7 @@ fn find_aux(c: &mut NativeCall<'_>, find: bool) -> LuaResult<usize> {
 
 fn find_aux_inner(c: &mut NativeCall<'_>, find: bool) -> LuaResult<usize> {
     let f = if find { "find" } else { "match" };
-    let source = units(&string_arg(c, 1, f)?);
+    let source = units_kept(&string_arg(c, 1, f)?);
     let pattern = units(&string_arg(c, 2, f)?);
     let i = opt_number_arg(c, 3);
     let plain = opt_arg(c, 4).truthy();
@@ -1644,6 +1666,19 @@ mod tests {
             err("return string.format('%d', 'x')"),
             "bad argument #2 to 'format' (double expected, got nil) java.lang.RuntimeException"
         );
+    }
+
+    #[test]
+    fn a_long_text_a_letter_at_a_time() {
+        // Long enough to be kept, of one byte a letter and of two.
+        for (letter, first) in [("U_E", "é"), ("'e'", "e")] {
+            let lua = format!(
+                "local s = '' for i = 1, 100 do s = s .. {letter} .. 'a' end for i = 1, 100 do s = s .. 'xy' end s = s .. 'Qzzzzz' \
+                 local t = '' for i = 1, #s do t = t .. s:sub(i, i) end \
+                 return t == s, s:sub(-3), s:sub(199, 201), (s:find('Q', 290, true))"
+            );
+            assert_eq!(show(&lua), format!("true|zzz|{first}ax|401"));
+        }
     }
 
     #[test]

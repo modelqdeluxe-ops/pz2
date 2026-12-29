@@ -11,13 +11,17 @@
 //! this were not here.
 //!
 //! What takes long to work out of a file is kept worked out ([`made`]).
+//!
+//! The first start has nothing kept: several threads read what it will ask
+//! for ([`gather`]), and so it waits for many files at once and not for one
+//! after another.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::lock;
@@ -70,12 +74,14 @@ struct Kept {
     /// Those read from the game's own files, to keep.
     news: Vec<News>,
     asked: HashSet<String>,
+    /// Those [`gather`] has read and nobody has asked for yet.
+    ahead: HashMap<String, (Stamp, Arc<Vec<u8>>)>,
 }
 
 enum News {
     File(PathBuf),
     /// What was made of a file ([`keep_made`]).
-    Made { name: String, stamp: Stamp, data: Vec<u8> },
+    Made { name: String, stamp: Stamp, data: Arc<Vec<u8>> },
 }
 
 static KEPT: RwLock<Option<Kept>> = RwLock::new(None);
@@ -190,7 +196,7 @@ fn worth(entries: &Entries, size: u64) -> bool {
 pub fn open(list: &Path) {
     let mut entries = read_list(list).unwrap_or_default();
     let contents = File::open(contents_of(list)).ok().filter(|f| f.metadata().is_ok_and(|m| worth(&entries, m.len())));
-    if contents.is_none() {
+    if contents.is_none() || old(&entries) {
         entries.clear();
     }
     let contents = contents.filter(|_| !entries.is_empty()).map(Arc::new);
@@ -203,7 +209,90 @@ pub fn open(list: &Path) {
             made.entry(file.to_string()).or_default().push(name.clone());
         }
     }
-    *kept_mut() = Some(Kept { list: list.to_path_buf(), contents, entries, made, news: Vec::new(), asked: HashSet::new() });
+    *kept_mut() = Some(Kept { list: list.to_path_buf(), contents, entries, made, news: Vec::new(), asked: HashSet::new(), ahead: HashMap::new() });
+}
+
+/// Whether most of what is kept is of files that have changed since: the game
+/// was updated. A few tell.
+fn old(entries: &Entries) -> bool {
+    let files = || entries.iter().filter(|(name, _)| !name.contains('|'));
+    let each = (files().count() / 48).max(1);
+    let (mut looked, mut same) = (0, 0);
+    for (name, e) in files().step_by(each) {
+        looked += 1;
+        same += usize::from(Stamp::of(std::fs::metadata(name)) == Some(e.stamp));
+    }
+    same * 2 < looked
+}
+
+/// Whether there is something kept from another start.
+pub fn any() -> bool {
+    kept().as_ref().is_some_and(|k| !k.entries.is_empty())
+}
+
+/// The game's folders whose files are going to be asked for, and which of
+/// their files.
+pub type Folder = (PathBuf, fn(&Path) -> bool);
+
+/// Begins to read `folders`, in that order, on as many threads as the disk
+/// and the antivirus can attend to at once. What is asked for meanwhile and
+/// has not been read yet is read as ever.
+pub fn gather(folders: Vec<Folder>) {
+    struct Work {
+        files: Mutex<(VecDeque<(PathBuf, Stamp)>, bool)>,
+        more: Condvar,
+    }
+    let work = Arc::new(Work { files: Mutex::default(), more: Condvar::new() });
+    let listing = work.clone();
+    let list = move || {
+        for (folder, wanted) in folders {
+            let mut left = vec![folder];
+            while let Some(folder) = left.pop() {
+                let mut files = Vec::new();
+                for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let path = e.path();
+                    if e.file_type().is_ok_and(|t| t.is_dir()) {
+                        left.push(path);
+                    } else if wanted(&path) {
+                        // A link says its own size: what it leads to is asked.
+                        let meta = e.metadata().and_then(|m| if m.is_symlink() { std::fs::metadata(&path) } else { Ok(m) });
+                        files.extend(Stamp::of(meta).filter(|s| s.size <= LARGE).map(|s| (path, s)));
+                    }
+                }
+                lock(&listing.files).0.extend(files);
+                listing.more.notify_all();
+            }
+        }
+        lock(&listing.files).1 = true;
+        listing.more.notify_all();
+    };
+    // Not being able to is only slower.
+    let _ = std::thread::Builder::new().name("kept list".into()).spawn(list);
+    for n in 0..(super::cores() * 2).clamp(4, 16) {
+        let work = work.clone();
+        let _ = std::thread::Builder::new().name(format!("kept {n}")).spawn(move || loop {
+            let (path, stamp) = {
+                let mut files = lock(&work.files);
+                loop {
+                    match files.0.pop_front() {
+                        Some(file) => break file,
+                        None if files.1 => return,
+                        None => files = work.more.wait(files).unwrap_or_else(|e| e.into_inner()),
+                    }
+                }
+            };
+            let name = key(&path);
+            if kept().as_ref().is_none_or(|k| k.asked.contains(&name)) {
+                continue;
+            }
+            let Ok(data) = std::fs::read(&path) else { continue };
+            if let (true, Some(k)) = (data.len() as u64 == stamp.size, &mut *kept_mut()) {
+                if !k.asked.contains(&name) {
+                    k.ahead.insert(name, (stamp, Arc::new(data)));
+                }
+            }
+        });
+    }
 }
 
 /// Brings the contents to memory from beginning to end, the way a disk is
@@ -221,12 +310,17 @@ fn read_ahead(contents: PathBuf) {
 /// A folder's list says the size and the time of `path`: there is no need to
 /// ask for them again.
 pub fn seen(path: &Path, size: u64, time: io::Result<SystemTime>) {
-    if let Some(k) = &*kept() {
+    if let (Some(k), Some(stamp)) = (&*kept(), Stamp::new(size, time)) {
+        k.seen(path, stamp);
+    }
+}
+
+impl Kept {
+    fn seen(&self, path: &Path, stamp: Stamp) {
         let name = key(path);
-        let stamp = Stamp::new(size, time);
-        let made = k.made.get(&name).into_iter().flatten();
-        for e in made.chain([&name]).filter_map(|name| k.entries.get(name)) {
-            if stamp == Some(e.stamp) {
+        let made = self.made.get(&name).into_iter().flatten();
+        for e in made.chain([&name]).filter_map(|name| self.entries.get(name)) {
+            if stamp == e.stamp {
                 e.same.store(true, Ordering::Relaxed);
             }
         }
@@ -241,7 +335,7 @@ pub fn has(path: &Path) -> bool {
 /// What is in `path`, a file of the game or of a mod: one that does not
 /// change while it runs.
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
-    if let Some(data) = find(path) {
+    if let Some(data) = find(path).or_else(|| gathered(path)) {
         return Ok(data);
     }
     let data = std::fs::read(path)?;
@@ -253,6 +347,21 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
         }
     }
     Ok(data)
+}
+
+/// What [`gather`] read of `path`, which is kept from now on.
+fn gathered(path: &Path) -> Option<Vec<u8>> {
+    let name = key(path);
+    if !kept().as_ref()?.ahead.contains_key(&name) {
+        return None;
+    }
+    let mut k = kept_mut();
+    let k = k.as_mut()?;
+    let (stamp, data) = k.ahead.remove(&name)?;
+    if k.asked.insert(name.clone()) {
+        k.news.push(News::Made { name, stamp, data: data.clone() });
+    }
+    Some(data.to_vec())
 }
 
 /// The name of what was made of `path`: no file has that sign in its own.
@@ -272,7 +381,7 @@ pub fn keep_made(path: &Path, form: &str, data: Vec<u8>) {
     let name = made_name(path, form);
     if let Some(k) = &mut *kept_mut() {
         if k.asked.insert(name.clone()) {
-            k.news.push(News::Made { name, stamp, data });
+            k.news.push(News::Made { name, stamp, data: Arc::new(data) });
         }
     }
 }
@@ -287,10 +396,11 @@ fn find_named(name: &str, path: &Path) -> Option<Vec<u8>> {
         let k = k.as_ref()?;
         let e = k.entries.get(name)?;
         if !e.same.load(Ordering::Relaxed) {
-            if Stamp::of(std::fs::metadata(path)) != Some(e.stamp) {
+            // It is asked once for the file and all that was made of it.
+            k.seen(path, Stamp::of(std::fs::metadata(path))?);
+            if !e.same.load(Ordering::Relaxed) {
                 return None;
             }
-            e.same.store(true, Ordering::Relaxed);
         }
         (k.contents.clone()?, (e.at, e.len as usize), e.sum)
     };
@@ -317,7 +427,12 @@ pub fn settle() {
 /// [`settle`], and waits for it.
 pub fn settle_now() {
     let _one = lock(&WRITING);
-    let Some((list, news)) = kept_mut().as_mut().map(|k| (k.list.clone(), std::mem::take(&mut k.news))) else { return };
+    let taken = kept_mut().as_mut().map(|k| {
+        // What nobody has asked for by now nobody will.
+        k.ahead = HashMap::new();
+        (k.list.clone(), std::mem::take(&mut k.news))
+    });
+    let Some((list, news)) = taken else { return };
     if news.is_empty() {
         return;
     }
@@ -337,7 +452,8 @@ fn append(list: &Path, news: Vec<News>) -> io::Result<()> {
     }
     let mut contents = File::options().create(true).truncate(false).write(true).open(contents_of(list))?;
     // The list in the disk, which that other game may have changed.
-    let mut entries = read_list(list).filter(|e| worth(e, contents.metadata().map_or(0, |m| m.len()))).unwrap_or_default();
+    let whole = |e: &Entries| worth(e, contents.metadata().map_or(0, |m| m.len())) && !old(e);
+    let mut entries = read_list(list).filter(whole).unwrap_or_default();
     let (mut end, _) = ends(&entries);
     contents.set_len(end)?;
     contents.seek(SeekFrom::Start(end))?;
@@ -352,7 +468,7 @@ fn append(list: &Path, news: Vec<News>) -> io::Result<()> {
                 if data.len() as u64 != stamp.size {
                     continue;
                 }
-                (key(&path), stamp, data)
+                (key(&path), stamp, Arc::new(data))
             }
         };
         out.write_all(&data)?;
@@ -415,6 +531,20 @@ mod tests {
 
         // A change is seen, and kept in its turn.
         std::fs::write(&a, "tres").unwrap();
+
+        // The first start, with threads that read before it asks.
+        let _ = std::fs::remove_file(&list);
+        open(&list);
+        assert!(!any());
+        gather(vec![(dir.clone(), |p| p.extension().is_some_and(|e| e == "txt"))]);
+        let since = std::time::Instant::now();
+        while kept().as_ref().unwrap().ahead.len() < 2 {
+            assert!(since.elapsed().as_secs() < 20);
+            std::thread::yield_now();
+        }
+        assert_eq!(read_to_string(&a).unwrap(), "tres");
+        settle_now();
+        assert!(has(&a) && !has(&b) && kept().as_ref().unwrap().ahead.is_empty());
         open(&list);
         seen(&a, 4, std::fs::metadata(&a).unwrap().modified());
         assert_eq!(read_to_string(&a).unwrap(), "tres");
