@@ -1091,6 +1091,18 @@ pub struct IsoObject {
 // copied native ownership/lifecycle. Shared assets follow ObjectSprite policy.
 impl Clone for IsoObject {
     fn clone(&self) -> Self {
+        self.copy_with(self.components.clone())
+    }
+}
+
+impl IsoObject {
+    /// What it is, without what it does: a copy to look at that leaves its
+    /// components, which have one owner, where they are.
+    pub(crate) fn looks(&self) -> Self {
+        self.copy_with(ItemComponents::default())
+    }
+
+    fn copy_with(&self, components: ItemComponents) -> Self {
         Self {
             id: self.id.clone(),
             kind: self.kind.clone(),
@@ -1112,7 +1124,7 @@ impl Clone for IsoObject {
             has_components: self.has_components.clone(),
             added_to_world_or_equipped: false,
             added_to_entity_manager: false,
-            components: self.components.clone(),
+            components,
             name: self.name.clone(),
             sprite_name: self.sprite_name.clone(),
             custom_color: self.custom_color.clone(),

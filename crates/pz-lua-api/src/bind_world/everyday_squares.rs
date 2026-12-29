@@ -633,6 +633,17 @@ pub(super) fn register(b: &ClassBuilder) {
             Ok(())
         });
     }
+    // `Burn()` tells everybody and lets what is in there go off;
+    // `Burn(false)` is a house that burnt before anybody came.
+    void(b, "Burn", |c| {
+        let pos = self_square(c)?;
+        if matches!(c.arg(1), Value::Bool(false)) {
+            crate::bind_fire::burnt_before(pos);
+        } else {
+            crate::bind_fire::burn_later(pos);
+        }
+        Ok(())
+    });
     void(b, "removeBlood", remove_blood);
     void(b, "removeGrime", |c| clean(c, |w, o| strip(w, o, &["overlay_grime"])));
     void(b, "removeGraffiti", |c| {

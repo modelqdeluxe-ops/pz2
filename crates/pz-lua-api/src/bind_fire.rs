@@ -8,7 +8,8 @@ use std::rc::Rc;
 
 use pz_core::core::ColorInfo;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, NativeFunction, TableRef, Thread, Value};
-use pz_world::fire::manager::{FireRef, IsoFireManager};
+use pz_world::fire::character::Burning;
+use pz_world::fire::manager::FireRef;
 use pz_world::fire::{
     AnimKind, FireAnim, FireSquare, IsoFire, FIRE_ANIM_DELAY, FIRE_TINT_MOD, MAX_FIRE_OBJECTS,
     MAX_LIFE, MIN_LIFE, NUM_FRAMES_FIRE, NUM_FRAMES_SMOKE, SMOKE_ANIM_DELAY, SMOKE_TINT_MOD,
@@ -27,22 +28,62 @@ use crate::expose::{bool_arg, expose_class, int_arg, num_arg, str_arg};
 
 pub const ISO_FIRE: &str = "zombie.iso.objects.IsoFire";
 
+/// What Lua did to the fires, for the engine's next fire update: the fires
+/// that live are the engine's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FireNews {
+    /// `Add(fire)`: a fire or a smoke now on its square.
+    Lit(FireRef),
+    /// `Remove(fire)`: it stays where it is and does nothing any more.
+    Forgotten(FireRef),
+    /// `Reset()`.
+    AllForgotten,
+    /// `explode(cell, square, power)`.
+    Explosion((i32, i32, i32), i32),
+    /// Somebody who burns sets the ground alight (`SpreadFire()`).
+    Spread((i32, i32, i32)),
+}
+
 thread_local! {
-    static SHARED_FIRE_MANAGER: RefCell<Rc<RefCell<IsoFireManager>>> =
-        RefCell::new(Rc::new(RefCell::new(IsoFireManager::new())));
+    static NEWS: RefCell<Vec<FireNews>> = const { RefCell::new(Vec::new()) };
     static EVENTS: RefCell<Option<EventManager>> = const { RefCell::new(None) };
 }
 
-/// Shared [`IsoFireManager`] used by Lua `IsoFireManager.*` statics.
-pub fn shared_fire_manager() -> Rc<RefCell<IsoFireManager>> {
-    SHARED_FIRE_MANAGER.with(|m| m.borrow().clone())
+fn tell(news: FireNews) {
+    NEWS.with(|n| n.borrow_mut().push(news));
 }
 
-/// Installs an engine-owned [`IsoFireManager`] or resets to a fresh manager.
-pub fn install_fire_manager(mgr: Option<Rc<RefCell<IsoFireManager>>>) {
-    SHARED_FIRE_MANAGER.with(|m| {
-        *m.borrow_mut() = mgr.unwrap_or_else(|| Rc::new(RefCell::new(IsoFireManager::new())));
+/// A fire put on its square like any other thing (`IsoFire.addToWorld`).
+pub fn came(fire: FireRef) {
+    tell(FireNews::Lit(fire));
+}
+
+/// `SpreadFire()` of somebody who burns, on the square where they are.
+pub fn spread_to(at: (i32, i32, i32)) {
+    tell(FireNews::Spread(at));
+}
+
+thread_local! {
+    static BURNING: RefCell<Rc<Burning>> = RefCell::default();
+}
+
+/// Where it burns, for the characters of the turn.
+pub fn burning() -> Rc<Burning> {
+    BURNING.with(|b| b.borrow().clone())
+}
+
+/// The fires have had their turn.
+pub fn set_burning(now: Burning) {
+    BURNING.with(|b| {
+        if **b.borrow() != now {
+            *b.borrow_mut() = Rc::new(now);
+        }
     });
+}
+
+/// What happened since the last time, in order.
+pub fn take_news() -> Vec<FireNews> {
+    NEWS.with(|n| std::mem::take(&mut *n.borrow_mut()))
 }
 
 pub(crate) struct LuaFireRand;
@@ -130,22 +171,9 @@ pub(crate) fn smoke(thread: &mut Thread, (x, y, z): (i32, i32, i32), energy: i32
     Ok(())
 }
 
-/// `IsoFireManager.explode(cell, square, power)`: fires around `(x, y, z)`.
-pub(crate) fn explode(thread: &mut Thread, (gx, gy, gz): (i32, i32, i32), power: i32) -> LuaResult<()> {
-    let events = EVENTS.with(|e| e.borrow().clone());
-    let mut rand = LuaFireRand;
-    for dx in -2..=2 {
-        for dy in -2..=2 {
-            for dz in 0..=1 {
-                if rand.next(100) >= power {
-                    continue;
-                }
-                let energy = rand.next_range(100, 250i32.saturating_add(power).max(101));
-                start_fire_on_square(thread, &events, true, gx + dx, gy + dy, gz + dz, energy, 0, false)?;
-            }
-        }
-    }
-    Ok(())
+/// `IsoFireManager.explode(cell, square, power)`, from Rust.
+pub(crate) fn explode(at: (i32, i32, i32), power: i32) {
+    tell(FireNews::Explosion(at, power));
 }
 
 thread_local! {
@@ -262,23 +290,29 @@ fn start_fire_on_square(
         .ok()
         .and_then(|s| s.try_borrow().ok().map(|m| m.tables.flag.vegitation));
 
+    let sprites = crate::bind_sprites::manager().ok();
     let created = with_world(|w| -> Option<(IsoObjectRef, FireRef)> {
         let cell = w.cell.as_mut()?;
         let sq_ref = cell.get_grid_square(x, y, z)?;
-        let (veg, id) = {
+        let (veg, floor, id) = {
             let mut sq = sq_ref.borrow_mut();
             let veg = veg_flag.is_some_and(|f| sq.has(f));
-            (veg, sq.new_object_id())
+            // What it takes to burn the floor there.
+            let floor = sprites.as_ref().and_then(|s| s.try_borrow().ok()).and_then(|s| {
+                let floor = sq.objects[sq.floor_index(&s)?].try_borrow().ok()?;
+                Some(floor.sprite.metadata_projection(&s).ok()??.firerequirement)
+            });
+            (veg, floor, sq.new_object_id())
         };
         let fire = if is_smoke {
             IsoFire::new_smoke(energy, life, true, &mut rand)
         } else {
             let fs = FireSquare {
                 vegitation: veg,
-                floor_fire_requirement: None,
+                floor_fire_requirement: floor,
                 tutorial,
             };
-            IsoFire::new_fire(fs, energy.max(5), life, &mut rand)
+            IsoFire::new_fire(fs, (energy - floor.unwrap_or(0)).max(5), life, &mut rand)
         };
         let obj = IsoObject::new(id, ObjectKind::Fire(fire), None);
         let slot: pz_world::ObjectSlot = obj.into();
@@ -293,16 +327,7 @@ fn start_fire_on_square(
     remember_class(&handle, ISO_FIRE)?;
     update_square_fire_flags(x, y, z);
 
-    {
-        let mgr = shared_fire_manager();
-        let mut mgr = mgr.borrow_mut();
-        if !mgr.fire_stack.contains(&fref) {
-            if mgr.fire_stack.len() >= MAX_FIRE_OBJECTS {
-                mgr.fire_stack.remove(0);
-            }
-            mgr.fire_stack.push(fref);
-        }
-    }
+    tell(FireNews::Lit(fref));
 
     if !is_smoke {
         if let Some(ev) = events {
@@ -315,34 +340,13 @@ fn start_fire_on_square(
 }
 
 pub(crate) fn remove_all_fires_on(x: i32, y: i32, z: i32) {
-    let removed_ids: Vec<u32> = with_world(|w| {
-        let Some(cell) = w.cell.as_mut() else {
-            return Vec::new();
-        };
-        let Some(sq_ref) = cell.get_grid_square(x, y, z) else {
-            return Vec::new();
-        };
+    with_world(|w| {
+        let Some(cell) = w.cell.as_mut() else { return };
+        let Some(sq_ref) = cell.get_grid_square(x, y, z) else { return };
         let mut sq = sq_ref.borrow_mut();
-        let mut ids = Vec::new();
-        sq.objects.retain(|slot| {
-            let b = slot.borrow();
-            if let ObjectKind::Fire(f) = &b.kind {
-                if !f.perm {
-                    ids.push(b.id);
-                    return false;
-                }
-            }
-            true
-        });
-        ids
+        // The engine sees that they are gone, and takes their light.
+        sq.objects.retain(|slot| !matches!(&slot.borrow().kind, ObjectKind::Fire(f) if !f.perm));
     });
-    if !removed_ids.is_empty() {
-        let mgr = shared_fire_manager();
-        let mut mgr = mgr.borrow_mut();
-        for id in removed_ids {
-            mgr.remove(FireRef { x, y, z, id });
-        }
-    }
     update_square_fire_flags(x, y, z);
 }
 
@@ -413,7 +417,6 @@ fn register_iso_fire(thread: &mut Thread) {
         };
         let sq_val = object_square(wo)?;
         let obj_rc = wo.object.clone();
-        let obj_id = obj_rc.try_borrow().map_err(|_| borrowed("IsoFire body"))?.id;
         if let Some((x, y, z)) = square_coords(&sq_val) {
             with_world(|w| {
                 if let Some(sq) = w.cell.as_mut().and_then(|c| c.get_grid_square(x, y, z)) {
@@ -422,9 +425,6 @@ fn register_iso_fire(thread: &mut Thread) {
                         .retain(|slot| !Rc::ptr_eq(&slot.ref_handle(), &obj_rc));
                 }
             });
-            shared_fire_manager()
-                .borrow_mut()
-                .remove(FireRef { x, y, z, id: obj_id });
             update_square_fire_flags(x, y, z);
         }
         Ok(0)
@@ -601,7 +601,7 @@ fn register_iso_fire_manager(thread: &mut Thread, events: Option<EventManager>) 
                 let sq_val = c.arg(1);
                 if let Some(at) = square_coords(&sq_val) {
                     let power = int_arg(c, 2);
-                    explode(c.thread, at, power)?;
+                    explode(at, power);
                 }
                 Ok(0)
             })),
@@ -630,9 +630,7 @@ fn register_iso_fire_manager(thread: &mut Thread, events: Option<EventManager>) 
                         .map_err(|_| borrowed("IsoFire body"))?
                         .id;
                     if let Some((x, y, z)) = square_coords(&sq_val) {
-                        shared_fire_manager()
-                            .borrow_mut()
-                            .remove(FireRef { x, y, z, id });
+                        tell(FireNews::Forgotten(FireRef { x, y, z, id }));
                     }
                 }
                 Ok(0)
@@ -651,9 +649,7 @@ fn register_iso_fire_manager(thread: &mut Thread, events: Option<EventManager>) 
                         .map_err(|_| borrowed("IsoFire body"))?
                         .id;
                     if let Some((x, y, z)) = square_coords(&sq_val) {
-                        shared_fire_manager()
-                            .borrow_mut()
-                            .remove(FireRef { x, y, z, id });
+                        tell(FireNews::Forgotten(FireRef { x, y, z, id }));
                     }
                 }
                 Ok(0)
@@ -663,10 +659,7 @@ fn register_iso_fire_manager(thread: &mut Thread, events: Option<EventManager>) 
         t.set_str(
             "Reset",
             Value::Native(NativeFunction::new("IsoFireManager.Reset", |_c| {
-                let mgr = shared_fire_manager();
-                let mut mgr = mgr.borrow_mut();
-                mgr.fire_stack.clear();
-                mgr.burning_characters.clear();
+                tell(FireNews::AllForgotten);
                 Ok(0)
             })),
         );
@@ -696,7 +689,7 @@ mod tests {
 
     #[test]
     fn iso_fire_and_fire_manager_lua_lifecycle() {
-        install_fire_manager(None);
+        take_news();
         let mut t = Thread::new(TableRef::new());
         stdlib::install(&mut t, None).unwrap();
         crate::bind_java_util::register(&mut t);
@@ -776,6 +769,5 @@ mod tests {
 
         crate::bind_world::set_cell(None);
         crate::bind_sprites::install_sprite_manager(None);
-        install_fire_manager(None);
     }
 }

@@ -305,36 +305,25 @@ fn barricade_id(sq: &crate::IsoGridSquare, dir: IsoDirections) -> Option<ObjectI
     })
 }
 
-/// The first loop of `BurnWalls`, over the special objects as they change:
-/// sheet ropes and window sheets come down, then the barricades on both
-/// sides of every barricade-able object go.
-/// The unported burn classifier still consumes value snapshots. Never
-/// archive-clone a live component/floor graph to make that classifier run.
+/// What is burning, to look at while it changes.
 fn burn_snapshot(owner: &IsoObjectRef) -> Result<IsoObject, String> {
     let body = owner
         .try_borrow()
         .map_err(|_| "fire burn receiver is borrowed".to_string())?;
     check_burn_snapshot(&body)?;
-    Ok(body.clone())
+    Ok(body.looks())
 }
 
 fn check_burn_snapshot(body: &IsoObject) -> Result<(), String> {
     if matches!(body.sprite, crate::sprite::runtime::ObjectSprite::Native(_)) {
         return Err("fire burn classification of an actual native sprite is unsupported".into());
     }
-    if matches!(body.kind, ObjectKind::WorldInventory(_))
-        || body
-            .components
-            .entry_slots()
-            .any(|entry| matches!(entry, pz_entity::RuntimeEntryView::Live { .. }))
-    {
-        return Err(
-            "fire burn classification of live component/floor owners is unsupported".into(),
-        );
-    }
     Ok(())
 }
 
+/// The first loop of `BurnWalls`, over the special objects as they change:
+/// sheet ropes and window sheets come down, then the barricades on both
+/// sides of every barricade-able object go.
 fn burn_specials(w: &mut FireWorld<'_>, rand: &mut dyn GameRand, at: At) -> Result<(), String> {
     let (x, y, z) = at;
     let mut i = 0;
@@ -685,6 +674,11 @@ pub fn burn_walls(
         }) {
             let id = obj.borrow().id;
             let r = oref(at, id);
+            // An item on the floor has no sprite of its own to burn.
+            if matches!(obj.borrow().kind, ObjectKind::WorldInventory(_)) {
+                n += 1;
+                continue;
+            }
             if recursive {
                 safely_burn_tile_object(mgr, w, rand, r)?;
             }

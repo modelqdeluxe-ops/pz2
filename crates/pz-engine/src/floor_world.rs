@@ -440,6 +440,7 @@ impl IsoWorld {
 }
 
 mod tile_hooks;
+pub(crate) use tile_hooks::TileHooks;
 mod tiles;
 
 #[cfg(test)]

@@ -18,7 +18,6 @@ fn world() -> Thread {
     crate::bind_world::register_with_events(&mut t, events.clone());
     crate::bind_world_object::register_classes(&mut t);
     crate::bind_fire::register(&mut t, Some(events));
-    crate::bind_fire::install_fire_manager(None);
     crate::bind_items::register(&mut t);
     super::register(&mut t);
     reset();

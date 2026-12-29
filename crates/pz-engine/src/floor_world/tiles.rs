@@ -70,10 +70,7 @@ impl LiveFloorWorld {
                 .as_ref()
                 .ok_or_else(|| unsupported("tile meta grid"))?;
             let mut pathfind = NewLevels::default();
-            let mut hooks = super::tile_hooks::TileHooks {
-                objects: cell.process_objects.clone(),
-                items: cell.process_items.clone(),
-            };
+            let mut hooks = super::tile_hooks::TileHooks::of(cell);
             let mut env = MutationEnv {
                 cell,
                 meta,

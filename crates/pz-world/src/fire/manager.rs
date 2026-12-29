@@ -324,6 +324,9 @@ pub type CharacterId = u64;
 pub struct IsoFireManager {
     /// `FireStack`, in order.
     pub fire_stack: Vec<FireRef>,
+    /// The permanent fires (campfires), that the cell updates one by one
+    /// (`StaticUpdaterObjectList`).
+    pub permanent: Vec<FireRef>,
     /// `CharactersOnFire_Stack` (`AddBurningCharacter`).
     pub burning_characters: Vec<CharacterId>,
     /// `charactersOnFire` (`setOnFire`), whose `SpreadFireMP` only
@@ -408,6 +411,47 @@ impl IsoFireManager {
         fire.light = None;
         fire.heat_source = None;
         w.hooks.fire_removed(r);
+    }
+
+    /// Fires no longer on their square, that something else put out or that
+    /// left with their squares: they take their light and their sound along.
+    pub fn let_go(&mut self, w: &mut FireWorld<'_>, rand: &mut dyn GameRand) {
+        let known: Vec<FireRef> = self.fire_stack.iter().chain(&self.permanent).copied().collect();
+        for r in known {
+            if self.fire(w.cell, r).is_none() {
+                self.forget(w, r);
+                w.env(rand).invalidate_render((r.x, r.y, r.z), dirty::OBJECT_REMOVED);
+            }
+        }
+    }
+
+    /// `Remove(fire)` and `stopSound(fire)` of a fire that others lit.
+    pub fn forget(&mut self, w: &mut FireWorld<'_>, r: FireRef) {
+        self.remove(r);
+        self.permanent.retain(|&p| p != r);
+        self.sounds.remove_fire(r);
+        w.hooks.fire_removed(r);
+    }
+
+    /// The end of `StartFire` for a fire that is on its square already: now
+    /// and then it is heard.
+    pub fn add_lit(&mut self, w: &mut FireWorld<'_>, rand: &mut dyn GameRand, r: FireRef) {
+        self.add_loaded(w, rand, r);
+        let flames = self.fire(w.cell, r).is_some_and(|f| !fire_body(&f).smoke && !fire_body(&f).perm);
+        if flames && rand.next(5) == 0 {
+            w.hooks.world_sound(r.x, r.y, r.z, 20, 20);
+        }
+        w.env(rand).invalidate_render((r.x, r.y, r.z), dirty::OBJECT_ADDED);
+    }
+
+    /// The squares whose fires have not come down to smoke, in order.
+    pub fn burning_squares(&self, cell: &IsoCell) -> Vec<(i32, i32, i32)> {
+        let all = self.fire_stack.iter().chain(&self.permanent);
+        let burns = |r: &&FireRef| self.fire(cell, **r).is_some_and(|f| fire_body(&f).life_stage < 4);
+        let mut at: Vec<_> = all.filter(burns).map(|r| (r.x, r.y, r.z)).collect();
+        at.sort_unstable();
+        at.dedup();
+        at
     }
 
     /// `Remove(fire)`.
@@ -603,8 +647,7 @@ impl IsoFireManager {
         Some(r)
     }
 
-    /// Registers a fire loaded with its square (`IsoFire.addToWorld` for a
-    /// non-permanent fire) and sets the square flag `IsoFire.load` sets.
+    /// Registers a fire that came with its square (`IsoFire.addToWorld`) and sets the square flag `IsoFire.load` sets.
     pub fn add_loaded(&mut self, w: &mut FireWorld<'_>, rand: &mut dyn GameRand, r: FireRef) {
         let Some(f) = self.fire(w.cell, r) else {
             return;
@@ -625,6 +668,8 @@ impl IsoFireManager {
         }
         if !perm {
             self.add(w, rand, r);
+        } else if !self.permanent.contains(&r) {
+            self.permanent.push(r);
         }
     }
 
@@ -839,6 +884,7 @@ impl IsoFireManager {
         let Some(mut fire) = self.fire(w.cell, r).map(|f| fire_body(&f).clone()) else {
             return Ok(());
         };
+        fire.campfire = w.is_campfire(r);
         self.sounds.add_fire(r);
         let flag = if fire.life_stage < 4 {
             w.flags.burning
@@ -913,6 +959,9 @@ impl IsoFireManager {
             if self.fire(w.cell, r).is_none() || !self.fire_stack.contains(&r) {
                 continue;
             }
+            self.update_fire(w, rand, frame, r)?;
+        }
+        for r in self.permanent.clone() {
             self.update_fire(w, rand, frame, r)?;
         }
         self.fire_recalc -= 1;

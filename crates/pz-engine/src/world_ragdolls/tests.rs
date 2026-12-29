@@ -249,6 +249,7 @@ fn shared_bullet_drives_ragdoll_builder_and_ballistics_through_states_world() {
             bullet: Some(bullet.clone()),
             player_firearms: vec![snap],
             animals: None,
+            burning: Default::default(),
         };
         let mut world = StatesWorldAdapter::new(
             &mut cell,

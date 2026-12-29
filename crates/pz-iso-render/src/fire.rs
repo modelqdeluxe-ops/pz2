@@ -104,12 +104,10 @@ pub fn rand(r: &dyn RandSource) -> RandAdapter<'_> {
     RandAdapter(r)
 }
 
-/// The fire as the renderer reads it: `campfire` is `isCampfire()`
-/// (a `Campfire` object on the square), `texture` looks a frame
-/// texture up by name (`Texture.getSharedTexture`).
+/// The fire as the renderer reads it: `texture` looks a frame texture up by
+/// name (`Texture.getSharedTexture`).
 pub fn render_object(
     fire: &FireState,
-    campfire: bool,
     texture: &dyn Fn(&str) -> Option<Texture>,
 ) -> RenderObject {
     let mut o = RenderObject::new(ObjectKind::Fire, None);
@@ -132,7 +130,7 @@ pub fn render_object(
         })
         .collect();
     o.fire = Some(FireRender {
-        campfire,
+        campfire: fire.campfire,
         life_stage: fire.life_stage,
         life_stage_timer: fire.life_stage_timer,
         life_stage_duration: fire.life_stage_duration,

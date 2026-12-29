@@ -566,6 +566,11 @@ Lo que falló en la 19, y qué era:
   `pz-engine/src/world_lit.rs`), y los relojes dan la hora.
 - La sábana colgada en una puerta con cristal no se dibujaba, y la silueta de lo que se construye o se gira salía
   desplazada (`door_sheet.rs`, `markers.rs`).
+- **El fuego estaba a medio conectar.** Lo que prende el juego (hogueras, la cocina, bombas, trampas, generadores) no
+  avanzaba ni se propagaba, las llamas no se dibujaban y nadie se quemaba al pisarlas. Ahora hay una sola lista de fuegos
+  (`pz-world/src/fire/manager.rs`): se propagan, queman muebles, paredes, cadáveres y a quien los pisa, y se apagan; las
+  hogueras alumbran y calientan. Un turno de quien no arde ni está sobre un fuego no cuesta nada
+  (`fire::character::turn`). A un invitado los fuegos le llegan de quien hospeda.
 - **La vista** es la del juego: el cono, y los personajes que aparecen y se van poco a poco.
 
 Lo que faltaba del juego y ya está: el botín con sus reglas, las cosas que cambian solas (comida, calor, secado),

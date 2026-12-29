@@ -263,7 +263,7 @@ impl World {
 struct Log(Vec<String>);
 
 #[test]
-fn actual_native_sprite_burn_is_unsupported_before_skip_or_archive_clone() {
+fn a_native_sprite_is_not_burnt_and_an_item_on_the_floor_is_left_alone() {
     use crate::sprite::runtime::{create_runtime_sprite, ObjectSprite};
     for floor in [false, true] {
         let mut world = World::new();
@@ -305,7 +305,7 @@ fn actual_native_sprite_burn_is_unsupported_before_skip_or_archive_clone() {
         let slot = crate::ObjectSlot::new(object);
         let actual = slot.ref_handle();
         world.sq(2, 2).borrow_mut().objects.push(slot);
-        let held = sprite.borrow_mut();
+        let held = (!floor).then(|| sprite.borrow_mut());
         let mut manager = IsoFireManager::new();
         let mut log = Log::default();
         let mut rand = Script::new(&[]);
@@ -317,9 +317,14 @@ fn actual_native_sprite_burn_is_unsupported_before_skip_or_archive_clone() {
             false,
             false,
         );
-        assert!(result
-            .unwrap_err()
-            .contains("actual native sprite is unsupported"));
+        if floor {
+            assert_eq!(result, Ok(()));
+            assert!(world.sq(2, 2).borrow().burnt_out, "the square burns under it");
+        } else {
+            assert!(result
+                .unwrap_err()
+                .contains("actual native sprite is unsupported"));
+        }
         assert!(world.sq(2, 2).borrow().objects[0].ptr_eq_ref(&actual));
         assert!(std::rc::Rc::ptr_eq(
             actual.borrow().sprite.native_slot().unwrap(),
@@ -658,6 +663,37 @@ impl FireCharacter for Zombie {
         self.damage += d;
     }
     fn burn_player(&mut self, _: f32) {}
+}
+
+#[test]
+fn a_turn_burns_who_stands_in_a_fire_and_costs_the_others_nothing() {
+    use crate::fire::character::{turn, Burning};
+    let mut w = World::new();
+    w.put(2, 2, false, &["carpet"]);
+    w.put(3, 2, false, &["carpet"]);
+    let mut mgr = IsoFireManager::new();
+    let mut r = Script::new(&[]);
+    mgr.start_fire(&mut w.fw(&mut NoFireHooks), &mut r, 2, 2, 0, false, 50, 0);
+    let fires = Burning { squares: mgr.burning_squares(&w.cell), spreads: true };
+    assert_eq!(fires.squares, [(2, 2, 0)]);
+    let frame = CharacterFireFrame { multiplier: 2.0, thirty_fps: 1.0, lock_fps: 60 };
+    let mut z = Zombie { on_fire: false, at: (3, 2, 0), damage: 0.0, attached: None };
+    let mut r = Script::new(&[]);
+    assert_eq!(turn(&fires, &mut z, frame, &mut r), None);
+    assert!(!z.on_fire && r.calls.is_empty());
+    // In the fire: it catches it, and loses health from then on.
+    z.at = (2, 2, 0);
+    let mut r = Script::new(&[3, 4, 9]);
+    assert_eq!(turn(&fires, &mut z, frame, &mut r), None);
+    assert!(z.on_fire && z.damage > 0.0);
+    // Out of it, it burns on and sets the ground alight.
+    z.at = (3, 2, 0);
+    let mut r = Script::new(&[5]);
+    assert_eq!(turn(&fires, &mut z, frame, &mut r), Some((3, 2, 0)));
+    // Down to smoke, a fire burns nobody.
+    let at = mgr.fire_stack[0];
+    fire_body_mut(&mgr.fire(&w.cell, at).unwrap()).life_stage = 4;
+    assert!(mgr.burning_squares(&w.cell).is_empty());
 }
 
 #[test]

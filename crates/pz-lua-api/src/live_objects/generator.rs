@@ -144,7 +144,7 @@ fn an_hour_later(t: &mut Thread, this: &Value, object: &IsoObjectRef, at: (i32, 
             look(object, |g| g.condition = 0)?;
             activate(t, this, object, false)?;
         } else if next(20) == 0 {
-            crate::bind_fire::explode(t, at, 100_000)?;
+            crate::bind_fire::explode(at, 100_000);
             let _ = square;
             look(object, |g| g.condition = 0)?;
             activate(t, this, object, false)?;

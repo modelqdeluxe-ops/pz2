@@ -166,6 +166,10 @@ impl crate::world::DepthMaps for WorldDepthMaps<'_> {
     fn cutaway_stencil(&self, index: usize) -> Option<Texture> {
         self.cutaways.get(index).cloned()
     }
+
+    fn billboard(&self) -> Option<Texture> {
+        crate::world::DepthMaps::billboard(self.tiles)
+    }
 }
 
 #[cfg(test)]

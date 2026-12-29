@@ -253,6 +253,11 @@ impl IsoWorld {
                                 }
                                 WorldCall::StaticUpdater { add } => {
                                     lists.static_updater(&receiver, add);
+                                    // A campfire.
+                                    let body = receiver.borrow();
+                                    if add && matches!(body.kind, pz_world::ObjectKind::Fire(_)) {
+                                        self.fires_come.push(pz_world::fire::FireRef { x: pos.0, y: pos.1, z: pos.2, id: body.id });
+                                    }
                                 }
                                 _ => {}
                             }

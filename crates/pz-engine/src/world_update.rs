@@ -154,6 +154,7 @@ mod animation_bridge_tests {
                 bullet: None,
                 player_firearms: Vec::new(),
                 animals: live_animals::current(),
+                burning: pz_lua_api::bind_fire::burning(),
             };
             let mut world = StatesWorldAdapter::new(
                 &mut cell,
@@ -296,6 +297,8 @@ pub(crate) struct EngineStates<'a> {
     pub(crate) player_firearms: Vec<PlayerFirearmSnapshot>,
     /// The live animals of the loaded world.
     pub(crate) animals: Option<Rc<LiveAnimals>>,
+    /// Where it burns.
+    pub(crate) burning: Rc<pz_world::fire::character::Burning>,
 }
 
 impl EngineStates<'_> {
@@ -308,6 +311,14 @@ impl EngineStates<'_> {
 }
 
 impl StatesEngine for EngineStates<'_> {
+    fn burning(&self) -> Option<&pz_world::fire::character::Burning> {
+        Some(&self.burning)
+    }
+
+    fn sets_fire(&mut self, at: (i32, i32, i32)) {
+        pz_lua_api::bind_fire::spread_to(at);
+    }
+
     fn door_sprite_effects_enabled(&self) -> bool {
         pz_lua_api::bind_core::shared_core().borrow().get_option_do_door_sprite_effects()
     }
@@ -1062,6 +1073,7 @@ pub(crate) fn with_states_characters_and_path<R>(
             bullet: crate::world_vehicles::shared_bullet(),
             player_firearms,
             animals: live_animals::current(),
+            burning: pz_lua_api::bind_fire::burning(),
         };
         let mut sprites = sprites.borrow_mut();
         let sounds = pz_lua_api::bind_zombie::shared_world_sounds();
@@ -3686,6 +3698,7 @@ impl IsoWorld {
                 bullet: crate::world_vehicles::shared_bullet(),
                 player_firearms: Vec::new(),
                 animals: live_animals::current(),
+                burning: pz_lua_api::bind_fire::burning(),
             };
             let mut adapter = StatesWorldAdapter::new(
                 cell,
@@ -3913,7 +3926,8 @@ impl IsoWorld {
             let (Some(meta), Some(cell)) = (w.meta_grid.as_ref(), w.cell.as_mut()) else {
                 return (Ok(()), crate::world_fire::FireDeferredEffects::default());
             };
-            let mut no_hooks = pz_world::square_mutation::NoMutationHooks;
+            // What burns down leaves the world as any other thing does.
+            let mut leaving = crate::floor_world::TileHooks::of(cell);
             let mut no_render = pz_world::square_mutation::NoMutationHooks;
             let mut render = render.borrow_mut();
             let mut inv = render.as_mut().map(|r| r.invalidation(water, num_players));
@@ -3924,7 +3938,7 @@ impl IsoWorld {
             let mutation = pz_world::fire::manager::FireMutation {
                 regions,
                 doors,
-                world: &mut no_hooks,
+                world: &mut leaving,
                 pathfind: &mut pf,
                 render,
                 num_players,
@@ -3945,8 +3959,30 @@ impl IsoWorld {
                 settings,
                 hooks: &mut hooks,
             };
+            fire.let_go(&mut fw, rand);
             for r in arrived {
                 fire.add_loaded(&mut fw, rand, r);
+            }
+            for news in pz_lua_api::bind_fire::take_news() {
+                use pz_lua_api::bind_fire::FireNews;
+                match news {
+                    FireNews::Lit(r) => fire.add_lit(&mut fw, rand, r),
+                    FireNews::Forgotten(r) => fire.forget(&mut fw, r),
+                    FireNews::AllForgotten => {
+                        for r in fire.fire_stack.clone() {
+                            fire.forget(&mut fw, r);
+                        }
+                        fire.burning_characters.clear();
+                    }
+                    FireNews::Spread(at) => {
+                        fire.start_fire4(&mut fw, rand, at, false, 80);
+                    }
+                    FireNews::Explosion(at, power) => {
+                        if let Err(e) = fire.explode(&mut fw, rand, at, power) {
+                            eprintln!("ERROR: IsoFireManager.explode: {e}");
+                        }
+                    }
+                }
             }
             for at in pz_lua_api::bind_fire::take_burns() {
                 if let Err(e) = pz_world::fire::burn::burn(fire, &mut fw, rand, at) {
@@ -3962,6 +3998,10 @@ impl IsoWorld {
                 }
             }
             let res = fire.update(&mut fw, rand, frame);
+            pz_lua_api::bind_fire::set_burning(pz_world::fire::character::Burning {
+                squares: fire.burning_squares(fw.cell),
+                spreads: settings.fire_spread && !settings.copy,
+            });
             (res, hooks.deferred)
         });
         if !deferred.light_ops.is_empty() {
@@ -3971,6 +4011,12 @@ impl IsoWorld {
                         match op {
                             crate::world_fire::FireLightOp::Updated(fr, fire_state) => {
                                 wr.fire_lights.updated(&mut wr.lighting, fr, &fire_state);
+                                let square = wr.world.squares.get_mut(&(fr.x, fr.y, fr.z));
+                                let shown = square.and_then(|s| s.objects.iter_mut().find(|o| o.id == fr.id));
+                                if let Some(shown) = shown {
+                                    let now = pz_iso_render::fire::render_object(&fire_state, &pz_render::get_shared_texture);
+                                    (shown.attached, shown.fire) = (now.attached, now.fire);
+                                }
                             }
                             crate::world_fire::FireLightOp::Removed(fr) => {
                                 wr.fire_lights.removed(&mut wr.lighting, fr);

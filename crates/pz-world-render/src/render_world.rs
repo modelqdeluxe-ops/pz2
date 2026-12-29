@@ -85,6 +85,13 @@ pub fn render_square(
         let o = o
             .try_borrow()
             .map_err(|_| RuntimeHostError::Borrowed("render object"))?;
+        if let pz_world::ObjectKind::Fire(fire) = &o.kind {
+            let tex = std::cell::RefCell::new(&mut *tex);
+            let mut ro = pz_iso_render::fire::render_object(fire, &|name| tex.borrow_mut().texture(name));
+            ro.id = o.id;
+            rs.objects.push(ro);
+            continue;
+        }
         let kind = match &o.kind {
             pz_world::ObjectKind::Door(d) => ObjectKind::Door { open: d.open },
             pz_world::ObjectKind::Window(win) => ObjectKind::Window { north: win.north },

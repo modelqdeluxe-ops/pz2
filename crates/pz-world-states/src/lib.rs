@@ -677,6 +677,13 @@ pub trait StatesEngine {
     fn fire(&mut self) -> Option<StatesFire<'_>> {
         None
     }
+    /// Where it burns this turn, when the fires are not at hand
+    /// ([`StatesEngine::fire`]) but updated on their own.
+    fn burning(&self) -> Option<&pz_world::fire::character::Burning> {
+        None
+    }
+    /// A burning character sets its square alight (`SpreadFire()`).
+    fn sets_fire(&mut self, _at: (i32, i32, i32)) {}
 
     // ---- render effects and tree sounds (the renderer, pz-audio) ----
 
@@ -2038,6 +2045,12 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         frame: pz_world::fire::character::CharacterFireFrame,
         rand: &mut dyn GameRand,
     ) {
+        if let Some(fires) = self.engine.burning() {
+            if let Some(at) = pz_world::fire::character::turn(fires, chr, frame, rand) {
+                self.engine.sets_fire(at);
+            }
+            return;
+        }
         let Some(f) = self.engine.fire() else { return };
         let mut w = pz_world::fire::manager::FireWorld {
             cell: &mut *self.cell,

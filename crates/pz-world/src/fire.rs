@@ -332,6 +332,8 @@ pub struct IsoFire {
     /// [`HEAT_SOURCE_TEMPERATURE`]), added by its first update and
     /// resized to `lightRadius` by the later ones.
     pub heat_source: Option<i32>,
+    /// `isCampfire()` when it was last updated: drawn smaller.
+    pub campfire: bool,
 }
 
 impl IsoFire {
@@ -354,6 +356,7 @@ impl IsoFire {
             accum: 0.0,
             saved_update_time: -1,
             heat_source: None,
+            campfire: false,
         }
     }
 

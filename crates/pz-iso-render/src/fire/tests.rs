@@ -341,7 +341,8 @@ fn fire_square(campfire: bool) -> RenderSquare {
             tint: FIRE_TINT_MOD,
         },
     ];
-    let o = render_object(&f, campfire, &|n| match n {
+    f.campfire = campfire;
+    let o = render_object(&f, &|n| match n {
         "Smoke_02_3" => Some(tex(n, 107, 205, 18.0, 51.0)),
         "Fire_02_5" => Some(tex(n, 77, 114, 30.0, 142.0)),
         _ => None,

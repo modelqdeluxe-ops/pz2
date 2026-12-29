@@ -133,6 +133,38 @@ fn died(mgr: &mut IsoFireManager, c: &mut dyn FireCharacter) {
     }
 }
 
+/// The fires as the characters of a turn find them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Burning {
+    /// The squares with the `burning` flag, in order.
+    pub squares: Vec<(i32, i32, i32)>,
+    /// `SandboxOptions.fireSpread`.
+    pub spreads: bool,
+}
+
+/// `FireCheck()`, `SpreadFire()` and `ReduceHealthWhenBurning()` of one of
+/// them: the square it sets alight, if any. Nothing at all to who neither
+/// burns nor stands in a fire, which is nearly everybody.
+pub fn turn(fires: &Burning, c: &mut dyn FireCharacter, frame: CharacterFireFrame, rand: &mut dyn GameRand) -> Option<(i32, i32, i32)> {
+    let was = c.on_fire();
+    if !was && fires.squares.is_empty() {
+        return None;
+    }
+    let at = c.square();
+    let in_a_fire = at.is_some_and(|at| fires.squares.binary_search(&at).is_ok());
+    if !was && !in_a_fire {
+        return None;
+    }
+    let mut mgr = IsoFireManager::new();
+    if in_a_fire {
+        catches_fire(&mut mgr, c, frame, rand);
+    }
+    let spreads = c.on_fire() && fires.spreads && at.is_some() && !in_a_fire;
+    let lit = spreads && rand.next(frame.adjust_for_framerate(3000)) < c.fire_spread_probability();
+    reduce_health_when_burning(&mut mgr, c, frame, rand);
+    at.filter(|_| lit)
+}
+
 /// `FireCheck()`: a character on a burning square catches fire (zombies
 /// and animals always, players one frame in `AdjustForFramerate(70)`) or
 /// takes the fire's damage.
@@ -143,14 +175,18 @@ pub fn fire_check(
     frame: CharacterFireFrame,
     rand: &mut dyn GameRand,
 ) {
-    if c.on_fire() || c.is_reused_zombie() || c.in_vehicle() {
-        return;
-    }
     let burning = c
         .square()
         .and_then(|(x, y, z)| w.sq(x, y, z))
         .is_some_and(|sq| sq.borrow().has(w.flags.burning));
-    if !burning {
+    if burning {
+        catches_fire(mgr, c, frame, rand);
+    }
+}
+
+/// `FireCheck()` on a square that burns.
+fn catches_fire(mgr: &mut IsoFireManager, c: &mut dyn FireCharacter, frame: CharacterFireFrame, rand: &mut dyn GameRand) {
+    if c.on_fire() || c.is_reused_zombie() || c.in_vehicle() {
         return;
     }
     let kind = c.kind();
