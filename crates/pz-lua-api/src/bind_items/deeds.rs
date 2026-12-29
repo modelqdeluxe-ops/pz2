@@ -302,9 +302,14 @@ fn base(b: &ClassBuilder) {
         Ok(0)
     });
     read(b, "getBloodLevelAdjustedLow", |i| f(crate::bind_item_name::blood_level(i, env().context().assets()) / 100.0));
-    for (name, id) in [("playActivateSound", "Activate"), ("playDeactivateSound", "Deactivate")] {
+    for (name, id) in [("playActivateSound", Some("Activate")), ("playDeactivateSound", Some("Deactivate")), ("playActivateDeactivateSound", None)] {
         b.method(name, move |c| {
-            let name = script(&this(c)?.borrow(), |s| s.sound_by_id(id).map(str::to_string)).flatten();
+            let name = {
+                let item = this(c)?;
+                let i = item.borrow();
+                let id = id.unwrap_or(if i.activated { "Activate" } else { "Deactivate" });
+                script(&i, |s| s.sound_by_id(id).map(str::to_string)).flatten()
+            };
             sound(c, name.as_deref().unwrap_or_default())?;
             Ok(0)
         });

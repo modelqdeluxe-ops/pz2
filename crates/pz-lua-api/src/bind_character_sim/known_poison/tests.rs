@@ -207,7 +207,7 @@ fn real_lua_food_fields_and_needed_body_failures_preserve_typed_error_and_lazy_o
     drop(held_core);
 }
 #[test]
-fn production_reset_lua_stops_at_unported_earlier_render_prefix_without_resetting_keys() {
+fn a_reset_is_asked_of_the_engine_and_the_keys_stay_till_then() {
     let _restore = Restore::new();
     let (mut thread, _, _, globals) = setup();
     let registry = globals.registry("item_tag").unwrap();
@@ -218,18 +218,12 @@ fn production_reset_lua_stops_at_unported_earlier_render_prefix_without_resettin
     let core = Rc::new(RefCell::new(pz_core::core::Core::new()));
     crate::bind_core::install_core(core.clone());
     let _context = crate::bind_core::register(&mut thread, None, core.clone());
-    assert!(matches!(
-        call(&mut thread, "getCore():ResetLua('default','test')"),
-        Err(LuaError::Runtime {
-            class: "pz.host.Unsupported",
-            ..
-        })
-    ));
+    call(&mut thread, "getCore():ResetLua('default','test')").unwrap();
     assert!(Rc::ptr_eq(
         &registry.borrow().get_id("mod:retained").unwrap().unwrap(),
         &key
     ));
-    assert!(core.borrow_mut().take_requests().is_empty());
+    assert_eq!(core.borrow_mut().take_requests().len(), 1);
 }
 
 #[test]

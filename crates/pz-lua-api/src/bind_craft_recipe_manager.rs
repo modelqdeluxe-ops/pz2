@@ -20,6 +20,7 @@ mod logic;
 pub(crate) mod machine;
 pub(crate) use logic::{add_to_craft_history, data_mapper_output_item};
 mod recipe_code;
+pub(crate) use recipe_code::food_sickness_change;
 
 use crate::bind_character_sim::CharacterObject;
 use crate::bind_item_container::LuaItemContainer;

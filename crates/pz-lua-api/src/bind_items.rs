@@ -1161,11 +1161,18 @@ fn register_inventory_item(thread: &mut Thread) {
     get!(b, "getLightDistance", |i| Value::from(i.get_light_distance()));
     get!(b, "isTorchCone", |i| Value::from(i.is_torch_cone()));
     get!(b, "getTorchDot", |i| f(i.get_torch_dot()));
-    b.method("playActivateDeactivateSound", |_c| Ok(0));
     b.method("syncItemFields", |_c| Ok(0));
     get!(b, "getOffAge", |i| Value::from(i.get_off_age()));
     get!(b, "getOffAgeMax", |i| Value::from(i.get_off_age_max()));
     get!(b, "getStressChange", |i| f(i.get_stress_change()));
+    get!(b, "getFoodSicknessChange", |i| Value::from(crate::bind_craft_recipe_manager::food_sickness_change(&i)));
+    b.method("setFoodSicknessChange", |c| {
+        let change = crate::expose::int_arg(c, 1);
+        if let pz_inventory::item::ItemKind::Food(food) = &mut this(c)?.borrow_mut().kind {
+            food.food_sickness_change = change;
+        }
+        Ok(0)
+    });
     get!(b, "getBoredomChange", |i| f(i.get_boredom_change()));
     get!(b, "getUnhappyChange", |i| f(i.get_unhappy_change()));
     get!(b, "getFatigueChange", |i| f(i.get_fatigue_change()));

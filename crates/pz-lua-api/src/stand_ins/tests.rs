@@ -180,3 +180,43 @@ fn the_constants_a_newer_build_adds_to_an_enum_are_there() {
     .unwrap();
     t.call(&f, &[]).unwrap();
 }
+
+/// A body asked for the picture that hangs over it has none, and the script
+/// goes on.
+#[test]
+fn a_body_answers_what_any_object_is_asked() {
+    use crate::bind_world_object::ISO_OBJECT;
+    struct Body;
+    impl LuaObject for Body {
+        fn class_name(&self) -> &str {
+            crate::bind_dead_body::ISO_DEAD_BODY
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    let moving = crate::bind_dead_body::ISO_MOVING_OBJECT;
+    let path = |class: &str| class.replace('.', "/");
+    let asked = [(ACC_PUBLIC, "getOverlaySprite", "()Lzombie/iso/sprite/IsoSprite;"), (ACC_PUBLIC, "isOnFire", "()Z"), (ACC_PUBLIC, "getName", "()Ljava/lang/String;")];
+    let files = [
+        (&*format!("{}.class", path(moving)), Class::bytes(&path(moving), &path(ISO_OBJECT), &[], &[], &[])),
+        (&*format!("{}.class", path(ISO_OBJECT)), Class::bytes(&path(ISO_OBJECT), "java/lang/Object", &[], &[], &asked)),
+    ];
+    let mut t = Thread::new(TableRef::new());
+    stdlib::install(&mut t, None).unwrap();
+    let mut only_the_map = crate::expose::expose_class(&mut t, ISO_OBJECT, None);
+    for (_, name, _) in asked {
+        only_the_map.method(name, |c| crate::bind_world_object::receiver_object(c).map(|_| 0));
+    }
+    crate::expose::expose_class(&mut t, moving, Some(ISO_OBJECT)).method("getName", |c| Ok(c.push("body")));
+    crate::expose::expose_class(&mut t, crate::bind_dead_body::ISO_DEAD_BODY, Some(moving));
+    install(&mut t, jar(&files));
+    t.globals().set_str("body", Value::Object(Rc::new(Body)));
+    let f = stdlib::load_string(
+        "return body:getOverlaySprite() == nil and body:isOnFire() == false and body:getName() == 'body'",
+        Some("body"),
+        t.globals().clone(),
+    )
+    .unwrap();
+    assert!(t.pcall(&f, &[]).unwrap_or_else(|e| panic!("{e:?}"))[0].truthy());
+}

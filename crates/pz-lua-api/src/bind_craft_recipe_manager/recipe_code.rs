@@ -286,7 +286,7 @@ fn thirst_change(i: &InventoryItem) -> f32 {
 
 /// `Food.getFoodSicknessChange()`: less when burnt or stale, more when
 /// cooked.
-fn food_sickness_change(i: &InventoryItem) -> i32 {
+pub(crate) fn food_sickness_change(i: &InventoryItem) -> i32 {
     let ItemKind::Food(f) = &i.kind else { return 0 };
     let s = f.food_sickness_change as f32;
     if f.burnt {

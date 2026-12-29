@@ -146,7 +146,14 @@ fn register_stove(t: &mut Thread) {
         })?;
         Ok(0)
     });
-    b.method("PlayToggleSound", |_c| Ok(0));
+    b.method("PlayToggleSound", |c| {
+        let name = if with_stove(c, |o, _| stove_is_microwave(o))? { "ToggleMicrowave" } else { "ToggleStove" };
+        let square = super::object_from_value(&c.arg(0)).map_or(Ok(Value::Nil), super::object_square)?;
+        if let Some((x, y, z)) = crate::bind_world::square_coords(&square) {
+            crate::bind_audio::sound_system().borrow_mut().play_for_all(name, [x as f32 + 0.5, y as f32 + 0.5, z as f32], true);
+        }
+        Ok(0)
+    });
     b.method("getTimer", |c| Ok(c.push(Value::Num(with_stove(c, |_, s| s.seconds_timer)? as f64))));
     b.method("setTimer", |c| {
         let v = int_arg(c, 1);

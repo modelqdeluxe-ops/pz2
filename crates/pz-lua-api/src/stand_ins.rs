@@ -278,6 +278,35 @@ fn missing(thread: &Thread, game: &mut Game) -> String {
     lines.into_iter().collect()
 }
 
+/// A body is an object of the map to Lua, and is asked what one is asked: what
+/// only those of the map can say here is answered neutrally for it, once and
+/// for all, in place of an error that cuts the script short.
+fn answers_for_who_moves(thread: &Thread, game: &mut Game) {
+    use crate::bind_world_object::{LuaWorldObject, ISO_OBJECT};
+    const MOVING: &str = crate::bind_dead_body::ISO_MOVING_OBJECT;
+    let methods_of = |class: &str| match thread.class_metatables.get_str(class) {
+        Value::Table(meta) => match meta.get_str("__index") {
+            Value::Table(methods) => Some(methods),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (Some(object), Some(moving)) = (methods_of(ISO_OBJECT), methods_of(MOVING)) else { return };
+    let neutral = game.members(MOVING);
+    for (name, method) in object.entries() {
+        let (Some(name), Value::Native(method)) = (name.as_str().map(str::to_string), method) else { continue };
+        let Some(Value::Native(neutral)) = neutral.methods.get(&name).cloned() else { continue };
+        if !moving.get_own(&Value::str(&name)).is_nil() {
+            continue;
+        }
+        let both = NativeFunction::new(&name, move |c| {
+            let of_the_map = matches!(&c.arg(0), Value::Object(o) if o.as_any().is::<LuaWorldObject>());
+            if of_the_map { (method.f)(c) } else { (neutral.f)(c) }
+        });
+        moving.set_str(&name, Value::Native(both));
+    }
+}
+
 /// Fills what is missing of the classes and the globals exposed so far.
 pub fn install(thread: &mut Thread, jar: Jar) {
     // The screens go on without what this engine does not have; the engine
@@ -294,6 +323,8 @@ pub fn install(thread: &mut Thread, jar: Jar) {
             eprintln!("{}: {e}", path.to_string_lossy());
         }
     }
+
+    answers_for_who_moves(thread, &mut game.borrow_mut());
 
     let globals = game.borrow_mut().members(GLOBALS);
     let env = thread.globals().clone();

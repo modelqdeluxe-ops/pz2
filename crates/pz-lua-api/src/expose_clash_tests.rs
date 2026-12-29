@@ -95,6 +95,18 @@ fn what_the_engine_calls_by_name_exists() {
             }
         }
     }
+    // What a food or a tool is asked, an item has to answer: that a fluid
+    // does is no use.
+    let mut of_items = std::collections::HashSet::new();
+    for k in lua.thread.class_metatables.keys() {
+        if !k.as_str().unwrap_or_default().starts_with("zombie.inventory.") {
+            continue;
+        }
+        let Value::Table(meta) = lua.thread.class_metatables.get_own(&k) else { continue };
+        if let Value::Table(methods) = meta.get_str("__index") {
+            of_items.extend(methods.keys().iter().filter_map(|k| k.as_str().map(str::to_string)));
+        }
+    }
     let mut missing = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
@@ -116,6 +128,8 @@ fn what_the_engine_calls_by_name_exists() {
                 // The menus are tables of Lua's, the cheats come from the
                 // game's files, and one is a room.
                 let known_to_be = ["addSubMenu", "removeLastOption", "playerAllowed", "getCheatTypes", "kitchen"].contains(&name);
+                let of_an_item = [".num(", ".of("].contains(&call) && args.starts_with("item,");
+                let known = if of_an_item { &of_items } else { &known };
                 if is_name && !known_to_be && args.matches('"').count() % 2 == 0 && !known.contains(name) {
                     missing.push(format!("{}: {name}", file.strip_prefix(&src).unwrap().display()));
                 }
