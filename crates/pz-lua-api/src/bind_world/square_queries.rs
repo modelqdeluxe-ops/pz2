@@ -553,6 +553,20 @@ pub(super) fn register(b: &ClassBuilder) {
         }
         Ok(crate::bind_java_util::list_value(items))
     });
+    // `getAnimals()`: those on it, but the ones that hang from a hook.
+    get(b, "getAnimals", |c| {
+        let (x, y, z) = self_square(c)?;
+        let ids = with_square(x, y, z, |square| Ok(square.moving_objects.clone()))?;
+        let Some(live) = crate::live_animals::current() else { return Ok(crate::bind_java_util::list_value(Vec::new())) };
+        let mut animals = Vec::new();
+        for animal in ids.into_iter().filter_map(|id| live.by_id(id)) {
+            let animal = crate::bind_character_sim::character_value(&animal);
+            if !crate::item_tooltip::chr::call_or(c.thread, &animal, "isOnHook", &[], Value::Bool(false))?.truthy() {
+                animals.push(animal);
+            }
+        }
+        Ok(crate::bind_java_util::list_value(animals))
+    });
     // `getVehicleContainer()`: the first vehicle of the chunks within four
     // squares that intersects this square.
     get(b, "getVehicleContainer", |c| {

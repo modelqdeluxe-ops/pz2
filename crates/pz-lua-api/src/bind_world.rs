@@ -2150,11 +2150,14 @@ fn square_building(x: i32, y: i32, z: i32) -> LuaResult<Option<usize>> {
 
 fn register_grid_square(thread: &mut Thread) {
     let b = expose_class(thread, "zombie.iso.IsoGridSquare", Some("java.lang.Object"));
-    // `IsoGridSquare.new(cell, slice, x, y, z)`: the square there, made.
-    b.ctor(|c| {
+    // `IsoGridSquare.new(cell, slice, x, y, z)` and `getNew`: the square
+    // there, made.
+    fn made(c: &mut NativeCall<'_>) -> LuaResult<usize> {
         let v = cell_everyday::square_made(c.thread, (int_arg(c, 2), int_arg(c, 3), int_arg(c, 4)))?;
         Ok(c.push(v))
-    });
+    }
+    b.ctor(made);
+    b.static_fn("getNew", made);
     // `EnsureSurroundNotNull()`: the eight squares around it exist.
     void(&b, "EnsureSurroundNotNull", |c| {
         let (x, y, z) = self_square(c)?;

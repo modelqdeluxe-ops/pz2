@@ -236,7 +236,7 @@ impl IsoMetaGrid {
 
     /// Computes the cached polyline outline through the native clipper
     /// (done lazily upstream; the result is the same).
-    fn ensure_outline(&mut self, id: ZoneId) {
+    pub fn ensure_outline(&mut self, id: ZoneId) {
         let clipper = self
             .clipper
             .as_deref_mut()

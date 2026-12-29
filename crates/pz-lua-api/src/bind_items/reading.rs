@@ -137,6 +137,24 @@ pub(super) fn register(thread: &mut Thread) {
         Ok(call.push(value.map(Value::from).unwrap_or(Value::Nil)))
     });
 
+    // `getKnownRecipes(chr)`: those it teaches that they know already.
+    builder.method("getKnownRecipes", |call| {
+        let (item, reader) = (literature_receiver(call)?, call.arg(1));
+        let taught = match literature::get_learned_recipes_ref(&item).map_err(crate::bind_world_object::host_error)? {
+            LearnedRecipesResult::Null => Vec::new(),
+            LearnedRecipesResult::List(names) => names,
+        };
+        let known = crate::item_tooltip::chr::call_or(call.thread, &reader, "getKnownRecipes", &[], Value::Nil)?;
+        let mut both = Vec::new();
+        for name in taught {
+            let knows = crate::item_tooltip::chr::call_or(call.thread, &known, "contains", &[Value::str(&name)], Value::Bool(false))?;
+            if knows.truthy() {
+                both.push(name);
+            }
+        }
+        Ok(call.push(crate::bind_scripts::string_list(both)))
+    });
+
     builder.method("getLearnedRecipes", |call| {
         let mut pins = InputPins::new(call);
         getter_arity(call)?;

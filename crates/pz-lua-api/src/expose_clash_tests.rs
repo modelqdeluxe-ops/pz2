@@ -55,6 +55,22 @@ fn the_erosion_season_answers_beside_the_climate_one() {
     assert!(matches!(r[1], Value::Bool(true)));
 }
 
+/// A class is known by its whole name: by its short one alone it would be
+/// another class, with the global of the real one.
+#[test]
+fn a_class_is_registered_by_its_whole_name() {
+    let lua = all_bindings();
+    let short: Vec<_> = lua
+        .thread
+        .class_metatables
+        .keys()
+        .iter()
+        .filter_map(|k| k.as_str().map(str::to_string))
+        .filter(|k| !k.contains('.'))
+        .collect();
+    assert!(short.is_empty(), "{short:?}");
+}
+
 /// What our own code asks of an object by name is there to be asked: a name
 /// nobody answers to is passed over in silence, and the dead of the stories
 /// had nothing in their pockets.

@@ -611,6 +611,21 @@ pub fn register(thread: &mut Thread) {
     });
     // `BaseAction.restoreWeaponType`: the `Weapon` variable from
     // `WeaponType.getWeaponType(chr)` (the hand items).
+    // `overrideWeaponType()`: the stance of what is being taken out, before it
+    // is in the hands.
+    b.method("overrideWeaponType", |c| {
+        let a = this(c)?;
+        let (primary, secondary) = {
+            let a = a.borrow();
+            (a.primary_item.clone(), a.secondary_item.clone())
+        };
+        let sm = crate::bind_registry::shared_script_manager();
+        let chr = owner(&a);
+        let mut chr = chr.borrow_mut();
+        let weapon = chr.weapon_type_with(&sm, primary.as_ref(), secondary.as_ref());
+        chr.set_var_str("Weapon", weapon.type_name());
+        Ok(0)
+    });
     b.method("restoreWeaponType", |c| {
         let chr = owner(&this(c)?);
         let sm = crate::bind_registry::shared_script_manager();

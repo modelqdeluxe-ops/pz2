@@ -823,6 +823,31 @@ pub fn register_zone(thread: &mut Thread) {
         })?;
         Ok(0)
     });
+    b.method("setName", |c| {
+        let id = zone_of(c)?;
+        let name = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
+        grid(|g| {
+            g.zone_mut(id).name = name;
+            Ok(())
+        })?;
+        Ok(0)
+    });
+    // `contains(x, y, z)` and `intersects(x, y, z, w, h)`.
+    get(&b, "contains", |c| {
+        let (id, at) = (zone_of(c)?, (int_arg(c, 1), int_arg(c, 2), int_arg(c, 3)));
+        grid(|g| {
+            g.ensure_outline(id);
+            Ok(g.zone(id).contains(at.0, at.1, at.2).into())
+        })
+    });
+    get(&b, "intersects", |c| {
+        let id = zone_of(c)?;
+        let [x, y, z, w, h] = [1, 2, 3, 4, 5].map(|i| int_arg(c, i));
+        grid(|g| {
+            g.ensure_outline(id);
+            Ok(g.zone(id).intersects(x, y, z, w, h).into())
+        })
+    });
     field(&b, "isPoint", |z| z.is_point().into());
     field(&b, "isPolygon", |z| z.is_polygon().into());
     field(&b, "isPolyline", |z| z.is_polyline().into());

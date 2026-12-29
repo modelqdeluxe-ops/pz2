@@ -24,7 +24,7 @@ que ponga en «Historial de protección».
 ## Qué funciona y qué falta
 
 Lo comprobado con el juego 42.23 en Linux, sin tarjeta gráfica, haciendo de jugador con guiones. **Falta jugarlo en
-Windows**: si algo falla, `registros\ultimo.log` (junto a las partidas) dice qué. Lo que se sabe de cada parte está en
+Windows**: si algo falla, `registros\ultimo.log`, en `%LOCALAPPDATA%\Cuarentena`, dice qué. Lo que se sabe de cada parte está en
 [docs/CUARENTENA.md](docs/CUARENTENA.md), y lo que no es exactamente como el original, en el mismo sitio.
 
 | | |

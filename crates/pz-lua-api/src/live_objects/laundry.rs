@@ -340,7 +340,12 @@ pub(super) fn register(t: &mut Thread) {
         let on = i32::from(is_on(&object, Part::Washer)?) + i32::from(is_on(&object, Part::Dryer)?);
         Ok(c.push(f64::from(on) * 0.9))
     });
-    for name in ["IsoClothingWasher", "IsoClothingDryer", "IsoCombinationWasherDryer", "IsoStackedWasherDryer"] {
+    for name in [
+        "zombie.iso.objects.IsoClothingWasher",
+        "zombie.iso.objects.IsoClothingDryer",
+        "zombie.iso.objects.IsoCombinationWasherDryer",
+        "zombie.iso.objects.IsoStackedWasherDryer",
+    ] {
         let b = expose_class(t, name, None);
         for (method, out) in [("isItemAllowedInContainer", false), ("isRemoveItemAllowedFromContainer", true)] {
             b.method(method, move |c| {

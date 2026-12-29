@@ -430,6 +430,18 @@ impl<I: 'static> GameCharacter<I> {
     /// original).
     pub fn weapon_type(&mut self, sm: &ScriptManager) -> WeaponType {
         let t = self.weapon_type_of(sm);
+        self.takes_stance(t)
+    }
+
+    /// `WeaponType.getWeaponType(chr, primary, secondary)`: as if those were
+    /// in the hands.
+    pub fn weapon_type_with(&mut self, sm: &ScriptManager, primary: Option<&pz_inventory::shared::ItemRef>, secondary: Option<&pz_inventory::shared::ItemRef>) -> WeaponType {
+        let both = primary.zip(secondary).is_some_and(|(a, b)| std::rc::Rc::ptr_eq(a, b));
+        let t = primary.map_or(WeaponType::Unarmed, |item| weapon_type_of_item(sm, &item.borrow(), both));
+        self.takes_stance(t)
+    }
+
+    fn takes_stance(&mut self, t: WeaponType) -> WeaponType {
         self.set_variable_bool("rangedWeapon", matches!(t, WeaponType::Handgun | WeaponType::Firearm | WeaponType::Throwing));
         t
     }
@@ -437,36 +449,9 @@ impl<I: 'static> GameCharacter<I> {
     /// `WeaponType.getWeaponType(chr)` without the variable side effect.
     pub fn weapon_type_of(&self, sm: &ScriptManager) -> WeaponType {
         let Some(item) = self.items.primary_hand_item() else { return WeaponType::Unarmed };
-        let item = &*item.borrow();
-        let Some(w) = WeaponStats::of(sm, item) else { return WeaponType::Unarmed };
-        let swing = w.swing_anim.as_str();
-        if swing.eq_ignore_ascii_case("Stab") {
-            return WeaponType::Knife;
-        }
-        if swing.eq_ignore_ascii_case("Heavy") {
-            return WeaponType::Heavy;
-        }
-        if swing.eq_ignore_ascii_case("Throw") {
-            return WeaponType::Throwing;
-        }
-        let both = self.is_item_in_both_hands(w.id);
-        if !w.ranged {
-            if both && w.two_hand {
-                if swing.eq_ignore_ascii_case("Spear") {
-                    return WeaponType::Spear;
-                }
-                if w.item_type == "Chainsaw" {
-                    return WeaponType::Chainsaw;
-                }
-                return WeaponType::TwoHanded;
-            }
-            return WeaponType::OneHanded;
-        }
-        if both && w.two_hand {
-            WeaponType::Firearm
-        } else {
-            WeaponType::Handgun
-        }
+        let both = self.items.primary_hand_item == self.items.secondary_hand_item;
+        let item = item.borrow();
+        weapon_type_of_item(sm, &item, both)
     }
 
     /// `getWeaponLevel()`.
@@ -1309,5 +1294,36 @@ impl<I: 'static> GameCharacter<I> {
             }
             self.vars.on_kill_done = true;
         }
+    }
+}
+
+fn weapon_type_of_item(sm: &ScriptManager, item: &InventoryItem, both: bool) -> WeaponType {
+    let Some(w) = WeaponStats::of(sm, item) else { return WeaponType::Unarmed };
+    let swing = w.swing_anim.as_str();
+    if swing.eq_ignore_ascii_case("Stab") {
+        return WeaponType::Knife;
+    }
+    if swing.eq_ignore_ascii_case("Heavy") {
+        return WeaponType::Heavy;
+    }
+    if swing.eq_ignore_ascii_case("Throw") {
+        return WeaponType::Throwing;
+    }
+    if !w.ranged {
+        if both && w.two_hand {
+            if swing.eq_ignore_ascii_case("Spear") {
+                return WeaponType::Spear;
+            }
+            if w.item_type == "Chainsaw" {
+                return WeaponType::Chainsaw;
+            }
+            return WeaponType::TwoHanded;
+        }
+        return WeaponType::OneHanded;
+    }
+    if both && w.two_hand {
+        WeaponType::Firearm
+    } else {
+        WeaponType::Handgun
     }
 }
