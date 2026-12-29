@@ -203,3 +203,13 @@ macro_rules! wire_enum {
     };
 }
 pub(crate) use {wire_enum, wire_struct};
+
+impl Wire for pz_lua_api::shared_world::Blast {
+    fn put(&self, out: &mut Vec<u8>) {
+        (self.at, self.item.clone(), (self.lies, self.by)).put(out);
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        let (at, item, (lies, by)) = Wire::get(from)?;
+        Some(Self { at, item, lies, by })
+    }
+}

@@ -285,6 +285,8 @@ pub struct IsoWorld {
     pub action_groups: pz_characters::character::state::ActionGroups,
     /// `IsoFireManager`.
     pub fire: pz_world::fire::IsoFireManager,
+    /// Those that have come with their squares.
+    pub fires_come: Vec<pz_world::fire::manager::FireRef>,
     /// `IsoFireManager.fireSounds`: 20 pooled `FmodSoundEmitter` slots.
     pub fire_sounds: crate::world_fire::FireSoundSlots,
     /// The cell's live `IsoHeatSource` list (permanent fires and hearths).
@@ -494,6 +496,7 @@ impl IsoWorld {
                 game_dir.join("media"),
             ),
             fire: pz_world::fire::IsoFireManager::new(),
+            fires_come: Vec::new(),
             fire_sounds: crate::world_fire::FireSoundSlots::new(),
             heat_sources: crate::world_fire::HeatSourceRegistry::new(),
             fire_flags: None,

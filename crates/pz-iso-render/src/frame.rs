@@ -192,6 +192,8 @@ pub struct FrameExtras<'a> {
     /// `renderFlies`: the corpse flies over rotting corpses
     /// (`RenderSquare::flies`) with `CorpseFlies`' animation frame.
     pub flies: Option<crate::flies::CorpseFlies>,
+    /// Those that burn.
+    pub flames: Option<crate::flames::Flames>,
     /// `FBORenderObjectHighlight.render`: the objects whose
     /// [`crate::world::RenderObject::highlight`] is set, drawn over the
     /// chunk textures in their highlight colour.
@@ -293,6 +295,9 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
         crate::water::render_water(r, s, &squares, &mut out);
     }
     render_animated_attachments(r, chunks, &mut out);
+    if let Some(f) = extras.flames.as_ref() {
+        f.render(r, &mut out);
+    }
     if let Some(f) = extras.flies.as_ref() {
         crate::flies::render_flies(r, f, chunks, &mut out);
     }
@@ -644,6 +649,7 @@ mod tests {
         let mut fog = crate::fog::ImprovedFog::default();
         fog.init(1.0);
         let mut extras = FrameExtras {
+            flames: None,
             flies: Some(crate::flies::CorpseFlies { texture: Some(tex("CorpseFlies", 42)), ..Default::default() }),
             highlight: Some(Default::default()),
             opaque_event: Some(OpaqueObjectsEvent { joypad: true, picked_tile: None, valid_square: &valid, handler: &mut handler }),

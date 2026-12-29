@@ -7,6 +7,7 @@ use crate::bind_character_sim::{character_value, chr_from_value, LuaGameCharacte
 use crate::bind_items::{item_arg_value, item_value};
 use crate::bind_world_object::object_from_value;
 use crate::expose::{bool_arg, expose_class, int_arg};
+use crate::shared_world::{is_guest, Blast};
 use pz_characters::character::{CharacterKind, GameCharacter};
 use pz_inventory::shared::ItemRef;
 use pz_inventory::InventoryItem;
@@ -197,7 +198,7 @@ fn count_down(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaResult<
         })?;
         if left <= 0 {
             // One with a sensor starts to watch.
-            if trap(object, |tr| tr.sensor_range)? <= 0 {
+            if !is_guest() && trap(object, |tr| tr.sensor_range)? <= 0 {
                 explode(t, this, object)?;
             }
             return Ok(());
@@ -232,7 +233,9 @@ fn smoulder(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaResult<bo
     if now - since > lasts as f32 * minute() {
         trap(object, |tr| tr.explosion_start_time = 0.0)?;
         silence(object);
-        remove(t, this, object)?;
+        if !is_guest() {
+            remove(t, this, object)?;
+        }
         return Ok(true);
     }
     if smoke > 0 {
@@ -250,7 +253,7 @@ fn watch(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaResult<()> {
     let (range, counting, going) = trap(object, |tr| {
         (tr.sensor_range, tr.timer_before_explosion > 0, tr.explosion_duration > 0 && tr.explosion_start_time > 0.0)
     })?;
-    if range <= 0 || counting || going {
+    if range <= 0 || counting || going || is_guest() {
         return Ok(());
     }
     let due = live(object, |l| {
@@ -306,7 +309,7 @@ fn ring(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaResult<()> {
         }
         due
     });
-    if let Some(at) = place(object).filter(|_| due) {
+    if let Some(at) = place(object).filter(|_| due && !is_guest()) {
         noise(t, this, at, radius, 1, true, true)?;
     }
     Ok(())
@@ -357,7 +360,8 @@ fn around(at: (i32, i32, i32), radius: f32) -> Vec<Value> {
     };
     let mut found = crate::zombies_at_hand::which(near);
     let tame = (0..4)
-        .filter_map(crate::bind_players::player)
+        .flat_map(|i| [crate::bind_players::player(i), crate::bind_players::other(i)])
+        .flatten()
         .chain(crate::live_animals::current().map(|l| l.list()).unwrap_or_default());
     for chr in tame {
         if chr.try_borrow().is_ok_and(|c| near(&c)) {
@@ -371,11 +375,16 @@ fn around(at: (i32, i32, i32), radius: f32) -> Vec<Value> {
     found
 }
 
+/// It lives in this copy, and what happens to it is decided here.
+fn is_ours(chr: &LuaGameCharacterRef) -> bool {
+    chr.try_borrow().is_ok_and(|c| !c.is_puppet() && !c.player.elsewhere)
+}
+
 /// In the smoke the zombies lose who they were after. `lasting`: only those
 /// that are where there is smoke.
 fn hide(t: &mut Thread, at: (i32, i32, i32), radius: i32, lasting: bool) -> LuaResult<()> {
     for chr in around(at, radius.min(FARTHEST) as f32) {
-        let Some(c) = chr_from_value(&chr) else { continue };
+        let Some(c) = chr_from_value(&chr).filter(is_ours) else { continue };
         let after = {
             let c = c.borrow();
             let at = (c.vars.x.floor() as i32, c.vars.y.floor() as i32, c.vars.z.floor() as i32);
@@ -404,6 +413,11 @@ fn remove(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaResult<()> 
 /// `triggerExplosion()`.
 pub(super) fn explode(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaResult<()> {
     let Some(at) = place(object) else { return Ok(()) };
+    let lies = on_map(object);
+    tell(object, at, lies)?;
+    if lies && is_guest() {
+        return Ok(());
+    }
     let square = square_of(object);
     crate::bind_character_sim::fire_event(t, "OnThrowableExplode", &[this.clone(), square]);
     let tr = trap(object, |tr| {
@@ -418,7 +432,7 @@ pub(super) fn explode(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> Lu
     }
     let lights = || pz_core::random::next(100) < tr.fire_starting_chance;
     if tr.explosion_range > 0 {
-        blast(t, object, &tr, at)?;
+        blast_there(t, object, &tr, at)?;
         for square in reach(at, tr.explosion_range) {
             if tr.explosion_power > 0 && lights() {
                 crate::bind_fire::burn_later(square);
@@ -455,6 +469,71 @@ pub(super) fn explode(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> Lu
     Ok(())
 }
 
+/// The other copies are told. What lies on the map goes off when the one
+/// whose world it is says so.
+fn tell(object: &IsoObjectRef, at: (i32, i32, i32), lies: bool) -> LuaResult<()> {
+    let Some(item) = trap(object, |tr| weapon(tr).map(|w| w.get_full_type()))? else { return Ok(()) };
+    let by = live(object, |l| l.trap.by.as_ref().and_then(Weak::upgrade));
+    let is_theirs = |i: usize, of: fn(usize) -> Option<LuaGameCharacterRef>| of(i).zip(by.as_ref()).is_some_and(|(p, b)| Rc::ptr_eq(&p, b));
+    let by = (0..4usize).find(|i| is_theirs(*i, crate::bind_players::player) || is_theirs(*i, crate::bind_players::other));
+    crate::shared_world::blasts(Blast { at, item, lies, by: by.map(|i| i as u8) });
+    Ok(())
+}
+
+/// What is on the map there and goes by that type.
+fn lying(blast: &Blast) -> Option<IsoObjectRef> {
+    let (x, y, z) = blast.at;
+    crate::bind_world::look_at_world(|w| {
+        let square = w.cell.as_ref()?.get_grid_square(x, y, z)?;
+        let square = square.try_borrow().ok()?;
+        let is_it = |o: &IsoObjectRef| {
+            o.try_borrow().is_ok_and(|o| matches!(&o.kind, ObjectKind::Trap(tr) if weapon(tr).is_some_and(|w| w.get_full_type() == blast.item)))
+        };
+        square.objects.iter().map(|o| o.ref_handle()).find(is_it)
+    })
+}
+
+/// Another copy asks for what lies there to go off. False when it is not
+/// there (yet).
+pub fn set_off(t: &mut Thread, blast: &Blast) -> LuaResult<bool> {
+    let Some(object) = lying(blast) else { return Ok(false) };
+    let this = object_value(&object)?;
+    explode(t, &this, &object)?;
+    Ok(true)
+}
+
+/// It has gone off in another copy: it is heard, and takes those that live
+/// in this one. The fires and what is broken come with the squares.
+pub fn has_gone_off(t: &mut Thread, blast: &Blast) -> LuaResult<()> {
+    let lies = lying(blast).filter(|_| blast.lies);
+    let object = match lies {
+        Some(object) => object,
+        None => {
+            let Some(item) = crate::bind_items::create_item(&blast.item, 1.0) else { return Ok(()) };
+            let copy = item.borrow().clone();
+            let by = blast.by.and_then(|i| {
+                crate::bind_players::player(i.into()).or_else(|| crate::bind_players::other(i.into()))
+            });
+            make(Some(&copy), by.as_ref(), Some(blast.at))?
+        }
+    };
+    let tr = trap(&object, |tr| {
+        tr.timer_before_explosion = 0;
+        if tr.explosion_duration > 0 && blast.lies {
+            tr.explosion_start_time = hours();
+        }
+        tr.clone()
+    })?;
+    play(&object, &tr);
+    if tr.explosion_range > 0 {
+        blast_there(t, &object, &tr, blast.at)?;
+    }
+    if tr.smoke_range > 0 {
+        hide(t, blast.at, tr.smoke_range, false)?;
+    }
+    Ok(())
+}
+
 /// `playExplosionSound()`.
 fn play(object: &IsoObjectRef, tr: &IsoTrap) {
     let name = tr.explosion_sound.trim();
@@ -479,11 +558,14 @@ fn play(object: &IsoObjectRef, tr: &IsoTrap) {
 }
 
 /// Everyone it catches is hurt and thrown down.
-fn blast(t: &mut Thread, object: &IsoObjectRef, tr: &IsoTrap, at: (i32, i32, i32)) -> LuaResult<()> {
+fn blast_there(t: &mut Thread, object: &IsoObjectRef, tr: &IsoTrap, at: (i32, i32, i32)) -> LuaResult<()> {
     let Some(item) = weapon(tr) else { return Ok(()) };
     let by = live(object, |l| l.trap.by.as_ref().and_then(Weak::upgrade));
     let power = tr.explosion_power.clamp(0, 100) as f32 / 20.0;
     for chr in around(at, tr.explosion_range.min(FARTHEST) as f32 + 0.5) {
+        if !chr_from_value(&chr).is_some_and(|c| is_ours(&c)) {
+            continue;
+        }
         let damage = pz_core::random::next_float(power, (power * 2.0).max(power + f32::EPSILON)) + tr.extra_damage;
         let (chance, by) = (tr.fire_starting_chance, by.clone());
         crate::bind_states::with_state_of(t, &chr, |chr, cx| -> LuaResult<()> {

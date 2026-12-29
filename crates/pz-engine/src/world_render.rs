@@ -129,6 +129,7 @@ pub struct WorldRender {
     pub lighting: WorldLighting,
     /// `IsoFire.lightSource` links kept in step with [`WorldLighting`].
     pub fire_lights: pz_world_render::FireLightLinks,
+    burning_lights: std::collections::HashMap<[i32; 3], u64>,
     /// `FBORenderChunkManager`'s chunk textures, per player.
     caches: [ChunkCache; MAX_PLAYERS],
     /// What the chunk renderer recorded about each drawn object
@@ -435,6 +436,7 @@ impl WorldRender {
             world: RenderWorld::new(),
             lighting: WorldLighting::new(),
             fire_lights: pz_world_render::FireLightLinks::new(),
+            burning_lights: Default::default(),
             caches: Default::default(),
             infos: RenderInfos::new(),
             obscuring: Default::default(),
@@ -890,6 +892,32 @@ impl WorldRender {
     }
 
     /// The lights that Lua has put in the world, changed or taken out.
+    /// `onFireLightSourceCheck`: who burns gives light where they are. One a
+    /// square is enough, and no more than the eye can tell apart.
+    fn sync_burning_lights(&mut self) {
+        const MOST: usize = 64;
+        let mut wanted = std::collections::HashSet::new();
+        for b in &self.extras.flames.who {
+            if wanted.len() >= MOST {
+                break;
+            }
+            wanted.insert(b.at.map(|v| v.floor() as i32));
+        }
+        self.burning_lights.retain(|at, key| {
+            let stays = wanted.contains(at);
+            if !stays {
+                self.lighting.remove_lamppost(*key);
+            }
+            stays
+        });
+        for at in wanted {
+            if let std::collections::hash_map::Entry::Vacant(e) = self.burning_lights.entry(at) {
+                let light = pz_world_render::lighting::CellLight::new(at[0], at[1], at[2], 0.61, 0.175, 0.0, 8);
+                e.insert(self.lighting.add_lamppost(light));
+            }
+        }
+    }
+
     fn sync_lua_lights(&mut self) {
         for news in pz_lua_api::loose_lights::take() {
             if let Some(key) = self.lua_lights.remove(&news.id) {
@@ -2246,6 +2274,7 @@ impl IsoWorld {
                 r.lighting.add_lamppost(light);
             }
             r.sync_lua_lights();
+            r.sync_burning_lights();
             r.lighting.begin_frame();
             // `currentCell.render()`.
             if view.player == 0 {

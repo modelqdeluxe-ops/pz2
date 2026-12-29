@@ -685,6 +685,7 @@ pub fn register(thread: &mut Thread) {
     }
 }
 
+pub mod shared;
 mod farm;
 mod zone_list;
 

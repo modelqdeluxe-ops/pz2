@@ -5,6 +5,7 @@ use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use pz_lua_api::shared_world::Blast;
 use pz_lua_api::LuaManager;
 use pz_network::link::{Seat, SeatEvent, Way};
 
@@ -58,6 +59,7 @@ pub struct Guest {
     /// Of the cars, and when we last asked for one that is not here.
     car_turn: u32,
     asked_for: HashMap<i16, Instant>,
+    zones: super::animals::Zones,
 }
 
 /// A name that is a good folder.
@@ -108,6 +110,7 @@ impl Guest {
             heard: Default::default(),
             car_turn: 0,
             asked_for: HashMap::new(),
+            zones: Default::default(),
         })
     }
 
@@ -269,6 +272,11 @@ impl Guest {
                 }
                 ToGuest::Rammed { attack } => world.rammed(attack),
                 ToGuest::Tracks { data } => world.tracks_are(&data),
+                ToGuest::Zones { zones } => self.zones.told(&zones),
+                ToGuest::Blasts { blast } => {
+                    let blast = self.seated(blast);
+                    super::fault("Una explosión de otro", pz_lua_api::live_objects::has_gone_off(&mut lua.thread, &blast));
+                }
                 ToGuest::Moves { turn, base, list } => self.heard.moves(turn, base, &list.0),
                 ToGuest::Gestures { data } => self.heard.gestures(&data),
                 ToGuest::Grab { zombie, how } => world.grabbed(lua, zombie, &how),
@@ -339,6 +347,11 @@ impl Guest {
         }
     }
 
+    /// Whose it is, where they are here or in the game: it is the same swap.
+    fn seated(&self, blast: Blast) -> Blast {
+        Blast { by: blast.by.map(|who| self.seat_of(who) as u8), ..blast }
+    }
+
     pub(super) fn tell(&mut self, world: &mut IsoWorld) {
         if self.over() {
             return;
@@ -387,6 +400,9 @@ impl Guest {
         for crash in super::cars::take_crashes() {
             self.say(Way::Sure, &ToHost::Crashes { crash });
         }
+        for blast in pz_lua_api::shared_world::take_blasts() {
+            self.say(Way::Sure, &ToHost::Blasts { blast: self.seated(blast) });
+        }
         for noise in super::people::own_noises() {
             self.say(Way::Sure, &ToHost::Loud { noise });
         }
@@ -401,6 +417,9 @@ impl Guest {
             }
         }
         self.turn += 1;
+        if let Some(zones) = self.zones.changed() {
+            self.say(Way::Sure, &ToHost::Zones { zones });
+        }
         if let Some(here) = world.own_here(self.turn) {
             self.say(Way::Now, &ToHost::Here { here });
         }

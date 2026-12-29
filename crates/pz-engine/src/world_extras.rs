@@ -36,6 +36,7 @@ pub struct WorldExtras {
     pub fog_noise: Option<Texture>,
     /// `CorpseFlies` animation state + `media/textures/CorpseFlies.png`.
     pub flies: CorpseFlies,
+    pub flames: pz_iso_render::flames::Flames,
     /// `VisibilityPolygon2` per-chunk-level obstacle cache.
     pub vispoly: VisPolyChunks,
     /// `media/textures/worldMap/circle_center.png`.
@@ -68,6 +69,10 @@ impl WorldExtras {
             fog,
             fog_noise: tm.shared_texture(fs, "media/textures/weather/fognew/fog_noise.png"),
             flies,
+            flames: pz_iso_render::flames::Flames {
+                frames: (0..pz_world::fire::NUM_FRAMES_FIRE).filter_map(|i| tm.shared_texture(fs, &format!("Fire_01_{i}"))).collect(),
+                ..Default::default()
+            },
             vispoly: VisPolyChunks::default(),
             circle_center: tm.shared_texture(fs, "media/textures/worldMap/circle_center.png"),
             circle_only_highlight: tm.shared_texture(fs, "media/textures/worldMap/circle_only_highlight.png"),
@@ -95,6 +100,11 @@ impl WorldExtras {
             self.fog.update(&climate);
         }
         self.flies.update(realworld_seconds);
+        self.flames.who = pz_characters::character::fire::take_burning()
+            .into_iter()
+            .map(|(id, at, seen)| pz_iso_render::flames::Burning { id, at, alpha: if seen { 1.0 } else { 0.0 } })
+            .collect();
+        self.flames.seconds = (self.flames.seconds + realworld_seconds) % 3600.0;
     }
 
     /// Drains `PendingRender::vispoly` invalidations and unloaded chunks into
@@ -280,6 +290,7 @@ impl WorldExtras {
 
         FrameExtras {
             flies: Some(self.flies.clone()),
+            flames: (!self.flames.who.is_empty()).then(|| self.flames.clone()),
             highlight: Some(HighlightFrame {
                 creating_thumbnail: false,
             }),

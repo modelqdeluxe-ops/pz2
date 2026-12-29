@@ -70,6 +70,7 @@ pub struct Whereabouts {
     pub runs: bool,
     pub fake_dead: bool,
     pub dead: bool,
+    pub burns: bool,
     /// Whom it goes after: a player's place in the game, or
     /// [`Self::ANOTHER`].
     pub after: Option<u8>,
@@ -196,6 +197,7 @@ impl<I: 'static> GameCharacter<I> {
             runs: self.zombie.speed_type == 1,
             fake_dead: self.zombie.fake_dead,
             dead: self.is_dead(),
+            burns: self.vars.on_fire,
             after: self.vars.target.map(|t| place(t).unwrap_or(Whereabouts::ANOTHER)),
         }
     }
@@ -221,6 +223,7 @@ impl<I: 'static> GameCharacter<I> {
         self.vars.time_since_seen_flesh += seconds * 48.0;
         self.zombie.speed_type = if is.runs { 1 } else { self.zombie.speed_type.max(2) };
         self.zombie.sound_state = VOICES[usize::from(is.voice).min(VOICES.len() - 1)];
+        self.shows_fire(is.burns, cx);
         self.health = if is.dead { 0.0 } else { self.health.max(0.1) };
         self.turn.runs = is.runs;
         self.turn.still = is.after.is_none() && DOING.get(usize::from(is.doing)) == Some(&ids::ZOMBIE_IDLE);
@@ -247,12 +250,24 @@ impl<I: 'static> GameCharacter<I> {
         v.on_floor = is.on_floor;
         v.stagger_back = false;
         v.hit_reaction.clear();
+        self.shows_fire(is.burns, cx);
         self.path.current_square = Some((x.floor() as i32, y.floor() as i32, z.floor() as i32));
         self.path.collidable = true;
         self.animal_reattach_back_to_hook(cx);
         self.animal_check_tree_exists(cx);
         self.animal_reattach_to_tree(cx);
         self.animal_reattach_back_to_mom(cx);
+    }
+
+    /// It burns, or no longer does, in the copy where it lives.
+    pub fn shows_fire(&mut self, burns: bool, cx: &StateCx<'_, I>) {
+        if self.vars.on_fire == burns {
+            self.shows_it_burns();
+            return;
+        }
+        self.vars.on_fire = burns;
+        self.vars.fire_anim = burns.then(|| (8 - cx.ctx.rand_next(16), 10 + cx.ctx.rand_next(20)));
+        cx.ctx.event(if burns { SimEvent::PlaySound("BurningFlesh".into()) } else { SimEvent::StopSound("BurningFlesh") });
     }
 
     fn tell_what_was_done(&mut self, cx: &mut StateCx<'_, I>) {

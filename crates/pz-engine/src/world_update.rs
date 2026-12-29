@@ -3962,6 +3962,7 @@ impl IsoWorld {
                 Some([p.vars.x, p.vars.y, p.vars.z * 3.0])
             })
             .collect();
+        let arrived = std::mem::take(&mut self.fires_come);
         let IsoWorld {
             fire,
             fire_sounds,
@@ -4028,6 +4029,9 @@ impl IsoWorld {
                 settings,
                 hooks: &mut hooks,
             };
+            for r in arrived {
+                fire.add_loaded(&mut fw, rand, r);
+            }
             for at in pz_lua_api::bind_fire::take_burns() {
                 if let Err(e) = pz_world::fire::burn::burn(fire, &mut fw, rand, at) {
                     eprintln!("ERROR: IsoGridSquare.Burn: {e}");

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use pz_anim::player::mirror::TrackLook;
 use pz_characters::character::animal::hurt::AnimalAttack;
 use pz_characters::character::elsewhere::{Puppet, Whereabouts};
+use pz_lua_api::bind_designation::shared::{self, ZoneNow};
 use pz_lua_api::bind_character_sim::{LuaGameCharacter, LuaGameCharacterRef};
 use pz_lua_api::live_animals::{self, settle, trailer, Asked, LiveAnimals, Told};
 use pz_lua_api::{bind_players, LuaManager};
@@ -25,6 +26,8 @@ use crate::sim::FrameSim;
 const NOBODYS: u16 = u16::MAX;
 /// What comes from the host this soon after we changed it is older.
 const LATE: Duration = Duration::from_millis(300);
+/// How long a bite takes.
+const EATS: Duration = Duration::from_secs(4);
 /// Those this near are looked at in every frame, the rest every so many.
 const NEAR: f32 = 12.0;
 const REST_IN: u32 = 15;
@@ -51,7 +54,7 @@ wire_struct! {
         pub vehicle: Option<i16>,
         /// `setBlockMovement`, when it has changed.
         pub still: Option<bool>,
-        /// `idleAction`, when somebody has set it.
+        /// `idleAction`, when somebody has set it or cleared it.
         pub idle: Option<String>,
     }
 }
@@ -112,10 +115,63 @@ impl Wire for Asked {
     }
 }
 
+/// The zones for animals, as all the copies have them.
+#[derive(Default)]
+pub(super) struct Zones(Option<Vec<ZoneNow>>);
+
+wire_struct! {
+    /// Those that are new or are not as they were, and those taken away.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct ZonesNow {
+        pub now: Vec<ZoneNow>,
+        pub gone: Vec<f64>,
+    }
+}
+
+impl Wire for ZoneNow {
+    fn put(&self, out: &mut Vec<u8>) {
+        (self.id, self.kind.clone(), self.name.clone()).put(out);
+        self.place.iter().for_each(|n| n.put(out));
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        let (id, kind, name) = Wire::get(from)?;
+        let mut place = [0; 5];
+        for n in &mut place {
+            *n = Wire::get(from)?;
+        }
+        Some(ZoneNow { id, kind, name, place })
+    }
+}
+
+impl Zones {
+    /// What has changed here since this was last asked.
+    pub fn changed(&mut self) -> Option<ZonesNow> {
+        let now = shared::zones_now();
+        let before = self.0.replace(now.clone())?;
+        let news = ZonesNow {
+            now: now.iter().filter(|z| !before.contains(z)).cloned().collect(),
+            gone: before.iter().map(|z| z.id).filter(|id| !now.iter().any(|z| z.id == *id)).collect(),
+        };
+        (news != ZonesNow::default()).then_some(news)
+    }
+
+    /// What has changed in another copy.
+    pub fn told(&mut self, news: &ZonesNow) {
+        super::trace(|| format!("zonas {news:?}"));
+        for done in news.now.iter().map(shared::zone_is).chain(news.gone.iter().map(|id| shared::zone_gone(*id))) {
+            if let Err(e) = done {
+                eprintln!("Una zona de otro: {e}");
+            }
+        }
+        self.0 = Some(shared::zones_now());
+    }
+}
+
 /// How an animal is as this guest and the host agreed.
 struct Agreed {
     mark: u64,
     still: bool,
+    idle: String,
     told: Option<Instant>,
 }
 
@@ -239,7 +295,10 @@ impl IsoWorld {
             }
         }
         if let Some(idle) = &now.idle {
-            a.set_var_str("idleAction", idle);
+            match idle.as_str() {
+                "" => a.clear_var("idleAction"),
+                idle => a.set_var_str("idleAction", idle),
+            }
         }
         Some((a.id, marks::animal(&a)))
     }
@@ -308,13 +367,9 @@ impl IsoWorld {
             }
             match self.animal_is(&one.now, who, true) {
                 Ok(Some(animal)) => {
-                    let agreed = {
-                        let a = animal.borrow();
-                        let still = a.animal_fields().is_some_and(|f| f.animal.behavior.block_movement);
-                        Agreed { mark: marks::animal(&a), still, told: None }
-                    };
-                    let still = self.herd.known.get(&one.now.id).map(|a| a.still);
-                    self.herd.known.insert(one.now.id, Agreed { still: still.unwrap_or(agreed.still), ..agreed });
+                    let mark = marks::animal(&animal.borrow());
+                    let known = self.herd.known.entry(one.now.id).or_insert(Agreed { mark, still: false, idle: String::new(), told: None });
+                    known.mark = mark;
                     self.puppet_of(one.now.id, one.number, one.is, one.tracks, who);
                 }
                 Ok(None) => {}
@@ -382,22 +437,31 @@ impl IsoWorld {
             }
             let mark = marks::animal(&a);
             let still = a.animal_fields().is_some_and(|f| f.animal.behavior.block_movement);
-            let idle = Some(a.variable_string("idleAction")).filter(|i| !i.is_empty());
+            let mut idle = a.variable_string("idleAction");
+            if idle == "eat" && known.is_some_and(|k| k.idle == idle && k.told.is_none_or(|t| t.elapsed() > EATS)) {
+                // It has finished: nobody else says so.
+                a.clear_var("idleAction");
+                idle.clear();
+                if let Some(k) = self.herd.known.get_mut(&id) {
+                    k.idle.clear();
+                }
+            }
+            let known = self.herd.known.get(&id);
             let new = known.is_none();
             let moves = known.map_or(still, |k| k.still != still);
-            if !new && !moves && idle.is_none() && known.is_some_and(|k| k.mark == mark) {
+            let acts = known.map_or("", |k| &k.idle) != idle;
+            if !new && !moves && !acts && known.is_some_and(|k| k.mark == mark) {
                 continue;
             }
-            a.clear_var("idleAction");
             if new && a.zombie.puppet.is_none() {
                 // It waits for the host to take it.
                 let is = Whereabouts { at: [a.vars.x, a.vars.y, a.vars.z], angle: a.vars.forward_y.atan2(a.vars.forward_x), ..Default::default() };
                 a.zombie.puppet = Some(Box::new(Puppet::new(NOBODYS, is)));
             }
             drop(a);
-            self.herd.known.insert(id, Agreed { mark, still, told: Some(Instant::now()) });
+            self.herd.known.insert(id, Agreed { mark, still, idle: idle.clone(), told: Some(Instant::now()) });
             if let Some(now) = now(&live, animal, place) {
-                changed.push(AnimalNow { new, still: moves.then_some(still), idle, ..now });
+                changed.push(AnimalNow { new, still: moves.then_some(still), idle: acts.then_some(idle), ..now });
             }
         }
         let gone: Vec<i32> = self.herd.known.keys().filter(|id| !here.contains(id)).copied().collect();

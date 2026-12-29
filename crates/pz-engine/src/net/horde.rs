@@ -150,7 +150,7 @@ impl Rest for Whereabouts {
         let bits = [self.on_floor, self.crawls, self.runs, self.fake_dead, self.dead];
         let bits: u16 = bits.iter().enumerate().map(|(i, b)| u16::from(*b) << i).sum();
         let after = self.after.map_or(0, |a| u16::from(a.min(Whereabouts::ANOTHER)) + 1);
-        (bits | after << 5 | u16::from(self.voice) << 8).put(out);
+        (bits | after << 5 | u16::from(self.voice & 15) << 8 | u16::from(self.burns) << 15).put(out);
     }
     fn get_rest(at: [f32; 3], from: &mut &[u8]) -> Option<Self> {
         let angle = get_angle(from)?;
@@ -162,7 +162,8 @@ impl Rest for Whereabouts {
             at,
             angle,
             doing: doing.min(DOING.len() as u8 - 1),
-            voice: ((bits >> 8) as u8).min(VOICES.len() as u8 - 1),
+            burns: is(15),
+            voice: ((bits >> 8) as u8 & 15).min(VOICES.len() as u8 - 1),
             on_floor: is(0),
             crawls: is(1),
             runs: is(2),

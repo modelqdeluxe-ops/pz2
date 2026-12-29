@@ -37,7 +37,7 @@ pub use bullets::lands as bullet_lands;
 pub use hook::leaves as hook_leaves;
 pub use thrown::{in_the_air, swing};
 pub use toxic::is_toxic;
-pub use trap::item as trap_item;
+pub use trap::{has_gone_off, item as trap_item, set_off};
 
 /// What is known of a machine and not saved with it.
 struct Live {

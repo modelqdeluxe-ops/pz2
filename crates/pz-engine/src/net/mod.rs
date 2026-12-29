@@ -72,6 +72,11 @@ pub fn is_shared() -> bool {
     })
 }
 
+/// What went wrong with what somebody else did: it is told and goes on.
+pub(super) fn fault<T>(what: &str, done: pz_kahlua::LuaResult<T>) -> Option<T> {
+    done.map_err(|e| eprintln!("{what}: {e}")).ok()
+}
+
 /// What crosses, told in the log when `PZ_NET_TRACE` asks for it.
 pub(super) fn trace(what: impl FnOnce() -> String) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

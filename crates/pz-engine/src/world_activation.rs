@@ -279,6 +279,10 @@ impl IsoWorld {
                         })?;
                     }
                 }
+                WorldCall::FireManager { add: true } => {
+                    let id = receiver.borrow().id;
+                    self.fires_come.push(pz_world::fire::manager::FireRef { x: pos.0, y: pos.1, z: pos.2, id });
+                }
                 WorldCall::FlagForHotSave => {
                     with_world(|w| {
                         if let Some(cell) = w.cell.as_ref() {

@@ -180,6 +180,16 @@ impl<I: 'static> FireCharacter for CharacterFire<'_, I> {
     }
 }
 
+thread_local! {
+    static BURNING: std::cell::RefCell<Vec<(i32, [f32; 3], bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Everybody who burnt in the last turn, where and whether they are seen; a
+/// new turn begins.
+pub fn take_burning() -> Vec<(i32, [f32; 3], bool)> {
+    BURNING.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
 impl<I: 'static> GameCharacter<I> {
     /// This character as a [`FireCharacter`].
     pub fn as_fire<'a>(&'a mut self, sm: &'a ScriptManager, chars: &'a Characters, ctx: &'a dyn SimContext) -> CharacterFire<'a, I> {
@@ -195,6 +205,15 @@ impl<I: 'static> GameCharacter<I> {
         let mut rand = CtxRand(ctx);
         let mut c = self.as_fire(sm, chars, ctx);
         cx.world.character_fire(&mut c, frame, &mut rand);
+        self.shows_it_burns();
+    }
+
+    /// Those that burn are drawn with flames and give light.
+    pub(super) fn shows_it_burns(&self) {
+        if self.vars.on_fire {
+            let seen = self.is_player() || self.is_visible_to_player.contains(&true);
+            BURNING.with(|b| b.borrow_mut().push((self.id, [self.vars.x, self.vars.y, self.vars.z], seen)));
+        }
     }
 }
 

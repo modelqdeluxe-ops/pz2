@@ -299,6 +299,7 @@ impl IngameState {
                         fire_spread,
                         raining,
                         tutorial,
+                        copy: crate::net::is_guest(),
                     },
                 );
                 w.update_hearths(&sim);

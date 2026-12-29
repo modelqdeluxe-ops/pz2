@@ -88,7 +88,7 @@ fn item_on_ground(v: &Value) -> Option<pz_inventory::shared::ItemRef> {
 }
 
 /// Everything is looked over again when it is next asked for.
-fn look_again() {
+pub(super) fn look_again() {
     if let Some(live) = live_animals::current() {
         live.farm.borrow_mut().forget();
     }
@@ -211,7 +211,7 @@ pub(super) fn register(animal: &ClassBuilder) {
 }
 
 /// `removeZone(zone, sync)`: the animals in it are free.
-fn remove(zone: &DesignationZoneRef, sync: bool) -> LuaResult<()> {
+pub(super) fn remove(zone: &DesignationZoneRef, sync: bool) -> LuaResult<()> {
     let context = capture_context()?;
     let registry = registry(&context)?;
     let mut retired = RetiredComponents::new();

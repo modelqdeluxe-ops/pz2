@@ -9,6 +9,7 @@ use pz_network::host::{HostEvent, PeerId};
 use pz_network::link::{Table, Way};
 
 use super::sky::{Clock, Sky, Thunder};
+use pz_lua_api::shared_world::Blast;
 use super::squares::SquareNow;
 use super::messages::{why, Here, ToGuest, ToHost, MOST, VERSION};
 use super::wire::{Bytes, Wire};
@@ -60,13 +61,16 @@ pub struct Host {
     /// The host's own character, as it was last sent.
     own: Option<(u64, Bytes)>,
     looked: Instant,
+    zones: super::animals::Zones,
+    /// What is to go off once it is here, and since when.
+    to_go_off: Vec<(Blast, Instant)>,
 }
 
 impl Host {
     pub fn open(port: u16, password: &str, name: String) -> std::io::Result<Self> {
         let table = Table::open(port, password.as_bytes(), ROOM)?;
         let now = Instant::now();
-        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now })
+        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), to_go_off: Vec::new() })
     }
 
     pub fn port(&self) -> u16 {
@@ -111,6 +115,11 @@ impl Host {
                 },
             }
         }
+        // It may come before the square where it was put.
+        self.to_go_off.retain(|(blast, since)| {
+            let done = super::fault("Una bomba de otro", pz_lua_api::live_objects::set_off(&mut lua.thread, blast));
+            done == Some(false) && since.elapsed().as_secs() < 5
+        });
     }
 
     fn goes(&mut self, peer: PeerId, world: &mut IsoWorld) {
@@ -236,6 +245,15 @@ impl Host {
             }
             ToHost::NoAnimal { id } => world.animal_taken(id),
             ToHost::Asks { asked } => world.animal_asked(lua, &asked),
+            ToHost::Blasts { blast } if blast.lies => self.to_go_off.push((blast, Instant::now())),
+            ToHost::Blasts { blast } => {
+                super::fault("Una explosión de otro", pz_lua_api::live_objects::has_gone_off(&mut lua.thread, &blast));
+                self.say_all(Some(peer), Way::Sure, &ToGuest::Blasts { blast });
+            }
+            ToHost::Zones { zones } => {
+                self.zones.told(&zones);
+                self.say_all(Some(peer), Way::Sure, &ToGuest::Zones { zones });
+            }
         }
     }
 
@@ -334,6 +352,9 @@ impl Host {
             self.say_car(None, crash.car, Way::Sure, &ToGuest::Crashes { crash });
         }
         self.tell_deeds();
+        for blast in pz_lua_api::shared_world::take_blasts() {
+            self.say_all(None, Way::Sure, &ToGuest::Blasts { blast });
+        }
         // The host's own character when something about it has changed.
         if self.own.is_none() || self.looked.elapsed() >= super::people::LOOK_AGAIN {
             self.looked = Instant::now();
@@ -353,6 +374,9 @@ impl Host {
         self.tell_of_zombies(world);
         self.tell_of_cars(world);
         self.tell_the_time();
+        if let Some(zones) = self.zones.changed() {
+            self.say_all(None, Way::Sure, &ToGuest::Zones { zones });
+        }
         world.chunks_still_shared(|c| self.visitors.iter().any(|v| v.has.contains(&c)));
         let mut all: Vec<(u8, Here)> = Vec::new();
         all.extend(world.own_here(self.turn).map(|h| (0, h)));

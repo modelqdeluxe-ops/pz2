@@ -23,6 +23,7 @@ pub mod chunk_camera;
 pub mod color;
 pub mod cutaways;
 pub mod fire;
+pub mod flames;
 pub mod flies;
 pub mod fog;
 pub mod frame;

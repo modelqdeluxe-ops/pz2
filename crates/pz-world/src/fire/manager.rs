@@ -92,6 +92,9 @@ pub struct FireSettings {
     pub raining: bool,
     /// `TutorialManager.instance.active`.
     pub tutorial: bool,
+    /// The world is a copy of somebody else's: the fires are only shown,
+    /// and what they do comes from there.
+    pub copy: bool,
 }
 
 impl Default for FireSettings {
@@ -100,6 +103,7 @@ impl Default for FireSettings {
             fire_spread: true,
             raining: false,
             tutorial: false,
+            copy: false,
         }
     }
 }
@@ -845,7 +849,7 @@ impl IsoFireManager {
             let mut sq = sq_owner.borrow_mut();
             sq.properties.set_flag(flag);
         }
-        if !fire.smoke && fire.life_stage < 5 {
+        if !fire.smoke && fire.life_stage < 5 && !w.settings.copy {
             super::burn::burn_tick(w, rand, (r.x, r.y, r.z), frame.multiplied_seconds);
         }
         let dt = frame.multiplied_seconds * 60.0;
@@ -967,6 +971,9 @@ impl FireCallbacks for Step<'_, '_, '_> {
         rand: &mut dyn GameRand,
     ) -> Result<(), String> {
         let r = self.r;
+        if self.w.settings.copy {
+            return Ok(());
+        }
         match event {
             FireEvent::Burn => {
                 IsoFireManager::sync(&self.object, fire);

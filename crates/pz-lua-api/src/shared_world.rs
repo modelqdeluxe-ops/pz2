@@ -7,10 +7,23 @@ use std::cell::{Cell, RefCell};
 /// (`ThunderStorm.triggerThunderEvent`).
 pub type Thunder = (i32, i32, bool, bool, bool);
 
+/// Something that has gone off, or that is to go off where the world lives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Blast {
+    pub at: (i32, i32, i32),
+    /// The type of the bomb.
+    pub item: String,
+    /// It lies there, and has not just been thrown.
+    pub lies: bool,
+    /// The place of the player whose it is.
+    pub by: Option<u8>,
+}
+
 thread_local! {
     static GUEST: Cell<bool> = const { Cell::new(false) };
     static COMPANY: Cell<bool> = const { Cell::new(false) };
     static THUNDERS: RefCell<Vec<Thunder>> = const { RefCell::new(Vec::new()) };
+    static BLASTS: RefCell<Vec<Blast>> = const { RefCell::new(Vec::new()) };
 }
 
 /// There is somebody else in the world: it does not stop, and time goes by
@@ -34,6 +47,16 @@ pub(crate) fn thunders(thunder: Thunder) {
 
 pub fn take_thunders() -> Vec<Thunder> {
     THUNDERS.with(|t| std::mem::take(&mut *t.borrow_mut()))
+}
+
+pub(crate) fn blasts(blast: Blast) {
+    if has_company() || is_guest() {
+        BLASTS.with(|b| b.borrow_mut().push(blast));
+    }
+}
+
+pub fn take_blasts() -> Vec<Blast> {
+    BLASTS.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }
 
 /// The world is somebody else's, and this is a copy of it.

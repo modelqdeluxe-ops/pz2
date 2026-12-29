@@ -1,9 +1,10 @@
 //! What the computers of a game say to each other. The host's world is the
 //! one that counts; the others play in a copy of it.
 
-use super::animals::AnimalNow;
+use super::animals::{AnimalNow, ZonesNow};
 use super::cars::{CarNow, Crash};
 use super::sky::{Clock, Sky, Thunder};
+use pz_lua_api::shared_world::Blast;
 use super::squares::SquareNow;
 use super::wire::{get_angle, put_angle, wire_enum, wire_struct, Bytes, Wire};
 use pz_anim::player::mirror::{Facing, TrackLook};
@@ -166,6 +167,9 @@ wire_enum! {
         /// One they have taken.
         17 NoAnimal { id: i32 },
         18 Asks { asked: Asked },
+        19 Zones { zones: ZonesNow },
+        /// What is thrown has gone off; what lies there is to.
+        20 Blasts { blast: Blast },
     }
 }
 
@@ -221,6 +225,8 @@ wire_enum! {
         27 Rammed { attack: AnimalAttack },
         /// The tracks around them, packed.
         28 Tracks { data: Bytes },
+        29 Zones { zones: ZonesNow },
+        30 Blasts { blast: Blast },
     }
 }
 
