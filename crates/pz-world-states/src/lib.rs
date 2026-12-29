@@ -1335,6 +1335,10 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
             .map(|c| c.id)
             .collect()
     }
+    fn collapsed_fence(&self, sq: (i32, i32, i32)) -> bool {
+        self.fence_lies_on(sq)
+    }
+
     fn crowd_around(&mut self, me: &InCrowd, reach: f32, out: &mut Vec<InCrowd>) {
         let Some(list) = self.characters.as_deref().and_then(|c| c.downcast_ref::<CharacterList<I>>()) else {
             return;
@@ -1626,7 +1630,9 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         }
     }
 
-    /// `isFree(true)`.
+    fn is_unloaded(&self, x: i32, y: i32) -> bool {
+        !self.cell.chunks.contains_key(&(x.div_euclid(8), y.div_euclid(8)))
+    }
     fn virtualize_animal_if_unloaded(&mut self, chr: i32, next_x: i32, next_y: i32) -> bool {
         self.animal_leaves_map(chr, next_x, next_y)
     }

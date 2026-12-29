@@ -1992,16 +1992,23 @@ impl IsoWorld {
 
     /// `ZombieGroupManager`: those that are after nothing go in groups.
     fn gather_zombies(&mut self, sim: &FrameSim) {
+        let Some(mut config) = pz_lua_api::bind_sandbox::with_current(|s| s.zombie_config()) else { return };
         if !pz_lua_api::bind_core::shared_core().borrow().is_zombie_group_sound() {
-            return;
+            config.rally_group_size = 0;
         }
-        let Some(config) = pz_lua_api::bind_sandbox::with_current(|s| s.zombie_config()) else { return };
+        let cars: Vec<pz_vehicles::VehicleRef> = pz_vehicles::manager::with_cell_vehicles(|all| {
+            all.iter().filter(|v| v.is_alarmed() && !v.st().previously_entered).cloned().collect()
+        });
+        let alarmed: Vec<_> = cars.iter().map(|v| (v.x(), v.y(), v.z().floor() as i32)).collect();
         let survived = local_players().into_iter().flatten().next().map_or(0.0, |p| p.borrow().hours_survived);
         let IsoWorld { zombies, zombie_groups, .. } = self;
         pz_lua_api::bind_world::look_at_world(|w| {
-            let rules = crate::zombie_groups::Rules { config, meta: w.meta_grid.as_ref(), age: sim.world_age_hours, survived };
+            let rules = crate::zombie_groups::Rules { config, meta: w.meta_grid.as_ref(), age: sim.world_age_hours, survived, alarmed: &alarmed };
             zombie_groups.update(zombies, sim, &rules);
         });
+        for car in self.zombie_groups.set_off.drain(..) {
+            cars[car].trigger_alarm();
+        }
     }
 
     /// `OnZombieCreate` and `OnZombieUpdate`: the game's own Lua listens to
@@ -2649,6 +2656,13 @@ impl IsoWorld {
                         ("WeaponSwing", _) => drop(lua.trigger_hook(name, &[cv, weapon])),
                         _ => drop(lua.trigger_hook(name, &[cv])),
                     }
+                }
+                SimEvent::ZombieWalkedOff(id) => {
+                    self.with_population(sim, false, &mut |pop, host, _| {
+                        if let Some(info) = host.zombies.zombie_info(id) {
+                            pop.manager.virtualize_zombie(host, &info);
+                        }
+                    });
                 }
                 SimEvent::HitZombie { target, part } if chr.is_some() => {
                     if lua.events.callbacks("OnHitZombie") != 0 {

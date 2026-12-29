@@ -260,6 +260,12 @@ impl<I: 'static, W: crate::character::state::StateWorld<I>> RealZombies<'_, I, W
         alive.map(|z| real_zombie_info(z, self.ctx, &*self.world)).collect()
     }
 
+    /// The zombie `id`, as [`Self::chunk_zombies`] tells of it.
+    pub fn zombie_info(&self, id: i32) -> Option<RealZombieInfo<i32>> {
+        let z = self.zombies.iter().find(|z| z.id == id)?;
+        Some(real_zombie_info(z, self.ctx, &*self.world))
+    }
+
     /// The real zombies standing in chunk `(wx, wy)`, in
     /// `removeChunkFromWorld`'s square order (level, then `y`, then `x`;
     /// list order on one square). `in_room` answers `sq.getRoom() != null`

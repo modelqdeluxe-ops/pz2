@@ -282,6 +282,9 @@ pub enum SimEvent {
     /// `LuaEventManager.triggerEvent("OnHitZombie", zombie, wielder,
     /// bodyPart, weapon)`: the wounds that are seen on it.
     HitZombie { target: i32, part: i32 },
+    /// `ZombiePopulationManager.virtualizeZombie`: it walks where nothing
+    /// is loaded.
+    ZombieWalkedOff(i32),
     /// `LuaEventManager.triggerEvent("OnWeaponHitCharacter", wielder,
     /// target, weapon, damageSplit)` (characters by id).
     WeaponHitCharacter { wielder: i32, target: i32, damage: f32 },

@@ -2,6 +2,8 @@
 //! while gather in groups. The first one leads: from time to time it moves
 //! away from the other leaders around, and the rest go where it is.
 //!
+//! And one of them beside a car with an alarm may set it off.
+//!
 //! The game goes through every zombie once a second, all in the same frame.
 //! Here each frame looks at a part of them, and only so many set off a
 //! second: with thousands idle nobody waits for a path because of it.
@@ -22,6 +24,11 @@ const GRACE: f64 = 2.0;
 /// How many set off in a second, and how many at once.
 const ORDERS: f32 = 30.0;
 const AT_ONCE: f32 = 3.0;
+/// How near a car one has to be to set its alarm off, and in how many of
+/// 10,000 looks at it, one a second, it does: one in 10,000 at each of the
+/// game's sixty frames.
+const BESIDE: f32 = 4.0;
+const CLUMSY: i32 = 60;
 
 #[derive(Clone, Debug)]
 struct Group {
@@ -52,6 +59,8 @@ pub(crate) struct ZombieGroups {
     next: usize,
     owed: f32,
     orders: f32,
+    /// Which of [`Rules::alarmed`] a zombie has set off.
+    pub(crate) set_off: Vec<usize>,
 }
 
 /// What the groups go by.
@@ -62,6 +71,8 @@ pub(crate) struct Rules<'a> {
     pub age: f64,
     /// `IsoPlayer.getInstance().getHoursSurvived()`.
     pub survived: f64,
+    /// Where the cars are whose alarm nobody has set off yet.
+    pub alarmed: &'a [(f32, f32, i32)],
 }
 
 fn apart(a: (f32, f32, i32), b: (f32, f32, i32)) -> f32 {
@@ -83,7 +94,7 @@ fn belongs(z: &LuaGameCharacter) -> bool {
 impl ZombieGroups {
     /// `preupdate` and the `update` of a frame's share of `zombies`.
     pub(crate) fn update(&mut self, zombies: &mut [Box<LuaGameCharacter>], sim: &dyn SimContext, rules: &Rules) {
-        if rules.config.rally_group_size <= 1 || zombies.is_empty() {
+        if zombies.is_empty() {
             return;
         }
         let step = sim.thirty_fps_multiplier() / 30.0;
@@ -118,11 +129,20 @@ impl ZombieGroups {
 
     /// `update(zombie)`.
     fn look_at(&mut self, z: &mut LuaGameCharacter, sim: &dyn SimContext, rules: &Rules) {
-        if z.is_puppet() || !belongs(z) {
-            z.zombie.group = None;
+        if z.is_puppet() {
             return;
         }
         let at = (z.vars.x, z.vars.y, z.vars.z.floor() as i32);
+        let beside = |car: &(f32, f32, i32)| car.2 == at.2 && apart(at, *car) < BESIDE * BESIDE;
+        if let Some(car) = rules.alarmed.iter().position(beside) {
+            if !z.is_dead() && sim.rand_next(10_000) < CLUMSY && !self.set_off.contains(&car) {
+                self.set_off.push(car);
+            }
+        }
+        if rules.config.rally_group_size <= 1 || !belongs(z) {
+            z.zombie.group = None;
+            return;
+        }
         let travel = rules.config.rally_travel_distance as f32;
         let mine = z.zombie.group.take().filter(|(i, serial)| {
             let g = &self.groups[*i as usize];

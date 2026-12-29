@@ -210,6 +210,15 @@ impl StatesWorldAdapter<'_> {
         self.env().sprite_name(o)
     }
 
+    /// `getCollapsedFence(square) != null`: one that was pushed down lies
+    /// on it.
+    pub(crate) fn fence_lies_on(&self, (x, y, z): (i32, i32, i32)) -> bool {
+        let Some(bf) = self.bf().filter(|bf| !bf.collapsed_tiles.is_empty()) else { return false };
+        let Some(square) = self.cell.get_grid_square(x, y, z) else { return false };
+        let square = square.borrow();
+        square.objects.iter().any(|o| self.obj_sprite_name(&o.borrow()).is_some_and(|n| bf.collapsed_tiles.contains(&n)))
+    }
+
     /// `getBendStage(obj, entry)`.
     fn bf_bend_stage(&self, o: &IsoObject, e: Option<&BentFenceEntry>) -> i32 {
         let (Some(name), Some(e)) = (self.obj_sprite_name(&o), e) else {

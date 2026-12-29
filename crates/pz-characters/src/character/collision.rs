@@ -13,13 +13,14 @@
 //! The squares are the world's: `testCollideAdjacent` and the square
 //! lookups go through [`StateWorld`]. The hoppable checks are the
 //! character's [`super::collide`]; zombie virtualization at the edge of the
-//! loaded area is the world's ([`StateWorld::virtualize_if_unloaded`]).
+//! loaded area is the world's ([`StateWorld::is_unloaded`]).
 //!
 //! [`StateWorld`]: super::state::StateWorld
 //! [`StateWorld::resolve_collision`]: super::state::StateWorld::resolve_collision
-//! [`StateWorld::virtualize_if_unloaded`]: super::state::StateWorld::virtualize_if_unloaded
+//! [`StateWorld::is_unloaded`]: super::state::StateWorld::is_unloaded
 //! [`StateWorld::resolve_collision_radius`]: super::state::StateWorld::resolve_collision_radius
 
+use super::context::SimEvent;
 use super::state::{StateCx, StateWorld};
 use super::states::ids;
 use super::GameCharacter;
@@ -345,8 +346,10 @@ impl<I: 'static> GameCharacter<I> {
         if self.is_zombie()
             && ff(self.vars.z) == 0
             && (self.is_current_state_id(ids::PATH_FIND) || self.is_current_state_id(ids::WALK_TOWARD))
-            && cx.world.virtualize_if_unloaded(self.id, ff(self.vars.next_x), ff(self.vars.next_y))
+            && self.environment.square_building.is_none()
+            && cx.world.is_unloaded(ff(self.vars.next_x), ff(self.vars.next_y))
         {
+            cx.ctx.event(SimEvent::ZombieWalkedOff(self.id));
             return;
         }
         if self.is_animal()

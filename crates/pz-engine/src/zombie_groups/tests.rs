@@ -31,7 +31,7 @@ fn rules(age: f64) -> Rules<'static> {
         rally_group_radius: 3,
         ..Default::default()
     };
-    Rules { config, meta: None, age, survived: 24.0 }
+    Rules { config, meta: None, age, survived: 24.0, alarmed: &[] }
 }
 
 /// A second of the game, going through everybody once; what it asked of them.
@@ -94,4 +94,19 @@ fn a_group_goes_on_without_its_leader() {
         second(&mut groups, &mut list, 0.0);
     }
     assert_eq!((groups.groups[0].size, groups.free.len()), (0, 1));
+}
+
+/// Those beside a car with an alarm set it off sooner or later; one that is
+/// farther does not.
+#[test]
+fn a_zombie_beside_a_car_sets_its_alarm_off() {
+    let sm = ScriptManager::default();
+    let mut list: Vec<_> = (0..4).map(|i| idle(&sm, i, 100.0 + i as f32, 100.0)).collect();
+    let mut groups = ZombieGroups::default();
+    let clock = Clock(3.into());
+    let rules = Rules { alarmed: &[(110.0, 100.0, 0), (101.0, 103.0, 0)], ..rules(0.0) };
+    for _ in 0..60 * 120 {
+        groups.update(&mut list, &clock, &rules);
+    }
+    assert_eq!(groups.set_off, [1]);
 }

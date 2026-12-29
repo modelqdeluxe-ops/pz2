@@ -448,10 +448,8 @@ pub trait StateWorld<I> {
     fn fence_climb(&mut self, _chr: &dyn pz_pathfind::mover::CharacterView, _zombie: bool, _from: (i32, i32, i32), _dir: IsoDirections) -> Option<FenceClimb> {
         None
     }
-    /// A zombie path finding toward an unloaded square outside a building
-    /// is virtualized (`ZombiePopulationManager.virtualizeZombie`); true
-    /// when that happened.
-    fn virtualize_if_unloaded(&mut self, _chr: i32, _next_x: i32, _next_y: i32) -> bool {
+    /// `!isInLoadedArea(x, y)`.
+    fn is_unloaded(&self, _x: i32, _y: i32) -> bool {
         false
     }
     /// An animal in `AnimalZoneState` walking toward an unloaded square
