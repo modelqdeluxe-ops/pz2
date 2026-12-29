@@ -17,21 +17,30 @@ const PATIENCE: f32 = 60.0;
 pub(crate) struct Newcomer {
     pub at: (i32, i32, i32),
     waited: std::time::Instant,
+    /// The body of the last one is there before the map goes, for the others
+    /// to be told.
+    stays: std::time::Duration,
 }
 
 impl IsoWorld {
     /// Where the map of the first player is to be instead of around them.
     pub(crate) fn newcomer_at(&self) -> Option<(f32, f32)> {
-        self.newcomer.as_ref().map(|n| (n.at.0 as f32 + 0.5, n.at.1 as f32 + 0.5))
+        self.newcomer.as_ref().filter(|n| n.waited.elapsed() >= n.stays).map(|n| (n.at.0 as f32 + 0.5, n.at.1 as f32 + 0.5))
     }
 
     pub(crate) fn newcomer_comes(&mut self, lua: &mut LuaManager) {
         if lua_world::take_newcomer() {
             let at = lua_world::lua_world_fields().lua_pos;
             println!("Un personaje nuevo va a {},{},{}", at.0, at.1, at.2);
-            self.newcomer = Some(Newcomer { at, waited: std::time::Instant::now() });
+            // Whoever is still falling leaves a body before the map goes.
+            let falling = bind_players::player(0).filter(|p| p.try_borrow().is_ok_and(|p| p.is_dead() && !p.vars.died_body));
+            let stays = std::time::Duration::from_millis(if falling.is_some() { 500 } else { 0 });
+            if let Some(old) = falling {
+                self.player_becomes_corpse(lua, &crate::sim::FrameSim::capture(), &old);
+            }
+            self.newcomer = Some(Newcomer { at, waited: std::time::Instant::now(), stays });
         }
-        let Some(newcomer) = &self.newcomer else { return };
+        let Some(newcomer) = self.newcomer.as_ref().filter(|n| n.waited.elapsed() >= n.stays) else { return };
         let (at, late) = (newcomer.at, newcomer.waited.elapsed().as_secs_f32() > PATIENCE);
         let ground = look_at_world(|w| w.cell.as_ref().is_some_and(|c| c.get_grid_square(at.0, at.1, at.2).is_some()));
         if !ground && !late {

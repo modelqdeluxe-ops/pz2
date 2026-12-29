@@ -712,6 +712,7 @@ mod tests {
             runs: true,
             fake_dead: false,
             dead: false,
+            burns: true,
             after: Some(2),
         };
         let base = (10_500, 9_450);

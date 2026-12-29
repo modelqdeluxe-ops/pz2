@@ -746,6 +746,64 @@ fn a_player_stomps_on_who_is_on_the_floor() {
     assert!(p.vars.shove_stomp_anim, "it hurts, as a shove does not");
 }
 
+/// Who sleeps asks whether everybody does while being updated themselves.
+#[test]
+fn a_sleeping_player_rests() {
+    let mut h = Horde::new(0);
+    let mut p = Phases::default();
+    h.frame(&mut p);
+    let player = crate::world_update::local_players()[0].clone().unwrap();
+    player.borrow_mut().asleep = true;
+    assert!(pz_lua_api::bind_players::all_players_asleep());
+    let tired = |v: Option<f32>| {
+        let chars = pz_lua_api::bind_characters::shared_characters();
+        let chars = chars.borrow();
+        let fatigue = chars.sim.character_stats.field("FATIGUE").unwrap();
+        let mut player = player.borrow_mut();
+        if let Some(v) = v {
+            player.stats.set(&fatigue, v);
+        }
+        player.stats.get(&fatigue)
+    };
+    let before = tired(Some(0.5));
+    for _ in 0..30 {
+        h.frame(&mut p);
+    }
+    assert!(tired(None) < before, "{} {before}", tired(None));
+}
+
+/// Who lies dead on the ground leaves a body there and is not seen any more.
+#[test]
+fn a_dead_player_leaves_a_body() {
+    let mut h = Horde::new(1);
+    h.world.door_tables = Some(Rc::new(pz_world::square_mutation::DoorTables { x_offset: Default::default(), y_offset: Default::default() }));
+    let lying = r#"<transition><transitionTo>onground</transitionTo><conditions><isTrue>bOnFloor</isTrue></conditions></transition>"#;
+    h.world.action_groups.insert(ActionGroup::from_xml(
+        "player",
+        Some("<actiongroup><initial>idle</initial></actiongroup>"),
+        &[("idle", &[("s.xml", lying)]), ("onground", &[])],
+    ));
+    let mut p = Phases::default();
+    h.frame(&mut p);
+    let player = crate::world_update::local_players()[0].clone().unwrap();
+    {
+        let mut p = player.borrow_mut();
+        place(&mut p, CENTRE, CENTRE);
+        p.vars.on_floor = true;
+        p.health = 0.0;
+        p.body_damage.overall_body_health = 0.0;
+    }
+    for _ in 0..10 {
+        h.frame(&mut p);
+    }
+    assert!(player.borrow().vars.died_body);
+    let bodies = with_world(|w| {
+        let at = CENTRE as i32;
+        w.cell.as_ref().unwrap().get_grid_square(at, at, 0).unwrap().borrow().static_moving.len()
+    });
+    assert_eq!(bodies, 1);
+}
+
 /// A zombie that only heard something hits the door in its way, as one that
 /// sees somebody does.
 #[test]

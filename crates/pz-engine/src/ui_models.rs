@@ -407,7 +407,8 @@ impl Assets {
         let folders = if set.name.to_lowercase().starts_with("zombie") {
             &["Zombie", "Bob", "Kate"][..]
         } else {
-            &["Bob", "Kate"][..]
+            // Falling dead is the zombies' animation.
+            &["Bob", "Kate", "Zombie"][..]
         };
         let rig = self.rig(scene.skeleton?, set, |media, name| {
             folders.iter().find_map(|f| resolve_clip(media, f, name))

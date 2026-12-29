@@ -1889,6 +1889,9 @@ impl IsoWorld {
                                         _ => (),
                                     }
                                 }
+                                // The state of the player goes on here too, and
+                                // what came before has been told already.
+                                died |= died_since(sim, 0);
                                 p.borrow_mut().grow_hair(&pz_lua_api::bind_appearance::shared_population().borrow(), sim);
                                 fire_player_events(lua, &p, std::mem::take(&mut u.events));
                                 break;

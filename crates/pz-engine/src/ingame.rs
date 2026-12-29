@@ -254,11 +254,9 @@ impl IngameState {
             g.last_last_time_of_day = g.last_time_of_day;
             g.last_time_of_day = g.time_of_day;
         }
-        // `GameTime.getInstance().update(IsoPlayer.allPlayersAsleep() &&
-        // UIManager.getFadeAlpha() == 1)`, then `ClimateManager.update`.
-        let sleep_ff = pz_lua_api::bind_players::all_players_asleep()
-            && pz_ui::with_ui(|ui| ui.fade_alpha >= 1.0);
-        pz_lua_api::bind_climate::set_all_players_asleep(sleep_ff);
+        // `GameTime.getInstance().update(..)`, then `ClimateManager.update`.
+        // `getMultiplier()` asks whether all sleep, whatever has faded.
+        pz_lua_api::bind_climate::set_all_players_asleep(pz_lua_api::bind_players::all_players_asleep());
         pz_lua_api::bind_climate::refresh_settings();
         if let Some(w) = &cx.world {
             pz_lua_api::bind_climate::set_helicopter_active(w.meta_tracker.borrow().helicopter.active);

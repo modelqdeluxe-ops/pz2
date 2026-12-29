@@ -174,15 +174,14 @@ pub fn camera_character() -> Option<LuaGameCharacterRef> {
 
 /// `IsoPlayer.allPlayersAsleep()`: at least one player slot is populated and
 /// every existing player among the first `numPlayers` slots is asleep (or
-/// dead).
+/// dead). Who is being updated asks it only while asleep, and counts as such.
 pub fn all_players_asleep() -> bool {
     let n = num_players().clamp(0, MAX_PLAYERS as i32) as usize;
     let mut any = false;
     for i in 0..n {
         if let Some(p) = player(i) {
             any = true;
-            let p = p.borrow();
-            if !p.is_dead() && !p.is_asleep() {
+            if p.try_borrow().is_ok_and(|p| !p.is_dead() && !p.is_asleep()) {
                 return false;
             }
         }

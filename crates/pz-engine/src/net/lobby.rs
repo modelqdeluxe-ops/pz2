@@ -220,10 +220,11 @@ pub(crate) fn opens(lua: &mut LuaManager) {
     }
 }
 
-/// A chunk given as a string is read letter by letter as ASCII: the rest of
-/// the letters, all of them inside strings, go as `\ddd`.
+/// The reader keeps one byte of each letter and takes the bytes of a string
+/// for UTF-8: the letters that are not ASCII, all of them inside strings, go
+/// byte by byte as `\ddd`.
 fn plain(source: &str) -> String {
-    source.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\{:03}", u32::from(c)) }).collect()
+    source.bytes().map(|b| if b.is_ascii() { char::from(b).to_string() } else { format!("\\{b:03}") }).collect()
 }
 
 fn run(lua: &mut LuaManager, source: &str, args: &[Value]) -> Result<(), String> {
@@ -308,10 +309,9 @@ mod tests {
 
     #[test]
     fn the_menu_keeps_its_accents() {
-        assert!(MENU.chars().all(|c| u32::from(c) < 256));
         let mut lua = pz_kahlua::Thread::new(pz_kahlua::TableRef::new());
         let source = "return 'Contraseña, ¿dirección?'";
         let f = pz_kahlua::stdlib::load_string(&plain(source), Some("t"), lua.globals().clone()).unwrap();
-        assert_eq!(lua.pcall_ex(&f, &[]).map_err(|_| ()).unwrap()[0].to_string(), "Contraseña, ¿dirección?");
+        assert_eq!(lua.pcall_ex(&f, &[]).map_err(|_| ()).unwrap()[0].as_str(), Some("Contraseña, ¿dirección?"));
     }
 }

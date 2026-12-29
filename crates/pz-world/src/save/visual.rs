@@ -11,7 +11,7 @@ pub use pz_inventory::visual::human::{HumanStyles, HumanVisualOwner, NoStyles, S
 pub use pz_inventory::visual::{load_rgb, non_blank, save_rgb, HumanVisual, ItemVisual, Rgb};
 
 /// `SurvivorDesc` as saved.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SurvivorDesc {
     pub id: i32,
     pub forename: String,
@@ -74,11 +74,6 @@ impl SurvivorDesc {
     }
 
     pub fn save(&self, w: &mut Writer) -> SaveResult<()> {
-        if self.xp_boosts.len() > 1 {
-            // getXPBoostMap() is a HashMap keyed by Perk objects with
-            // identity hash codes: its iteration order is not reproducible.
-            return err("SurvivorDesc with more than one XP boost");
-        }
         w.i32(self.id);
         w.string(&self.forename);
         w.string(&self.surname);
@@ -95,6 +90,7 @@ impl SurvivorDesc {
             }
         }
         w.i32(self.xp_boosts.len() as i32);
+        // In whichever order: they are read into a map.
         for (p, l) in &self.xp_boosts {
             w.string(p);
             w.i32(*l);
@@ -674,6 +670,19 @@ pub fn save_container(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_knows_several_trades_is_written_too() {
+        let desc = SurvivorDesc {
+            forename: "Ana".into(),
+            xp_boosts: vec![("Woodwork".into(), 3), ("Cooking".into(), 1)],
+            ..Default::default()
+        };
+        let mut w = Writer::new();
+        desc.save(&mut w).unwrap();
+        let back = SurvivorDesc::load(&mut Reader::new(&w.buf), 249).unwrap();
+        assert_eq!(back.xp_boosts, desc.xp_boosts);
+    }
 
     #[test]
     fn human_visual_gains_white_skin() {

@@ -362,11 +362,12 @@ impl IsoWorld {
             | is(c.is_asleep(), doing::ASLEEP)
             | is(c.is_sitting(), doing::SITTING)
             | is(c.is_dead(), doing::DEAD)
-            | is(c.vars.died_body, doing::HIDDEN)
+            | is(c.vars.died_body || self.newcomer_at().is_some(), doing::HIDDEN)
             | is(c.vars.on_fire, doing::BURNING);
         Some(Here {
             turn,
-            at: (c.vars.x, c.vars.y, c.vars.z),
+            // Who is to come next needs the map there.
+            at: self.newcomer_at().map_or((c.vars.x, c.vars.y, c.vars.z), |(x, y)| (x, y, 0.0)),
             forward: (c.vars.forward_x, c.vars.forward_y),
             doing,
             health: c.body_damage.health(),
