@@ -497,7 +497,7 @@ impl IsoWorld {
 
     pub(super) fn pushed_from_elsewhere(&mut self, place: usize, id: i32, push: &Push) {
         let Some(by) = bind_players::other(place).map(|p| p.borrow().id) else { return };
-        if let Some(z) = self.zombies.iter_mut().find(|z| z.id == id) {
+        if let Some(z) = crate::by_id::of_mut(&mut self.zombies, id) {
             z.take_push(push, by);
         }
     }

@@ -546,6 +546,8 @@ Lo que falló en la 19, y qué era:
   fallo se queda en la parte del fotograma donde ocurre (`crate::guard`).
 - **Casas que se veían mal al cargar**, el clic derecho del inventario que movía la cámara, la niebla a cuadros y los
   iconos de muebles y botellas.
+- **Las granjas del mapa estaban vacías.** Al ver una casilla se daban por visitadas todas las zonas de ese punto, y la
+  granja o la historia que hubiera debajo ya no se llenaba. Ahora se marca una sola, como en el original.
 - **La vista** es la del juego: el cono, y los personajes que aparecen y se van poco a poco.
 
 Lo que faltaba del juego y ya está: el botín con sus reglas, las cosas que cambian solas (comida, calor, secado),
@@ -555,7 +557,8 @@ choques de los coches, los golpes y tiros a coches, puertas, ventanas y árboles
 carreteras y claros. También los despertadores que suenan y despiertan, las vallas altas que una multitud dobla y acaba
 tumbando, las zonas de bosque donde se busca comida y las sendas por las que pasan los animales salvajes
 (`pz-worldgen/src/zone_generator.rs`), que ahora se ponen antes de repartirlos y por eso los hay; los parches de la ropa
-que protegen y la ropa que se ensucia de verdad; los zombis que no se pisan y van en grupos; subir, bajar y cambiarse de
+que protegen y la ropa que se ensucia de verdad y se lava, a mano o en la lavadora; el remolque de ganado; los zombis que
+no se pisan y van en grupos; subir, bajar y cambiarse de
 asiento con sus gestos y la tecla E, y mirar, apuntar y disparar desde el coche; los zooms de 25 % y 250 %; y las heridas
 que deja cada arma en el cuerpo.
 

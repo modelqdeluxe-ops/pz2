@@ -679,6 +679,7 @@ impl StatesWorldAdapter<'_> {
 
     /// `obj.setSprite(getSprite(name))`.
     fn set_object_sprite(&mut self, r: ObjectRef, name: &str) {
+        self.bend.borrow_mut().clear();
         let s = self.sprite_named(name);
         if let Some(o_owner) = self.object_ref(r) {
             self.replace_object_sprite_tile(&o_owner, Some(s));
@@ -687,6 +688,7 @@ impl StatesWorldAdapter<'_> {
 
     /// `doSquareUpdateTasks(square)`.
     fn square_update_tasks(&mut self, p: (i32, i32, i32)) {
+        self.bend.borrow_mut().clear();
         self.cell
             .recalc_all_with_neighbours(p.0, p.1, p.2, self.meta, self.sprites);
         self.engine.geometry_changed(self.cell, self.meta, self.sprites, p);

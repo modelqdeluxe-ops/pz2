@@ -1432,7 +1432,15 @@ impl StatesWorldAdapter<'_> {
 
     /// `BentFences.isEnabled() && isUnbentObject(obj)`.
     fn bends_more(&self, r: ObjectRef) -> bool {
-        self.engine.bent_fences_enabled() && self.fence_bend(r).is_some_and(|(_, more)| more)
+        if !self.engine.bent_fences_enabled() {
+            return false;
+        }
+        if let Some(more) = self.bend.borrow().get(&r) {
+            return *more;
+        }
+        let more = self.fence_bend(r).is_some_and(|(_, more)| more);
+        self.bend.borrow_mut().insert(r, more);
+        more
     }
 
     /// `IsoObject.Thump` where a zombie pushes at a fence that bends: as many

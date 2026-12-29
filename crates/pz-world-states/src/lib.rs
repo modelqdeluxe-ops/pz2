@@ -89,6 +89,7 @@ use pz_characters::character::player::context::{ContextQuery, ContextSpecial};
 use pz_characters::character::player::ContextualAction;
 use pz_characters::{CharacterList, GameCharacter};
 use character_index::CharacterIndex;
+pub use character_index::place_of;
 use pz_characters::character::separate::{self, Crowd, InCrowd};
 use pz_characters::character::spot::InSight;
 use pz_characters::character::zombie::ZombieFields;
@@ -784,6 +785,9 @@ pub struct StatesWorldAdapter<'a> {
     /// is in their way.
     crowd: Option<LentCrowd>,
     crowd_asked: u32,
+    /// Which fences can still bend, as a crowd asks of the same few; it
+    /// starts again when one bends.
+    bend: std::cell::RefCell<rustc_hash::FxHashMap<ObjectRef, bool>>,
     /// The questions to `characters` that need no item type.
     people: Option<people::People>,
     /// The characters out with `take_character`, as they were then.
@@ -931,6 +935,7 @@ impl<'a> StatesWorldAdapter<'a> {
             index: None,
             crowd: None,
             crowd_asked: 0,
+            bend: Default::default(),
             people: None,
             updating: Vec::new(),
             taken: Vec::new(),

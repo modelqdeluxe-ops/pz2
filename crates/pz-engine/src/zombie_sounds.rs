@@ -265,7 +265,7 @@ impl ZombieSounds {
             let mut e = v.emitter.borrow_mut();
             if v.gone.is_none() {
                 let index = Some(v.index).filter(|&i| zombies.get(i).is_some_and(|z| z.id == v.zombie))
-                    .or_else(|| zombies.iter().position(|z| z.id == v.zombie));
+                    .or_else(|| pz_world_states::place_of(zombies, v.zombie));
                 let now = match index {
                     Some(i) => {
                         let z = &zombies[i];

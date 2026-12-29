@@ -2230,7 +2230,7 @@ impl IsoWorld {
             }
             return;
         }
-        if let Some(z) = self.zombies.iter().find(|z| z.id == id) {
+        if let Some(z) = crate::by_id::of(&self.zombies, id) {
             let at = [z.vars.x, z.vars.y, z.vars.z];
             pz_lua_api::bind_audio::sound_system().borrow_mut().play_for_all(name, at, true);
             return;
@@ -2367,7 +2367,7 @@ impl IsoWorld {
             if let Some(player) = local_players().into_iter().flatten().find(|p| p.borrow().id == id) {
                 let source = player.borrow().sound_source();
                 (Some(source), Some(character_value(&player)))
-            } else if let Some(zombie) = self.zombies.iter().find(|z| z.id == id) {
+            } else if let Some(zombie) = crate::by_id::of(&self.zombies, id) {
                 // Real zombies currently have no persistent Lua userdata.
                 (Some(zombie.sound_source()), None)
             } else {
@@ -2492,7 +2492,7 @@ impl IsoWorld {
                     // `IsoZombie.onKilled`: `DoZombieInventory()` first. A
                     // player's `onKilled` raises its events itself
                     // (`SimEvent::CharacterDeath`, `SimEvent::PlayerDeath`).
-                    let Some(z) = self.zombies.iter_mut().find(|z| z.id == victim) else {
+                    let Some(z) = crate::by_id::of_mut(&mut self.zombies, victim) else {
                         continue;
                     };
                     if let Err(e) = pz_lua_api::zombie_inventory::do_zombie_inventory(&mut lua.thread, z) {
@@ -2566,7 +2566,7 @@ impl IsoWorld {
                 // the character's update, not in its order).
                 // TODO(port): characters other than zombies.
                 SimEvent::CharacterSplatBloodFloorBig { chr } => {
-                    let Some(z) = self.zombies.iter().find(|z| z.id == chr) else {
+                    let Some(z) = crate::by_id::of(&self.zombies, chr) else {
                         continue;
                     };
                     let (x, y, zz) = (z.vars.x, z.vars.y, z.vars.z);
@@ -2777,7 +2777,7 @@ impl IsoWorld {
                     self.statistics.increment(0, 1, name, value);
                 }
                 SimEvent::ReanimateTimer { chr: target_id, value } => {
-                    if let Some(z) = self.zombies.iter_mut().find(|z| z.id == target_id) {
+                    if let Some(z) = crate::by_id::of_mut(&mut self.zombies, target_id) {
                         z.vars.reanimate_timer = value;
                     } else if let Some(p) = local_players()
                         .into_iter()
@@ -3019,7 +3019,7 @@ impl IsoWorld {
 
     /// The zombie leaves the world, and nothing of it stays behind.
     pub(crate) fn take_zombie_out(&mut self, id: i32) -> Option<Box<LuaGameCharacter>> {
-        let at = self.zombies.iter().position(|z| z.id == id)?;
+        let at = pz_world_states::place_of(&self.zombies, id)?;
         let mut z = self.zombies.remove(at);
         if let Some(mut bullet) = crate::world_vehicles::shared_bullet() {
             if let Some(mut target) = z.ballistics_target.take() {
@@ -3094,7 +3094,7 @@ impl IsoWorld {
             |w| {
                 let chars = chars.borrow();
                 for (id, _) in &placed {
-                    let Some(i) = zombies.iter().position(|z| z.id == *id) else {
+                    let Some(i) = pz_world_states::place_of(zombies, *id) else {
                         continue;
                     };
                     // `chr.removeFromWorld()`: off the cell's zombie list.
@@ -3187,7 +3187,7 @@ impl IsoWorld {
             let mut errors = Vec::new();
             for id in dying {
                 let mut player = players.iter().find(|p| p.borrow().id == *id).map(|p| p.borrow_mut());
-                let z = match zombies.iter_mut().find(|z| z.id == *id) {
+                let z = match crate::by_id::of_mut(zombies, *id) {
                     Some(z) => z,
                     None => match player.as_deref_mut() {
                         Some(p) => p,
@@ -4849,8 +4849,8 @@ impl pz_pathfind::host::MoverAccess for Movers<'_> {
         id: pz_pathfind::host::CharacterId,
         f: &mut dyn FnMut(&mut dyn pz_pathfind::mover::PathMover),
     ) {
-        if let Some(z) = self.zombies.iter_mut().find(|z| z.id == id) {
-            f(&mut **z);
+        if let Some(z) = crate::by_id::of_mut(&mut self.zombies, id) {
+            f(z);
             return;
         }
         for p in local_players().into_iter().flatten() {

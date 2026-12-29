@@ -220,7 +220,7 @@ impl IsoWorld {
         if let Some(c) = self.somebody(chr, id) {
             return Some(of(&c.borrow()));
         }
-        self.zombies.iter().find(|z| z.id == id).map(|z| of(z))
+        crate::by_id::of(&self.zombies, id).map(|z| of(z))
     }
 
     /// The player or animal `id`.
@@ -248,7 +248,7 @@ impl IsoWorld {
             }
             return;
         }
-        let Some(z) = self.zombies.iter_mut().find(|z| z.id == id) else { return };
+        let Some(z) = crate::by_id::of_mut(&mut self.zombies, id) else { return };
         let done = crate::zombie_dress::with_wardrobe(&lua.thread, |cx| {
             z.add_blood(part, scratched, bitten, all_layers, cx);
             Ok(())
@@ -271,7 +271,7 @@ impl IsoWorld {
             return;
         }
         sim.event(SimEvent::CharacterSplatBloodFloorBig { chr: id });
-        let Some(z) = self.zombies.iter_mut().find(|z| z.id == id) else { return };
+        let Some(z) = crate::by_id::of_mut(&mut self.zombies, id) else { return };
         z.state.action_context.report_event(None, "wasHit");
         let sound = sm
             .get::<Item>(ScriptType::Item, &pick.borrow().get_full_type())
@@ -291,7 +291,7 @@ impl IsoWorld {
             self.log_update_error(format!("InventoryItem.synchWithVisual: {e}"));
         }
         self.falls_off(square, &item);
-        let Some(z) = self.zombies.iter_mut().find(|z| z.id == id) else { return };
+        let Some(z) = crate::by_id::of_mut(&mut self.zombies, id) else { return };
         let outfit = &mut z.zombie.persistent_outfit_id;
         *outfit = pz_characters::population::persistent_outfits::PersistentOutfits::with_fallen_hat(*outfit, true);
     }

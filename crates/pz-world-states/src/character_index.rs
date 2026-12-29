@@ -115,6 +115,13 @@ thread_local! {
     static LAST: RefCell<(Table, Positions, Vec<Spot>)> = RefCell::default();
 }
 
+/// Where the character `id` is in `list`: where the last index had it, if it
+/// is still there, or else by looking at all of them.
+pub fn place_of<I: 'static>(list: &[Box<GameCharacter<I>>], id: i32) -> Option<usize> {
+    let had = LAST.try_with(|l| l.try_borrow().ok()?.0.by_id.get(id)).ok().flatten();
+    had.filter(|i| list.get(*i).is_some_and(|c| c.id == id)).or_else(|| list.iter().position(|c| c.id == id))
+}
+
 /// The players come and go at the end of the list, in boxes that are used
 /// again: these are read every time.
 const TAIL: usize = 8;

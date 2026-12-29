@@ -50,7 +50,7 @@ impl IsoWorld {
         for p in crate::world_update::local_players().into_iter().flatten() {
             let Ok(mut chr) = p.try_borrow_mut() else { continue };
             let Some((id, written)) = chr.take_grappled_writes() else { continue };
-            let Some(body) = self.zombies.iter_mut().find(|z| z.id == id) else {
+            let Some(body) = crate::by_id::of_mut(&mut self.zombies, id) else {
                 chr.let_go("");
                 chr.forget_grappled();
                 continue;
@@ -111,7 +111,7 @@ impl IsoWorld {
         }
         let there: Vec<i32> = self.zombies.iter().filter(|z| z.zombie.deposited).map(|z| z.id).collect();
         for id in there {
-            let Some(at) = self.zombies.iter().position(|z| z.id == id) else { continue };
+            let Some(at) = pz_world_states::place_of(&self.zombies, id) else { continue };
             let z = &mut self.zombies[at];
             z.zombie.deposited = false;
             let (Some(body), Some(into)) = (z.zombie.carried.body.clone(), z.zombie.carried.into.take()) else { continue };

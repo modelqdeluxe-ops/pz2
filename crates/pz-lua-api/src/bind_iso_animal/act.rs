@@ -675,7 +675,9 @@ pub(super) fn register(thread: &mut Thread, b: &ClassBuilder, data: &ClassBuilde
         });
     }
     // Leaving the world is leaving the square; Lua always asks for both.
-    b.method("removeFromSquare", |_| Ok(0));
+    for name in ["removeFromSquare", "setSquare"] {
+        b.method(name, |_| Ok(0));
+    }
     // What the engine does by itself.
     for name in [
         "update", "updateStress", "updateLOS", "updateVocalProperties", "updateLoopingSounds", "unloaded",
