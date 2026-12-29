@@ -84,11 +84,16 @@ fn strip_verbatim(p: &str) -> String {
 /// The path component of `new File(abs).toURI()`: '/'-separated, rooted,
 /// with a trailing '/' when the file is an existing directory.
 pub fn uri_path(abs: &str) -> String {
+    uri_path_of(abs, || Path::new(abs).is_dir())
+}
+
+/// [`uri_path`] of what the caller knows to be a directory or not.
+pub fn uri_path_of(abs: &str, is_dir: impl FnOnce() -> bool) -> String {
     let mut p = abs.replace(SEP, "/");
     if !p.starts_with('/') {
         p.insert(0, '/');
     }
-    if !p.ends_with('/') && Path::new(abs).is_dir() {
+    if !p.ends_with('/') && is_dir() {
         p.push('/');
     }
     p

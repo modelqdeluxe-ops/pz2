@@ -77,6 +77,7 @@ fn main() {
     let mut game_dir = None;
     let mut headless_frames = None;
     let mut cache_dir = None;
+    let mut workshop = Vec::new();
     let mut png_out: Option<PathBuf> = None;
     let mut new_game: Option<String> = None;
     let mut load_game: Option<String> = None;
@@ -101,6 +102,7 @@ fn main() {
             "--game-dir" => game_dir = Some(PathBuf::from(option_value(&mut args, &a))),
             "--png" => png_out = Some(PathBuf::from(option_value(&mut args, &a))),
             "--cache-dir" => cache_dir = Some(PathBuf::from(option_value(&mut args, &a))),
+            "--workshop" => workshop.push(PathBuf::from(option_value(&mut args, &a))),
             "--headless-frames" => {
                 let value = option_value(&mut args, &a);
                 headless_frames = Some(value.parse::<u32>()
@@ -171,7 +173,7 @@ fn main() {
             "--name" => name = option_value(&mut args, &a),
             "--help" | "-h" => {
                 println!(
-                    "pz-client [--game-dir DIR] [--cache-dir DIR] [--headless-frames N] [--png OUT] \
+                    "pz-client [--game-dir DIR] [--cache-dir DIR] [--workshop DIR]... [--headless-frames N] [--png OUT] \
                      [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss off|native|quality|balanced|performance|ultra] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps N] [--view all|cone] \
                      [--host PORT | --join ADDRESS[:PORT]] [--password P] [--name N] \
                      [--new-game NAME [--game-mode MODE] [--map MAP] [--spawn X,Y,Z] [--seed S] | --load-game MODE/NAME]"
@@ -197,6 +199,8 @@ fn main() {
         install::home_dir().join("Zomboid-rs")
     });
     let _ = std::fs::create_dir_all(&cache_dir);
+    pz_fs::set_workshop_dirs(workshop);
+    pz_fs::keep_listing();
     use pz_engine::game_window::{DevGame, Launch, Start};
     use pz_engine::net::{self, guest::Guest, Plan};
     // This copy takes the place of another that had to be loaded again: what

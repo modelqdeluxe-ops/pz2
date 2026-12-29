@@ -18,7 +18,8 @@ pub mod pack;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use jfile::SEP;
 pub use mods::{ActiveMods, GameVersion, ModInfo, PackFile, TileDef};
@@ -60,6 +61,33 @@ pub struct GameFs {
     /// `mods`: ids loaded by the last `load_mods`, in load order.
     mods: Vec<String>,
     loaded_packs: HashSet<String>,
+    /// What the game's own folder has, and its name as [`folder_key`] puts it.
+    folders: Arc<Listing>,
+    media_key: String,
+}
+
+/// Where Steam keeps the Workshop items of this game, each folder with one per item.
+static WORKSHOP: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
+
+/// The folders of Workshop items to look for mods in, the ones that count
+/// first; for every file system made from now on.
+pub fn set_workshop_dirs(dirs: Vec<PathBuf>) {
+    *WORKSHOP.write().unwrap_or_else(|e| e.into_inner()) = dirs;
+}
+
+/// The Workshop items there are, an item once: the ones the launcher
+/// downloaded, next to the saves, and the ones of [`set_workshop_dirs`].
+fn workshop_items(cache_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = WORKSHOP.read().unwrap_or_else(|e| e.into_inner()).clone();
+    dirs.push(cache_dir.join("taller/steamapps/workshop/content/108600"));
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for dir in dirs {
+        let mut here: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        here.sort();
+        items.extend(here.into_iter().filter(|p| p.join("mods").is_dir() && p.file_name().is_some_and(|n| seen.insert(n.to_owned()))));
+    }
+    items
 }
 
 impl GameFs {
@@ -91,24 +119,29 @@ impl GameFs {
             missing_mods: HashSet::new(),
             mods: Vec::new(),
             loaded_packs: HashSet::new(),
+            folders: Arc::default(),
+            media_key: String::new(),
         };
-        let mut load_list = Vec::new();
-        search_folders(Path::new(&fs.media), &mut load_list);
-        for entry in load_list {
-            let rel = fs.relative_file(&entry);
-            let mut abs = jfile::absolute(&entry, &fs.base_str);
-            if Path::new(&abs).is_dir() {
+        let listed = listing(&fs.media);
+        for (entry, is_dir) in &listed.files {
+            let mut abs = jfile::absolute(entry, &fs.base_str);
+            // A file is one whatever its case: nothing to ask the disk.
+            let rel = if *is_dir { fs.relative_file(entry) } else { fs.relative_of(&fs.base_lower_uri, entry, &abs, || false) };
+            if *is_dir {
                 abs.push(SEP);
             }
             fs.active_file_map.insert(java::lower(&rel), abs.clone());
             fs.all_absolute_paths.insert(abs);
         }
+        fs.folders = listed;
+        fs.media_key = folder_key(&fs.media);
         fs
     }
 
     /// `setCacheDir`: the user folder holding `mods/`, `Saves/`, ...
     pub fn set_cache_dir(&mut self, dir: impl Into<PathBuf>) {
         self.cache_dir = dir.into();
+        self.steam_item_folders = workshop_items(&self.cache_dir);
         self.reset_mod_folders();
     }
 
@@ -145,7 +178,19 @@ impl GameFs {
     /// `getRelativeFile(URI root, String)`; `root` is a lower-case URI path.
     pub fn relative_file_to(&self, root: &str, s: &str) -> String {
         let abs = jfile::absolute(s, &self.base_str);
-        let uri = jfile::uri_path(&java::lower(&abs));
+        self.relative_of(root, s, &abs, || self.is_folder(&java::lower(&abs)))
+    }
+
+    /// `new File(abs).isDirectory()`: under `media` the listing knows.
+    fn is_folder(&self, abs: &str) -> bool {
+        match abs.strip_prefix(self.media_key.as_str()).filter(|_| !self.media_key.is_empty()) {
+            Some(rest) if rest.starts_with(SEP) && !rest.split(SEP).any(|p| p == "." || p == "..") => self.folders.folders.contains(&folder_key(abs)),
+            _ => Path::new(abs).is_dir(),
+        }
+    }
+
+    fn relative_of(&self, root: &str, s: &str, abs: &str, is_dir: impl FnOnce() -> bool) -> String {
+        let uri = jfile::uri_path_of(&java::lower(abs), is_dir);
         match jfile::relativize(root, &uri) {
             None => s.to_string(),
             Some(mut rel) => {
@@ -581,10 +626,15 @@ impl GameFs {
         for root in [common, version] {
             // `new File(dir.toLowerCase()).toURI()`.
             let root_uri = jfile::uri_path(&jfile::absolute(&java::lower(&root), &self.base_str));
-            let mut list = Vec::new();
+            let mut list = Listing::default();
             search_folders(Path::new(&root), &mut list);
-            for entry in list {
-                let rel = java::lower(&self.relative_file_to(&root_uri, &entry));
+            for (entry, is_dir) in list.files {
+                let rel = if is_dir {
+                    self.relative_file_to(&root_uri, &entry)
+                } else {
+                    self.relative_of(&root_uri, &entry, &jfile::absolute(&entry, &self.base_str), || false)
+                };
+                let rel = java::lower(&rel);
                 if self.active_file_map.contains_key(&rel) && !rel.ends_with("mod.info") && !rel.ends_with("poster.png") {
                     eprintln!("mod \"{id}\" overrides {rel}");
                 }
@@ -637,6 +687,8 @@ impl GameFs {
             missing_mods: self.missing_mods.clone(),
             mods: self.mods.clone(),
             loaded_packs: self.loaded_packs.clone(),
+            folders: self.folders.clone(),
+            media_key: self.media_key.clone(),
         }
     }
 
@@ -721,21 +773,76 @@ fn canonical_child(parent: &str, child: &str) -> String {
     format!("{parent}{SEP}{child}")
 }
 
+/// What there is under a folder: asking the disk again for each file is what
+/// most of a start went in, above all on Windows, where the antivirus looks
+/// at every question.
+#[derive(Default)]
+struct Listing {
+    /// Each file, and the folders below `media/maps/` (`true`).
+    files: Vec<(String, bool)>,
+    /// Every folder ([`folder_key`]).
+    folders: HashSet<String>,
+}
+
+/// A folder's path as the system compares it.
+fn folder_key(abs: &str) -> String {
+    if cfg!(windows) { java::lower(abs) } else { abs.to_string() }
+}
+
+/// Keep what the game's own folder has for as long as the program runs: the
+/// menu and the game each look at it.
+static KEEP: AtomicBool = AtomicBool::new(false);
+static KEPT: Mutex<Option<(String, Arc<Listing>)>> = Mutex::new(None);
+
+/// The game's folder will not change while this program runs.
+pub fn keep_listing() {
+    KEEP.store(true, Ordering::Relaxed);
+}
+
+fn listing(media: &str) -> Arc<Listing> {
+    let keep = KEEP.load(Ordering::Relaxed);
+    if keep {
+        if let Some((of, l)) = &*KEPT.lock().unwrap_or_else(|e| e.into_inner()) {
+            if of == media {
+                return l.clone();
+            }
+        }
+    }
+    let mut l = Listing::default();
+    search_folders(Path::new(media), &mut l);
+    let l = Arc::new(l);
+    if keep {
+        *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((media.to_string(), l.clone()));
+    }
+    l
+}
+
 /// `ZomboidFileSystem.searchFolders(File)`: every file, plus directories
 /// whose path contains `media/maps/`. Paths use '/' and lose any "./".
-fn search_folders(dir: &Path, out: &mut Vec<String>) {
-    let abs = dir.to_string_lossy();
-    if dir.is_dir() {
-        let path = abs.replace('\\', "/").replace("./", "");
-        if path.contains("media/maps/") {
-            out.push(path);
-        }
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            search_folders(&PathBuf::from(format!("{abs}{SEP}{}", e.file_name().to_string_lossy())), out);
-        }
-    } else {
-        out.push(abs.replace('\\', "/").replace("./", ""));
+fn search_folders(dir: &Path, out: &mut Listing) {
+    search(dir, dir.is_dir(), out);
+}
+
+fn search(path: &Path, is_dir: bool, out: &mut Listing) {
+    let abs = path.to_string_lossy();
+    let shown = abs.replace('\\', "/").replace("./", "");
+    if !is_dir {
+        out.files.push((shown, false));
+        return;
+    }
+    out.folders.insert(folder_key(&abs));
+    if shown.contains("media/maps/") {
+        out.files.push((shown, true));
+    }
+    let Ok(rd) = std::fs::read_dir(path) else { return };
+    for e in rd.flatten() {
+        let child = PathBuf::from(format!("{abs}{SEP}{}", e.file_name().to_string_lossy()));
+        // The listing says what each one is, but for the links.
+        let is_dir = match e.file_type() {
+            Ok(t) if !t.is_symlink() => t.is_dir(),
+            _ => child.is_dir(),
+        };
+        search(&child, is_dir, out);
     }
 }
 

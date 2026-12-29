@@ -145,3 +145,26 @@ fn prefix_validation() {
         assert!(!fs.validate_prefix(&same_path_on_another_drive));
     }
 }
+
+/// With `PZ_GAME_DIR`: the whole list of a real copy, to compare before and
+/// after touching how it is made.
+#[test]
+#[ignore]
+fn the_list_of_a_real_copy() {
+    use std::hash::{Hash, Hasher};
+    let start = std::time::Instant::now();
+    let fs = GameFs::new(std::env::var("PZ_GAME_DIR").unwrap());
+    let took = start.elapsed();
+    let mut all: Vec<_> = fs.active_file_map.iter().collect();
+    all.sort();
+    let mut paths: Vec<_> = fs.all_absolute_paths.iter().collect();
+    paths.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&all, &paths).hash(&mut h);
+    let asked = ["media/maps/Muldraugh, KY", "media/maps/Muldraugh, KY/", "media/UI/nothing.png", "media/lua", "MEDIA/scripts/", "../x", "media/lua/../ui", "/home"];
+    for a in asked {
+        a.hash(&mut h);
+        println!("{a}: {:?} {:?} {}", fs.lookup(a), fs.directory_lookup(a), fs.relative_file(a));
+    }
+    println!("{} files, {} paths, {:x}, {took:?}", all.len(), paths.len(), h.finish());
+}
