@@ -625,7 +625,12 @@ pub fn register(thread: &mut Thread, fs: Rc<RefCell<GameFs>>, events: EventManag
     global(thread, "isPublicServerListAllowed", |c| Ok(c.push(true)));
     global(thread, "getFriendsList", |c| Ok(c.push(TableRef::new())));
     global(thread, "getOnlinePlayers", |c| {
-        Ok(c.push(crate::bind_java_util::list_value(Vec::new())))
+        let everybody = (0..crate::bind_players::MAX_PLAYERS)
+            .filter_map(|i| crate::bind_players::player(i).or_else(|| crate::bind_players::other(i)))
+            .filter(|_| crate::shared_world::has_company() || crate::shared_world::is_guest())
+            .map(|p| crate::bind_character_sim::character_value(&p));
+        let everybody = everybody.collect();
+        Ok(c.push(crate::bind_java_util::list_value(everybody)))
     });
     for name in ["getServerIP", "getServerName", "getServerPort"] {
         global(thread, name, |c| Ok(c.push("")));

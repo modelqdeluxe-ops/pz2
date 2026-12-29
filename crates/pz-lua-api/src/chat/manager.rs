@@ -4,6 +4,7 @@ use super::base::{ChatBase, ChatKind, ChatRef, ChatTab};
 use super::message::ChatMessage;
 use super::utility::{chat_stream_enabled, get_allowed_chat_streams};
 use super::{core_debug, debug_log, get_text, java_trim, trigger_event, ChatError, ChatPlayer, ChatResult, ChatType};
+use pz_kahlua::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -21,6 +22,8 @@ pub struct ChatManager {
     mp_chats: HashMap<i32, ChatRef>,
     /// Pending whisper chats by recipient (the server never answers here).
     whisper_chat_creation: HashMap<String, Vec<String>>,
+    /// `whisperChats`, by who the other is.
+    whispers: HashMap<String, ChatRef>,
     tabs: HashMap<i16, Rc<ChatTab>>,
     focus_tab: Option<Rc<ChatTab>>,
     player: Option<Rc<dyn ChatPlayer>>,
@@ -58,6 +61,7 @@ impl ChatManager {
         ChatManager {
             mp_chats: HashMap::new(),
             whisper_chat_creation: HashMap::new(),
+            whispers: HashMap::new(),
             tabs: HashMap::new(),
             focus_tab: None,
             player: None,
@@ -106,6 +110,7 @@ impl ChatManager {
         self.admin_chat = None;
         self.server_chat = None;
         self.mp_chats.clear();
+        self.whispers.clear();
         self.tabs.clear();
         self.focus_tab = None;
         self.my_nickname = Some(owner.username());
@@ -126,6 +131,91 @@ impl ChatManager {
             trigger_event("OnChatWindowInit", Vec::new());
         }
         Ok(())
+    }
+
+    /// There are others in the world: the chats go to a window, as
+    /// `processInitPlayerChatPacket` and `processJoinChatPacket` do with
+    /// what a server sends.
+    pub fn gets_company(&mut self) -> ChatResult<()> {
+        if self.is_working() {
+            return Ok(());
+        }
+        let owner = self.player.clone().ok_or_else(|| npe("player"))?;
+        self.init(false, owner)?;
+        let tab = Rc::new(ChatTab::new(0, "UI_chat_main_tab_title_id"));
+        self.tabs.insert(0, tab.clone());
+        tab.set_enabled(true);
+        self.focus_tab = Some(tab.clone());
+        trigger_event("OnTabAdded", vec![Value::str(tab.get_title()), Value::Num(0.0)]);
+        trigger_event("OnSetDefaultTab", vec![Value::str(tab.get_title())]);
+        let kinds = [ChatKind::General, ChatKind::Say, ChatKind::Shout, ChatKind::Radio, ChatKind::Admin, ChatKind::Server];
+        for (id, kind) in kinds.into_iter().enumerate() {
+            let chat = self.shared_chat(kind, id as i32, None)?;
+            *match kind {
+                ChatKind::General => &mut self.general_chat,
+                ChatKind::Say => &mut self.say_chat,
+                ChatKind::Shout => &mut self.shout_chat,
+                ChatKind::Radio => &mut self.radio_chat,
+                ChatKind::Admin => &mut self.admin_chat,
+                ChatKind::Server | ChatKind::Whisper => &mut self.server_chat,
+            } = Some(chat);
+        }
+        self.stage = Stage::Working;
+        Ok(())
+    }
+
+    fn shared_chat(&mut self, kind: ChatKind, id: i32, whom: Option<String>) -> ChatResult<ChatRef> {
+        let tab = self.tabs.get(&0).cloned().ok_or_else(|| npe("tab"))?;
+        let chat = ChatBase::new_shared(kind, id, &tab, whom);
+        if kind.is_range_based() {
+            chat.init_range_based()?;
+        }
+        {
+            let core = crate::bind_core::shared_core();
+            let core = core.borrow();
+            chat.set_font_size(&core.get_option_chat_font_size());
+            chat.set_show_timestamp(core.is_option_show_chat_timestamp());
+            chat.set_show_title(core.is_option_show_chat_title());
+        }
+        self.mp_chats.insert(id, chat.clone());
+        Ok(chat)
+    }
+
+    fn whispers_with(&mut self, whom: &str) -> ChatResult<ChatRef> {
+        let key = whom.to_lowercase();
+        if let Some(chat) = self.whispers.get(&key) {
+            return Ok(chat.clone());
+        }
+        let chat = self.shared_chat(ChatKind::Whisper, 100 + self.whispers.len() as i32, Some(whom.to_string()))?;
+        self.whispers.insert(key, chat.clone());
+        Ok(chat)
+    }
+
+    /// `processChatMessagePacket`: somebody else has said something.
+    pub fn hears(&mut self, said: &super::company::Said) -> ChatResult<()> {
+        let kind = ChatType::from_value(said.chat);
+        let me = self.my_nickname.clone().unwrap_or_default();
+        let chat = match (&said.to, kind) {
+            (Some(to), _) if to.eq_ignore_ascii_case(&me) => Some(self.whispers_with(&said.author)?),
+            (Some(_), _) | (None, ChatType::Whisper | ChatType::NotDefined) => None,
+            (None, kind) => self.get_chat(kind)?,
+        };
+        let Some(chat) = chat.filter(|c| c.is_enabled()) else { return Ok(()) };
+        if let (true, Some(at), Some(player)) = (chat.kind().is_range_based(), said.at, &self.player) {
+            let away = (player.get_x() - at.0).hypot(player.get_y() - at.1);
+            if away >= chat.get_range() {
+                return Ok(());
+            }
+        }
+        let m = chat.create_message(Some(&said.text))?;
+        m.set_author(Some(&said.author))?;
+        m.set_should_attract_zombies(false);
+        chat.show_message(&m)
+    }
+
+    /// The name of who plays here, for the others.
+    pub fn is_called(&mut self, name: &str) {
+        self.my_nickname = Some(name.to_string());
     }
 
     /// The chat of `t` this manager holds (`getChat`'s fields).
@@ -225,6 +315,17 @@ impl ChatManager {
                 return self.show_server_chat_message(&text);
             }
         };
+        if self.is_working() {
+            let online = |p: &Rc<dyn ChatPlayer>| p.username().eq_ignore_ascii_case(dest);
+            let others = super::players();
+            let Some(whom) = (0..others.num_players()).filter_map(|i| others.player(i)).find(online) else {
+                let text = get_text("UI_chat_whisper_player_not_found_error", &[dest]);
+                return self.show_server_chat_message(&text);
+            };
+            let chat = self.whispers_with(&whom.username())?;
+            let m = chat.create_message(Some(msg))?;
+            return self.send(&chat, &m);
+        }
         if let Some(q) = self.whisper_chat_creation.get_mut(dest) {
             q.push(msg.to_string());
             return Ok(());
@@ -331,6 +432,15 @@ impl ChatManager {
         chat.show_message(msg)?;
         if !chat.is_enabled() {
             return self.show_chat_disabled_message(chat.get_type());
+        }
+        if self.is_working() {
+            super::company::say(super::company::Said {
+                chat: chat.get_type().value(),
+                author: msg.get_author().unwrap_or_default(),
+                text: msg.get_text().unwrap_or_default(),
+                to: chat.companion(),
+                at: self.player.as_ref().map(|p| (p.get_x(), p.get_y())),
+            });
         }
         Ok(())
     }

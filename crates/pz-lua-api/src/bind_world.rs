@@ -2208,7 +2208,8 @@ fn register_grid_square(thread: &mut Thread) {
             let name = str_arg(c, 1).unwrap_or_default();
             let system = crate::bind_audio::sound_system();
             let mut system = system.try_borrow_mut().map_err(|_| crate::bind_world_object::borrowed("world sound system"))?;
-            let (_, handle) = system.play_world_clip(&name, [x as f32 + 0.5, y as f32 + 0.5,
+            let play = if local { pz_sound::system::SoundSystem::play_world_clip } else { pz_sound::system::SoundSystem::play_for_all };
+            let (_, handle) = play(&mut system, &name, [x as f32 + 0.5, y as f32 + 0.5,
                 z as f32 + if local { 0.5 } else { 0.0 }], local);
             Ok(Value::Num(handle as f64))
         });

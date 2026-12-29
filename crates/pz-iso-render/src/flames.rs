@@ -16,6 +16,8 @@ const ALPHA: f32 = 0.7;
 pub struct Burning {
     pub id: i32,
     pub at: [f32; 3],
+    /// Where their back is, when a model says it.
+    pub back: Option<[f32; 3]>,
     pub alpha: f32,
 }
 
@@ -24,6 +26,18 @@ pub struct Flames {
     pub frames: Vec<Texture>,
     pub seconds: f32,
     pub who: Vec<Burning>,
+}
+
+impl Burning {
+    /// Where the picture goes in the world, and how high its top is over
+    /// that on the screen.
+    fn place(&self) -> ([f32; 3], f32) {
+        let [x, y, z] = self.at;
+        let Some([bx, by, bz]) = self.back else { return ([x + 0.5, y + 0.5, z], 178.0 + 80.0) };
+        let prone = bz - z < 0.15;
+        let (aside, over) = if prone { (0.25, 0.0) } else { (0.5, 10.0) };
+        ([bx + aside, by + aside, z], 178.0 + ((bz - z) * 96.0 + over) * 2.0)
+    }
 }
 
 impl Flames {
@@ -47,16 +61,16 @@ impl Flames {
         ]);
         for b in &self.who {
             let Some(tex) = self.frame(b.id).filter(|t| t.ready) else { continue };
-            let [x, y, z] = b.at;
+            let ([x, y, z], top) = b.place();
             let cam = &r.cam;
             let sx = iso::x_to_screen(x, y) - cam.off_x as f32 - tex.width_orig() as f32 / 2.0 + tex.offset_x;
-            let sy = iso::y_to_screen(x, y, z, 0) - cam.off_y as f32 - tex.height_orig() as f32 + (16 * TILE_SCALE) as f32 + tex.offset_y;
+            let sy = iso::y_to_screen(x, y, z, 0) - cam.off_y as f32 - top / 2.0 * TILE_SCALE as f32 + tex.offset_y;
             let (w, h) = (tex.width as f32, tex.height as f32);
             let out_of_sight = sx + w < 0.0 || sy + h < 0.0 || sx > r.view_size.0 as f32 * cam.zoom || sy > r.view_size.1 as f32 * cam.zoom;
             if out_of_sight || b.alpha <= 0.0 {
                 continue;
             }
-            let depth = iso::square_depth(cam.x.floor() as i32, cam.y.floor() as i32, x + 0.5, y + 0.5, z) * 2.0 - 1.0;
+            let depth = iso::square_depth(cam.x.floor() as i32, cam.y.floor() as i32, x, y, z) * 2.0 - 1.0;
             let color = pz_render::color_to_abgr(1.0, 1.0, 1.0, ALPHA * b.alpha.min(1.0));
             out.push(DrawCmd::WorldSprite(
                 Sprite {
@@ -78,6 +92,16 @@ impl Flames {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn they_burn_where_their_back_is() {
+        let at = |back| Burning { id: 1, at: [10.0, 20.0, 0.0], back, alpha: 1.0 }.place();
+        let (standing, high) = at(Some([10.1, 20.0, 0.5]));
+        let (lying, low) = at(Some([10.4, 20.0, 0.05]));
+        assert_eq!((standing, high), ([10.6, 20.5, 0.0], 178.0 + 116.0));
+        assert!((lying[0] - 10.65).abs() < 1e-4 && low < high - 80.0);
+        assert_eq!(at(None).0, [10.5, 20.5, 0.0]);
+    }
 
     #[test]
     fn they_do_not_all_burn_alike() {

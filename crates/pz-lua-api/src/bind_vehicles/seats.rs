@@ -637,7 +637,7 @@ type Emitter = pz_sound::world_emitters::EmitterRef;
 
 /// A sound where the vehicle is.
 pub fn play_at(v: &BaseVehicle, name: &str) -> Emitter {
-    crate::bind_audio::sound_system().borrow_mut().play_world_clip(name, [v.x(), v.y(), v.z()], true).0
+    crate::bind_audio::sound_system().borrow_mut().play_for_all(name, [v.x(), v.y(), v.z()], true).0
 }
 
 /// The key in the ignition or on the door.

@@ -21,6 +21,7 @@
 
 pub mod base;
 pub mod characters;
+pub mod company;
 pub mod element;
 pub mod halo;
 pub mod lua;

@@ -120,7 +120,7 @@ pub(super) fn register_manager(b: &crate::expose::ClassBuilder) {
                 }
                 pos
             };
-            let (emitter, _) = sound_system().borrow_mut().play_world_clip(
+            let (emitter, _) = sound_system().borrow_mut().play_for_all(
                 &name,
                 [pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32],
                 !wav,

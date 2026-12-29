@@ -731,7 +731,7 @@ impl EngineVehicleEvents {
 fn sound_at(v: &BaseVehicle, name: &str) {
     let sound = pz_lua_api::bind_audio::sound_system();
     if let Ok(mut s) = sound.try_borrow_mut() {
-        s.play_world_clip(name, [v.x(), v.y(), v.z()], true);
+        s.play_for_all(name, [v.x(), v.y(), v.z()], true);
     };
 }
 

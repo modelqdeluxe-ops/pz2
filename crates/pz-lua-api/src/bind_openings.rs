@@ -442,7 +442,7 @@ fn register_iso_door(b: &ClassBuilder) {
         change(c, None, |a, r| a.toggle_curtain(r, None))?;
         if let (Some(open), Some(r)) = (was, target(c)?) {
             let name = if open { "CurtainShortClose" } else { "CurtainShortOpen" };
-            crate::bind_audio::sound_system().borrow_mut().play_world_clip(
+            crate::bind_audio::sound_system().borrow_mut().play_for_all(
                 name,
                 [r.x as f32 + 0.5, r.y as f32 + 0.5, r.z as f32],
                 true,

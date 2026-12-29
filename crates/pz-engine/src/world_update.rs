@@ -1224,6 +1224,11 @@ impl IsoWorld {
         if let Ok(mut render) = self.render.try_borrow_mut() {
             if let Some(r) = render.as_mut() {
                 r.extras.update_tick(sim.multiplier, sim.realworld_seconds);
+                if let Some(models) = self.models.as_mut() {
+                    for b in r.extras.flames.who.iter_mut().filter(|b| b.alpha > 0.0) {
+                        b.back = models.bone_position(b.id, b.at, "Bip01_Spine1");
+                    }
+                }
             }
         }
         // TODO(port): `WorldSimulation.instance.update()`,
@@ -2342,7 +2347,7 @@ impl IsoWorld {
         }
         if let Some(z) = self.zombies.iter().find(|z| z.id == id) {
             let at = [z.vars.x, z.vars.y, z.vars.z];
-            pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip(name, at, true);
+            pz_lua_api::bind_audio::sound_system().borrow_mut().play_for_all(name, at, true);
             return;
         }
         if let Some(a) = live_animals::current().and_then(|live| live.by_id(id)) {
@@ -2545,7 +2550,7 @@ impl IsoWorld {
                 SimEvent::FootstepNoise(request) => self.interaction_noise(lua, request, NoiseKind::LocalFootstep),
                 SimEvent::InteractionNoise(request) => self.interaction_noise(lua, request, NoiseKind::Once),
                 SimEvent::PositionedSound { name, square: (x, y, z) } => {
-                    pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip(&name,
+                    pz_lua_api::bind_audio::sound_system().borrow_mut().play_for_all(&name,
                         [x as f32 + 0.5, y as f32 + 0.5, z as f32], true);
                 }
                 SimEvent::RoomAlarm(room) => {
@@ -2897,7 +2902,7 @@ impl IsoWorld {
                     if let Some(pos) = pos {
                         pz_lua_api::bind_audio::sound_system()
                             .borrow_mut()
-                            .play_world_clip("BloodSplatter", pos, true);
+                            .play_for_all("BloodSplatter", pos, true);
                     }
                 }
                 SimEvent::BulletHitSound { chr: target_id, sound, hollow } => {
@@ -4086,7 +4091,7 @@ impl IsoWorld {
         for (name, x, y, z) in deferred.play_sounds {
             pz_lua_api::bind_audio::sound_system()
                 .borrow_mut()
-                .play_world_clip(&name, [x as f32 + 0.5, y as f32 + 0.5, z as f32], true);
+                .play_for_all(&name, [x as f32 + 0.5, y as f32 + 0.5, z as f32], true);
         }
         for (name, x, y, z) in deferred.lua_events {
             let arg = if name == "OnNewFire" {
@@ -4858,7 +4863,7 @@ fn call_global_object(lua: &mut LuaManager, system: &str, method: &str, square: 
                 return Ok(());
             }
             let at = [square.0 as f32 + 0.5, square.1 as f32 + 0.5, square.2 as f32];
-            pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip("RemovePlant", at, true);
+            pz_lua_api::bind_audio::sound_system().borrow_mut().play_for_all("RemovePlant", at, true);
             "SFarmingSystem"
         }
         "campfire" => "SCampfireSystem",

@@ -205,7 +205,7 @@ fn settle(thread: &mut Thread, actor: Option<&LuaGameCharacterRef>, then: Then) 
                 }
             }
             SimEvent::PositionedSound { name, square: (x, y, z) } => {
-                crate::bind_audio::sound_system().borrow_mut().play_world_clip(
+                crate::bind_audio::sound_system().borrow_mut().play_for_all(
                     &name,
                     [x as f32 + 0.5, y as f32 + 0.5, z as f32],
                     true,

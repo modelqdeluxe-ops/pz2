@@ -52,7 +52,7 @@ fn touches(v: &VehicleRef, c: &LuaGameCharacter) -> Option<(CharacterHit, (f32, 
 }
 
 fn play_over(v: &VehicleRef, (x, y): (f32, f32)) {
-    pz_lua_api::bind_audio::sound_system().borrow_mut().play_world_clip("VehicleRunOverBody", [x, y, v.z()], true);
+    pz_lua_api::bind_audio::sound_system().borrow_mut().play_for_all("VehicleRunOverBody", [x, y, v.z()], true);
 }
 
 /// `playSoundVehicleHitCharacter(chr)`, and what the driver's music makes
@@ -61,7 +61,7 @@ fn blow_heard(v: &VehicleRef, hit: &CharacterHit, (x, y): (f32, f32)) {
     if let Some(place) = hit.sound {
         let sounds = pz_lua_api::bind_audio::sound_system();
         let mut sounds = sounds.borrow_mut();
-        let (emitter, sound) = sounds.play_world_clip("VehicleHitCharacter", [x, y, v.z()], true);
+        let (emitter, sound) = sounds.play_for_all("VehicleHitCharacter", [x, y, v.z()], true);
         sounds.with(|_, ctx| {
             let mut e = emitter.borrow_mut();
             e.set_parameter_value_by_name(sound, "VehicleHitLocation", place as f32, ctx);

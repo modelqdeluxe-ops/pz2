@@ -550,7 +550,7 @@ pub(super) fn register(b: &ClassBuilder) {
     });
     vmethod!(b, "playSoundImpl", |v, c| match str_arg(c, 1) {
         Some(name) => Value::Num(
-            crate::bind_audio::sound_system().borrow_mut().play_world_clip(&name, [v.x(), v.y(), v.z()], true).1 as f64
+            crate::bind_audio::sound_system().borrow_mut().play_for_all(&name, [v.x(), v.y(), v.z()], true).1 as f64
         ),
         None => Value::Num(0.0),
     });

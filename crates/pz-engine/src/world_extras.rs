@@ -102,7 +102,7 @@ impl WorldExtras {
         self.flies.update(realworld_seconds);
         self.flames.who = pz_characters::character::fire::take_burning()
             .into_iter()
-            .map(|(id, at, seen)| pz_iso_render::flames::Burning { id, at, alpha: if seen { 1.0 } else { 0.0 } })
+            .map(|(id, at, seen)| pz_iso_render::flames::Burning { id, at, back: None, alpha: if seen { 1.0 } else { 0.0 } })
             .collect();
         self.flames.seconds = (self.flames.seconds + realworld_seconds) % 3600.0;
     }

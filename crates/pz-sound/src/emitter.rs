@@ -288,7 +288,21 @@ struct ParameterValue {
     value: f32,
 }
 
+/// Something an emitter has been told, for those who hear it from another
+/// computer. A sound goes by its reference in the emitter.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Order {
+    Play { sound: i64, name: String },
+    Stop { sound: i64 },
+    /// `stopOrTriggerSound`.
+    End { sound: i64 },
+    Set { sound: i64, name: String, value: f32 },
+    Volume { sound: i64, volume: f32 },
+}
+
 pub struct FmodSoundEmitter {
+    /// What it is told, while somebody wants to know.
+    pub orders: Option<Vec<Order>>,
     to_start: Vec<Sound>,
     instances: Vec<Sound>,
     stopped: Vec<Sound>,
@@ -313,6 +327,7 @@ const ACTION_PROGRESS: &str = "ActionProgressPercent";
 impl FmodSoundEmitter {
     pub fn new(parameter_count: usize) -> Self {
         FmodSoundEmitter {
+            orders: None,
             to_start: Vec::new(),
             instances: Vec::new(),
             stopped: Vec::new(),
@@ -349,6 +364,19 @@ impl FmodSoundEmitter {
     /// `hasSoundsToStart()`.
     pub fn has_sounds_to_start(&self) -> bool {
         !self.to_start.is_empty()
+    }
+
+    fn note(&mut self, order: impl FnOnce() -> Order) {
+        if let Some(orders) = &mut self.orders {
+            orders.push(order());
+        }
+    }
+
+    fn note_stopped(&mut self, hit: &[Sound]) {
+        for s in hit {
+            let sound = s.reference();
+            self.note(|| Order::Stop { sound });
+        }
     }
 
     // --- stopping -------------------------------------------------------
@@ -409,6 +437,9 @@ impl FmodSoundEmitter {
     }
 
     fn stop_sound_inner(&mut self, reference: i64, release_event: bool, ctx: &mut Ctx) -> i32 {
+        if self.orders.is_some() && self.is_playing(reference) {
+            self.note(|| Order::Stop { sound: reference });
+        }
         let (hit, keep): (Vec<_>, Vec<_>) = self
             .to_start
             .drain(..)
@@ -442,6 +473,9 @@ impl FmodSoundEmitter {
 
     /// `stopOrTriggerSoundLocal(ref)`.
     pub fn stop_or_trigger_sound_local(&mut self, reference: i64, ctx: &mut Ctx) {
+        if self.orders.is_some() && self.is_playing(reference) {
+            self.note(|| Order::End { sound: reference });
+        }
         let (hit, keep): (Vec<_>, Vec<_>) = self
             .to_start
             .drain(..)
@@ -485,6 +519,7 @@ impl FmodSoundEmitter {
         let (hit, keep): (Vec<_>, Vec<_>) =
             self.instances.drain(..).partition(|s| s.is_clip_of(&gs));
         self.instances = keep;
+        self.note_stopped(&hit);
         for s in hit {
             self.release(s, ctx);
         }
@@ -493,6 +528,9 @@ impl FmodSoundEmitter {
 
     /// `stopOrTriggerSound(handle)`.
     pub fn stop_or_trigger_sound(&mut self, handle: i64, ctx: &mut Ctx) {
+        if self.orders.is_some() && self.is_playing(handle) {
+            self.note(|| Order::End { sound: handle });
+        }
         if let Some(i) = self.to_start.iter().position(|s| s.reference() == handle) {
             let s = self.to_start.remove(i);
             self.release(s, ctx);
@@ -549,6 +587,8 @@ impl FmodSoundEmitter {
                 i += 1;
                 continue;
             }
+            let sound = self.instances[i].reference();
+            self.note(|| Order::End { sound });
             if self.instances[i].has_sustain_points(ctx.sounds) {
                 self.trigger_cue_at(i, ctx);
                 i += 1;
@@ -621,6 +661,7 @@ impl FmodSoundEmitter {
 
     /// `setVolume(ref, volume)`.
     pub fn set_volume(&mut self, reference: i64, volume: f32) {
+        self.note(|| Order::Volume { sound: reference, volume });
         for s in self.to_start.iter_mut().chain(self.instances.iter_mut()) {
             if s.reference() == reference {
                 s.volume = volume;
@@ -804,6 +845,7 @@ impl FmodSoundEmitter {
         ctx: &mut Ctx,
     ) {
         let d = ctx.backend.parameter_description(name);
+        self.note(|| Order::Set { sound: reference, name: name.to_string(), value });
         self.set_parameter_value(reference, d.as_ref(), value, ctx);
     }
 
@@ -980,7 +1022,11 @@ impl FmodSoundEmitter {
         };
         let n = gs.borrow().game_sound.clips.len();
         let clip = (ctx.rand_next)(n as i32) as usize;
-        self.play_clip(gs, clip, parent, ctx)
+        let sound = self.play_clip(gs, clip, parent, ctx);
+        if sound != 0 {
+            self.note(|| Order::Play { sound, name: name.to_string() });
+        }
+        sound
     }
 
     /// `playSound(name)` on a single-player client (no network packets).

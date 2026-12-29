@@ -10,6 +10,7 @@
 //! Character sounds retain their own emitter, which follows the character
 //! on the world's emitter clock and stops when the owner leaves the world.
 
+pub mod elsewhere;
 mod footsteps;
 pub mod player_sounds;
 

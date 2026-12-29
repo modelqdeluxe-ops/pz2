@@ -73,10 +73,10 @@ pub fn register(thread: &mut Thread) {
         Ok(0)
     });
 
+    crate::shared_world::healing::register(thread);
     for noop in [
         "syncItemFields",
         "syncHandWeaponFields",
-        "syncBodyPart",
         "syncPlayerStats",
         "sendPlayerExtraInfo",
         "sendPlaySound",

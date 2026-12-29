@@ -5,6 +5,7 @@ use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use pz_lua_api::shared_world::healing::{self, Care};
 use pz_lua_api::shared_world::Blast;
 use pz_lua_api::LuaManager;
 use pz_network::link::{Seat, SeatEvent, Way};
@@ -60,6 +61,7 @@ pub struct Guest {
     car_turn: u32,
     asked_for: HashMap<i16, Instant>,
     zones: super::animals::Zones,
+    bodies: super::wounds::Bodies,
 }
 
 /// A name that is a good folder.
@@ -79,6 +81,10 @@ fn is_inside(name: &str) -> bool {
 impl Guest {
     /// Starts to join the game at `address`, with a port or without.
     /// `saves` is the folder `Saves` of this computer.
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn join(address: &str, password: &str, name: String, saves: PathBuf) -> Result<Self, String> {
         let address = address.trim();
         let with_port = if address.contains(':') { address.to_string() } else { format!("{address}:{PORT}") };
@@ -111,6 +117,7 @@ impl Guest {
             car_turn: 0,
             asked_for: HashMap::new(),
             zones: Default::default(),
+            bodies: Default::default(),
         })
     }
 
@@ -161,7 +168,8 @@ impl Guest {
     fn take(&mut self, what: ToGuest) {
         self.fed = Instant::now();
         match what {
-            ToGuest::Welcome { place, mode, world, mark, bytes, width } => {
+            ToGuest::Welcome { place, who, mode, world, mark, bytes, width } => {
+                self.name = who;
                 if !is_inside(&mode) || mode.contains('/') {
                     self.stage = Stage::Over("La partida no se entiende.".into());
                     return;
@@ -273,6 +281,20 @@ impl Guest {
                 ToGuest::Rammed { attack } => world.rammed(attack),
                 ToGuest::Tracks { data } => world.tracks_are(&data),
                 ToGuest::Zones { zones } => self.zones.told(&zones),
+                ToGuest::Body { who, body } => self.bodies.is(self.seat_of(who), &body),
+                ToGuest::Check { patient, doctor, what } => {
+                    healing::check(&mut lua.thread, self.seat_of(patient), self.seat_of(doctor), what);
+                }
+                ToGuest::Treats { part, treatment } => {
+                    if let Some(me) = pz_lua_api::bind_players::player(0) {
+                        super::wounds::is_treated(&me, usize::from(part), &treatment);
+                    }
+                }
+                ToGuest::Heard { who, heard } => pz_lua_api::bind_eat::elsewhere::hear(self.seat_of(who), heard),
+                ToGuest::Done { done } => super::sounds::done(&done),
+                ToGuest::Says { said } => {
+                    super::fault("La charla", pz_lua_api::chat::company::hears(&mut lua.thread, &said));
+                }
                 ToGuest::Blasts { blast } => {
                     let blast = self.seated(blast);
                     super::fault("Una explosión de otro", pz_lua_api::live_objects::has_gone_off(&mut lua.thread, &blast));
@@ -399,6 +421,33 @@ impl Guest {
         }
         for crash in super::cars::take_crashes() {
             self.say(Way::Sure, &ToHost::Crashes { crash });
+        }
+        for said in pz_lua_api::chat::company::take_said() {
+            self.say(Way::Sure, &ToHost::Says { said });
+        }
+        for care in healing::take_cares() {
+            match care {
+                Care::Check { patient, doctor, what } => {
+                    let (patient, doctor) = (self.seat_of(patient as u8) as u8, self.seat_of(doctor as u8) as u8);
+                    self.say(Way::Sure, &ToHost::Check { patient, doctor, what });
+                }
+                Care::Treated { patient, part } => {
+                    if let Some(treatment) = self.bodies.treats(patient, part) {
+                        let patient = self.seat_of(patient as u8) as u8;
+                        self.say(Way::Sure, &ToHost::Treats { patient, part: part as u8, treatment });
+                    }
+                }
+            }
+        }
+        let (heard, done) = super::sounds::news();
+        if !heard.is_empty() {
+            self.say(Way::Sure, &ToHost::Heard { heard });
+        }
+        if !done.is_empty() {
+            self.say(Way::Sure, &ToHost::Done { done });
+        }
+        if let Some(body) = self.bodies.news() {
+            self.say(Way::Sure, &ToHost::Body { body });
         }
         for blast in pz_lua_api::shared_world::take_blasts() {
             self.say(Way::Sure, &ToHost::Blasts { blast: self.seated(blast) });

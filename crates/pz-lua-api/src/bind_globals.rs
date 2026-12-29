@@ -71,7 +71,6 @@ thread_local! {
 pub fn register(thread: &mut Thread) {
     let ret_false: &[&str] = &[
         "isServer",
-        "isClient",
         "isDemo",
         "isCoopHost",
         "isMultiplayer",
@@ -83,6 +82,8 @@ pub fn register(thread: &mut Thread) {
     for name in ret_false {
         global(thread, name, |c| Ok(c.push(false)));
     }
+    // The chat window is only for those who are not alone.
+    global(thread, "isClient", |c| Ok(c.push(crate::chat::company::is_opening())));
     global(thread, "isDesktopOpenSupported", |c| Ok(c.push(true)));
     global(thread, "getCellSizeInSquares", |c| Ok(c.push(256.0)));
     global(thread, "getChunkSizeInSquares", |c| Ok(c.push(8.0)));

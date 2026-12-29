@@ -253,12 +253,17 @@ pub fn register(thread: &mut Thread) {
         "sendDamage",
         "sendClothing",
         "sendSwitchSeat",
-        "SendCommandToServer",
         "emulateAnimEvent",
         "emulateAnimEventOnce",
     ] {
         global(thread, name, |_c| Ok(0));
     }
+
+    global(thread, "SendCommandToServer", |c| {
+        let command = str_arg(c, 0).unwrap_or_default();
+        crate::chat::company::command(c.thread, &command)?;
+        Ok(0)
+    });
 
     // Debug world primitives (`renderLine` / `renderIsoCircle` / `renderIsoRect`).
     global(thread, "renderLine", |c| {

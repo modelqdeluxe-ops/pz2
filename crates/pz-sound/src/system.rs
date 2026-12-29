@@ -21,6 +21,8 @@ pub struct SoundSystem {
     pub rand_next: Box<dyn FnMut(i32) -> i32>,
     /// `ZomboidFileSystem.getAbsolutePath(path) != null`.
     pub media_file_exists: Box<dyn Fn(&str) -> bool>,
+    /// What the others in the world are to hear, while there are any.
+    pub told: Option<Vec<(String, [f32; 3])>>,
 }
 
 impl SoundSystem {
@@ -34,6 +36,7 @@ impl SoundSystem {
             // Install the game's Rand; until then the first clip is always chosen.
             rand_next: Box::new(|_| 0),
             media_file_exists: Box::new(|_| false),
+            told: None,
         }
     }
 
@@ -95,6 +98,28 @@ impl SoundSystem {
             };
             (owner, handle)
         })
+    }
+
+    /// [`Self::play_world_clip`] of something done in this copy of a shared
+    /// world: the others will hear it too.
+    pub fn play_for_all(&mut self, name: &str, pos: [f32; 3], local: bool) -> (crate::world_emitters::EmitterRef, i64) {
+        if let Some(told) = &mut self.told {
+            told.push((name.to_string(), pos));
+        }
+        self.play_world_clip(name, pos, local)
+    }
+
+    /// The same, heard from another copy. What does not end by itself is
+    /// not: nobody would stop it.
+    pub fn play_from_another(&mut self, name: &str, pos: [f32; 3]) {
+        let (emitter, sound) = self.play_world_clip(name, pos, true);
+        self.with_world_emitters(|_, ctx| {
+            let mut e = emitter.borrow_mut();
+            let looped = ctx.sounds.get_or_create_sound(name, ctx.backend, ctx.media_file_exists).is_some_and(|s| s.borrow().game_sound.loop_);
+            if looped || e.has_sustain_points(sound, ctx.sounds) {
+                e.stop_sound(sound, ctx);
+            }
+        });
     }
 
     /// Run world/item emitter work against the same real backend and sound

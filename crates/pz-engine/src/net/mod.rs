@@ -14,8 +14,11 @@ mod marks;
 pub mod messages;
 pub mod people;
 pub mod sky;
+pub mod sounds;
 pub mod squares;
+mod talk;
 pub mod wire;
+pub mod wounds;
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -41,6 +44,23 @@ enum Role {
     Guest(guest::Guest),
 }
 
+impl Role {
+    fn has_company(&self) -> bool {
+        match self {
+            Role::Host(h) => h.has_company(),
+            Role::Guest(_) => true,
+        }
+    }
+
+    /// The name of who plays in this copy.
+    fn name(&self) -> &str {
+        match self {
+            Role::Host(h) => h.name(),
+            Role::Guest(g) => g.name(),
+        }
+    }
+}
+
 thread_local! {
     static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
     static ROLE: RefCell<Option<Role>> = const { RefCell::new(None) };
@@ -64,11 +84,7 @@ pub fn is_guest() -> bool {
 /// for anybody.
 pub fn is_shared() -> bool {
     ROLE.with(|r| {
-        r.try_borrow().is_ok_and(|r| match &*r {
-            Some(Role::Host(h)) => h.has_company(),
-            Some(Role::Guest(_)) => true,
-            None => false,
-        })
+        r.try_borrow().is_ok_and(|r| r.as_ref().is_some_and(Role::has_company))
     })
 }
 
@@ -116,6 +132,8 @@ pub fn close() {
     pz_lua_api::bind_zombie::forget_noises();
     horde::deeds();
     cars::forget();
+    talk::forget();
+    pz_lua_api::bind_eat::elsewhere::alone();
     let old = ROLE.with(|r| r.borrow_mut().take());
     drop(old);
 }
@@ -143,6 +161,9 @@ impl crate::iso_world::IsoWorld {
         match &mut role {
             Role::Host(h) => h.hear(self, lua),
             Role::Guest(g) => g.hear(self, lua),
+        }
+        if role.has_company() {
+            talk::turn(lua, role.name());
         }
         cars::share_out();
         ROLE.with(|r| *r.borrow_mut() = Some(role));

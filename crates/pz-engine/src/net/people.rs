@@ -192,26 +192,34 @@ impl IsoWorld {
             pz_characters::character::save::load_player_ref(&chr, &sm, &chars, &ctx, &env, &mut r, crate::iso_world::WORLD_VERSION, &mut |_| {})
                 .map_err(|e| format!("{e:?}"))?;
         }
-        let old = bind_players::other(place);
-        if let Some(old) = &old {
-            // The new one takes the seat.
-            super::cars::out(old);
-        }
+        let known = bind_players::other(place);
+        let chr = match &known {
+            None => chr,
+            Some(known) => {
+                pz_lua_api::bind_character_sim::becomes(known, &chr);
+                let (mut now, mut was) = (known.borrow_mut(), chr.borrow_mut());
+                // The same body for the models and for who looks at it, in
+                // the same seat, with the same ropes.
+                now.id = was.id;
+                now.turn.alpha = was.turn.alpha;
+                now.path.vehicle = was.path.vehicle;
+                now.path.vehicle_seat = was.path.vehicle_seat;
+                now.path.current_square = was.path.current_square;
+                now.player.attached_animals = std::mem::take(&mut was.player.attached_animals);
+                now.player.lured_animals = std::mem::take(&mut was.player.lured_animals);
+                now.player.luring_animals = was.player.luring_animals;
+                std::mem::swap(&mut now.chat, &mut was.chat);
+                (now.vars.x, now.vars.y, now.vars.z) = (was.vars.x, was.vars.y, was.vars.z);
+                drop((now, was));
+                known.clone()
+            }
+        };
         {
             let mut c = chr.borrow_mut();
             c.player.player_index = place as i32;
             c.player.elsewhere = true;
             c.player.name_elsewhere = name.to_string();
-            if let Some(old) = &old {
-                // The same body for the models and for who looks at it.
-                let old = old.borrow();
-                c.id = old.id;
-                c.turn.alpha = old.turn.alpha;
-                // Whose ropes it has.
-                c.player.attached_animals = old.player.attached_animals.clone();
-                c.player.lured_animals = old.player.lured_animals.clone();
-                c.player.luring_animals = old.player.luring_animals;
-            }
+            c.set_username(Some(name));
         }
         let new = self.others.0[place].get_or_insert_with(|| {
             let c = chr.borrow();
@@ -220,7 +228,7 @@ impl IsoWorld {
             let here = Here { turn: 0, at, forward: (c.vars.forward_x, c.vars.forward_y), doing: 0, health: 1.0, reaction: String::new(), seat: None, look };
             Other { here, from: at, since: 0.0, span: 0.1, new: true }
         });
-        if old.is_none() {
+        if known.is_none() {
             new.from = { let c = chr.borrow(); (c.vars.x, c.vars.y, c.vars.z) };
         }
         put_in_place(&mut chr.borrow_mut(), new);
@@ -354,7 +362,8 @@ impl IsoWorld {
             | is(c.is_asleep(), doing::ASLEEP)
             | is(c.is_sitting(), doing::SITTING)
             | is(c.is_dead(), doing::DEAD)
-            | is(c.vars.died_body, doing::HIDDEN);
+            | is(c.vars.died_body, doing::HIDDEN)
+            | is(c.vars.on_fire, doing::BURNING);
         Some(Here {
             turn,
             at: (c.vars.x, c.vars.y, c.vars.z),
@@ -393,6 +402,7 @@ fn put_in_place(chr: &mut pz_lua_api::bind_character_sim::LuaGameCharacter, othe
     v.on_floor = is(doing::ON_FLOOR);
     v.died_body = is(doing::HIDDEN);
     v.hit_reaction.clone_from(&other.here.reaction);
+    chr.burns_elsewhere(is(doing::BURNING));
     chr.running = is(doing::RUNNING);
     chr.environment.sneaking = is(doing::SNEAKING);
     chr.environment.sprinting = is(doing::SPRINTING);

@@ -11,6 +11,9 @@ use pz_network::link::{Table, Way};
 use super::sky::{Clock, Sky, Thunder};
 use pz_lua_api::shared_world::Blast;
 use super::squares::SquareNow;
+use pz_lua_api::chat::company::Said;
+use pz_lua_api::shared_world::healing::{self, Care, Medical};
+
 use super::messages::{why, Here, ToGuest, ToHost, MOST, VERSION};
 use super::wire::{Bytes, Wire};
 use super::{BEAT, ROOM};
@@ -62,6 +65,7 @@ pub struct Host {
     own: Option<(u64, Bytes)>,
     looked: Instant,
     zones: super::animals::Zones,
+    bodies: super::wounds::Bodies,
     /// What is to go off once it is here, and since when.
     to_go_off: Vec<(Blast, Instant)>,
 }
@@ -70,11 +74,15 @@ impl Host {
     pub fn open(port: u16, password: &str, name: String) -> std::io::Result<Self> {
         let table = Table::open(port, password.as_bytes(), ROOM)?;
         let now = Instant::now();
-        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), to_go_off: Vec::new() })
+        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new() })
     }
 
     pub fn port(&self) -> u16 {
         self.table.port()
+    }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn has_company(&self) -> bool {
@@ -90,6 +98,36 @@ impl Host {
         let bytes = what.to_bytes();
         for v in self.visitors.iter().filter(|v| v.person.is_some() && Some(v.peer) != except) {
             self.table.send(v.peer, way, bytes.clone());
+        }
+    }
+
+    /// To who plays at `place`.
+    fn say_to(&self, place: usize, what: &ToGuest) {
+        if let Some(v) = self.visitors.iter().find(|v| v.place == Some(place)) {
+            self.say(v.peer, Way::Sure, what);
+        }
+    }
+
+    /// Something said, to all or to whom it is for.
+    fn pass_on(&self, from: Option<PeerId>, said: Said) {
+        match &said.to {
+            None => self.say_all(from, Way::Sure, &ToGuest::Says { said }),
+            Some(to) => {
+                let whom = self.visitors.iter().find(|v| v.place.is_some() && v.name.eq_ignore_ascii_case(to));
+                if let Some(peer) = whom.map(|v| v.peer) {
+                    self.say(peer, Way::Sure, &ToGuest::Says { said });
+                }
+            }
+        }
+    }
+
+    /// `from` asks to look at somebody's wounds, or answers: the other hears.
+    fn check(&self, lua: Option<&mut LuaManager>, patient: usize, doctor: usize, what: Medical, from: Option<usize>) {
+        let to = if from == Some(patient) { doctor } else { patient };
+        match (to, lua) {
+            (0, Some(lua)) => healing::check(&mut lua.thread, patient, doctor, what),
+            (0, None) => {}
+            (to, _) => self.say_to(to, &ToGuest::Check { patient: patient as u8, doctor: doctor as u8, what }),
         }
     }
 
@@ -250,6 +288,40 @@ impl Host {
                 super::fault("Una explosión de otro", pz_lua_api::live_objects::has_gone_off(&mut lua.thread, &blast));
                 self.say_all(Some(peer), Way::Sure, &ToGuest::Blasts { blast });
             }
+            ToHost::Says { said } => {
+                let said = super::talk::said_by(&self.visitors[i].name, said);
+                if said.to.as_ref().is_none_or(|to| to.eq_ignore_ascii_case(&self.name)) {
+                    super::fault("La charla", pz_lua_api::chat::company::hears(&mut lua.thread, &said));
+                }
+                self.pass_on(Some(peer), said);
+            }
+            ToHost::Body { body } => {
+                if let Some(place) = self.visitors[i].place {
+                    self.bodies.is(place, &body);
+                    self.say_all(Some(peer), Way::Sure, &ToGuest::Body { who: place as u8, body });
+                }
+            }
+            ToHost::Check { patient, doctor, what } => {
+                self.check(Some(lua), usize::from(patient), usize::from(doctor), what, self.visitors[i].place);
+            }
+            ToHost::Treats { patient: 0, part, treatment } => {
+                if let Some(me) = pz_lua_api::bind_players::player(0) {
+                    super::wounds::is_treated(&me, usize::from(part), &treatment);
+                }
+            }
+            ToHost::Treats { patient, part, treatment } => {
+                self.say_to(usize::from(patient), &ToGuest::Treats { part, treatment });
+            }
+            ToHost::Heard { heard } => {
+                if let Some(place) = self.visitors[i].place {
+                    self.say_all(Some(peer), Way::Sure, &ToGuest::Heard { who: place as u8, heard: heard.clone() });
+                    pz_lua_api::bind_eat::elsewhere::hear(place, heard);
+                }
+            }
+            ToHost::Done { done } => {
+                super::sounds::done(&done);
+                self.say_all(Some(peer), Way::Sure, &ToGuest::Done { done });
+            }
             ToHost::Zones { zones } => {
                 self.zones.told(&zones);
                 self.say_all(Some(peer), Way::Sure, &ToGuest::Zones { zones });
@@ -282,15 +354,17 @@ impl Host {
             eprintln!("No se pudo guardar la partida para {name}: {e}");
             why::NOT_NOW
         })?;
+        let taken: Vec<String> = std::iter::once(self.name.clone()).chain(self.visitors.iter().map(|v| v.name.clone())).collect();
+        let name = super::talk::name_apart(&name, &taken);
         let v = &mut self.visitors[i];
         println!("{name} entra en la partida");
-        (v.name, v.place) = (name, Some(place));
+        (v.name, v.place) = (name.clone(), Some(place));
         let peer = v.peer;
         let files: Vec<(String, Bytes)> = files.into_iter().map(|(n, b)| (n, Bytes::packed(&b))).collect();
         let bytes = files.iter().map(|f| f.1 .0.len() as u32).sum();
         let (mode, game, mark) = world.which_game();
         let width = world.streamer.as_ref().map_or(0, |s| s.width);
-        self.say(peer, Way::Sure, &ToGuest::Welcome { place: place as u8, mode, world: game, mark, bytes, width });
+        self.say(peer, Way::Sure, &ToGuest::Welcome { place: place as u8, who: name, mode, world: game, mark, bytes, width });
         for (name, data) in files {
             self.say(peer, Way::Long, &ToGuest::File { name, data });
         }
@@ -352,6 +426,29 @@ impl Host {
             self.say_car(None, crash.car, Way::Sure, &ToGuest::Crashes { crash });
         }
         self.tell_deeds();
+        for said in pz_lua_api::chat::company::take_said() {
+            self.pass_on(None, said);
+        }
+        for care in healing::take_cares() {
+            match care {
+                Care::Check { patient, doctor, what } => self.check(None, patient, doctor, what, Some(0)),
+                Care::Treated { patient, part } => {
+                    if let Some(treatment) = self.bodies.treats(patient, part) {
+                        self.say_to(patient, &ToGuest::Treats { part: part as u8, treatment });
+                    }
+                }
+            }
+        }
+        let (heard, done) = super::sounds::news();
+        if !heard.is_empty() {
+            self.say_all(None, Way::Sure, &ToGuest::Heard { who: 0, heard });
+        }
+        if !done.is_empty() {
+            self.say_all(None, Way::Sure, &ToGuest::Done { done });
+        }
+        if let Some(body) = self.bodies.news() {
+            self.say_all(None, Way::Sure, &ToGuest::Body { who: 0, body });
+        }
         for blast in pz_lua_api::shared_world::take_blasts() {
             self.say_all(None, Way::Sure, &ToGuest::Blasts { blast });
         }

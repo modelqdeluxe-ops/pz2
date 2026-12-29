@@ -37,6 +37,8 @@ pub enum ChatKind {
     Radio,
     Admin,
     Server,
+    /// `WhisperChat`: with one other.
+    Whisper,
 }
 
 impl ChatKind {
@@ -48,6 +50,7 @@ impl ChatKind {
             ChatKind::Radio => ChatType::Radio,
             ChatKind::Admin => ChatType::Admin,
             ChatKind::Server => ChatType::Server,
+            ChatKind::Whisper => ChatType::Whisper,
         }
     }
 
@@ -59,6 +62,7 @@ impl ChatKind {
             ChatKind::Radio => "zombie.chat.defaultChats.RadioChat",
             ChatKind::Admin => "zombie.chat.defaultChats.AdminChat",
             ChatKind::Server => "zombie.chat.defaultChats.ServerChat",
+            ChatKind::Whisper => "zombie.chat.defaultChats.WhisperChat",
         }
     }
 
@@ -125,6 +129,14 @@ impl ChatKind {
                 s.show_author = true;
                 s.show_timestamp = true;
                 s.unique = true;
+                s.allow_colors = true;
+                s.allow_fonts = true;
+                s.allow_bbcode = true;
+            }
+            ChatKind::Whisper => {
+                s.font_color = color_i(85, 26, 139, 255);
+                s.show_author = true;
+                s.show_timestamp = true;
                 s.allow_colors = true;
                 s.allow_fonts = true;
                 s.allow_bbcode = true;
@@ -228,6 +240,8 @@ pub struct ChatBase {
     chat_owner: RefCell<Option<Rc<dyn ChatPlayer>>>,
     /// `RangeBasedChat.customTag`.
     custom_tag: &'static str,
+    /// `WhisperChat.companionName`.
+    companion: RefCell<Option<String>>,
     /// `GeneralChat.discordMessageColor`.
     discord_color: Rc<Color>,
 }
@@ -252,12 +266,28 @@ impl ChatBase {
             mode: Cell::new(ChatMode::SinglePlayer),
             chat_owner: RefCell::new(players().instance()),
             custom_tag: if kind == ChatKind::Radio { "radio" } else { "default" },
+            companion: RefCell::new(None),
             discord_color: color_i(114, 137, 218, 255),
         };
         if matches!(kind, ChatKind::Say | ChatKind::Shout | ChatKind::Radio) {
             c.set_settings(kind.default_settings());
         }
         Rc::new(c)
+    }
+
+    /// The chat of a world with others in it, on the tab of all of them.
+    pub fn new_shared(kind: ChatKind, id: i32, tab: &Rc<ChatTab>, whom: Option<String>) -> ChatRef {
+        let c = Self::new_single_player(kind);
+        c.set_settings(kind.default_settings());
+        c.id.set(id);
+        c.mode.set(ChatMode::ClientMultiPlayer);
+        c.set_chat_tab(Some(tab.clone()));
+        *c.companion.borrow_mut() = whom;
+        c
+    }
+
+    pub fn companion(&self) -> Option<String> {
+        self.companion.borrow().clone()
     }
 
     pub fn kind(&self) -> ChatKind {
@@ -526,6 +556,11 @@ impl ChatBase {
         Ok(())
     }
 
+    /// Somebody has come or gone.
+    pub(crate) fn forget_speakers() {
+        SPEAKERS.with(|s| s.borrow_mut().clear());
+    }
+
     /// `RangeBasedChat.selectFont(text)`: `Medium` when a character is
     /// past the end of the `Dialogue` font's table.
     fn select_font(text: &str) -> UIFont {
@@ -668,7 +703,10 @@ impl ChatBase {
             s.push_str(&format!(" ({}): ", radio_channel_str(msg.get_radio_channel())));
             return s;
         }
-        if self.is_show_author() {
+        if let Some(other) = &*self.companion.borrow() {
+            let theirs = author.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(other));
+            s.push_str(&if theirs { format!("[{other}]") } else { format!("[to {other}]") });
+        } else if self.is_show_author() {
             s.push_str(&format!("[{}]", or_null(&author)));
         }
         s.push_str(": ");

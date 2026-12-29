@@ -2335,6 +2335,15 @@ impl IsoWorld {
                         }
                     }
                 }
+                for place in 0..pz_lua_api::bind_players::MAX_PLAYERS {
+                    let Some(other) = pz_lua_api::bind_players::other(place) else { continue };
+                    let Ok((x, y, z, dead)) = other.try_borrow().map(|c| (c.vars.x, c.vars.y, c.vars.z, c.is_dead())) else { continue };
+                    let sx = (pz_render::iso::x_to_screen(x, y) - cam.off_x as f32) / cam.zoom;
+                    let sy = (pz_render::iso::y_to_screen(x, y, z, 0) - cam.off_y as f32 - 140.0) / cam.zoom;
+                    if !dead && (0.0..view.width as f32).contains(&sx) && (0.0..view.height as f32).contains(&sy) {
+                        pz_lua_api::chat::company::render_last(place, &other, sx as i32, sy as i32);
+                    }
+                }
                 for &i in &r.drawn_zombies {
                     if let Some(z) = zombies.get_mut(i) {
                         z.outline.render_last(p, RENDER_CONTAINER_HIGHLIGHT, now);

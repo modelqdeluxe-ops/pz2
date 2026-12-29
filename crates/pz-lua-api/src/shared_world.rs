@@ -3,6 +3,8 @@
 
 use std::cell::{Cell, RefCell};
 
+pub mod healing;
+
 /// Where, and whether it strikes, lights and rumbles
 /// (`ThunderStorm.triggerThunderEvent`).
 pub type Thunder = (i32, i32, bool, bool, bool);

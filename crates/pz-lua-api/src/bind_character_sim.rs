@@ -861,6 +861,18 @@ pub fn try_character_value(chr: &LuaGameCharacterRef) -> HostResult<Value> {
     Ok(value)
 }
 
+/// `chr` is like `new` from now on, and stays who it is for the game: the
+/// windows and actions that have it go on. `new` is left with what it was.
+pub fn becomes(chr: &LuaGameCharacterRef, new: &LuaGameCharacterRef) {
+    let value = character_value(chr);
+    std::mem::swap(&mut *chr.borrow_mut(), &mut *new.borrow_mut());
+    forget_character(new);
+    crate::bind_body::forget_character(new);
+    let inventory = chr.borrow().items.inventory.clone();
+    set_character_parent(&inventory, chr, value);
+    pz_inventory::shared::observe_container(&inventory);
+}
+
 /// Lets go of the Lua objects of a character that is gone.
 pub(crate) fn forget_character(chr: &LuaGameCharacterRef) {
     let owner = Rc::as_ptr(chr) as usize;

@@ -208,6 +208,12 @@ impl<I: 'static> GameCharacter<I> {
         self.shows_it_burns();
     }
 
+    /// Somebody who plays on another computer is on fire there, or not.
+    pub fn burns_elsewhere(&mut self, burns: bool) {
+        self.vars.on_fire = burns;
+        self.shows_it_burns();
+    }
+
     /// Those that burn are drawn with flames and give light.
     pub(super) fn shows_it_burns(&self) {
         if self.vars.on_fire {

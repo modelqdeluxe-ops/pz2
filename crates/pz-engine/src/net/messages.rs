@@ -1,9 +1,14 @@
 //! What the computers of a game say to each other. The host's world is the
 //! one that counts; the others play in a copy of it.
 
+use super::sounds::Done;
+use super::wounds::{Body, Treatment};
+use pz_lua_api::bind_eat::elsewhere::Heard;
 use super::animals::{AnimalNow, ZonesNow};
 use super::cars::{CarNow, Crash};
 use super::sky::{Clock, Sky, Thunder};
+use pz_lua_api::chat::company::Said;
+use pz_lua_api::shared_world::healing::Medical;
 use pz_lua_api::shared_world::Blast;
 use super::squares::SquareNow;
 use super::wire::{get_angle, put_angle, wire_enum, wire_struct, Bytes, Wire};
@@ -130,6 +135,7 @@ pub mod doing {
     pub const HIDDEN: u32 = 1 << 9;
     pub const CLIMBING: u32 = 1 << 10;
     pub const ATTACKING: u32 = 1 << 11;
+    pub const BURNING: u32 = 1 << 12;
 }
 
 wire_enum! {
@@ -170,6 +176,14 @@ wire_enum! {
         19 Zones { zones: ZonesNow },
         /// What is thrown has gone off; what lies there is to.
         20 Blasts { blast: Blast },
+        21 Says { said: Said },
+        /// Our body, for who is by us.
+        22 Body { body: Body },
+        /// To look at the wounds of `patient`: asked, or answered.
+        23 Check { patient: u8, doctor: u8, what: Medical },
+        24 Treats { patient: u8, part: u8, treatment: Treatment },
+        25 Heard { heard: Vec<Heard> },
+        26 Done { done: Vec<Done> },
     }
 }
 
@@ -180,7 +194,7 @@ wire_enum! {
         /// Their place among the players, and the game: its mode, its name
         /// and which it is of those with the same name; how many bytes of
         /// [`ToGuest::File`]s come; how many chunks a side the map has.
-        0 Welcome { place: u8, mode: String, world: String, mark: u32, bytes: u32, width: i32 },
+        0 Welcome { place: u8, who: String, mode: String, world: String, mark: u32, bytes: u32, width: i32 },
         /// It cannot be: [`why`].
         1 No { why: u8 },
         /// A part of the save, packed.
@@ -227,6 +241,14 @@ wire_enum! {
         28 Tracks { data: Bytes },
         29 Zones { zones: ZonesNow },
         30 Blasts { blast: Blast },
+        31 Says { said: Said },
+        32 Body { who: u8, body: Body },
+        33 Check { patient: u8, doctor: u8, what: Medical },
+        /// A part of us has been treated.
+        34 Treats { part: u8, treatment: Treatment },
+        /// What `who` is heard doing, and what is heard of the world.
+        35 Heard { who: u8, heard: Vec<Heard> },
+        36 Done { done: Vec<Done> },
     }
 }
 

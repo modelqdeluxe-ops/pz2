@@ -579,6 +579,14 @@ impl Moodles {
         self.moodles.iter_mut().find(|m| m.moodle_type.location == t.location)
     }
 
+    /// The level of `MoodleType.<field>` is `level`: somebody who plays on
+    /// another computer has said so.
+    pub fn set_level(&mut self, sm: &ScriptManager, field: &str, level: i32) {
+        if let Some(m) = MoodleType::constant(sm, field).and_then(|t| self.moodle_mut(&t)) {
+            m.update_moodle_level(level);
+        }
+    }
+
     /// All moodles.
     pub fn all(&self) -> &[Moodle] {
         &self.moodles

@@ -37,7 +37,7 @@ const FIREARM_ROOM_SIZE: &str = "FirearmRoomSize";
 const STASH_TILE: &str = "floors_interior_tilesandwood_01_62";
 /// `ParameterDragMaterial.DragMaterial.Concrete`.
 const CONCRETE: f32 = 2.0;
-const HEART: &str = "HeartBeat";
+pub(super) const HEART: &str = "HeartBeat";
 const DRAG: &str = "CorpseDrag";
 const DRAG_TURN: &str = "CorpseDragTurn";
 /// `getBeenMovingFor() > 20`: not with the first step.
@@ -182,6 +182,7 @@ fn measure(chr: &LuaGameCharacterRef) -> [f32; PARAMETERS.len()] {
     let (dragging, health) = (c.is_dragging_corpse(), c.health);
     let fields = (c.vars.is_player_moving, c.vars.on_fire, deaf(&c), c.vars.z);
     let (bag, speed) = (c.player.sound_baggage_container, c.player.sound_movement_speed);
+    let is_here = !c.player.elsewhere;
     drop(c);
     let drags_over = if dragging { footsteps::material(chr) } else { CONCRETE };
     [
@@ -199,7 +200,7 @@ fn measure(chr: &LuaGameCharacterRef) -> [f32; PARAMETERS.len()] {
         yes(here.is_some()),
         here.map_or(0.0, |(_, size)| size),
         yes(hidden),
-        1.0,
+        yes(is_here),
         yes(growing && !unseen),
         (health / 100.0).clamp(0.0, 1.0),
         f32::from(speed),
@@ -288,6 +289,17 @@ pub(crate) fn shot(chr: &LuaGameCharacterRef, name: &str) -> i64 {
         e.set_pos(x, y, z);
         e.play_sound_impl(name, ParentObject::None, ctx)
     })
+}
+
+/// Where its bursts are heard.
+pub(super) fn burst_emitter(chr: &LuaGameCharacterRef) -> EmitterRef {
+    with_voice(chr, |v| v.burst.emitter.clone())
+}
+
+/// What its sounds listen to is measured now.
+pub(super) fn is_as_it_is(chr: &LuaGameCharacterRef) {
+    let values = measure(chr);
+    with_voice(chr, |v| v.values.set(values));
 }
 
 fn place(chr: &LuaGameCharacterRef) -> [f32; 3] {

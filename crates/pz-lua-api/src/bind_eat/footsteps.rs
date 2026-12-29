@@ -206,6 +206,7 @@ pub(super) fn play(chr: &LuaGameCharacterRef, name: &str) -> LuaResult<()> {
     if crate::bind_character_sim::current_sim_context().is_server() {
         return Ok(());
     }
+    elsewhere::step(chr);
     let (material, overlay) = materials(chr)?;
     let shoes = shoe_type(chr);
     let actor = chr.borrow();
