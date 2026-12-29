@@ -146,7 +146,7 @@ impl Faults {
             e if TOLERANT.load(std::sync::atomic::Ordering::Relaxed) => {
                 let times = WRONG_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if times < 5 {
-                    eprintln!("ERROR: Cuarentena: la grafica no acepta un dibujo; el juego sigue: {e}");
+                    eprintln!("ERROR: Majestic Z: la grafica no acepta un dibujo; el juego sigue: {e}");
                 }
             }
             e => panic!("wgpu: {e}"),
@@ -436,6 +436,8 @@ pub struct Gpu {
     target: Target,
     /// Readable window target shared by screenshot frames and unavailable drawables.
     window_buffer: Option<wgpu::Texture>,
+    /// The picture of the loading screen.
+    brand: Option<Arc<loading::Brand>>,
     format: wgpu::TextureFormat,
     width: u32,
     height: u32,
@@ -801,6 +803,7 @@ impl Gpu {
             queue: sending::Queue::new(queue),
             target,
             window_buffer: None,
+            brand: None,
             format,
             width,
             height,

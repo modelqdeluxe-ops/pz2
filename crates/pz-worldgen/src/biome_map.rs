@@ -31,7 +31,7 @@ impl BiomeRaster {
     /// Decodes a PNG the way `NativeImage` + `ImageData` see it: 8-bit
     /// RGBA, of which the red and green channels are kept.
     pub fn from_png(path: &Path) -> Result<Self, String> {
-        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let f = std::io::Cursor::new(pz_fs::kept::read(path).map_err(|e| e.to_string())?);
         let mut dec = png::Decoder::new(std::io::BufReader::new(f));
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = dec.read_info().map_err(|e| e.to_string())?;

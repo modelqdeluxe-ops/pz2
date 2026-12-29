@@ -76,7 +76,7 @@ fn furnish(object: &pz_world::IsoObjectRef, ctx: Option<&dyn pz_entity::EntityCo
     if let Err(e) = done {
         let what = e.to_string();
         if TOLD.with(|told| told.borrow_mut().insert(what.clone())) {
-            eprintln!("Cuarentena: mueble del mapa sin lo suyo: {what}");
+            eprintln!("Majestic Z: mueble del mapa sin lo suyo: {what}");
         }
     }
 }

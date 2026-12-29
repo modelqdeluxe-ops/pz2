@@ -160,7 +160,7 @@ impl Launcher {
         let mandos = match (instalado, bajando) {
             (_, Some(d)) => {
                 let ahora = matches!(&d.paso, Paso::Bajando { ahora: Some(a), .. } if *a == id);
-                mandos.child(texto(14., FontWeight::MEDIUM, if ahora { AMARILLO } else { TENUE }).child(if ahora { "Bajando…" } else { "En la cola" }))
+                mandos.child(texto(14., FontWeight::MEDIUM, if ahora { VERDE } else { TENUE }).child(if ahora { "Bajando…" } else { "En la cola" }))
             }
             (true, None) => {
                 let si = m.activo(id);
@@ -252,7 +252,7 @@ impl Launcher {
                 .child(parrafo(dice))
                 .child(
                     div().h(px(6.)).w_full().rounded_full().bg(ca(0x000000, 0.4)).child(
-                        div().h_full().w(gpui::relative(parte.clamp(0.02, 1.))).rounded_full().bg(c(AMARILLO)),
+                        div().h_full().w(gpui::relative(parte.clamp(0.02, 1.))).rounded_full().bg(c(VERDE)),
                     ),
                 )
                 .child(div().flex().child(boton("parar-mods", Tono::Normal, 38.).child("Parar").on_click(cx.listener(|yo, _, _, _| {

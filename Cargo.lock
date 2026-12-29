@@ -2139,6 +2139,7 @@ dependencies = [
 name = "pz-fs"
 version = "0.1.0"
 dependencies = [
+ "pz-jobs",
  "pz-script-parser",
 ]
 
@@ -2152,6 +2153,7 @@ dependencies = [
  "png",
  "pollster",
  "pz-fs",
+ "pz-jobs",
  "pz-kahlua",
  "pz-lua-api",
  "pz-render",
@@ -2400,6 +2402,7 @@ version = "0.1.0"
 name = "pz-text"
 version = "0.1.0"
 dependencies = [
+ "pz-fs",
  "pz-render",
  "pz-script-parser",
 ]
@@ -2424,6 +2427,7 @@ dependencies = [
  "pz-gpu",
  "pz-inventory",
  "pz-iso-render",
+ "pz-jobs",
  "pz-lighting",
  "pz-model",
  "pz-render",

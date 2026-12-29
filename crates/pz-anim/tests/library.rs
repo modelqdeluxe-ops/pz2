@@ -123,6 +123,30 @@ fn bodies_share_the_clips_of_the_files() {
     assert!(!Rc::ptr_eq(&other.clip("Clip5").unwrap(), &his.clip("Clip5").unwrap()));
 }
 
+#[test]
+fn a_clip_kept_apart_is_the_same() {
+    let files = Files::new("pack", 3, 9, 8);
+    let loaded = load_animation(&std::fs::read(&files.paths[1].0).unwrap(), Format::X, Some(&files.body())).unwrap();
+    let clip = AnimClip::from_model(loaded.values().next().unwrap());
+    let mut data = Vec::new();
+    clip.pack(&mut data);
+    let whole = data.len();
+    clip.pack(&mut data);
+    let mut left = &data[..];
+    let again = AnimClip::unpack(&mut left).unwrap();
+    assert_eq!(left.len(), data.len() - whole);
+    assert_eq!(keyframes(&again), keyframes(&clip));
+    assert_eq!((again.name.as_str(), again.duration, again.keep_last_frame, again.memory()), (clip.name.as_str(), clip.duration, clip.keep_last_frame, clip.memory()));
+    assert_eq!(again.total_translation("Bone03", Default::default()), clip.total_translation("Bone03", Default::default()));
+    for cut in [0, 3, 10, whole / 2, whole - 1] {
+        assert!(AnimClip::unpack(&mut &data[..cut]).is_none());
+    }
+    // Numbers that point outside.
+    let at = 4 + clip.name.len() + 2 + 4 + 4;
+    data[at..at + 8].fill(0xff);
+    assert!(AnimClip::unpack(&mut &data[..]).is_none());
+}
+
 /// `cargo test --release -p pz-anim --test library -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a check"]

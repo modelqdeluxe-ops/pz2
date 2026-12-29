@@ -5,14 +5,16 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Mutex;
 
 use pz_fs::GameFs;
+use pz_jobs::Job;
 
 use crate::{Texture, TextureManager};
 
 use super::assignments::TileDepthTextureAssignmentManager;
 use super::plane::DepthPlane;
-use super::texture::{TileDepthTexture, TilesetDepthTexture, TILESET_COLUMNS};
+use super::texture::{ReadSheet, Sheet, TileDepthTexture, TilesetDepthTexture, TILESET_COLUMNS};
 
 /// "Does the sprite texture with this name exist" (`Texture.getSharedTexture`
 /// != null), given the texture manager.
@@ -37,6 +39,26 @@ pub struct TileDepthTextures {
     /// `tilesetRows`.
     tileset_rows: HashMap<String, i32>,
     tilesets: HashMap<String, TilesetDepthTexture>,
+}
+
+/// Files being read before anybody asks ([`read_ahead`]).
+static AHEAD: Mutex<Option<HashMap<PathBuf, Job<std::io::Result<ReadSheet>>>>> = Mutex::new(None);
+
+/// Begins to read the depth of all the game's tiles, which takes longer than
+/// anything else of a world's drawing, on the threads that have nothing to
+/// do while the main one makes the world.
+pub fn read_ahead(game_media: &Path) {
+    let Ok(entries) = std::fs::read_dir(game_media.join("depthmaps")) else { return };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.strip_prefix("DEPTH_")?.strip_suffix(".png")?.to_string();
+            Some((e.metadata().ok()?.len(), Sheet::whole(e.path(), &name)))
+        })
+        .collect();
+    files.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
+    let jobs = files.into_iter().map(|(_, sheet)| (sheet.path().to_path_buf(), pz_jobs::background(move || sheet.read(false)))).collect();
+    *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);
 }
 
 impl TileDepthTextures {
@@ -117,7 +139,17 @@ impl TileDepthTextures {
         }
         // Reading the files is nearly all of it, and any core can.
         let mut read: Vec<_> = made.iter().map(|t| (t.sheet(), None)).collect();
-        pz_jobs::for_each(&mut read, 1, |(sheet, read)| *read = Some(sheet.read(keep_pixels)));
+        let ahead = if keep_pixels { None } else { AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take() };
+        let mut ahead = ahead.unwrap_or_default();
+        for (sheet, read) in &mut read {
+            let tiles = sheet.tiles();
+            *read = ahead.remove(sheet.path()).and_then(Job::wait).map(|r| r.map(|r| r.first(tiles)));
+        }
+        pz_jobs::for_each(&mut read, 1, |(sheet, read)| {
+            if read.is_none() {
+                *read = Some(sheet.read(keep_pixels));
+            }
+        });
         for (mut tileset, (_, read)) in made.into_iter().zip(read) {
             match read {
                 Some(Ok(read)) => tileset.take(read, tm),

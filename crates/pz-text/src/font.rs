@@ -205,7 +205,7 @@ impl AngelCodeFont {
         }
         let path = normalise(fnt_file);
         let file = resolve(&path).unwrap_or_else(|| PathBuf::from(&path));
-        let bytes = std::fs::read(&file).map_err(|_| FontError::NotFound(path.clone()))?;
+        let bytes = pz_fs::kept::read(&file).map_err(|_| FontError::NotFound(path.clone()))?;
         font.fnt_file = Some(file);
         font.parse_fnt(&String::from_utf8_lossy(&bytes), Some(loader))?;
         Ok(font)
@@ -218,7 +218,7 @@ impl AngelCodeFont {
         fnt_file: &Path,
         image: Option<(Texture, (i32, i32))>,
     ) -> Result<AngelCodeFont, FontError> {
-        let bytes = std::fs::read(fnt_file)
+        let bytes = pz_fs::kept::read(fnt_file)
             .map_err(|_| FontError::NotFound(fnt_file.display().to_string()))?;
         let mut font = AngelCodeFont::default();
         if let Some((tex, size)) = image {

@@ -11,6 +11,7 @@
 //! `LuaManager.LoadDirBase` ordering, and `.pack` reading
 //! (`zombie.fileSystem.TexturePackDevice`).
 
+pub use pz_jobs::kept;
 pub mod java;
 pub mod jfile;
 pub mod mods;
@@ -446,7 +447,7 @@ impl GameFs {
             }
         }
         let resolved = self.get_string(&path);
-        let bytes = std::fs::read(&resolved).ok()?;
+        let bytes = kept::read(Path::new(&resolved)).ok()?;
         let text = java::decode_utf8(&bytes);
         let m = self.mod_dir_to_mod.get_mut(dir).unwrap();
         if !m.apply_mod_info(&text, compression, |p| Path::new(p).exists()) {
@@ -842,6 +843,11 @@ fn search(path: &Path, is_dir: bool, out: &mut Listing) {
             Ok(t) if !t.is_symlink() => t.is_dir(),
             _ => child.is_dir(),
         };
+        // In Windows the listing has the size and the time too, for free.
+        #[cfg(windows)]
+        if let (false, Ok(m)) = (is_dir, e.metadata()) {
+            kept::seen(&child, m.len(), m.modified());
+        }
         search(&child, is_dir, out);
     }
 }

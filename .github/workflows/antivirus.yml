@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/av"
           if [ -n "$COMPILACION" ]; then
-            gh run download "$COMPILACION" -n cuarentena-windows -D "$RUNNER_TEMP/av"
+            gh run download "$COMPILACION" -n majestic-z-windows -D "$RUNNER_TEMP/av"
           else
             cp /c/Windows/System32/notepad.exe /c/Windows/System32/where.exe "$RUNNER_TEMP/av/"
           fi

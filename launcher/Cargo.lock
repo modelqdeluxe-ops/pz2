@@ -1061,7 +1061,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "cuarentena"
+name = "majestic-z"
 version = "0.1.0"
 dependencies = [
  "gpui-fast",

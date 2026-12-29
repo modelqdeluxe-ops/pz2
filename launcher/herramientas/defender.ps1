@@ -49,7 +49,7 @@ public static class Bajada {
 }
 '@
 function Bajar($f) {
-    $r = [Bajada]::Guardar($f, "https://github.com/$env:GITHUB_REPOSITORY/releases/download/cuarentena/$(Split-Path $f -Leaf)")
+    $r = [Bajada]::Guardar($f, "https://github.com/$env:GITHUB_REPOSITORY/releases/download/majestic-z/$(Split-Path $f -Leaf)")
     Start-Sleep 2
     $sigue = Test-Path $f
     Write-Host ('  como descarga: 0x{0:X8}, sigue: {1}' -f $r, $sigue)

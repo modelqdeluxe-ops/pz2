@@ -84,7 +84,7 @@ fn stand_in(class: &str, method: &str, answer: Answer) -> Value {
     let name = format!("{}.{method}", crate::expose::simple_name(class));
     Value::Native(NativeFunction::new(method, move |c| {
         if CALLED.with(|s| s.borrow_mut().insert(name.clone())) {
-            (c.thread.log)(&format!("Cuarentena: Lua ha llamado a {name}, que aun no esta hecho"));
+            (c.thread.log)(&format!("Majestic Z: Lua ha llamado a {name}, que aun no esta hecho"));
         }
         Ok(answer.push(c))
     }))

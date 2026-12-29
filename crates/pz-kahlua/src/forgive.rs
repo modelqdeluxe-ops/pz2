@@ -86,7 +86,7 @@ impl Thread {
             return false;
         }
         let pc = self.frames.last().map_or(0, |f| f.pc.saturating_sub(1));
-        let text = format!("Cuarentena: Lua llama a {}, que no existe ({})", called_name(proto, pc), self.place());
+        let text = format!("Majestic Z: Lua llama a {}, que no existe ({})", called_name(proto, pc), self.place());
         if self.forgive.said.insert(text.clone()) {
             (self.log)(&text);
         }
@@ -164,7 +164,7 @@ mod tests {
     }
 
     fn missing(log: &[String]) -> Vec<&str> {
-        log.iter().filter(|l| l.starts_with("Cuarentena")).map(|l| l.as_str()).collect()
+        log.iter().filter(|l| l.starts_with("Majestic Z")).map(|l| l.as_str()).collect()
     }
 
     const KEYS: &str = "local function loadKeys(list)\n  local n = 0\n  for _, line in iter(list.lines) do n = n + 1 end\n  return n\nend\n\
@@ -174,13 +174,13 @@ mod tests {
     fn what_does_not_exist_is_named() {
         let (r, log) = run(KEYS, false);
         assert_eq!(r.unwrap_err(), "java.lang.RuntimeException: Object tried to call nil in loadKeys");
-        assert_eq!(missing(&log), ["Cuarentena: Lua llama a iter, que no existe (Menu.lua:3)"]);
+        assert_eq!(missing(&log), ["Majestic Z: Lua llama a iter, que no existe (Menu.lua:3)"]);
         let (_, log) = run("local t = { x = {} }\nt.x.go()\n", false);
-        assert_eq!(missing(&log), ["Cuarentena: Lua llama a (?).x.go, que no existe (Menu.lua:2)"]);
+        assert_eq!(missing(&log), ["Majestic Z: Lua llama a (?).x.go, que no existe (Menu.lua:2)"]);
         let (_, log) = run("Panel = {}\nPanel:draw(1)\n", false);
-        assert_eq!(missing(&log), ["Cuarentena: Lua llama a Panel:draw, que no existe (Menu.lua:2)"]);
+        assert_eq!(missing(&log), ["Majestic Z: Lua llama a Panel:draw, que no existe (Menu.lua:2)"]);
         let (_, log) = run("function get() return {} end\nget():draw(1)\n", false);
-        assert_eq!(missing(&log), ["Cuarentena: Lua llama a get():draw, que no existe (Menu.lua:2)"]);
+        assert_eq!(missing(&log), ["Majestic Z: Lua llama a get():draw, que no existe (Menu.lua:2)"]);
     }
 
     #[test]

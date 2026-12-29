@@ -161,7 +161,7 @@ impl<'a> MediaVehicleModels<'a> {
         let mesh_name = ms.mesh_name()?.to_string();
         let (raw, sub) = split_mesh_path(&mesh_name);
         let (path, ty) = resolve_model_file(self.media, raw, AssetKind::Mesh)?;
-        let data = std::fs::read(path).ok()?;
+        let data = pz_jobs::kept::read(&path).ok()?;
         let id = self.cache.next_id.get();
         self.cache.next_id.set(id + 1);
         let mm = match ty.import_format() {

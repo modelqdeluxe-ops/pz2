@@ -80,7 +80,7 @@ pub(crate) fn parse_file<T>(
         // files and directories alike.
         return None;
     }
-    let bytes = match std::fs::read(p) {
+    let bytes = match pz_jobs::kept::read(p) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("ERROR: reading {path}: {e}");

@@ -24,7 +24,7 @@ pub struct FontsFileFont {
 /// Returns false when the file is missing or malformed; fonts read before
 /// a malformed block stay in the map, as in the original.
 pub fn read_fonts_file(path: &std::path::Path, fonts: &mut HashMap<String, FontsFileFont>) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(bytes) = pz_fs::kept::read(path) else {
         return false;
     };
     let text = String::from_utf8_lossy(&bytes);

@@ -1,6 +1,6 @@
 //! El estilo: un cartel de carretera de Kentucky visto de noche. Barlow (la letra viene de los
-//! rótulos de autopista de California, licencia SIL OFL 1.1), asfalto, blanco hueso y el amarillo de
-//! las señales para lo único que hay que pulsar.
+//! rótulos de autopista de California, licencia SIL OFL 1.1), asfalto, blanco hueso y el verde de
+//! la marca para lo único que hay que pulsar.
 use gpui::{div, prelude::*, px, svg, Div, ElementId, FontWeight, Hsla, SharedString, Stateful, Svg};
 
 pub const LETRA: &str = "Barlow";
@@ -12,8 +12,8 @@ pub const PANEL: u32 = 0x161c1a;
 pub const TINTA: u32 = 0xeeeadf;
 pub const SUAVE: u32 = 0xbfc3b8;
 pub const TENUE: u32 = 0x929a90;
-pub const AMARILLO: u32 = 0xf6b52c;
-pub const SOBRE_AMARILLO: u32 = 0x1a1403;
+pub const VERDE: u32 = 0x9be32f;
+pub const SOBRE_VERDE: u32 = 0x0c1603;
 pub const ROJO: u32 = 0xe2513f;
 
 pub fn c(hex: u32) -> Hsla {
@@ -69,10 +69,10 @@ pub fn boton(id: impl Into<ElementId>, tono: Tono, alto: f32) -> Stateful<Div> {
         .whitespace_nowrap();
     match tono {
         Tono::Principal => b
-            .bg(c(AMARILLO))
-            .text_color(c(SOBRE_AMARILLO))
-            .hover(|s| s.bg(c(0xffc64f)))
-            .active(|s| s.bg(c(0xdd9f1c))),
+            .bg(c(VERDE))
+            .text_color(c(SOBRE_VERDE))
+            .hover(|s| s.bg(c(0xb6f452)))
+            .active(|s| s.bg(c(0x82c422))),
         Tono::Normal => b
             .bg(ca(0x222b28, 0.92))
             .border_1()
@@ -102,13 +102,13 @@ pub fn interruptor(id: impl Into<ElementId>, si: bool) -> Stateful<Div> {
         .p(px(3.))
         .rounded_full()
         .cursor_pointer()
-        .bg(if si { c(AMARILLO) } else { c(0x39433f) })
+        .bg(if si { c(VERDE) } else { c(0x39433f) })
         .child(
             div()
                 .size(px(20.))
                 .rounded_full()
                 .ml(px(if si { 20. } else { 0. }))
-                .bg(c(if si { SOBRE_AMARILLO } else { SUAVE })),
+                .bg(c(if si { SOBRE_VERDE } else { SUAVE })),
         )
 }
 
@@ -127,7 +127,7 @@ pub fn opcion(id: impl Into<ElementId>, texto: impl Into<SharedString>, elegida:
         .text_size(px(14.5))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
-        .when(elegida, |d| d.bg(c(AMARILLO)).text_color(c(SOBRE_AMARILLO)))
+        .when(elegida, |d| d.bg(c(VERDE)).text_color(c(SOBRE_VERDE)))
         .when(!elegida, |d| d.text_color(c(SUAVE)).hover(|s| s.bg(ca(TINTA, 0.08)).text_color(c(TINTA))))
         .child(texto.into())
 }

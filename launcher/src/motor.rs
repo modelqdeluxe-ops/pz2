@@ -16,7 +16,7 @@ pub fn huella(b: &[u8]) -> String {
 }
 
 /// Las carpetas donde puede estar el motor: al lado del launcher, como viene en el .zip, o en la del
-/// launcher, si alguien se llevó solo `Cuarentena.exe`.
+/// launcher, si alguien se llevó solo `MajesticZ.exe`.
 fn carpetas() -> Vec<PathBuf> {
     let al_lado = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf()));
     al_lado.into_iter().chain([crate::rutas::launcher().join("motor")]).collect()

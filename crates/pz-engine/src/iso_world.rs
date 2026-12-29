@@ -921,6 +921,7 @@ impl IsoWorld {
         meta.zone_tables = pz_world::zones::ZoneTables::load_from_game_jar(&self.jar())?;
         meta.clipper = Some(Box::new(crate::zone_clipper::ZoneClipperOps::default()));
         set_meta_grid(Some(meta));
+        pz_jobs::progress::step("botin");
         lua.trigger_event("OnPreDistributionMerge", &[]);
         lua.trigger_event("OnDistributionMerge", &[]);
         lua.trigger_event("OnPostDistributionMerge", &[]);
@@ -993,6 +994,7 @@ impl IsoWorld {
         // TODO(port): `ZomboidGlobals.toLua()` sandbox loot overrides,
         // `survivorDescriptors.clear()`.
         pz_lua_api::bind_character_sim::load_zomboid_globals(lua.thread.globals());
+        pz_jobs::progress::step("suelos");
         // `LoadTileDefinitions*` (property strings, custom values, lookup
         // tables, the definitions), `PostTileDefinitions`, then
         // `loadedTileDefinitions`.
@@ -1093,6 +1095,7 @@ impl IsoWorld {
         if let Err(e) = self.instance_tracker.load_file(&self.save_dir, no_save) {
             self.log_error(format!("InstanceTracker.load: {e}"));
         }
+        pz_jobs::progress::step("registro");
         // `ErosionGlobals.Boot` → `ErosionMain` (its `start()` reads
         // `erosion.ini`), whose season `OnInitSeasons` hands to Lua.
         self.boot_erosion(lua, &sb, no_save);
@@ -1137,6 +1140,7 @@ impl IsoWorld {
         let fish = std::fs::read(self.file_in_save("fishingData.bin")).ok();
         pz_lua_api::bind_fish_school::init(&lua.thread, fish.as_deref());
         // TODO(port): `WorldMarkers.instance.init`; `GameEntityManager.Init`.
+        pz_jobs::progress::step("zonas");
         // `PersistentOutfits.instance.init()`.
         self.outfit_names = pz_lua_api::bind_zombie_outfits::init_persistent_outfits(
             &lua.thread,
@@ -1215,6 +1219,7 @@ impl IsoWorld {
             self.world_y = pz_world::java::fastfloor(self.world_xa.1 as f32 / 8.0);
         }
         // TODO(port): `selectedDebugScenario` start location.
+        pz_jobs::progress::step("poblacion");
         // `MapCollisionData.init` and `ZombiePopulationManager.init`.
         self.init_population(&sb, &game_mode, last_stand, no_save);
         self.init_animals(no_save);
@@ -1242,6 +1247,7 @@ impl IsoWorld {
         // `SpawnPoints.initSinglePlayer`: resolve starter spawn buildings on
         // the meta grid before world generation and chunk streaming.
         pz_lua_api::bind_spawn_points::init_single_player(&mut lua.thread);
+        pz_jobs::progress::step("casas");
         // `WorldStreamer.instance.create()` and
         // `CellLoader.LoadCellBinaryChunk`: the world generator for
         // brand-new chunks, then player 0's chunk map around (worldX, worldY).

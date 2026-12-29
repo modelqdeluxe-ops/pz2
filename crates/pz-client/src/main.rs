@@ -201,6 +201,7 @@ fn main() {
     let _ = std::fs::create_dir_all(&cache_dir);
     pz_fs::set_workshop_dirs(workshop);
     pz_fs::keep_listing();
+    pz_fs::kept::open(&cache_dir.join("arranque/juntos.idx"));
     use pz_engine::game_window::{DevGame, Launch, Start};
     use pz_engine::net::{self, guest::Guest, Plan};
     // This copy takes the place of another that had to be loaded again: what

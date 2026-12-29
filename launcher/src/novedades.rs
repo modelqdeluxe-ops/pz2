@@ -25,7 +25,7 @@ pub struct Novedad {
 }
 
 /// El launcher dentro del .zip.
-const LAUNCHER: &str = "Cuarentena.exe";
+const LAUNCHER: &str = "MajesticZ.exe";
 
 pub fn version() -> String {
     match NUMERO {
@@ -39,9 +39,9 @@ fn pedir(archivo: &str) -> Result<ureq::Response, String> {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(30))
-        .user_agent("cuarentena-launcher")
+        .user_agent("majestic-z-launcher")
         .build()
-        .get(&format!("https://github.com/{repo}/releases/download/cuarentena/{archivo}"))
+        .get(&format!("https://github.com/{repo}/releases/download/majestic-z/{archivo}"))
         .call()
         .map_err(|e| e.to_string())
 }
@@ -92,7 +92,7 @@ fn poner(zip: &[u8], yo: &Path, carpeta_motor: &Path) -> Result<(), String> {
     let danado = |e: String| format!("La versión nueva está dañada: {e}");
     let mut paquete = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| danado(e.to_string()))?;
     let mut leer = |nombre: &str| -> Result<Vec<u8>, String> {
-        let mut archivo = paquete.by_name(&format!("Cuarentena/{nombre}")).map_err(|e| danado(format!("{nombre}: {e}")))?;
+        let mut archivo = paquete.by_name(&format!("MajesticZ/{nombre}")).map_err(|e| danado(format!("{nombre}: {e}")))?;
         let mut b = Vec::new();
         archivo.by_ref().take(TAMANO_MAX).read_to_end(&mut b).map_err(|e| danado(format!("{nombre}: {e}")))?;
         Ok(b)
@@ -160,21 +160,21 @@ mod tests {
     fn solo_avisa_de_una_version_mas_nueva_o_del_motor_que_falta() {
         let j = |n: u64, a: &str| {
             let h = "a".repeat(64);
-            format!(r#"{{"numero": {n}, "archivo": "Cuarentena.exe", "sha256": "{h}", "paquete": "{a}", "sha256_paquete": "{h}"}}"#)
+            format!(r#"{{"numero": {n}, "archivo": "MajesticZ.exe", "sha256": "{h}", "paquete": "{a}", "sha256_paquete": "{h}"}}"#)
         };
-        assert_eq!(sirve(&j(8, "Cuarentena.zip"), 7, false).map(|n| (n.numero, n.falta_motor)), Some((8, false)));
-        assert_eq!(sirve(&j(7, "Cuarentena.zip"), 7, false), None);
-        assert_eq!(sirve(&j(7, "Cuarentena.zip"), 7, true).map(|n| (n.numero, n.falta_motor)), Some((7, true)));
-        assert_eq!(sirve(&j(6, "Cuarentena.zip"), 7, true), None);
+        assert_eq!(sirve(&j(8, "MajesticZ.zip"), 7, false).map(|n| (n.numero, n.falta_motor)), Some((8, false)));
+        assert_eq!(sirve(&j(7, "MajesticZ.zip"), 7, false), None);
+        assert_eq!(sirve(&j(7, "MajesticZ.zip"), 7, true).map(|n| (n.numero, n.falta_motor)), Some((7, true)));
+        assert_eq!(sirve(&j(6, "MajesticZ.zip"), 7, true), None);
         assert_eq!(sirve(&j(9, "../otro.zip"), 7, false), None);
-        assert_eq!(sirve(r#"{"numero": 19, "archivo": "Cuarentena.exe", "sha256": "a"}"#, 7, true), None);
+        assert_eq!(sirve(r#"{"numero": 19, "archivo": "MajesticZ.exe", "sha256": "a"}"#, 7, true), None);
         assert_eq!(sirve("<html>404</html>", 7, true), None);
     }
 
     fn paquete(archivos: &[(&str, &[u8])]) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (n, b) in archivos {
-            z.start_file(format!("Cuarentena/{n}"), zip::write::SimpleFileOptions::default()).unwrap();
+            z.start_file(format!("MajesticZ/{n}"), zip::write::SimpleFileOptions::default()).unwrap();
             z.write_all(b).unwrap();
         }
         z.finish().unwrap().into_inner()
@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn cambia_el_launcher_y_el_motor_o_los_deja_como_estaban() {
         let base = crate::pruebas::carpeta("novedad");
-        let (yo, casa) = (base.join("Cuarentena.exe"), base.join("motor"));
+        let (yo, casa) = (base.join("MajesticZ.exe"), base.join("motor"));
         std::fs::write(&yo, b"vieja").unwrap();
         let que_hay = |p: &Path| std::fs::read(p).unwrap();
         // Le falta el motor: no se toca nada.

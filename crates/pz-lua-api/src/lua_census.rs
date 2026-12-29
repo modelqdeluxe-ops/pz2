@@ -160,7 +160,7 @@ pub fn report(thread: &mut Thread, jar: Option<&Jar>) {
         ("metodos", &m.methods),
     ] {
         for some in names.chunks(12) {
-            (thread.log)(&format!("Cuarentena: falta ({what}): {}", some.join(" ")));
+            (thread.log)(&format!("Majestic Z: falta ({what}): {}", some.join(" ")));
         }
     }
 }

@@ -1,8 +1,8 @@
-# Compila el motor y el launcher para Windows y, en `main`, publica Cuarentena.zip en la Release
-# `cuarentena`, siempre con el mismo enlace:
-#   https://github.com/<dueño>/<repo>/releases/download/cuarentena/Cuarentena.zip
-# También Cuarentena.exe (el launcher solo): con él se actualizan los launchers hasta la compilación 19.
-name: Cuarentena (Windows)
+# Compila el motor y el launcher para Windows y, en `main`, publica MajesticZ.zip en la Release
+# `majestic-z`, siempre con el mismo enlace:
+#   https://github.com/<dueño>/<repo>/releases/download/majestic-z/MajesticZ.zip
+# También MajesticZ.exe (el launcher solo): con él se actualizan los launchers hasta la compilación 19.
+name: Majestic Z (Windows)
 
 on:
   push:
@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cuarentena-${{ github.ref }}
+  group: majestic-z-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -93,12 +93,12 @@ jobs:
 
       - name: El launcher encuentra su motor y el motor responde
         run: |
-          mkdir -p salida/Cuarentena
-          cp launcher/target/release/cuarentena.exe salida/Cuarentena/Cuarentena.exe
-          cp target/dist/pz-client.exe "$DLSS_SDK/lib/Windows_x86_64/rel/nvngx_dlss.dll" salida/Cuarentena/
-          CUARENTENA_CASA="$RUNNER_TEMP/casa" ./salida/Cuarentena/Cuarentena.exe --comprobar > comprobar.txt 2>&1 || { cat comprobar.txt; exit 1; }
+          mkdir -p salida/MajesticZ
+          cp launcher/target/release/majestic-z.exe salida/MajesticZ/MajesticZ.exe
+          cp target/dist/pz-client.exe "$DLSS_SDK/lib/Windows_x86_64/rel/nvngx_dlss.dll" salida/MajesticZ/
+          CUARENTENA_CASA="$RUNNER_TEMP/casa" ./salida/MajesticZ/MajesticZ.exe --comprobar > comprobar.txt 2>&1 || { cat comprobar.txt; exit 1; }
           cat comprobar.txt
-          ./salida/Cuarentena/pz-client.exe --help
+          ./salida/MajesticZ/pz-client.exe --help
 
       # Lo abre de verdad en Windows: se tiene que quedar abierto. La captura va con la compilación.
       - name: La ventana del launcher se abre
@@ -109,7 +109,7 @@ jobs:
           $env:CUARENTENA_CASA = "$env:RUNNER_TEMP\casa"
           foreach ($pagina in 'Jugar', 'Gráficos') {
             $env:CUARENTENA_PAGINA = $pagina
-            $p = Start-Process salida\Cuarentena\Cuarentena.exe -PassThru
+            $p = Start-Process salida\MajesticZ\MajesticZ.exe -PassThru
             Start-Sleep 10
             if ($p.HasExited) { throw "El launcher se ha cerrado solo (código $($p.ExitCode))" }
             $p.Refresh()
@@ -134,27 +134,27 @@ jobs:
         run: cargo test --locked
 
       - name: Licencias de lo que va dentro
-        run: python launcher/herramientas/licencias.py salida/Cuarentena/LICENCIAS.txt
+        run: python launcher/herramientas/licencias.py salida/MajesticZ/LICENCIAS.txt
 
       - name: El .zip y los datos de la versión
         run: |
           cd salida
-          python -c "import shutil; shutil.make_archive('Cuarentena', 'zip', '.', 'Cuarentena')"
-          python -m zipfile -l Cuarentena.zip
-          cp Cuarentena/Cuarentena.exe Cuarentena/LICENCIAS.txt .
+          python -c "import shutil; shutil.make_archive('MajesticZ', 'zip', '.', 'MajesticZ')"
+          python -m zipfile -l MajesticZ.zip
+          cp MajesticZ/MajesticZ.exe MajesticZ/LICENCIAS.txt .
           huella() { sha256sum "$1" | cut -d' ' -f1; }
-          printf '{"numero": %s, "archivo": "Cuarentena.exe", "sha256": "%s", "paquete": "Cuarentena.zip", "sha256_paquete": "%s"}\n' \
-            "$NUMERO" "$(huella Cuarentena.exe)" "$(huella Cuarentena.zip)" > version.json
+          printf '{"numero": %s, "archivo": "MajesticZ.exe", "sha256": "%s", "paquete": "MajesticZ.zip", "sha256_paquete": "%s"}\n' \
+            "$NUMERO" "$(huella MajesticZ.exe)" "$(huella MajesticZ.zip)" > version.json
           cat version.json
           ls -la
 
       # Antes de Defender: si falla algo suyo, lo compilado no se pierde. Publicar espera a que lo dé por bueno.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cuarentena-windows
+          name: majestic-z-windows
           path: |
             salida/
-            !salida/Cuarentena/**
+            !salida/MajesticZ/**
           if-no-files-found: error
 
       # Lo que diría el Defender de un jugador. Si marca algo, no se publica.
@@ -163,7 +163,7 @@ jobs:
         timeout-minutes: 8
         run: >-
           ./launcher/herramientas/defender.ps1 -Archivos
-          'salida/Cuarentena.zip,salida/Cuarentena/Cuarentena.exe,salida/Cuarentena/pz-client.exe,salida/Cuarentena/nvngx_dlss.dll'
+          'salida/MajesticZ.zip,salida/MajesticZ/MajesticZ.exe,salida/MajesticZ/pz-client.exe,salida/MajesticZ/nvngx_dlss.dll'
 
   publicar:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -174,7 +174,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cuarentena-windows
+          name: majestic-z-windows
           path: salida
       - name: Release con enlace fijo
         env:
@@ -182,13 +182,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           (cd salida && jq -r '"\(.sha256)  \(.archivo)", "\(.sha256_paquete)  \(.paquete)"' version.json | sha256sum -c)
-          notas="Compilación $(jq .numero salida/version.json) ($GITHUB_SHA). Descarga Cuarentena.zip, descomprímelo entero y abre Cuarentena.exe. Necesitas tu copia de Project Zomboid (build 42)."
-          if gh release view cuarentena >/dev/null 2>&1; then
+          notas="Compilación $(jq .numero salida/version.json) ($GITHUB_SHA). Descarga MajesticZ.zip, descomprímelo entero y abre MajesticZ.exe. Necesitas tu copia de Project Zomboid (build 42)."
+          if gh release view majestic-z >/dev/null 2>&1; then
             # Primero el programa y al final version.json: quien mire a medias no ve una versión que aún no está.
-            gh release upload cuarentena salida/Cuarentena.zip salida/Cuarentena.exe salida/LICENCIAS.txt --clobber
-            gh release upload cuarentena salida/version.json --clobber
-            gh release edit cuarentena --notes "$notas" --target "$GITHUB_SHA"
+            gh release upload majestic-z salida/MajesticZ.zip salida/MajesticZ.exe salida/LICENCIAS.txt --clobber
+            gh release upload majestic-z salida/version.json --clobber
+            gh release edit majestic-z --notes "$notas" --target "$GITHUB_SHA"
           else
-            gh release create cuarentena salida/Cuarentena.zip salida/Cuarentena.exe salida/LICENCIAS.txt salida/version.json \
-              --title "Cuarentena" --notes "$notas" --target "$GITHUB_SHA"
+            gh release create majestic-z salida/MajesticZ.zip salida/MajesticZ.exe salida/LICENCIAS.txt salida/version.json \
+              --title "Majestic Z" --notes "$notas" --target "$GITHUB_SHA"
           fi

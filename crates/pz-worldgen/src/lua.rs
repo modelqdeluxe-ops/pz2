@@ -44,7 +44,7 @@ impl WorldGenLua {
         thread.log = Box::new(|_| {});
         let src = fs
             .resolve("stdlib.lua")
-            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|p| pz_fs::kept::read(&p).ok())
             .map(|b| String::from_utf8_lossy(&b).into_owned());
         stdlib::install(&mut thread, src.as_deref())?;
         let loader = Rc::new(RefCell::new(Loader {
@@ -220,7 +220,7 @@ fn run_file(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, path: &Path) -> V
     if !loader.borrow_mut().loaded.insert(key.to_lowercase()) {
         return Value::Nil;
     }
-    let src = match std::fs::read(path) {
+    let src = match pz_fs::kept::read(path) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) => {
             loader.borrow_mut().errors.push(format!("{key}: {e}"));
@@ -249,7 +249,7 @@ fn run_file(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, path: &Path) -> V
 /// Runs a data-only Lua file (such as a map's `objects.lua`) in a fresh
 /// environment and returns the global `name` it defines.
 pub fn load_data_table(path: &Path, name: &str) -> Result<Option<TableRef>, String> {
-    let src = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let src = pz_fs::kept::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let src = String::from_utf8_lossy(&src);
     let mut thread = Thread::new(TableRef::new());
     thread.out = Box::new(|_| {});

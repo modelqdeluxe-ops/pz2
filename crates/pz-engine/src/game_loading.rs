@@ -11,6 +11,7 @@
 use crate::game_state::{state, GameState, StateAction, StateCx, StateRef};
 use crate::ingame::IngameState;
 use crate::iso_world::{IsoWorld, WORLD_VERSION};
+use pz_jobs::progress;
 use pz_render::{DrawList, Rgba};
 use pz_text::UIFont;
 use pz_ui::TextAlign;
@@ -175,6 +176,23 @@ pub struct GameLoadingState {
     quick_tips_list_joke: Vec<String>,
 }
 
+/// The parts of loading a world, and what they take the first time in
+/// milliseconds; after that, what they took the last time.
+const WORLD: [(&str, f32); 12] = [
+    ("mosaicos", 300.0),
+    ("servidor", 700.0),
+    ("mapa", 700.0),
+    ("botin", 300.0),
+    ("suelos", 900.0),
+    ("registro", 500.0),
+    ("zonas", 500.0),
+    ("poblacion", 400.0),
+    ("casas", 900.0),
+    ("sistemas", 300.0),
+    ("dibujo", 900.0),
+    ("personajes", 1300.0),
+];
+
 /// `QUICK_TIP_MAX_TIMER`.
 const QUICK_TIP_MAX_TIMER: f32 = 720.0;
 /// `BOTTOM_SCREEN`.
@@ -259,6 +277,7 @@ impl GameLoadingState {
         let mut world = IsoWorld::new(&cx.launch.game_dir, &cx.launch.cache_dir, Self::current_save_dir(cx)?);
         world.spawn_region = spawn_region;
         world.new_game_setup = cx.launch.start.new_game_setup();
+        progress::step("mapa");
         // `WorldDictionary.setIsNewGame(newGame)` from `enter`.
         world.dictionary_new_game = self.new_game;
         let r = world.init(cx.lua);
@@ -268,6 +287,7 @@ impl GameLoadingState {
         if self.world_version_error {
             return Ok(());
         }
+        progress::step("sistemas");
         println!("triggerEvent OnGameTimeLoaded");
         cx.lua.trigger_event("OnGameTimeLoaded", &[]);
         // runInner initializes the server systems and their client initial
@@ -292,6 +312,7 @@ impl GameLoadingState {
                     .map_err(|error| format!("initial world save: {error}"))?;
             }
         }
+        progress::step("dibujo");
         // `ChatUtility.InitAllowedChatIcons()` (`Texture.collectAllIcons`),
         // `IsoGameCharacter.s_staticSounds`, then `ChatManager.init(true, player)`.
         let (icons, full) = pz_lua_api::bind_render::textures()
@@ -326,6 +347,7 @@ impl GameLoadingState {
             }
         }
         if let (Some(world), Some(player)) = (cx.world.as_mut(), pz_lua_api::bind_players::player_instance()) {
+            progress::step("personajes");
             let female = pz_inventory::visual::human::HumanVisualOwner::is_female(&*player.borrow());
             world.read_characters_ahead(cx.lua, female);
         }
@@ -353,6 +375,7 @@ impl GameLoadingState {
             eprintln!("ERROR: GameLoadingState: {e}");
         }
         if self.unexpected_error || !self.wait_for_asset_loading_to_finish2 {
+            progress::end();
             self.loader = Loader::Finished;
             pz_ui::with_ui(|m| m.suspend = false);
         }
@@ -402,6 +425,7 @@ impl GameLoadingState {
             &cx.lua.fs.borrow(),
             &mut pz_lua_api::bind_render::textures().borrow_mut(),
         );
+        progress::step("servidor");
         cx.lua.load_dir_base("server");
         // TODO(port): `LuaManager.finishChecksum()`.
         pz_lua_api::bind_registry::shared_script_manager().loaded_after_lua();
@@ -546,7 +570,7 @@ impl GameLoadingState {
             let layers = self.layers(cx, new_game);
             let textures = pz_lua_api::bind_render::textures();
             let mut textures = textures.borrow_mut();
-            cx.gpu.as_mut().and_then(|gpu| gpu.show_loading(layers, time, &mut textures))
+            cx.gpu.as_mut().and_then(|gpu| gpu.show_loading(false, layers, time, &mut textures))
         } else {
             None
         };
@@ -576,6 +600,9 @@ impl GameState for GameLoadingState {
         self.time = 0.0;
         self.ahead = 0.0;
         let new_game = Self::current_save_dir(cx).is_ok_and(|dir| !dir.join("map_ver.bin").exists());
+        progress::begin(if new_game { "mundo nuevo" } else { "mundo" }, &WORLD);
+        progress::step("mosaicos");
+        pz_render::tile_depth::read_ahead(&cx.launch.game_dir.join("media"));
         self.behind_the_screen(cx, new_game, Self::begin);
     }
 

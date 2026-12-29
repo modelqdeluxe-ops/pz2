@@ -305,7 +305,7 @@ impl SeatingManager {
     pub fn init_from_game_dir(&mut self, game_dir: &Path) {
         self.reset();
         let path = game_dir.join("media/seating.txt");
-        if let Ok(src) = std::fs::read_to_string(&path) {
+        if let Ok(src) = pz_jobs::kept::read_to_string(&path) {
             let parsed = parse_seating_txt(&src);
             self.mod_order.push("game".to_string());
             self.mod_data.insert("game".to_string(), parsed);
@@ -316,7 +316,7 @@ impl SeatingManager {
     pub fn init_from_fs(&mut self, fs: &GameFs) {
         self.reset();
         let game_path = fs.base.join("media/seating.txt");
-        if let Ok(src) = std::fs::read_to_string(&game_path) {
+        if let Ok(src) = pz_jobs::kept::read_to_string(&game_path) {
             let parsed = parse_seating_txt(&src);
             self.mod_order.push("game".to_string());
             self.mod_data.insert("game".to_string(), parsed);
@@ -328,7 +328,7 @@ impl SeatingManager {
                     base.join("common/media/seating.txt"),
                     base.join("media/seating.txt"),
                 ] {
-                    if let Ok(src) = std::fs::read_to_string(&candidate) {
+                    if let Ok(src) = pz_jobs::kept::read_to_string(&candidate) {
                         let parsed = parse_seating_txt(&src);
                         self.mod_order.push(mod_id.clone());
                         self.mod_data.insert(mod_id.clone(), parsed);

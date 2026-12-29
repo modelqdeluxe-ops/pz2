@@ -53,9 +53,9 @@ impl TextureLoader for Files {
         if let Some(t) = self.cache.borrow().get(path) {
             return t.clone();
         }
-        let t = std::fs::File::open(path)
+        let t = pz_jobs::kept::read(path)
             .ok()
-            .and_then(|f| ImageData::from_png(std::io::BufReader::new(f), false).ok())
+            .and_then(|f| ImageData::from_png(std::io::Cursor::new(f), false).ok())
             .map(|img| {
                 let (w, h) = (img.width, img.height);
                 let name = path.to_string_lossy();
@@ -487,7 +487,7 @@ impl Assets {
         };
         let (path, ty) = resolve_model_file(&self.media, body, AssetKind::Mesh)?;
         let scene = load_mesh(
-            &std::fs::read(path).ok()?,
+            &pz_jobs::kept::read(&path).ok()?,
             ty.import_format()?,
             &MeshParams::default(),
         )
@@ -541,7 +541,7 @@ impl Assets {
         let (mesh_path, mesh_ty) =
             resolve_model_file(&self.media, "Skinned/MaleBody", AssetKind::Mesh)?;
         let scene = load_mesh(
-            &std::fs::read(mesh_path).ok()?,
+            &pz_jobs::kept::read(&mesh_path).ok()?,
             mesh_ty.import_format()?,
             &MeshParams::default(),
         )
@@ -550,7 +550,7 @@ impl Assets {
         let (anim_path, anim_ty) =
             resolve_model_file(&self.media, "Bob/Bob_TPose", AssetKind::Animation)?;
         let clips = load_animation(
-            &std::fs::read(anim_path).ok()?,
+            &pz_jobs::kept::read(&anim_path).ok()?,
             anim_ty.import_format()?,
             Some(&sd),
         )
@@ -580,7 +580,7 @@ impl Assets {
         }
         let (path, ty) = resolve_model_file(&self.media, mesh, AssetKind::Mesh)?;
         let scene = load_mesh(
-            &std::fs::read(path).ok()?,
+            &pz_jobs::kept::read(&path).ok()?,
             ty.import_format()?,
             &MeshParams::default(),
         )
@@ -618,7 +618,7 @@ impl Assets {
         self.clothing
             .entry(name.to_string())
             .or_insert_with(|| {
-                let xml = std::fs::read_to_string(path?).ok()?;
+                let xml = pz_jobs::kept::read_to_string(&path?).ok()?;
                 ClothingItem::parse(name, "", xml.trim_start_matches('\u{feff}')).map(Rc::new)
             })
             .clone()
@@ -627,7 +627,7 @@ impl Assets {
 
 /// Each piece of clothing has some small files of its own, read when somebody
 /// first wears it: a disk that turns takes a while to find each. Reading them
-/// all aside, once, leaves them where the system finds them at once.
+/// all aside, once, leaves them with the others that are kept together.
 fn read_clothes_ahead(game_dir: &Path) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let media = game_dir.join("media");
@@ -639,7 +639,7 @@ fn read_clothes_ahead(game_dir: &Path) {
                 for file in files.flatten() {
                     match file.file_type() {
                         Ok(kind) if kind.is_dir() => folders.push(file.path()),
-                        Ok(kind) if kind.is_file() => drop(std::fs::read(file.path())),
+                        Ok(kind) if kind.is_file() && !pz_jobs::kept::has(&file.path()) => drop(pz_jobs::kept::read(&file.path())),
                         _ => (),
                     }
                 }

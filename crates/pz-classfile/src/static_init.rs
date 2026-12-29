@@ -149,6 +149,43 @@ pub fn method_return(class: &ClassFile, method: &str, args: &[Value]) -> Result<
     Ok(eval(class, method, Some(args), false)?.1)
 }
 
+/// The operand stack. What `dup` pushes is not a copy but the value beneath
+/// (as the reference it is): a table of thousands of numbers has one `dup`
+/// for each.
+#[derive(Default)]
+struct Stack(Vec<Option<Value>>);
+
+impl Stack {
+    fn push(&mut self, v: Value) {
+        self.0.push(Some(v));
+    }
+
+    fn dup(&mut self) {
+        self.0.push(if self.0.is_empty() { Some(Value::Unknown) } else { None });
+    }
+
+    fn pop(&mut self) -> Value {
+        match self.0.pop() {
+            Some(Some(v)) => v,
+            Some(None) => self.last_mut().map_or(Value::Unknown, |v| v.clone()),
+            None => Value::Unknown,
+        }
+    }
+
+    /// Takes the top off, whatever it is.
+    fn skip(&mut self) {
+        self.0.pop();
+    }
+
+    fn last_mut(&mut self) -> Option<&mut Value> {
+        self.0.iter_mut().rev().find_map(Option::as_mut)
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// The evaluator. With `params`, local loads of parameter slots push the
 /// arguments and the first `areturn` ends the evaluation with its value;
 /// without, both clear the stack like any unmodelled instruction.
@@ -160,8 +197,8 @@ fn eval(class: &ClassFile, method: &str, params: Option<&[Value]>, constructor: 
         code.get(pc..pc + 2).map(|s| u16::from_be_bytes([s[0], s[1]])).ok_or(Error::Truncated)
     };
     let mut out = Vec::new();
-    let mut stack: Vec<Value> = Vec::new();
-    let pop = |stack: &mut Vec<Value>| stack.pop().unwrap_or(Value::Unknown);
+    let mut stack = Stack::default();
+    let pop = Stack::pop;
     let mut pc = 0;
     let mut ret = None;
     while pc < code.len() {
@@ -200,8 +237,7 @@ fn eval(class: &ClassFile, method: &str, params: Option<&[Value]>, constructor: 
                 }
             }
             0x59 => {
-                let top = stack.last().cloned().unwrap_or(Value::Unknown);
-                stack.push(top);
+                stack.dup();
             }
             0xbb => {
                 let c = class.class_name(u16_at(pc + 1)?)?.to_string();
@@ -291,7 +327,7 @@ fn eval(class: &ClassFile, method: &str, params: Option<&[Value]>, constructor: 
             0x4f..=0x56 => {
                 let value = pop(&mut stack);
                 let index = pop(&mut stack);
-                pop(&mut stack);
+                stack.skip();
                 if let (Some(Value::Array(a)), Value::Int(i)) = (stack.last_mut(), index) {
                     if let Some(slot) = usize::try_from(i).ok().and_then(|i| a.get_mut(i)) {
                         *slot = value;

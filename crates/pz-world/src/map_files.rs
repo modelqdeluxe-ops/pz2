@@ -31,7 +31,7 @@ impl MapInfo {
         if !file.is_file() {
             return None;
         }
-        let text = std::fs::read(&file).ok()?;
+        let text = pz_fs::kept::read(&file).ok()?;
         Some(Self::parse(
             dir,
             file.parent().unwrap_or(Path::new("")),
@@ -410,6 +410,20 @@ pub fn zombie_intensity_for_chunk(
         return h2.get_zombie_intensity((chunk_x + chunk_y * 32) as usize) as i32;
     }
     -1
+}
+
+/// [`zombie_intensity_for_chunk`] of all the chunks of a cell, `x + y * 32`.
+pub fn zombie_intensities(map_files: &[MapFiles], header: Option<&LotHeader>) -> Vec<i32> {
+    // The headers of the cell in each map, looked for once and not by chunk.
+    let mut found: Vec<Option<Option<&LotHeader>>> = vec![None; map_files.len()];
+    let mut one = |header: &LotHeader, chunk_x: i32, chunk_y: i32| {
+        let c300x = fastfloor((header.cell_x * 256 + chunk_x * 8) as f32 / 300.0);
+        let c300y = fastfloor((header.cell_y * 256 + chunk_y * 8) as f32 / 300.0);
+        let of = (map_files[header.map_files].priority..map_files.len()).find(|&i| map_files[i].has_cell300(c300x, c300y))?;
+        let h = *found[of].get_or_insert_with(|| map_files[of].get_lot_header(header.cell_x, header.cell_y));
+        Some(h?.get_zombie_intensity((chunk_x + chunk_y * 32) as usize) as i32)
+    };
+    (0..1024).map(|i| header.and_then(|h| one(h, i % 32, i / 32)).unwrap_or(-1)).collect()
 }
 
 #[cfg(test)]

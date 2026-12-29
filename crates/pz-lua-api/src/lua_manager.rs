@@ -246,7 +246,7 @@ pub fn run_lua(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename: &str
 
 fn run_lua_internal(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename: &str) -> Value {
     let base = filename.rsplit('/').next().unwrap_or(filename).to_string();
-    let src = match std::fs::read(filename) {
+    let src = match pz_jobs::kept::read(std::path::Path::new(filename)) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) => {
             loader.borrow_mut().errors.push(format!("{filename}: {e}"));

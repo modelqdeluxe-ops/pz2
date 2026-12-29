@@ -1,8 +1,6 @@
 //! `TileDepthTexture` (one tile's depth map) and `TilesetDepthTexture` (a
 //! `DEPTH_<tileset>.png` sheet cut into tiles).
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -160,6 +158,14 @@ impl ReadTile {
 /// The tiles of a sheet's file by their place in it, `None` the empty ones.
 pub(super) struct ReadSheet(Vec<(usize, Option<ReadTile>)>);
 
+impl ReadSheet {
+    /// What it would be with only the first `tiles`.
+    pub(super) fn first(mut self, tiles: i32) -> Self {
+        self.0.retain(|(i, _)| *i < tiles as usize);
+        self
+    }
+}
+
 /// What to read, for the thread that does it.
 pub(super) struct Sheet {
     name: String,
@@ -170,9 +176,22 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
+    /// A whole file of `media/depthmaps`, however many rows it has.
+    pub(super) fn whole(path: PathBuf, name: &str) -> Sheet {
+        Sheet { name: name.to_string(), path, columns: TILESET_COLUMNS, rows: i32::MAX, tile: (TILE_WIDTH_1X * 2, TILE_HEIGHT_1X * 2) }
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn tiles(&self) -> i32 {
+        self.columns * self.rows
+    }
+
     /// Decodes the file and reads every tile it covers.
     pub(super) fn read(&self, keep_pixels: bool) -> std::io::Result<ReadSheet> {
-        let img = ImageData::from_png(BufReader::new(File::open(&self.path)?), false)?;
+        let img = ImageData::from_png(std::io::Cursor::new(pz_jobs::kept::read(&self.path)?), false)?;
         Ok(self.cut(&img, keep_pixels))
     }
 

@@ -50,7 +50,7 @@ pub fn contain_faults() {
             before(info);
         }
         if times == SAID {
-            eprintln!("Cuarentena: el fallo de {at} se repite; no se apunta mas");
+            eprintln!("Majestic Z: el fallo de {at} se repite; no se apunta mas");
         }
     }));
 }
@@ -64,7 +64,7 @@ pub fn note(name: &str, why: &dyn std::fmt::Display) {
         *n
     });
     if times <= SAID {
-        eprintln!("ERROR: Cuarentena: fallo del motor en {name}; el juego sigue: {why}");
+        eprintln!("ERROR: Majestic Z: fallo del motor en {name}; el juego sigue: {why}");
     }
 }
 

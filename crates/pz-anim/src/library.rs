@@ -20,6 +20,34 @@ struct Bones {
     parents: Vec<i32>,
 }
 
+/// What the clips of a file are kept as. Another number whenever
+/// [`load_animation`] or [`AnimClip`] take something else out of a file.
+const FORM: u32 = 1;
+
+impl Bones {
+    /// The name of what is made of a file for these bones: all that
+    /// [`load_animation`] takes from the body is in it.
+    fn form(&self) -> String {
+        let mut names: Vec<_> = self.indices.iter().collect();
+        names.sort();
+        // FNV-1a, the same in every start.
+        let sum = format!("{names:?}{:?}", self.parents).bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        format!("clips {FORM} {sum:016x}")
+    }
+}
+
+fn pack(clips: &[AnimClip]) -> Vec<u8> {
+    let mut data = (clips.len() as u32).to_le_bytes().to_vec();
+    clips.iter().for_each(|c| c.pack(&mut data));
+    data
+}
+
+fn unpack(data: &[u8]) -> Option<Vec<AnimClip>> {
+    let (n, mut data) = data.split_first_chunk::<4>()?;
+    let clips = (0..u32::from_le_bytes(*n)).map(|_| AnimClip::unpack(&mut data)).collect::<Option<_>>()?;
+    data.is_empty().then_some(clips)
+}
+
 /// The files read so far.
 #[derive(Default)]
 pub struct ClipLibrary {
@@ -55,10 +83,17 @@ impl ClipLibrary {
                 Vec::new()
             });
         }
+        // Those of another start are already worked out.
+        let form = self.bones[of].form();
         pz_jobs::for_each(&mut reading, 1, |file| {
+            if let Some(clips) = pz_jobs::kept::made(&file.path, &form).and_then(|data| unpack(&data)) {
+                file.clips = clips;
+                return;
+            }
             let Ok(data) = std::fs::read(&file.path) else { return };
             if let Ok(clips) = load_animation(&data, file.format, Some(&body)) {
                 file.clips = clips.values().map(AnimClip::from_model).collect();
+                pz_jobs::kept::keep_made(&file.path, &form, pack(&file.clips));
             }
         });
         for file in reading {

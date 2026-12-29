@@ -23,9 +23,9 @@ fn main() {
     {
         let mut recurso = winresource::WindowsResource::new();
         recurso.set_icon("assets/icono.ico");
-        recurso.set("FileDescription", "Cuarentena, launcher para Project Zomboid");
-        recurso.set("ProductName", "Cuarentena");
-        recurso.set("OriginalFilename", "Cuarentena.exe");
+        recurso.set("FileDescription", "Majestic Z, launcher para Project Zomboid");
+        recurso.set("ProductName", "Majestic Z");
+        recurso.set("OriginalFilename", "MajesticZ.exe");
         recurso.set("LegalCopyright", "Licencia MIT");
         recurso.compile().expect("el icono del .exe");
     }

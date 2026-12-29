@@ -148,7 +148,7 @@ impl ClothingItems {
     /// Reads `media/fileGuidTable.xml` under `game_dir` and every
     /// clothing item file it lists. Mod tables are not merged.
     pub fn load(game_dir: &Path) -> std::io::Result<Self> {
-        let table = std::fs::read_to_string(game_dir.join("media/fileGuidTable.xml"))?;
+        let table = pz_jobs::kept::read_to_string(&game_dir.join("media/fileGuidTable.xml"))?;
         let pairs = xml::parse_guid_table(&table).ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "fileGuidTable.xml")
         })?;

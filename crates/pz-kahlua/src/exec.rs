@@ -417,7 +417,7 @@ impl Thread {
                 self.forgive.pcalls = pcalls;
                 let why = panic.downcast_ref::<String>().map(String::as_str)
                     .or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("?");
-                Err(LuaError::runtime(format!("Cuarentena: fallo del motor en {}: {why}", f.name)))
+                Err(LuaError::runtime(format!("Majestic Z: fallo del motor en {}: {why}", f.name)))
             }
         };
         let n = match r {

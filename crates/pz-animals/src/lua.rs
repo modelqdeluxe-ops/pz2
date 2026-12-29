@@ -46,7 +46,7 @@ impl DefinitionsLua {
         thread.log = Box::new(|_| {});
         let src = fs
             .resolve("stdlib.lua")
-            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|p| pz_fs::kept::read(&p).ok())
             .map(|b| String::from_utf8_lossy(&b).into_owned());
         stdlib::install(&mut thread, src.as_deref())?;
         thread.globals().set_str(
@@ -86,7 +86,7 @@ impl DefinitionsLua {
     /// `RunLua(path)`.
     pub fn run(&mut self, path: &Path) {
         let key = path.to_string_lossy().replace('\\', "/");
-        let src = match std::fs::read(path) {
+        let src = match pz_fs::kept::read(path) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) => {
                 self.errors.push(format!("{key}: {e}"));

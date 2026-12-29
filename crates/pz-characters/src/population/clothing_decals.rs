@@ -190,7 +190,7 @@ impl ClothingDecals {
         } else {
             fs.base.join(&file).to_string_lossy().into_owned()
         };
-        let loaded = std::fs::read(&path)
+        let loaded = pz_jobs::kept::read(std::path::Path::new(&path))
             .map_err(|e| e.to_string())
             .and_then(|b| ClothingDecal::from_xml(&b));
         let decal = match loaded {

@@ -7,6 +7,7 @@ use frame_pacer::FramePacer;
 use frame_stats::FrameStats;
 
 use crate::game_loading::LoadingQueueState;
+use pz_jobs::progress;
 use crate::game_state::{state, GameStateMachine, StateCx};
 use crate::iso_world::{IsoWorld, NewGameSetup};
 use crate::main_screen::MainScreenState;
@@ -143,7 +144,7 @@ pub fn create_world(cache_dir: &std::path::Path, world_name: &str) -> Result<(),
     })
 }
 
-const WINDOW_TITLE: &str = "Project Zomboid";
+const WINDOW_TITLE: &str = "Majestic Z";
 
 struct App {
     launch: Launch,
@@ -190,6 +191,27 @@ fn launch_core(launch: &Launch) -> crate::failure::EngineResult<Rc<RefCell<Core>
         c.init_fbos();
     }
     Ok(core)
+}
+
+/// The parts of the start, and what they take the first time in
+/// milliseconds; after that, what they took the last time.
+const BOOT: [(&str, f32); 7] =
+    [("archivos", 500.0), ("interfaz", 700.0), ("guiones", 900.0), ("sonido", 500.0), ("base", 400.0), ("lua", 1500.0), ("menus", 200.0)];
+
+/// The small files read so far are kept together once the game waits for
+/// nothing, in the menu or in the world.
+fn keep_files(state: Option<&'static str>) {
+    /// Long enough for what the menu or the world still bring.
+    const CALM: Duration = Duration::from_secs(15);
+    thread_local!(static SINCE: std::cell::Cell<Option<(&'static str, Instant)>> = const { std::cell::Cell::new(None) });
+    let state = state.filter(|s| ["zombie.gameStates.MainScreenState", "zombie.gameStates.IngameState"].contains(s));
+    let since = SINCE.get();
+    if since.map(|(s, _)| s) != state {
+        SINCE.set(state.map(|s| (s, Instant::now())));
+    } else if let Some((s, _)) = since.filter(|(_, at)| at.elapsed() > CALM) {
+        pz_jobs::kept::settle();
+        SINCE.set(Some((s, Instant::now() + 4 * CALM)));
+    }
 }
 
 /// How long a frame may take: what the option for the frame rate says, or 60
@@ -337,35 +359,25 @@ impl App {
         drain_retired_host_owners();
     }
 
-    /// A bar on black while the game loads: `done` of 1.
-    fn show_loading(&mut self, done: f32) {
-        let Some(gpu) = self.gpu.as_mut().filter(|_| self.window.is_some()) else { return };
-        let (w, h) = gpu.size();
-        let mut dl = pz_render::DrawList::default();
-        let (bw, bh) = ((w / 5).max(120) as i32, (h / 270).max(3) as i32);
-        let (x, y) = ((w as i32 - bw) / 2, h as i32 * 9 / 10);
-        dl.renderi(None, x, y, bw, bh, pz_render::Rgba(1.0, 1.0, 1.0, 0.15));
-        dl.renderi(None, x, y, (bw as f32 * done.clamp(0.0, 1.0)) as i32, bh, pz_render::Rgba(0.75, 0.1, 0.1, 1.0));
-        let params = pz_gpu::FrameParams { clear: Some([0.0, 0.0, 0.0, 1.0]), ..pz_gpu::FrameParams::ui(w, h) };
-        gpu.render_frame(&[(params, &dl)], &mut pz_lua_api::bind_render::textures().borrow_mut());
-    }
-
     fn boot(&mut self) -> crate::failure::EngineResult<()> {
         let _collection_deferral = pz_kahlua::gc::defer_collection();
+        progress::remember(&self.launch.cache_dir.join("arranque/tiempos.txt"));
+        progress::begin("arranque", &BOOT);
+        progress::step("archivos");
         let fs = Rc::new(RefCell::new(pz_fs::GameFs::new(&self.launch.game_dir)));
         fs.borrow_mut().set_cache_dir(&self.launch.cache_dir);
         // GameWindow.init: "Loading Mods" before initShared's UI packs.
         let mods_enabled = self.core.borrow().get_option_mods_enabled();
         crate::boot::load_default_mods(&mut fs.borrow_mut(), mods_enabled);
-        self.show_loading(0.1);
+        progress::step("interfaz");
         crate::boot::load_ui_packs(&fs.borrow());
-        self.show_loading(0.2);
+        progress::step("guiones");
         // GameWindow.init: Languages.init and Translator.loadFiles come
         // before initShared loads the scripts.
         pz_lua_api::bind_text::load_translator(&fs.borrow(), &self.core.borrow())
             .map_err(|e| format!("text init: {e}"))?;
         crate::boot::load_scripts(&self.launch.game_dir, &fs)?;
-        self.show_loading(0.4);
+        progress::step("sonido");
         // SoundManager.init / FMODManager.init (windowed runs; headless
         // runs keep the silent system).
         if let Some(file) = std::env::var_os("PZ_SOUND_TRACE") {
@@ -394,19 +406,21 @@ impl App {
         self.gamepads = pz_input::with_controllers(|c| {
             pz_input::gamepads::Gamepads::new(&self.launch.game_dir, &self.launch.cache_dir, c)
         });
-        self.show_loading(0.5);
+        progress::step("base");
         let mut lua = LuaManager::init(fs).map_err(|error| crate::failure::EngineError::lua("LuaManager.init", error))?;
         // GameWindow.init: Translator.loadFiles and TextManager.Init.
         pz_lua_api::bind_text::boot(&lua.fs.borrow(), &self.core.borrow())
             .map_err(|e| format!("text init: {e}"))?;
         pz_lua_api::hud::init_ui(&mut lua.thread);
-        self.show_loading(0.7);
+        progress::step("lua");
         lua.load_all_client();
-        self.show_loading(0.9);
+        progress::step("menus");
         pz_lua_api::bind_character_sim::load_zomboid_globals(lua.thread.globals());
         lua.trigger_event("OnGameBoot", &[]);
         self.lua = Some(lua);
-        self.init_states()
+        let r = self.init_states();
+        progress::end();
+        r
     }
 
     /// The end of `GameWindow.init`: the listed states (entered by the
@@ -505,6 +519,7 @@ impl App {
             drain_retired_host_owners();
             return;
         }
+        keep_files(self.states.current_name());
         let Some(lua) = self.lua.as_mut() else { return };
         // While playing an error stops what was being done, as in the
         // original; the menus and what is made on loading go on.
@@ -863,11 +878,16 @@ impl ApplicationHandler for App {
             Err(e) => eprintln!("graphics: {e}"),
         }
         self.window = Some(window.clone());
-        self.show_loading(0.0);
+        let screen = self.gpu.as_mut().and_then(|gpu| {
+            let textures = pz_lua_api::bind_render::textures();
+            let mut textures = textures.borrow_mut();
+            gpu.show_loading(true, Vec::new(), 0.0, &mut textures)
+        });
         window.set_visible(true);
         window.focus_window();
-        self.show_loading(0.0);
-        if let Err(e) = self.boot() {
+        let booted = self.boot();
+        drop(screen);
+        if let Err(e) = booted {
             crate::failure::record_first(&mut self.error, e);
             el.exit();
         } else {
@@ -984,6 +1004,14 @@ pub fn render_headless(launch: Launch, frames: u32) -> crate::failure::EngineRes
         pz_lua_api::bind_render::textures().borrow_mut().card_compression = gpu.has_compression();
         gpu.rehearse_times();
     }
+    // `PZ_HEADLESS_LOADING=<seconds>,<done>`: the start's picture alone.
+    if let Ok(told) = std::env::var("PZ_HEADLESS_LOADING") {
+        let mut words = told.split(',');
+        let mut number = || words.next().and_then(|n| n.parse().ok()).unwrap_or(1.0);
+        let (time, done) = (number(), number());
+        gpu.draw_loading(time, done, &mut pz_lua_api::bind_render::textures().borrow_mut());
+        return Ok((w as u32, h as u32, gpu.try_read_pixels().map_err(|e| e.to_string())?));
+    }
     app.gpu = Some(gpu);
     app.boot()?;
     run_headless_lua(&mut app)?;
@@ -1021,6 +1049,7 @@ pub fn run_headless(launch: Launch, frames: u32) -> crate::failure::EngineResult
 /// saves a game in progress (the local players, `GameWindow.save(true)`).
 fn close_headless(app: &mut App) -> crate::failure::EngineResult<()> {
     app.close();
+    pz_jobs::kept::settle_now();
     match app.error.take() {
         Some(error) => Err(error),
         None => Ok(()),

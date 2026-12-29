@@ -7,12 +7,25 @@ pub fn launcher() -> PathBuf {
         return PathBuf::from(p);
     }
     let casa = crate::steam::casa();
-    if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map_or_else(|| casa.join("AppData/Local"), PathBuf::from).join("Cuarentena")
+    let (donde, nombre, antes) = if cfg!(windows) {
+        (std::env::var_os("LOCALAPPDATA").map_or_else(|| casa.join("AppData/Local"), PathBuf::from), "MajesticZ", "Cuarentena")
     } else if cfg!(target_os = "macos") {
-        casa.join("Library/Application Support/Cuarentena")
+        (casa.join("Library/Application Support"), "MajesticZ", "Cuarentena")
     } else {
-        std::env::var_os("XDG_DATA_HOME").map_or_else(|| casa.join(".local/share"), PathBuf::from).join("cuarentena")
+        (std::env::var_os("XDG_DATA_HOME").map_or_else(|| casa.join(".local/share"), PathBuf::from), "majestic-z", "cuarentena")
+    };
+    la_de_antes(donde.join(nombre), donde.join(antes))
+}
+
+/// Hasta la compilación 20 esto se llamaba Cuarentena: su carpeta pasa a la nueva, con los ajustes y todo. Si no se
+/// puede mover (algo la tiene abierta), se sigue usando donde está.
+fn la_de_antes(nueva: PathBuf, vieja: PathBuf) -> PathBuf {
+    let se_queda = !nueva.exists() && vieja.is_dir() && std::fs::rename(&vieja, &nueva).is_err();
+    // Otro hilo puede haberla movido a la vez.
+    if se_queda && vieja.is_dir() {
+        vieja
+    } else {
+        nueva
     }
 }
 
@@ -29,4 +42,25 @@ pub fn escribir(ruta: &std::path::Path, contenido: &[u8]) -> std::io::Result<()>
     let aparte = ruta.with_extension("nuevo");
     std::fs::write(&aparte, contenido)?;
     std::fs::rename(&aparte, ruta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_carpeta_de_antes_pasa_a_la_nueva_una_vez() {
+        let base = crate::pruebas::carpeta("rutas");
+        let (nueva, vieja) = (base.join("MajesticZ"), base.join("Cuarentena"));
+        assert_eq!(la_de_antes(nueva.clone(), vieja.clone()), nueva);
+        assert!(!nueva.exists());
+        std::fs::create_dir(&vieja).unwrap();
+        std::fs::write(vieja.join("ajustes.json"), "mios").unwrap();
+        assert_eq!(la_de_antes(nueva.clone(), vieja.clone()), nueva);
+        assert_eq!(std::fs::read_to_string(nueva.join("ajustes.json")).unwrap(), "mios");
+        // Con las dos, manda la nueva y la otra no se toca.
+        std::fs::create_dir(&vieja).unwrap();
+        assert_eq!(la_de_antes(nueva.clone(), vieja.clone()), nueva);
+        assert!(vieja.exists() && nueva.join("ajustes.json").exists());
+    }
 }

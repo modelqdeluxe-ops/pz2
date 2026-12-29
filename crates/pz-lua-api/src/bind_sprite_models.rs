@@ -132,7 +132,7 @@ impl SpriteModelManagerState {
 
     pub fn load_file_for_mod(&mut self, mod_id: &str, media_dir: &Path) -> Result<usize, String> {
         let path = media_dir.join("spriteModels.txt");
-        let text = match std::fs::read_to_string(&path) {
+        let text = match pz_jobs::kept::read_to_string(&path) {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(e) => return Err(format!("{}: {e}", path.display())),

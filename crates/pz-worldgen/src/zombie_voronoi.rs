@@ -167,9 +167,13 @@ impl ZombieVoronoi {
         rnd: &mut JavaRandom,
         points: &mut Vec<(f64, f64)>,
     ) -> f64 {
+        self.points_around(x.floor() as i32, y.floor() as i32, rnd, points);
+        self.closest_point.get_closest(x, y, points)
+    }
+
+    /// The points of a square of the noise and of the eight around it.
+    fn points_around(&self, gx: i32, gy: i32, rnd: &mut JavaRandom, points: &mut Vec<(f64, f64)>) {
         points.clear();
-        let gx = x.floor() as i32;
-        let gy = y.floor() as i32;
         for dx in -1..=1 {
             let cx = gx.wrapping_add(dx);
             for dy in -1..=1 {
@@ -183,7 +187,6 @@ impl ZombieVoronoi {
                 }
             }
         }
-        self.closest_point.get_closest(x, y, points)
     }
 
     /// `ZombieVoronoi.evaluateCellNoise(cellX, cellY)`: 1024 values indexed
@@ -193,13 +196,24 @@ impl ZombieVoronoi {
             let mut out = vec![0.0; 1024];
             let mut points = Vec::with_capacity((self.number_points as usize) * 9);
             let mut rnd = JavaRandom::new(0);
-            for wx in 0..32 {
-                let sx = (wx + cell_x.wrapping_mul(32)) as f64 / self.scale;
-                for wy in 0..32 {
-                    let sy = (wy + cell_y.wrapping_mul(32)) as f64 / self.scale;
-                    out[(wx + wy * 32) as usize] =
-                        self.evaluate_noise(sx, sy, &mut rnd, &mut points);
+            // `evaluateNoise` at each chunk; those in the same square of the
+            // noise have the same points around, and are done together.
+            let at = |cell: i32| -> [f64; 32] { std::array::from_fn(|w| (w as i32 + cell.wrapping_mul(32)) as f64 / self.scale) };
+            let (xs, ys) = (at(cell_x), at(cell_y));
+            let square = |v: &f64| v.floor() as i32;
+            let mut x0 = 0;
+            for of_x in xs.chunk_by(|a, b| square(a) == square(b)) {
+                let mut y0 = 0;
+                for of_y in ys.chunk_by(|a, b| square(a) == square(b)) {
+                    self.points_around(square(&of_x[0]), square(&of_y[0]), &mut rnd, &mut points);
+                    for (wy, &y) in (y0..).zip(of_y) {
+                        for (wx, &x) in (x0..).zip(of_x) {
+                            out[wx + wy * 32] = self.closest_point.get_closest(x, y, &points);
+                        }
+                    }
+                    y0 += of_y.len();
                 }
+                x0 += of_x.len();
             }
             self.cell_cache.insert((cell_x, cell_y), out);
         }
@@ -258,6 +272,21 @@ pub fn from_lua_globals(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cell_has_the_noise_of_each_of_its_chunks() {
+        for (closest_point, scale) in [(ClosestSelectionType::First, 7.3), (ClosestSelectionType::SecondMinusFirst, 40.0), (ClosestSelectionType::Second, 0.7)] {
+            let entry = ZombieVoronoiEntry { number_points: 3, closest_point, scale, cutoff: 0.5 };
+            let mut v = ZombieVoronoi::new(99, entry, true);
+            let cell = v.evaluate_cell_noise(-3, 41).to_vec();
+            let (mut rnd, mut points) = (JavaRandom::new(0), Vec::new());
+            for (i, noise) in cell.iter().enumerate() {
+                let (wx, wy) = (i as i32 % 32, i as i32 / 32);
+                let one = v.evaluate_noise((wx - 96) as f64 / scale, (wy + 41 * 32) as f64 / scale, &mut rnd, &mut points);
+                assert_eq!(noise.to_bits(), one.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn hash_2d_and_closest_selection_match_build_42_22() {

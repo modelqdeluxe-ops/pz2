@@ -517,7 +517,7 @@ fn failure(e: &pz_network::client::ConnectError) -> String {
 
 fn refusal(why: u8) -> &'static str {
     match why {
-        why::VERSION => "Quien hospeda tiene otra versión de Cuarentena.",
+        why::VERSION => "Quien hospeda tiene otra versión de Majestic Z.",
         why::FULL => "La partida está llena.",
         _ => "Ahora no se puede entrar. Prueba otra vez en un momento.",
     }

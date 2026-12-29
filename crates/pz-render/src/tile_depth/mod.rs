@@ -32,7 +32,7 @@ pub mod texture;
 
 pub use geometry::{TileGeometryManager, TileGeometryProperties};
 pub use assignments::{TileDepthTextureAssignmentManager, TileDepthTextureAssignments};
-pub use manager::{split_tile_name, ModData, TileDepthPreset, TileDepthTextureManager, TileDepthTextures};
+pub use manager::{read_ahead, split_tile_name, ModData, TileDepthPreset, TileDepthTextureManager, TileDepthTextures};
 pub use modifier::{depth_uv1, wall_preset, TileDepthModifier, WallDirection, WallFlags};
 pub use plane::{fit_depth_plane, DepthPlane};
 pub use texture::{depth_bytes, DepthBytes, TileDepthTexture, TilesetDepthTexture, DEPTH_TEXTURE_FLAGS};

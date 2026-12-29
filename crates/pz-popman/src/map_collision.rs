@@ -5,7 +5,7 @@
 //! update/save/stop sequence.
 
 use crate::native::Native;
-use pz_world::map_files::zombie_intensity_for_chunk;
+use pz_world::map_files::zombie_intensities;
 use pz_world::{IsoChunk, IsoGridSquare, IsoMetaGrid, IsoSpriteManager};
 use std::path::PathBuf;
 
@@ -52,14 +52,7 @@ pub fn meta_init(grid: &IsoMetaGrid) -> MetaInit {
                     .info
                     .as_ref()
                     .and_then(|(mf, n)| grid.map_files[*mf].info_headers.get(n));
-                let mut v = vec![0u8; 1024];
-                for wy in 0..32 {
-                    for wx in 0..32 {
-                        let i = zombie_intensity_for_chunk(&grid.map_files, header, wx, wy);
-                        v[(wx + wy * 32) as usize] = i.max(0) as u8;
-                    }
-                }
-                v
+                zombie_intensities(&grid.map_files, header).into_iter().map(|i| i.max(0) as u8).collect()
             });
             cells.push(MetaCellInit {
                 cx,

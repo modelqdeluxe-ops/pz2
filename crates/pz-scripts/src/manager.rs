@@ -747,7 +747,7 @@ impl ScriptManager {
         let path = self.resolve_active_file(filename).ok_or_else(|| {
             ScriptError::new(format!("java.io.FileNotFoundException: {filename} (No such file or directory)"))
         })?;
-        let bytes = std::fs::read(&path).map_err(|e| ScriptError::new(format!("java.io.FileNotFoundException: {e}")))?;
+        let bytes = pz_fs::kept::read(Path::new(&path)).map_err(|e| ScriptError::new(format!("java.io.FileNotFoundException: {e}")))?;
         // BufferedReader.readLine over UTF-8 (malformed input replaced),
         // each line re-terminated with '\n'.
         let text = String::from_utf8_lossy(&bytes);

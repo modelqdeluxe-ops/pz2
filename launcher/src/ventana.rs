@@ -447,7 +447,7 @@ impl Launcher {
 /// Un botón con su icono.
 fn con_icono(b: Stateful<Div>, nombre: &str, tono: Tono, letra: impl Into<SharedString>) -> Stateful<Div> {
     let color = match tono {
-        Tono::Principal => SOBRE_AMARILLO,
+        Tono::Principal => SOBRE_VERDE,
         Tono::Normal => SUAVE,
         Tono::Peligro => 0xffb3a8,
     };
@@ -508,7 +508,7 @@ impl Launcher {
                 .px(px(14.))
                 .cursor_pointer()
                 .border_b_2()
-                .border_color(if aqui { c(AMARILLO) } else { ca(0, 0.) })
+                .border_color(if aqui { c(VERDE) } else { ca(0, 0.) })
                 .hover(|s| s.bg(ca(TINTA, 0.06)))
                 .child(texto(15., FontWeight::SEMIBOLD, if aqui { TINTA } else { SUAVE }).child(nombre))
                 .on_click(cx.listener(move |yo, _, _, cx| {
@@ -566,7 +566,11 @@ impl Launcher {
                     .flex_none()
                     .pl(px(22.))
                     .pr(px(20.))
-                    .child(titular(21.).child("Cuarentena")),
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .child(img("marca.webp").w(px(33.)).h(px(27.)))
+                    .child(img("nombre.webp").w(px(150.)).h(px(10.8))),
             )
             .children(pestanas)
             .child(arrastre)
@@ -696,7 +700,7 @@ impl Launcher {
                     )
                 }
                 None => col
-                    .child(titular(72.).child("Knox County está en cuarentena"))
+                    .child(titular(72.).child("Knox County te espera"))
                     .child(parrafo("Aún no tienes partidas. Crea tu superviviente en el menú del juego, o entra ya con uno al azar."))
                     .child(
                         botones()
@@ -721,6 +725,7 @@ impl Launcher {
             .flex_1()
             .min_h_0()
             .justify_end()
+            .child(div().absolute().top(px(34.)).right(px(48.)).child(img("marca.webp").w(px(230.)).h(px(188.))))
             .child(div().px(px(48.)).pb(px(40.)).child(col))
             .child(self.pie(cx))
             .children(self.novedad(cx))
@@ -757,7 +762,7 @@ impl Launcher {
                 texto(14., FontWeight::NORMAL, TENUE)
                     .min_w_0()
                     .truncate()
-                    .child(ultima.or(juego).unwrap_or_else(|| format!("Cuarentena {}", novedades::version()))),
+                    .child(ultima.or(juego).unwrap_or_else(|| format!("Majestic Z {}", novedades::version()))),
             )
             .on_click(cx.listener(|yo, _, _, cx| {
                 yo.pagina = Pagina::Graficos;
@@ -911,13 +916,13 @@ impl Launcher {
             .overflow_hidden()
             .bg(ca(0x000000, 0.4))
             .border_1()
-            .border_color(if con_foco { c(AMARILLO) } else { ca(TINTA, 0.18) })
+            .border_color(if con_foco { c(VERDE) } else { ca(TINTA, 0.18) })
             .child(
                 texto(15., FontWeight::MEDIUM, if sin_nada { TENUE } else { TINTA })
                     .whitespace_nowrap()
                     .child(if sin_nada { vacio.to_string() } else { escrito }),
             )
-            .when(con_foco, |d| d.child(div().flex_none().w(px(1.5)).h(px(18.)).ml(px(1.)).bg(c(AMARILLO))))
+            .when(con_foco, |d| d.child(div().flex_none().w(px(1.5)).h(px(18.)).ml(px(1.)).bg(c(VERDE))))
             .on_click(cx.listener(move |yo, _, window, cx| {
                 let foco = que(yo).foco.clone();
                 window.focus(&foco, cx);

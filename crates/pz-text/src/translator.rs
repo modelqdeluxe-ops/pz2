@@ -204,7 +204,7 @@ impl LanguageFile {
     }
 
     pub fn read(name: &str, path: &Path) -> Result<LanguageFile, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let text = pz_fs::kept::read_to_string(path).map_err(|e| e.to_string())?;
         let obj = json::parse_object(&text, false).map_err(|e| e.0)?;
         let version = obj.opt_int("version", 1);
         let language_name = obj.opt_string("language_name");
@@ -609,7 +609,7 @@ impl Translator {
             file: file.clone(),
             cause,
         };
-        let content = std::fs::read_to_string(&file).map_err(|e| err(e.to_string()))?;
+        let content = pz_fs::kept::read_to_string(Path::new(&file)).map_err(|e| err(e.to_string()))?;
         if self.env.is_dev && language.name == "EN" && file_name != "Mod" {
             let found: Vec<String> = self
                 .env

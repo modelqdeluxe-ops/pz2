@@ -109,7 +109,7 @@ fn read_lot_directories(path: &str) -> Option<Vec<String>> {
     if !file.exists() {
         return None;
     }
-    let bytes = std::fs::read(&file).ok()?;
+    let bytes = pz_fs::kept::read(&file).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let mut lot_dirs = Vec::new();
     // BufferedReader.readLine: \n, \r or \r\n end a line.

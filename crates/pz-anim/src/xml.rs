@@ -378,7 +378,7 @@ pub fn at_hand(dir: &Path) -> AtHand {
     });
     pz_jobs::for_each(&mut paths, 4, |(path, root)| {
         // One that cannot be read says so when it is asked for.
-        *root = std::fs::read_to_string(&path).ok().and_then(|text| parse(&text).ok());
+        *root = pz_jobs::kept::read_to_string(path).ok().and_then(|text| parse(&text).ok());
     });
     FILES.with(|f| {
         let mut f = f.borrow_mut();
@@ -404,7 +404,7 @@ fn parse_whole(path: &Path) -> Result<Rc<Element>, XmlError> {
         Some(root) => (path.to_path_buf(), root),
         None => {
             let real = resolve_case_insensitive(path).unwrap_or_else(|| path.to_path_buf());
-            let text = std::fs::read_to_string(&real).map_err(|e| XmlError(format!("{}: {e}", real.display())))?;
+            let text = pz_jobs::kept::read_to_string(&real).map_err(|e| XmlError(format!("{}: {e}", real.display())))?;
             (real.clone(), Rc::new(parse(&text).map_err(|e| XmlError(format!("{}: {e}", real.display())))?))
         }
     };

@@ -1,4 +1,4 @@
-//! Cuarentena: el launcher de Project Zomboid con el motor en Rust.
+//! Majestic Z: el launcher de Project Zomboid con el motor en Rust.
 //!
 //! Encuentra el juego en Steam y el motor a su lado, lo arranca con los gráficos elegidos y enseña
 //! las partidas y lo que dice el motor. El juego (mapas, texturas, sonidos, Lua) lo pone la copia del
@@ -30,6 +30,8 @@ macro_rules! recursos {
 
 const ARCHIVOS: &[(&str, &[u8])] = recursos![
     "fondo.jpg",
+    "marca.webp",
+    "nombre.webp",
     "iconos/aviso.svg",
     "iconos/bajar.svg",
     "iconos/carpeta.svg",
@@ -64,7 +66,7 @@ impl AssetSource for Recursos {
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
-        Some("--version") => return println!("cuarentena {}", novedades::version()),
+        Some("--version") => return println!("majestic-z {}", novedades::version()),
         // Para la compilación automática: el motor de al lado es el suyo y responde.
         Some("--comprobar") => {
             let bien = motor::preparar().and_then(|m| {
@@ -111,13 +113,13 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(gpui::size(gpui::px(900.), gpui::px(580.))),
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("Cuarentena".into()),
+                    title: Some("Majestic Z".into()),
                     appears_transparent: true,
                     traffic_light_position: None,
                 }),
                 #[cfg(target_os = "linux")]
                 window_decorations: Some(gpui::WindowDecorations::Client),
-                app_id: Some("cuarentena".into()),
+                app_id: Some("majestic-z".into()),
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| ventana::Launcher::new(window, cx)),

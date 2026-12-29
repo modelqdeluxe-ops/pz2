@@ -200,6 +200,87 @@ impl AnimClip {
         clip
     }
 
+    /// Everything it is, to have it again with [`Self::unpack`] and without
+    /// reading the file of the game, which is text and seven times larger.
+    pub fn pack(&self, out: &mut Vec<u8>) {
+        let num = |out: &mut Vec<u8>, n: usize| out.extend((n as u32).to_le_bytes());
+        let text = |out: &mut Vec<u8>, s: &str| {
+            num(out, s.len());
+            out.extend(s.as_bytes());
+        };
+        text(out, &self.name);
+        out.extend([u8::from(self.is_ragdoll), u8::from(self.keep_last_frame)]);
+        out.extend(self.duration.to_le_bytes());
+        num(out, self.bones.len());
+        for (b, name) in self.bones.iter().zip(&self.bone_names) {
+            num(out, b.len as usize);
+            for v in [b.times, b.positions, b.rotations, b.scales] {
+                num(out, v.first as usize);
+                num(out, v.step as usize);
+            }
+            text(out, name);
+        }
+        for n in [self.times.len(), self.vectors.len(), self.rotations.len()] {
+            num(out, n);
+        }
+        out.extend(self.times.iter().flat_map(|t| t.to_le_bytes()));
+        out.extend(self.vectors.iter().flat_map(|v| [v.x, v.y, v.z]).flat_map(f32::to_le_bytes));
+        out.extend(self.rotations.iter().flat_map(|r| [r.x, r.y, r.z, r.w]).flat_map(f32::to_le_bytes));
+    }
+
+    /// The next one [`Self::pack`] put in `data`. `None` if it is not whole.
+    pub fn unpack(data: &mut &[u8]) -> Option<AnimClip> {
+        fn take<'a>(data: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+            let (a, rest) = data.split_at_checked(n)?;
+            *data = rest;
+            Some(a)
+        }
+        fn num(data: &mut &[u8]) -> Option<u32> {
+            Some(u32::from_le_bytes(take(data, 4)?.try_into().ok()?))
+        }
+        fn text(data: &mut &[u8]) -> Option<String> {
+            let n = num(data)? as usize;
+            String::from_utf8(take(data, n)?.to_vec()).ok()
+        }
+        fn floats<'a, const N: usize>(data: &mut &'a [u8], n: usize) -> Option<impl ExactSizeIterator<Item = [f32; N]> + 'a> {
+            let all = take(data, n.checked_mul(4 * N)?)?;
+            Some(all.chunks_exact(4 * N).map(|c| std::array::from_fn(|i| f32::from_le_bytes([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]))))
+        }
+        let name = text(data)?;
+        let flags = take(data, 2)?;
+        let duration = f32::from_bits(num(data)?);
+        let n = num(data)? as usize;
+        let (mut bones, mut bone_names) = (Vec::with_capacity(n.min(1 << 10)), Vec::with_capacity(n.min(1 << 10)));
+        for _ in 0..n {
+            let len = num(data)?;
+            let mut value = || Some(Values { first: num(data)?, step: num(data)? });
+            let [times, positions, rotations, scales] = [value()?, value()?, value()?, value()?];
+            bones.push(BoneKeys { len, times, positions, rotations, scales });
+            bone_names.push(text(data)?.into());
+        }
+        let [times, vectors, rotations] = [num(data)? as usize, num(data)? as usize, num(data)? as usize];
+        let clip = AnimClip {
+            name,
+            is_ragdoll: flags[0] != 0,
+            keep_last_frame: flags[1] != 0,
+            duration,
+            bones,
+            bone_names,
+            times: floats::<1>(data, times)?.map(|[t]| t).collect(),
+            vectors: floats::<3>(data, vectors)?.map(Vector3f::from_array).collect(),
+            rotations: floats::<4>(data, rotations)?.map(|[x, y, z, w]| Quaternion { x, y, z, w }).collect(),
+            ragdoll_simulation_active: Cell::new(false),
+        };
+        let inside = |v: Values, len: u32, of: usize| len == 0 || v.at(len as usize - 1) < of;
+        let whole = clip.bones.iter().all(|b| {
+            inside(b.times, b.len, clip.times.len())
+                && inside(b.positions, b.len, clip.vectors.len())
+                && inside(b.scales, b.len, clip.vectors.len())
+                && inside(b.rotations, b.len, clip.rotations.len())
+        });
+        whole.then_some(clip)
+    }
+
     /// `isRagdollSimulationActive`.
     pub fn is_ragdoll_simulation_active(&self) -> bool {
         self.ragdoll_simulation_active.get()

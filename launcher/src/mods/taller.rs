@@ -28,7 +28,7 @@ fn sin_tildes(preferida: PathBuf, nombre: &str) -> PathBuf {
         return preferida;
     }
     match std::env::var_os("ProgramData").filter(|_| cfg!(windows)) {
-        Some(comun) => PathBuf::from(comun).join("Cuarentena").join(nombre),
+        Some(comun) => PathBuf::from(comun).join("MajesticZ").join(nombre),
         None => preferida,
     }
 }
@@ -122,7 +122,7 @@ fn preparar(carpeta: &Path) -> Result<PathBuf, String> {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(30))
-        .user_agent("cuarentena-launcher")
+        .user_agent("majestic-z-launcher")
         .build()
         .get(&format!("https://steamcdn-a.akamaihd.net/client/installer/{archivo}"))
         .call()
@@ -384,7 +384,7 @@ pub fn con_version_nueva() -> Vec<u64> {
     let leido = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(20))
-        .user_agent("cuarentena-launcher")
+        .user_agent("majestic-z-launcher")
         .build()
         .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
         .send_form(&campos)

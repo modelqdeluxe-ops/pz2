@@ -129,7 +129,7 @@ fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.to_string())
 }
 
-fn line(r: &mut BufferedRandomAccessFile) -> io::Result<String> {
+fn line<R: io::Read + io::Seek>(r: &mut BufferedRandomAccessFile<R>) -> io::Result<String> {
     r.get_next_line()?
         .ok_or_else(|| bad("NullPointerException: missing string"))
 }
@@ -138,7 +138,7 @@ impl PzbyHeader {
     /// `loadHeader(fileName)`. Each room draws `Rand.Next(2)` for its
     /// `lightsActive`, as the original does.
     pub fn load(path: &Path, rand: &mut dyn GameRand) -> io::Result<PzbyHeader> {
-        let mut r = BufferedRandomAccessFile::open(path, 4096)?;
+        let mut r = BufferedRandomAccessFile::new(io::Cursor::new(pz_fs::kept::read(path)?), 4096)?;
         let magic = [r.read()?, r.read()?, r.read()?, r.read()?];
         if magic != [80, 90, 66, 89] {
             return Err(bad("unrecognized file format"));
@@ -255,7 +255,7 @@ impl PzbyHeader {
 
     /// `loadChunk(header, chunkX, chunkY)`.
     pub fn load_chunk(&self, chunk_x: i32, chunk_y: i32) -> io::Result<PzbyChunk> {
-        let mut r = BufferedRandomAccessFile::open(&self.path, 4096)?;
+        let mut r = BufferedRandomAccessFile::new(io::Cursor::new(pz_fs::kept::read(&self.path)?), 4096)?;
         let index = chunk_y * self.width + chunk_x;
         r.seek(
             self.chunk_table_position

@@ -1,4 +1,4 @@
-"""Junta las licencias de todo lo que va dentro de Cuarentena.exe (motor y launcher).
+"""Junta las licencias de todo lo que va dentro de MajesticZ.exe (motor y launcher).
 Uso: python launcher/herramientas/licencias.py salida.txt [plataforma]"""
 import json
 import os
@@ -35,7 +35,7 @@ def textos(carpeta):
 
 
 todos = {(p["name"], p["version"]): p
-         for p in paquetes(RAIZ / "Cargo.toml", "pz-client") + paquetes(RAIZ / "launcher/Cargo.toml", "cuarentena")}
+         for p in paquetes(RAIZ / "Cargo.toml", "pz-client") + paquetes(RAIZ / "launcher/Cargo.toml", "majestic-z")}
 de_quien, sin_texto = {}, []
 for (nombre, version), p in sorted(todos.items()):
     carpeta = Path(p["manifest_path"]).parent
@@ -47,7 +47,7 @@ for (nombre, version), p in sorted(todos.items()):
     for t in encontrados:
         de_quien.setdefault(t, []).append(quien)
 
-partes = ["Cuarentena\n\n" + (RAIZ / "LICENSE").read_text("utf-8").strip(),
+partes = ["Majestic Z\n\n" + (RAIZ / "LICENSE").read_text("utf-8").strip(),
           "Letras Barlow y Barlow Condensed\n\n" + (RAIZ / "launcher/assets/fuentes/OFL.txt").read_text("utf-8").strip()]
 partes += ["\n".join(quienes) + "\n\n" + t for t, quienes in sorted(de_quien.items(), key=lambda x: x[1][0].lower())]
 if sin_texto:
@@ -55,7 +55,7 @@ if sin_texto:
 if os.environ.get("DLSS_SDK"):
     # La DLL de NVIDIA va dentro del programa, pero no es software libre: su licencia es la de NVIDIA.
     partes.append("NVIDIA DLSS (nvngx_dlss.dll y nvsdk_ngx)\n\nEs de NVIDIA Corporation y no está bajo la licencia MIT de este proyecto. "
-                  "Solo puede usarse dentro de Cuarentena, en equipos con una tarjeta de NVIDIA, y no se puede extraer ni repartir aparte.\n\n"
+                  "Solo puede usarse dentro de Majestic Z, en equipos con una tarjeta de NVIDIA, y no se puede extraer ni repartir aparte.\n\n"
                   + Path(os.environ["DLSS_SDK"], "LICENSE.txt").read_text("utf-8", "replace").strip()
                   + "\n\n" + (RAIZ / "launcher/assets/dlss-avisos.txt").read_text("utf-8").strip())
 Path(sys.argv[1]).write_text(("\n\n" + "=" * 78 + "\n\n").join(partes) + "\n", "utf-8")

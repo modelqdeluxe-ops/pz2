@@ -101,7 +101,7 @@ pub(super) fn read(object: &IsoObjectRef) -> LuaResult<Option<Rc<Machine>>> {
         match read_craft(saved, wetness.get(i).copied().unwrap_or(0.0), &mut seen) {
             Ok(craft) => crafts.push(Rc::new(craft)),
             // It is lost, but not the rack nor the rest.
-            Err(e) => eprintln!("Cuarentena: lo que se secaba no se puede leer: {e}"),
+            Err(e) => eprintln!("Majestic Z: lo que se secaba no se puede leer: {e}"),
         }
     }
     let owner = Rc::downgrade(object);

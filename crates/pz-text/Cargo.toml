@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 pz-script-parser.workspace = true
 pz-render.workspace = true
+pz-fs.workspace = true

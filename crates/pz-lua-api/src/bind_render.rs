@@ -136,7 +136,7 @@ pub fn install_texture_capture(fs: Rc<RefCell<GameFs>>) {
 /// a texture go to the card and are gone.
 pub fn read_image(path: &str) -> Option<pz_render::ImageData> {
     let file = FS.with(|fs| fs.try_borrow().ok()?.as_ref()?.try_borrow().ok()?.resolve(path).map(|p| p.to_path_buf()))?;
-    let input = std::io::BufReader::new(std::fs::File::open(file).ok()?);
+    let input = std::io::Cursor::new(pz_jobs::kept::read(&file).ok()?);
     pz_render::ImageData::from_png(input, false).map_err(|e| eprintln!("{path}: {e}")).ok()
 }
 fn get<R>(c: &NativeCall<'_>, f: impl FnOnce(&Texture) -> R) -> pz_kahlua::LuaResult<R> {

@@ -7,7 +7,6 @@
 //! threads too ([`crate::page`]), and whoever needs one first waits for it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
 use std::io::BufReader;
 use std::rc::{Rc, Weak};
 
@@ -614,7 +613,7 @@ impl TextureManager {
             Some(&id) => id,
             None => {
                 let file = fs.resolve(path).map(|p| p.to_path_buf());
-                let open = || File::open(file.as_ref().ok_or(std::io::ErrorKind::NotFound)?).map(BufReader::new);
+                let open = || pz_jobs::kept::read(file.as_ref().ok_or(std::io::ErrorKind::NotFound)?).map(|b| BufReader::new(std::io::Cursor::new(b)));
                 self.load_page(path, open, false, flags)
             }
         };

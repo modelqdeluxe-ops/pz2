@@ -156,7 +156,7 @@ pub(crate) fn construct(thread: &mut Thread) -> LuaResult<Shared> {
                 ..Default::default()
             });
             for what in &scan.problems {
-                (thread.log)(&format!("Cuarentena: opción de partida sin entender: {what}"));
+                (thread.log)(&format!("Majestic Z: opción de partida sin entender: {what}"));
             }
             env.defs = Some(scan.options);
         }
@@ -175,7 +175,7 @@ pub(crate) fn construct(thread: &mut Thread) -> LuaResult<Shared> {
     if let Some(Value::Table(preset)) = &preset {
         let added = opts.borrow_mut().complete_from(preset, &values_of_enum);
         if !added.is_empty() {
-            (thread.log)(&format!("Cuarentena: opciones de partida leídas del ajuste Apocalypse: {}", added.join(", ")));
+            (thread.log)(&format!("Majestic Z: opciones de partida leídas del ajuste Apocalypse: {}", added.join(", ")));
         }
         opts.borrow_mut().apply_table(preset);
     }
