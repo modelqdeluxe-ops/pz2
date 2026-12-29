@@ -99,7 +99,7 @@ fn window_lighting_does_not_read_an_unneeded_sprite_body() {
 }
 
 #[test]
-fn runtime_sprite_draws_use_its_own_fields_and_archive_ids_require_a_body() {
+fn runtime_sprite_draws_use_its_own_fields_and_archive_ids_draw_nothing() {
     let manager = Rc::new(RefCell::new(sprites()));
     let mut retired = RetiredComponents::new();
     let sprite = native(&manager, &mut retired);
@@ -123,22 +123,12 @@ fn runtime_sprite_draws_use_its_own_fields_and_archive_ids_require_a_body() {
         square.objects[0].borrow().sprite.native_slot().unwrap(),
         &sprite
     ));
-    square.objects[0].borrow_mut().sprite = ObjectSprite::ArchiveUnmanaged(20_000_000);
-    assert!(matches!(
-        pz_world_render::render_square(&w, &square, &mut cache, &mut NoTextures),
-        Err(RuntimeHostError::Unsupported {
-            operation: "archive unmanaged sprite render body",
-            ..
-        })
-    ));
-    square.objects[0].borrow_mut().sprite = ObjectSprite::None;
-    assert!(
-        pz_world_render::render_square(&w, &square, &mut cache, &mut NoTextures)
-            .unwrap()
-            .objects[0]
-            .sprite
-            .is_none()
-    );
+    // One that nothing is known of does not take the rest of the square along.
+    for none in [ObjectSprite::ArchiveUnmanaged(20_000_000), ObjectSprite::None] {
+        square.objects[0].borrow_mut().sprite = none;
+        let rendered = pz_world_render::render_square(&w, &square, &mut cache, &mut NoTextures).unwrap();
+        assert!(rendered.objects[0].sprite.is_none());
+    }
 }
 
 #[test]

@@ -34,6 +34,7 @@ impl Fixture {
         pz_kahlua::stdlib::install(&mut thread, None).unwrap();
         crate::bind_java_util::register(&mut thread);
         super::super::register(&mut thread);
+        crate::bind_sprites::register(&mut thread);
         crate::bind_iso_enums::register_with(
             &mut thread,
             &crate::bind_iso_enums::IsoClassData {
@@ -41,6 +42,11 @@ impl Fixture {
                     class: "java/util/ArrayList".into(),
                     args: Vec::new(),
                 }),
+                flag_types: ["open", "solid"]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| crate::bind_iso_enums::EnumConstant { name: name.to_string(), args: vec![i as i64] })
+                    .collect(),
                 ..Default::default()
             },
         );
@@ -242,12 +248,12 @@ fn what_lua_changes_of_a_square_the_square_has() {
     fixture.run(
         r#"
         local mine = a:getProperties()
-        check(not mine:has('authored'))
-        mine:set('authored', 'yes')
-        check(mine:has('authored') and a:getProperties():has('authored'))
-        check(not b:getProperties():has('authored'))
-        a:getProperties():unset('authored')
-        check(not a:getProperties():has('authored'))
+        check(not mine:has(IsoFlagType.solid))
+        mine:set(IsoFlagType.solid)
+        check(mine:has(IsoFlagType.solid) and a:getProperties():has(IsoFlagType.solid))
+        check(not b:getProperties():has(IsoFlagType.solid))
+        a:getProperties():unset(IsoFlagType.solid)
+        check(not a:getProperties():has(IsoFlagType.solid))
     "#,
     );
 }

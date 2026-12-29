@@ -245,7 +245,7 @@ impl IsoMetaGrid {
     }
 
     /// `getCellOrCreate(gridX, gridY)`.
-    pub(crate) fn get_cell_or_create(&mut self, gx: i32, gy: i32) -> &mut IsoMetaCell {
+    pub fn get_cell_or_create(&mut self, gx: i32, gy: i32) -> &mut IsoMetaCell {
         let (wx, wy) = (self.min_x + gx, self.min_y + gy);
         self.cell_slot(gx, gy)
             .get_or_insert_with(|| Box::new(IsoMetaCell::new(wx, wy)))

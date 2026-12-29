@@ -767,7 +767,8 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
         c.chunks = Some(vec![None; 1024]);
         let (x, y) = (c.x, c.y);
         // checkAnimalZonesGenerated: the trails are there before anybody is
-        // put on them.
+        // put on them, also where nobody drew the map.
+        cx.meta.get_cell_or_create(x - cx.meta.min_x, y - cx.meta.min_y);
         if cx.meta.check_animal_zones_generated(x, y) {
             cx.host.gen_animals_path(cx.meta, x, y);
             self.cell_mut(cell).added_junctions = false;

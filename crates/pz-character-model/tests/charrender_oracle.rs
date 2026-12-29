@@ -248,7 +248,7 @@ fn matches_charrender_oracle() {
                 );
                 // The quad's corners and per-corner depths as submitted.
                 let q = floats(&lines[i + 3][2..]);
-                let pz_render::DrawCmd::ProjectedDepthQuad { pos, uv, color, .. } = s.quad(&mc0)
+                let pz_render::DrawCmd::ProjectedDepthQuad { pos, uv, color, .. } = s.clone().quad(&mc0)
                 else {
                     panic!()
                 };

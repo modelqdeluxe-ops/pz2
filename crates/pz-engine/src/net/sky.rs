@@ -171,6 +171,7 @@ pub(super) const SKY: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[cfg(test)]
 mod tests {
+    use super::super::wire::Wire;
     use super::*;
 
     fn game_time() -> GameTime {

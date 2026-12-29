@@ -804,8 +804,8 @@ fn vehicles_that_are_not_in_the_world_yet_are_written() {
     let p = PlayerPos::moved(87.0, 84.0, 88.0, 84.0);
     s.update(&[Some(p)], Serve::UntilIdle, &mut cell, &mut f.ctx());
     let ev = short(&s.take_events());
-    // Read, and not given its script yet.
-    assert!(ev.contains(&"VU 9,10 [4] []".to_string()), "{ev:?}");
+    // Read, and not given its script yet: whoever keeps the cars gets it.
+    assert!(ev.contains(&"VM 9,10 [4] []".to_string()), "{ev:?}");
     assert_eq!(f.saved_mark(9, 10), Some(100));
     let after = db_rows(f.vehicles.as_mut().unwrap());
     assert_eq!((after.len(), after[0].0), (before.len(), before[0].0));

@@ -752,6 +752,7 @@ fn looks_full(t: &mut Thread, object: &Value) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::wire::Wire;
     use super::*;
 
     fn told(ours: &[u64], theirs: &[u64]) -> String {
