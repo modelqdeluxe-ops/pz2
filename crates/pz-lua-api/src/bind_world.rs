@@ -2755,6 +2755,9 @@ mod tests {
         );
         assert_eq!(lua_world::take_spawn_origins(), vec![(1, 2, 3, 4)]);
         assert!(lua_world::take_spawn_origins().is_empty());
+        run(&mut t, "setPlayerMouse(nil)");
+        assert!(lua_world::take_newcomer());
+        assert!(!lua_world::take_newcomer());
         assert_eq!(lua_world::shared_water_flow().borrow().zones.len(), 1);
         assert!(crate::bind_core::shared_core().borrow().is_tutorial().unwrap());
         with_world(|w| {

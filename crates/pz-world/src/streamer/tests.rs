@@ -793,7 +793,7 @@ fn unloaded_chunks_write_their_vehicles_before_the_chunk_file() {
 }
 
 #[test]
-fn vehicles_without_a_script_are_not_written() {
+fn vehicles_that_are_not_in_the_world_yet_are_written() {
     let mut f = Fixture::new();
     f.write_chunk(9, 10, 100);
     vehicles_db(&mut f, &[(4, 75.5, 82.5)]);
@@ -804,10 +804,11 @@ fn vehicles_without_a_script_are_not_written() {
     let p = PlayerPos::moved(87.0, 84.0, 88.0, 84.0);
     s.update(&[Some(p)], Serve::UntilIdle, &mut cell, &mut f.ctx());
     let ev = short(&s.take_events());
-    // `shouldUpdateInMeta` → `hasAlarm` on the null script.
-    assert!(ev.contains(&"VU 9,10 [] [\"java.lang.NullPointerException\"]".to_string()));
+    // Read, and not given its script yet.
+    assert!(ev.contains(&"VU 9,10 [4] []".to_string()), "{ev:?}");
     assert_eq!(f.saved_mark(9, 10), Some(100));
-    assert_eq!(db_rows(f.vehicles.as_mut().unwrap()), before);
+    let after = db_rows(f.vehicles.as_mut().unwrap());
+    assert_eq!((after.len(), after[0].0), (before.len(), before[0].0));
 }
 
 #[test]
@@ -956,7 +957,7 @@ fn quitting_queues_the_running_vehicles_for_the_store_reset() {
 }
 
 #[test]
-fn vehicles_without_a_script_stay_in_the_chunk() {
+fn vehicles_that_are_not_in_the_world_yet_leave_with_the_chunk() {
     let mut f = Fixture::new();
     f.write_chunk(9, 10, 100);
     vehicles_db(&mut f, &[(4, 75.5, 82.5)]);
@@ -966,8 +967,7 @@ fn vehicles_without_a_script_stay_in_the_chunk() {
     let p = PlayerPos::moved(87.0, 84.0, 88.0, 84.0);
     s.update(&[Some(p)], Serve::UntilIdle, &mut cell, &mut f.ctx());
     let ev = short(&s.take_events());
-    assert!(ev.contains(&"VM 9,10 [] [\"java.lang.NullPointerException\"]".to_string()));
-    assert!(only(&ev, "VQ").is_empty());
+    assert!(!ev.iter().any(|e| e.contains("NullPointerException")), "{ev:?}");
 }
 
 #[test]

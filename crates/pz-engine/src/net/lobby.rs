@@ -220,8 +220,14 @@ pub(crate) fn opens(lua: &mut LuaManager) {
     }
 }
 
+/// A chunk given as a string is read letter by letter as ASCII: the rest of
+/// the letters, all of them inside strings, go as `\ddd`.
+fn plain(source: &str) -> String {
+    source.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\{:03}", u32::from(c)) }).collect()
+}
+
 fn run(lua: &mut LuaManager, source: &str, args: &[Value]) -> Result<(), String> {
-    let f = pz_kahlua::stdlib::load_string(source, Some("cuarentena"), lua.thread.globals().clone()).map_err(|e| e.to_string())?;
+    let f = pz_kahlua::stdlib::load_string(&plain(source), Some("cuarentena"), lua.thread.globals().clone()).map_err(|e| e.to_string())?;
     lua.thread.pcall_ex(&f, args).map(|_| ()).map_err(|(_, _, e)| e.to_string())
 }
 
@@ -298,5 +304,14 @@ mod tests {
         let w = Written { address: "10.0.0.4".into(), password: "a = b".into(), name: "Ana".into(), port: 17000 };
         assert_eq!(Written::read(&w.text()), w);
         assert_eq!(Written::read("port=nada"), Written::default());
+    }
+
+    #[test]
+    fn the_menu_keeps_its_accents() {
+        assert!(MENU.chars().all(|c| u32::from(c) < 256));
+        let mut lua = pz_kahlua::Thread::new(pz_kahlua::TableRef::new());
+        let source = "return 'Contraseña, ¿dirección?'";
+        let f = pz_kahlua::stdlib::load_string(&plain(source), Some("t"), lua.globals().clone()).unwrap();
+        assert_eq!(lua.pcall_ex(&f, &[]).map_err(|_| ()).unwrap()[0].to_string(), "Contraseña, ¿dirección?");
     }
 }

@@ -815,7 +815,7 @@ impl StatesEngine for EngineStates<'_> {
 
 /// The local players' current squares, for [`EngineStates::movers`].
 fn player_squares() -> Vec<(i32, i32, i32)> {
-    local_players()
+    crate::net::people::everyone()
         .iter()
         .flatten()
         .filter_map(|p| p.try_borrow().ok().and_then(|c| c.path.current_square))
@@ -1370,9 +1370,11 @@ impl IsoWorld {
     /// living players, the items and the objects.
     fn update_cell_things(&mut self, lua: &mut LuaManager, sim: &FrameSim, alive: &[usize]) {
         let others = self.others_positions();
+        // The dead see no more of the map; who comes after them does.
+        let newcomer = self.newcomer_at().is_some();
         self.with_stream(|s, cell, ctx| {
             for n in 0..s.num_players() {
-                if alive.contains(&n) || others[n].is_some() {
+                if alive.contains(&n) || others[n].is_some() || n == 0 && newcomer {
                     s.chunk_map_update(n, cell, ctx);
                 }
             }
@@ -1739,6 +1741,14 @@ impl IsoWorld {
         let sm = pz_lua_api::bind_registry::shared_script_manager();
         let chars = shared_characters();
         let player_sim = sim.player_context();
+        for (who, events) in pz_lua_api::bind_character_sim::take_left() {
+            for e in events {
+                pz_characters::character::SimContext::event(sim, e);
+            }
+            // A zombie or an animal is named in what happened to it.
+            let player = who.try_borrow().is_ok_and(|c| c.is_player());
+            self.fire_sim_events(lua, player.then_some(&who), sim);
+        }
         if self.sprites.is_some() {
             self.share_out_turns(sim);
             self.look_around(sim.multiplier);

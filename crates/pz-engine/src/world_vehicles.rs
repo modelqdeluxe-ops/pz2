@@ -1661,7 +1661,7 @@ impl WorldVehicles {
                 continue;
             };
             let target = z.vars.target.and_then(|id| {
-                let p = local_players().into_iter().flatten().find(|p| p.try_borrow().is_ok_and(|p| p.id == id))?;
+                let p = crate::net::people::everyone().into_iter().flatten().find(|p| p.try_borrow().is_ok_and(|p| p.id == id))?;
                 let p = p.try_borrow().ok()?;
                 Some(SurroundTarget { x: p.vars.x, y: p.vars.y, seat: p.path.vehicle.map_or(-1, |_| p.path.vehicle_seat) })
             });

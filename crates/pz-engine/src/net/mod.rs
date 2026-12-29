@@ -139,6 +139,15 @@ pub fn close() {
     drop(old);
 }
 
+/// A game is about to open: whoever joined somebody and then opened a game of
+/// their own is not a guest any more.
+pub(crate) fn opens_a_game(save_dir: &std::path::Path) {
+    if with_guest(|g| !g.is_of(save_dir)) == Some(true) {
+        println!("Es otra partida: se deja la del otro ordenador");
+        close();
+    }
+}
+
 /// The game has begun: it opens to others if it was started for that.
 pub(crate) fn game_begins() {
     let Some(Plan::Host { port, password, name }) = plan() else { return };

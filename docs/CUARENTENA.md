@@ -534,6 +534,47 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
+## El juego entero y con amigos (versión 21)
+
+Lo que falló en la 19, y qué era:
+
+- **El sonido salía roto.** Los sonidos de cuatro y seis canales se leían como si fueran de dos, y la suma de muchos pasaba
+  del máximo y se recortaba. Ahora se pliegan bien a dos y un limitador que mira 5 ms por delante la contiene.
+- **Velocidades.** El personaje y los zombis andan, corren y esprintan lo mismo que en el juego original, también los
+  zombis lejanos, que dan menos pasos pero más largos.
+- **El HUD desaparecía y los clics no llegaban.** Un fallo de una función de Lua dejaba la interfaz a medias. Ahora cada
+  fallo se queda en la parte del fotograma donde ocurre (`crate::guard`).
+- **Casas que se veían mal al cargar**, el clic derecho del inventario que movía la cámara, la niebla a cuadros y los
+  iconos de muebles y botellas.
+- **La vista** es la del juego: el cono, y los personajes que aparecen y se van poco a poco.
+
+Lo que faltaba del juego y ya está: el botín con sus reglas, las cosas que cambian solas (comida, calor, secado),
+los líquidos, las trampas y las bombas, los cadáveres que se arrastran y se guardan, los maniquíes vestidos, los animales
+vivos con sus granjas, los secaderos y el cuero, la pesca con sus bancos, las escaleras de mano, forzar puertas, los
+choques de los coches, los golpes y tiros a coches, puertas, ventanas y árboles, y las historias al azar de casas,
+carreteras y claros. Tras morir se puede seguir en el mismo mundo con otro personaje, y al cambiar de mods, de idioma o
+de tamaño de letra el programa se cierra y se vuelve a abrir solo donde estaba.
+
+**Jugar con amigos** (hasta cuatro) está en [MULTIJUGADOR.md](MULTIJUGADOR.md).
+
+### Lo que no es exactamente como el original
+
+Se sabe y se ha dejado así:
+
+- Un zombi lejano que da un paso largo suena una vez. Cuando el equipo no da abasto, los más lejanos dejan de dibujarse,
+  como hace el original, y nunca los que están a menos de 8 casillas.
+- La comida se mira una vez por minuto del juego. Los cadáveres se repasan una vez por minuto. El sitio de los
+  peces se recalcula una vez por minuto o cuando cambia el mapa.
+- Las historias se cuentan de una en una, una parte por fotograma, y las casas quemadas se queman poco a poco mientras
+  están lejos. Un coche de una historia que no cabe se queda fuera.
+- Los edificios sin luz se oscurecen un fotograma después de abrirse a la vista.
+- El jukebox y la luz de una cocina usan dibujos cercanos a los suyos.
+- Una explosión no mueve los cuerpos con física. Un objeto lanzado rebota en lo que cierra el paso y en lo macizo.
+- La suciedad y la salud de un gallinero cambian lo que cabe esperar por hora, sin azar.
+- La sangre de una pared guarda las últimas 32 manchas.
+- `GameTime.getHoursSurvived` siempre responde 0.
+- Los guardados de versiones hasta la 19 se abren; las piezas de los coches que guardaron se hacen de nuevo.
+
 ### Probarlo sin el juego
 
 El servidor dedicado oficial de Project Zomboid se baja gratis y trae los mapas, los guiones y el Lua, pero no el arte ni
@@ -550,6 +591,11 @@ el tamaño correcto. No es bonito, pero se juega entero.
 - El sonido real no se puede oír así: faltan los bancos. Sus reglas se prueban con bancos inventados (`pz-audio`).
   `PZ_SOUND_TRACE=archivo.txt` escribe qué sonaría: qué evento empieza, a qué distancia, con qué parámetros y cuándo para
   (`pz-sound/src/trace_backend.rs`).
+  `PZ_SOUND_WAV=archivo.wav` graba lo que suena de verdad: lleva sonidos del juego, así que no se sube a ningún sitio.
+- `PZ_NET_TRACE=1` escribe lo que cruza entre dos copias que juegan juntas. Con `--host` en una y `--join 127.0.0.1` en la
+  otra, cada una con su `--cache-dir`, se prueba el multijugador en un solo equipo.
+- Para mirar el camino de OpenGL 4.0 (el de la Intel HD 2500) en Linux: `VK_ICD_FILENAMES=/nada.json`,
+  `VK_DRIVER_FILES=/nada.json`, `MESA_GL_VERSION_OVERRIDE=4.0` y `MESA_GLSL_VERSION_OVERRIDE=400`.
 - En `PZ_HEADLESS_INPUT`, cada línea es un fotograma y una acción: `40 mouse 640 100`, `60 button 1 down`, `90 57 down`
   (una tecla por su número), `208 wheel -1` o `300 png x.png`.
 
@@ -594,9 +640,7 @@ launcher solo, que al abrirse ofrece bajar el motor.
 1. **Jugarlo en Windows con el juego instalado** y mandar `registros\ultimo.log` entero: el arte y el sonido de verdad solo
    están ahí.
 2. Arreglar lo que salga, empezando por lo que impida jugar.
-3. Arrastrar cadáveres, trampas y bombas, los secaderos (se construyen, pero no secan), los maniquíes vestidos, las
-   revistas a mano que ayudan con una receta de un nivel más y las funciones que apunte `stand_ins.rs`.
-4. El multijugador, las escaleras de mano de la 42.23, las historias al azar, los refugios, el editor de escenas y las
-   herramientas de depuración.
+3. El editor de escenas y las herramientas de depuración del juego, los roles de administrador y la ventana de
+   intercambio entre jugadores.
 
 El equipo de referencia es uno de 4 núcleos y 4 hilos, 16 GB de DDR3 y gráficos integrados: ahí tiene que ir fluido.

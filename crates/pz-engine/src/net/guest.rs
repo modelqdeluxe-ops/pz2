@@ -82,12 +82,17 @@ fn is_inside(name: &str) -> bool {
 }
 
 impl Guest {
-    /// Starts to join the game at `address`, with a port or without.
-    /// `saves` is the folder `Saves` of this computer.
+    /// Whether its game is the one of this folder.
+    pub fn is_of(&self, save_dir: &Path) -> bool {
+        self.folder.file_name() == save_dir.file_name()
+    }
+
     pub(super) fn name(&self) -> &str {
         &self.name
     }
 
+    /// Starts to join the game at `address`, with a port or without.
+    /// `saves` is the folder `Saves` of this computer.
     pub fn join(address: &str, password: &str, name: String, saves: PathBuf) -> Result<Self, String> {
         let address = address.trim();
         let with_port = if address.contains(':') { address.to_string() } else { format!("{address}:{PORT}") };

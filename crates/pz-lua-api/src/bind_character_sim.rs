@@ -151,6 +151,7 @@ type EventSink = Rc<dyn Fn(&mut Thread, &str, &[Value])>;
 thread_local! {
     static CONTEXT: RefCell<Rc<dyn SimContext>> = RefCell::new(Rc::new(DefaultSimContext));
     static SINK: RefCell<Option<EventSink>> = const { RefCell::new(None) };
+    static LEFT: RefCell<Vec<(LuaGameCharacterRef, Vec<SimEvent>)>> = const { RefCell::new(Vec::new()) };
     static HANDLES: RefCell<HashMap<(Handle, usize, usize), Value>> = RefCell::new(HashMap::new());
     static COLORS: RefCell<HashMap<usize, (Rc<Color>, Value)>> = RefCell::new(HashMap::new());
     static FLOOR: RefCell<Option<FloorWorldRef>> = const { RefCell::new(None) };
@@ -165,6 +166,7 @@ pub(crate) fn reset_session_handles() {
     crate::zombies_at_hand::clear();
     COLORS.with(|c| c.borrow_mut().clear());
     SINK.with(|s| *s.borrow_mut() = None);
+    drop(take_left());
     CONTEXT.with(|c| *c.borrow_mut() = Rc::new(DefaultSimContext));
     drop(retired_floor);
 }
@@ -670,6 +672,7 @@ fn with_ctx_result<R, E>(
     let r = f(thread, &ctx);
     let events = ctx.events.into_inner();
     let sink = SINK.with(|s| s.borrow().clone());
+    let mut left = Vec::new();
     for e in events {
         if let Value::Object(o) = chr {
             if let Some(actor) = o.as_any().downcast_ref::<CharacterObject>() {
@@ -719,7 +722,10 @@ fn with_ctx_result<R, E>(
             // pockets, then the events with it.
             SimEvent::Killed { victim, .. } => {
                 let zombie = chr_from_value(chr).filter(|z| z.try_borrow().is_ok_and(|z| z.is_zombie() && z.id == victim));
-                let Some(zombie) = zombie else { continue };
+                let Some(zombie) = zombie else {
+                    left.push(e);
+                    continue;
+                };
                 crate::zombie_inventory::do_zombie_inventory(thread, &mut zombie.borrow_mut()).map_err(java_error)?;
                 sink(thread, "OnZombieDead", std::slice::from_ref(chr));
                 ("OnCharacterDeath", vec![chr.clone()])
@@ -727,11 +733,29 @@ fn with_ctx_result<R, E>(
             SimEvent::ItemFall(item) => {
                 ("onItemFall", vec![crate::bind_items::item_value(&item)])
             }
-            _ => continue,
+            other => {
+                left.push(other);
+                continue;
+            }
         };
         sink(thread, name, &args);
     }
+    if let (false, Some(who)) = (left.is_empty(), chr_from_value(chr)) {
+        LEFT.with(|l| {
+            let mut l = l.borrow_mut();
+            // Nobody takes them without a world.
+            if l.len() < 10_000 {
+                l.push((who, left));
+            }
+        });
+    }
     r.map_err(convert)
+}
+
+/// What scripts did to characters that the owner of the world answers for
+/// (blood, clothes that fall, a death), since the last call.
+pub fn take_left() -> Vec<(LuaGameCharacterRef, Vec<SimEvent>)> {
+    LEFT.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }
 
 /// Runs `f` with the installed context and the shared `ClimateManager`,
@@ -3979,6 +4003,12 @@ pub(crate) mod tests {
             "#,
         )
         .unwrap();
+        // What the engine is to do about it (the window after a death).
+        let left = take_left();
+        assert!(left.iter().all(|(who, _)| Rc::ptr_eq(who, &chr)));
+        let deaths = left.iter().flat_map(|(_, e)| e).filter(|e| matches!(e, SimEvent::PlayerDeath { .. })).count();
+        assert_eq!(deaths, 1);
+        assert!(take_left().is_empty());
         assert!(chr
             .borrow()
             .state

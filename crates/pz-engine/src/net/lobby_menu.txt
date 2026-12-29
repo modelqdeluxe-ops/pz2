@@ -101,7 +101,7 @@ function R:lineas()
             if d.joining > 0 then
                 return {string.format(t("Trayendo la partida: %d %%", "Fetching the game: %d %%"), math.floor(d.joining * 100))}
             end
-            return {t("Llamando a quien hospeda…", "Calling the host…")}
+            return {t("Llamando a quien hospeda...", "Calling the host...")}
         end
         if d.ended then return {d.ended}, true end
         return {t("Cada uno necesita su propia copia del juego y esta misma versión.", "Everybody needs their own copy of the game and this same version.")}

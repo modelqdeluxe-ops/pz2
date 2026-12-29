@@ -826,6 +826,7 @@ impl IsoWorld {
     /// the loader (`unexpectedError`).
     pub fn init(&mut self, lua: &mut LuaManager) -> Result<(), String> {
         pz_lua_api::lua_zombies::install_dresser(crate::zombie_dress::dress_as_told);
+        crate::net::opens_a_game(&self.save_dir);
         self.horde = crate::zombie_turns::HordeTime::of_a_game();
         self.farm_globals = Some(lua.thread.globals().clone());
         // Server-system registration loads gos_*.bin from this actual world.
