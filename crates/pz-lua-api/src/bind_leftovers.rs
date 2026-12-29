@@ -186,6 +186,11 @@ fn places(t: &mut Thread) {
                 }
             }
             out.extend(crate::zombies_at_hand::all());
+            if method.is_some() {
+                let animals = crate::live_animals::current().map(|live| live.list()).unwrap_or_default();
+                out.extend(animals.iter().map(crate::bind_character_sim::character_value));
+                pz_vehicles::manager::with_cell_vehicles(|all| out.extend(all.iter().map(|v| pz_vehicles::lua::vehicle_value(v))));
+            }
             Ok(c.push(list_value(out)))
         });
     }

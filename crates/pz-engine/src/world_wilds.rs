@@ -1,7 +1,11 @@
 //! What there is where nobody drew the map: the kind of the woods, which is
 //! what searching the ground goes by, and the trails of the wild animals.
 
+use std::collections::HashSet;
+
 use pz_lua_api::bind_world::with_world;
+use pz_world::{IsoMetaGrid, IsoSpriteManager};
+use pz_worldgen::WorldGenHook;
 
 use crate::iso_world::IsoWorld;
 
@@ -39,13 +43,22 @@ impl IsoWorld {
     /// animals are of.
     pub(crate) fn trails_of(&mut self, wx: i32, wy: i32) {
         let (x, y) = (wx.div_euclid(32), wy.div_euclid(32));
-        self.woods_of(x, y);
         if crate::net::is_guest() {
+            self.woods_of(x, y);
             return;
         }
-        let chance = pz_lua_api::bind_sandbox::current_int("AnimalPathChance").unwrap_or(4);
-        let (Some(w), Some(sprites)) = (self.world_gen.as_ref(), self.sprites.as_ref()) else { return };
+        let IsoWorld { wilds, world_gen, sprites, .. } = self;
+        let (Some(w), Some(sprites)) = (world_gen.as_ref(), sprites.as_ref()) else { return };
         let sprites = sprites.borrow();
-        with_world(|world| world.meta_grid.as_mut().map(|meta| w.gen.gen_animals_path(meta, &sprites, chance, x, y)));
+        with_world(|world| world.meta_grid.as_mut().map(|meta| lay_trails(w, wilds, meta, &sprites, (x, y))));
     }
+}
+
+/// The trails of a cell, through its woods.
+pub(crate) fn lay_trails(w: &WorldGenHook, wilds: &mut HashSet<(i32, i32)>, meta: &mut IsoMetaGrid, sprites: &IsoSpriteManager, (x, y): (i32, i32)) {
+    if wilds.insert((x, y)) {
+        w.gen.gen_foraging(meta, x, y);
+    }
+    let chance = pz_lua_api::bind_sandbox::current_int("AnimalPathChance").unwrap_or(4);
+    w.gen.gen_animals_path(meta, sprites, chance, x, y);
 }

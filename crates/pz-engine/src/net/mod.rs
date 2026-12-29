@@ -114,13 +114,6 @@ pub(crate) fn with_guest<R>(f: impl FnOnce(&mut guest::Guest) -> R) -> Option<R>
     })
 }
 
-pub(crate) fn with_host<R>(f: impl FnOnce(&mut host::Host) -> R) -> Option<R> {
-    ROLE.with(|r| match r.try_borrow_mut().ok()?.as_mut() {
-        Some(Role::Host(h)) => Some(f(h)),
-        _ => None,
-    })
-}
-
 pub fn set_guest(guest: guest::Guest) {
     pz_lua_api::shared_world::set_guest(true);
     ROLE.with(|r| *r.borrow_mut() = Some(Role::Guest(guest)));

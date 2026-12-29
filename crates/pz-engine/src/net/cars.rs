@@ -9,7 +9,6 @@ use pz_inventory::shared::ContainerRef;
 use pz_lua_api::bind_vehicles::seats::{seated_character, SeatedCharacter};
 use pz_lua_api::{bind_players, LuaManager};
 use pz_vehicles::elsewhere::{Motion, Pedals};
-use pz_vehicles::vehicle::VehicleCharacter;
 use pz_vehicles::{cell_link, manager, PartRef, VehicleRef};
 use pz_world::chunk::CHUNK_WIDTH;
 use pz_world::save::{vehicle as saved, WORLD_VERSION};

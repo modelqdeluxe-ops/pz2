@@ -114,6 +114,9 @@ pub trait PopulationHost<A> {
     /// `Core.getInstance().isNoSave()`.
     fn no_save(&self) -> bool;
 
+    /// `ZoneGenerator.genAnimalsPath` for the cell at `(x, y)`.
+    fn gen_animals_path(&mut self, _meta: &mut IsoMetaGrid, _x: i32, _y: i32) {}
+
     /// `AnimalManagerMain.fromWorker(animals)`: put each herd's animals
     /// into the world.
     fn from_worker(&mut self, meta: &IsoMetaGrid, animals: Vec<VirtualAnimal<A>>);
@@ -763,9 +766,13 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
         c.loaded = true;
         c.chunks = Some(vec![None; 1024]);
         let (x, y) = (c.x, c.y);
-        // checkAnimalZonesGenerated: ZoneGenerator.genAnimalsPath runs when
-        // the cell first loads (TODO(worldgen): genAnimalsPath).
-        let _ = cx.meta.check_animal_zones_generated(x, y);
+        // checkAnimalZonesGenerated: the trails are there before anybody is
+        // put on them.
+        if cx.meta.check_animal_zones_generated(x, y) {
+            cx.host.gen_animals_path(cx.meta, x, y);
+            self.cell_mut(cell).added_junctions = false;
+            self.create_junctions(cell, cx.meta);
+        }
         let loaded = self.load_cell_file(cell, cx);
         self.cell_mut(cell).file_loaded = loaded;
         if !loaded {

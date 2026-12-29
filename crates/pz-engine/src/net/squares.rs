@@ -21,7 +21,7 @@ use pz_world::{IsoObjectRef, ObjectSlot};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::marks::{self, Ids};
-use super::wire::{wire_struct, Bytes, Wire};
+use super::wire::{wire_struct, Bytes};
 use crate::iso_world::IsoWorld;
 
 type At = (i32, i32, i32);

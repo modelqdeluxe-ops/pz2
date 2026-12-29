@@ -73,6 +73,9 @@ pub(super) struct Herds<'a> {
     pub files: Option<&'a pz_jobs::files::Files>,
     pub save_dir: &'a Path,
     pub no_save: bool,
+    /// What lays the trails, and the cells whose woods are made.
+    pub world_gen: Option<&'a pz_worldgen::WorldGenHook>,
+    pub wilds: &'a mut std::collections::HashSet<(i32, i32)>,
     pub rand: crate::iso_world::StandardRand,
     /// The herds that come to life, with the zone they were on.
     pub arrived: Vec<(VirtualAnimal<PopAnimal>, Option<(i64, i64)>)>,
@@ -218,6 +221,11 @@ impl PopulationHost<PopAnimal> for Herds<'_> {
 
     fn no_save(&self) -> bool {
         self.no_save
+    }
+    fn gen_animals_path(&mut self, meta: &mut IsoMetaGrid, x: i32, y: i32) {
+        if let Some(w) = self.world_gen {
+            crate::world_wilds::lay_trails(w, self.wilds, meta, self.sprites, (x, y));
+        }
     }
 
     fn from_worker(&mut self, meta: &IsoMetaGrid, herds: Vec<VirtualAnimal<PopAnimal>>) {

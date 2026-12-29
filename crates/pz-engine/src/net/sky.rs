@@ -4,7 +4,7 @@
 use pz_core::game_time::GameTime;
 use pz_core::weather::color::ClimateColorInfo;
 
-use super::wire::{wire_struct, Wire};
+use super::wire::wire_struct;
 
 thread_local! {
     static FAR: std::cell::RefCell<Vec<(String, (f32, f32))>> = const { std::cell::RefCell::new(Vec::new()) };

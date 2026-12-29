@@ -140,7 +140,7 @@ pub(crate) fn opens(lua: &mut LuaManager) {
     global(thread, "cuarentenaRed", |c| {
         let t = TableRef::new();
         let w = written();
-        let mut text = |key: &str, value: &str| t.set_str(key, Value::str(value));
+        let text = |key: &str, value: &str| t.set_str(key, Value::str(value));
         text("address", &w.address);
         text("password", &w.password);
         text("name", &w.name);

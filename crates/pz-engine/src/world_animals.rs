@@ -118,7 +118,7 @@ impl IsoWorld {
         sim: &FrameSim,
         f: impl FnOnce(&mut AnimalPopulation<PopAnimal>, &mut PopCx<'_, PopAnimal>) -> R,
     ) -> Option<R> {
-        let IsoWorld { animals, sprites, save_tables, items, files, save_dir, .. } = self;
+        let IsoWorld { animals, sprites, save_tables, items, files, save_dir, world_gen, wilds, .. } = self;
         let (Some(wa), Some(sprites), Some(tables)) = (animals.as_mut(), sprites.as_ref(), save_tables.as_ref()) else {
             return None;
         };
@@ -134,6 +134,8 @@ impl IsoWorld {
             files: files.as_deref(),
             save_dir,
             no_save: wa.no_save,
+            world_gen: world_gen.as_ref(),
+            wilds,
             rand: crate::iso_world::StandardRand,
             arrived: Vec::new(),
         };

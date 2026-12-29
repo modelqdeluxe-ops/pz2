@@ -57,6 +57,8 @@ struct Host {
     next_id: i32,
     age: f64,
     hour: i32,
+    /// The trail of the cell, until it is asked for.
+    trail: Option<Zone>,
 }
 
 impl Host {
@@ -68,6 +70,7 @@ impl Host {
             next_id: 1,
             age: 10.0,
             hour: 12,
+            trail: None,
         }
     }
 }
@@ -128,6 +131,12 @@ impl PopulationHost<Beast> for Host {
     }
     fn no_save(&self) -> bool {
         false
+    }
+    fn gen_animals_path(&mut self, meta: &mut IsoMetaGrid, x: i32, y: i32) {
+        assert_eq!((x, y), (0, 0));
+        if let Some(trail) = self.trail.take() {
+            meta.register_animal_zone_def(trail);
+        }
     }
     fn from_worker(&mut self, _meta: &IsoMetaGrid, animals: Vec<VirtualAnimal<Beast>>) {
         self.to_world.extend(animals);
@@ -350,4 +359,19 @@ fn null_and_existing_empty_junction_fields_have_distinct_query_outcomes() {
     let ZoneKind::Animal(data)=&mut meta.zone_mut(zone).kind else {panic!("actual animal zone")};
     data.junctions=Some(Vec::new());
     assert!(zone::junctions_between(&meta,zone,0.0,0.5).unwrap().is_empty());
+}
+
+/// A cell nobody was in yet gets its trails, and then who walks them.
+#[test]
+fn the_trails_are_laid_before_the_animals_are_put_on_them() {
+    let mut meta = IsoMetaGrid::with_bounds(0, 0, 0, 0);
+    let defs = defs();
+    let mut host = Host::new();
+    host.trail = Some(path(&[20, 20, 200, 20, 200, 200], "Follow", Some("deer")));
+    let mut pop = AnimalPopulation::<Beast>::default();
+    let mut cx = PopCx { meta: &mut meta, defs: &defs, host: &mut host };
+    pop.init(false, false, &mut cx);
+    pop.add_chunk_to_world(30, 30, true, &mut cx).unwrap();
+    pop.add_chunk_to_world(29, 30, true, &mut cx).unwrap();
+    assert_eq!(pop.animals.len(), 1);
 }

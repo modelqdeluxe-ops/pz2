@@ -17,16 +17,6 @@ fn yes(t: &mut Thread, obj: &Value, name: &str) -> LuaResult<bool> {
     Ok(call_or(t, obj, name, &[], Value::Bool(false))?.truthy())
 }
 
-/// `method` as another method of the same object answers.
-fn same(b: &ClassBuilder, method: &str, other: &'static str) {
-    b.method(method, move |c| {
-        let args: Vec<Value> = (1..c.nargs()).map(|i| c.arg(i)).collect();
-        let this = c.arg(0);
-        let v = call_or(c.thread, &this, other, &args, Value::Nil)?;
-        Ok(c.push(v))
-    });
-}
-
 /// A Lua array or a Java list, as values.
 fn elements(v: &Value) -> Vec<Value> {
     match v {

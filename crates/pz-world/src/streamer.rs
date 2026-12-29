@@ -1494,13 +1494,14 @@ impl ChunkStreamer {
     }
 
     fn publish_hand_off(&mut self, wx: i32, wy: i32, ctx: &mut StreamCtx<'_>) {
-        self.events.push(StreamEvent::HandedOff { wx, wy });
         // `doLoadGridsquare`, after `loadInMainThread`:
-        // `metaCell.checkAnimalZonesGenerated(wx, wy)`.
+        // `metaCell.checkAnimalZonesGenerated(wx, wy)`. Told first: whoever
+        // hears of the chunk puts the animals of its cell on the trails.
         let (cx, cy) = (fastfloor(wx as f32 / 32.0), fastfloor(wy as f32 / 32.0));
         if ctx.meta.check_animal_zones_generated(cx, cy) {
             self.events.push(StreamEvent::GenAnimalsPath { wx, wy });
         }
+        self.events.push(StreamEvent::HandedOff { wx, wy });
     }
 
     /// `IsoChunkMap.update()` (`updateInternal`) for one player: hand off

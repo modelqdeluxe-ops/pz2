@@ -27,9 +27,6 @@ const TOUCHING: f32 = 0.01;
 /// The widest of all, an animal.
 const WIDEST: f32 = 1.5;
 
-/// Those of [`InCrowd::square`] for one that is on none.
-const NOWHERE: (i32, i32, i32) = (i32::MIN, i32::MIN, i32::MIN);
-
 /// A character as those around it see it. Only the ones that take up room
 /// (`isSolidForSeparate`) are one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -412,7 +409,6 @@ impl<I: 'static> GameCharacter<I> {
             D::N | D::NE | D::NW => dx > 0.0,
             D::E => dy > 0.0,
             D::W => dy < 0.0,
-            _ => true,
         };
         if left { "left" } else { "right" }
     }

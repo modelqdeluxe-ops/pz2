@@ -27,6 +27,7 @@ use pz_iso_render::Camera;
 use pz_render::DrawCmd;
 use super::animals::BodyModel;
 use pz_scripts::objects::items::ItemBodyLocation;
+#[cfg(test)]
 use pz_scripts::objects::models::{AnimationsMesh, ModelScript};
 use pz_scripts::registry::ResourceLocation;
 use pz_scripts::ScriptManager;

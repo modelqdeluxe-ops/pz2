@@ -221,7 +221,7 @@ impl ZombieGroups {
         if apart(at, leader) < (near * near) as f32 || rules.survived < GRACE || self.orders < 1.0 {
             return;
         }
-        let mut beside = |v: f32| (v + if near > 0 { sim.rand_next_range(-near, near) } else { 0 } as f32).floor() as i32;
+        let beside = |v: f32| (v + if near > 0 { sim.rand_next_range(-near, near) } else { 0 } as f32).floor() as i32;
         let (x, y) = (beside(leader.0), beside(leader.1));
         if x >= 0 && y >= 0 && rules.meta.is_none_or(|m| m.is_valid_chunk(x / 8, y / 8)) {
             z.zombie.rally = Some(Rally::To(x, y, leader.2));
