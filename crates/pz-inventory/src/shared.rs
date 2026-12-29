@@ -408,6 +408,20 @@ pub type ItemObserver = fn(&ItemRef);
 
 thread_local! {
     static ITEM_OBSERVER: Cell<Option<ItemObserver>> = const { Cell::new(None) };
+    static ITEM_READER: Cell<Option<ItemObserver>> = const { Cell::new(None) };
+}
+
+/// The same for an item that is only looked at, some thousands of times a
+/// frame: what it holds has not changed.
+pub fn install_item_reader(reader: Option<ItemObserver>) -> Option<ItemObserver> {
+    ITEM_READER.with(|slot| slot.replace(reader))
+}
+
+fn see_item(item: &ItemRef) {
+    match ITEM_READER.with(Cell::get) {
+        Some(reader) => reader(item),
+        None => observe_item(item),
+    }
 }
 
 pub fn install_item_observer(observer: Option<ItemObserver>) -> Option<ItemObserver> {
@@ -636,7 +650,7 @@ pub fn try_container_of(
         .try_borrow()
         .map(|body| body.container_slot().cloned())
         .map_err(|_| RuntimeHostError::Borrowed("item container getter"));
-    observe_item(item);
+    see_item(item);
     result
 }
 /// Legacy synchronous wrapper with an explicit unborrowed item precondition.

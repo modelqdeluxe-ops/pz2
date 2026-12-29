@@ -1820,7 +1820,7 @@ fn register_weapon(thread: &mut Thread) {
                 let own = item.weapon_data().map_or(0.0, |w| if longest { w.max_sight_range } else { w.min_sight_range });
                 return Ok(c.push(f64::from(own)));
             };
-            let sm = shared_script_manager();
+            let sm = crate::bind_registry::shared_script_manager();
             let stats = pz_characters::character::firearm::FirearmStats::of(&sm, &item.borrow());
             let chars = crate::bind_characters::shared_characters();
             let (aimer, chars) = (aimer.borrow(), chars.borrow());

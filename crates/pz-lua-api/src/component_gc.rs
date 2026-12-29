@@ -1282,6 +1282,12 @@ pub fn register_world_userdata(
 pub fn observe_item(item: &ItemRef) {
     let _ = register_item(item);
 }
+/// Only looked at: once is enough.
+fn see_item(item: &ItemRef) {
+    if !walked("item", item) {
+        observe_item(item);
+    }
+}
 pub fn observe_container(container: &ContainerRef) {
     let _ = register_container(container);
 }
@@ -1304,6 +1310,7 @@ pub fn observe_object(object: &IsoObjectRef, native_class: &'static str) {
 pub fn install_observers() {
     install_designation_observer();
     pz_inventory::shared::install_item_observer(Some(observe_item));
+    pz_inventory::shared::install_item_reader(Some(see_item));
     pz_inventory::shared::install_container_observer(Some(observe_container));
     pz_characters::character::save::install_saved_inventory_observer(Some(observe_saved_inventory));
     pz_world::object_slot::install_object_observer(Some(observe_object));

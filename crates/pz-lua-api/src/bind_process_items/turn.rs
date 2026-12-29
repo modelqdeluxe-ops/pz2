@@ -23,6 +23,8 @@ pub(super) const COOKS: f32 = 1.6;
 const KEEPS: i32 = 1_000_000_000;
 /// How long food goes between two looks at its heat.
 const LOOK: f32 = 10.0;
+/// And when it is as warm as what is around it.
+const SETTLED: f32 = 60.0;
 
 /// What becomes of the item in the list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,13 +159,17 @@ impl Turn {
             Some(c) => self.heat_of(t, &c)?.0,
             None => 1.0,
         };
-        self.with_food(item, |f| {
+        let settled = self.with_food(item, |f| {
             // A cold egg will not hatch.
             if f.fertilized && f.heat < 0.5 {
                 f.fertilized = false;
             }
             f.heat = towards(f.heat, around, since);
+            (f.heat - around).abs() < 0.001
         });
+        if settled == Some(true) && around < COOKS {
+            item.borrow_mut().clock.wait = SETTLED;
+        }
         Ok(())
     }
 
