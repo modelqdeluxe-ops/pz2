@@ -743,6 +743,20 @@ fn character_id(chr: &dyn PathMover) -> i32 {
 
 /// How many ask who is in their way before everybody is put in order.
 const FEW_ASK: u32 = 4;
+/// The same when it is enough to know where they were a few frames ago.
+const FEW_ASK_NEARLY: u32 = 64;
+
+/// With this many characters, what the animals make of all of them is not
+/// asked again at each frame.
+const HORDE: usize = 1000;
+/// How many times the zombies counted for the animals will do.
+const COUNT_LASTS: u8 = 30;
+
+thread_local! {
+    /// The zombies on a level that a horde had the last time, and how many
+    /// frames ago.
+    static COUNTED: std::cell::RefCell<Vec<(f32, i32, u8)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 thread_local! {
     /// The memory of the last [`Crowd`].
@@ -805,6 +819,8 @@ pub struct StatesWorldAdapter<'a> {
     parked: std::cell::OnceCell<Vec<vehicles::ParkedVehicle>>,
     /// How many zombies the animals at a height have on their floor.
     zombies_on_level: Vec<(f32, i32)>,
+    /// See [`Self::near_enough`].
+    nearly: bool,
 }
 
 /// The characters a `pathToCharacter` goal is looked up in: the list the
@@ -846,6 +862,15 @@ impl<'a> StatesWorldAdapter<'a> {
         self.people = Some(people::People::of::<I>());
         self.index = None;
         self
+    }
+
+    /// For the few animals among a horde: `characters_near` may go by where
+    /// each one was a few frames ago.
+    pub fn near_enough(&mut self) {
+        self.nearly = true;
+        if let Some(index) = &mut self.index {
+            index.near_enough();
+        }
     }
 
     /// Lets the states find paths through `host` (`PathFindBehavior2`'s
@@ -911,7 +936,14 @@ impl<'a> StatesWorldAdapter<'a> {
     /// The list with its index, made on the first question.
     fn character_index<I: 'static>(&mut self) -> Option<(&mut CharacterList<I>, &mut CharacterIndex)> {
         let list: &mut CharacterList<I> = self.characters.as_deref_mut()?.downcast_mut()?;
-        let index = self.index.get_or_insert_with(|| CharacterIndex::new(list));
+        let nearly = self.nearly;
+        let index = self.index.get_or_insert_with(|| {
+            let mut index = CharacterIndex::new(list);
+            if nearly {
+                index.near_enough();
+            }
+            index
+        });
         Some((list, index))
     }
 
@@ -943,6 +975,7 @@ impl<'a> StatesWorldAdapter<'a> {
             bits_tables: std::cell::OnceCell::new(),
             parked: Default::default(),
             zombies_on_level: Vec::new(),
+            nearly: false,
         }
     }
 
@@ -1362,7 +1395,7 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
             }
             // For a few it is less to go through the places of all than to
             // put them in order.
-            if self.crowd_asked <= FEW_ASK {
+            if self.crowd_asked <= if self.nearly { FEW_ASK_NEARLY } else { FEW_ASK } {
                 if watchers.iter().any(|(x, y)| (me.x - x).abs() + (me.y - y).abs() < separate::WATCHED) {
                     let near = StateWorld::<I>::characters_near(self, me.x, me.y, me.z, separate::widest_reach(me, reach));
                     out.extend(near.into_iter().filter_map(|id| find(id)?.in_crowd()));
@@ -1716,7 +1749,25 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
             return *count;
         }
         let list = self.characters.as_deref().and_then(|c| c.downcast_ref::<CharacterList<I>>());
-        let count = list.map_or(0, |l| l.iter().filter(|c| c.counts_for_animals(z)).count() as i32);
+        let count = || list.map_or(0, |l| l.iter().filter(|c| c.counts_for_animals(z)).count() as i32);
+        let count = if self.nearly && list.is_some_and(|l| l.len() >= HORDE) {
+            COUNTED.with(|counted| {
+                let mut counted = counted.borrow_mut();
+                if let Some((_, had, age)) = counted.iter_mut().find(|(at, _, age)| *at == z && *age < COUNT_LASTS) {
+                    *age += 1;
+                    return *had;
+                }
+                counted.retain(|(at, ..)| *at != z);
+                if counted.len() >= 8 {
+                    counted.clear();
+                }
+                let count = count();
+                counted.push((z, count, 0));
+                count
+            })
+        } else {
+            count()
+        };
         self.zombies_on_level.push((z, count));
         count
     }

@@ -146,6 +146,7 @@ impl IsoWorld {
                 pathfind.as_mut(),
                 None,
                 |w| {
+                    w.near_enough();
                     pz_lua_api::bind_states::with_state_registry(|registry| {
                         let chars = chars.borrow();
                         let mut errors = Vec::new();
@@ -244,6 +245,7 @@ impl IsoWorld {
                 Some(zombies),
                 pathfind.as_mut(),
                 |w| {
+                    w.near_enough();
                     let chars = chars.borrow();
                     for &id in &lent.2 {
                         let Some(mut a) = StateWorld::<LuaItem>::take_character(w, id) else { continue };
@@ -331,6 +333,7 @@ impl IsoWorld {
                 Some(zombies),
                 pathfind.as_mut(),
                 |w| {
+                    w.near_enough();
                     let chars = chars.borrow();
                     for (id, events) in &happened {
                         let Some(mut a) = StateWorld::<LuaItem>::take_character(w, *id) else { continue };
@@ -380,6 +383,7 @@ impl IsoWorld {
                 Some(zombies),
                 pathfind.as_mut(),
                 |w| {
+                    w.near_enough();
                     let chars = chars.borrow();
                     let mut cx = StateCx::new(&sm, &chars, sim, w);
                     p.borrow_mut().on_animal_attack(&attack, &mut cx);

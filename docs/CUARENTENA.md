@@ -604,6 +604,8 @@ Se sabe y se ha dejado así:
 - Los edificios sin luz se oscurecen un fotograma después de abrirse a la vista.
 - Lo que brilla y los relojes se repasan por turnos: unas ocho veces por segundo en pantalla, menos fuera de ella. Un
   surtidor vacío sigue iluminado mientras haya corriente.
+- Entre más de mil zombis, los animales se guían por dónde estaba cada uno hace unos cuatro fotogramas, y los cuentan dos
+  veces por segundo.
 - Una casa que deja de verse se apaga de golpe, sin el fundido del original.
 - El jukebox y la luz de una cocina usan dibujos cercanos a los suyos.
 - Una explosión no mueve los cuerpos con física. Un objeto lanzado rebota en lo que cierra el paso y en lo macizo.

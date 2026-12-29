@@ -19,6 +19,50 @@ struct Positions {
     xy: Vec<(f32, f32)>,
     stale: Vec<usize>,
     is_stale: Vec<bool>,
+    /// How many of the first slots are of who the list has there now.
+    good: usize,
+    /// How many indexes have gone by them since they were read.
+    age: u8,
+}
+
+impl Positions {
+    /// How many indexes, a couple of them each frame, can go by the same
+    /// positions when nearly is enough ([`CharacterIndex::near_enough`]).
+    const OLD: u8 = 8;
+    /// How many more than those it has are worth reading apart.
+    const FEW: usize = 512;
+
+    /// The places of everybody in `list`, as they are now.
+    fn read<I: 'static>(&mut self, list: &[Box<GameCharacter<I>>]) {
+        let mut spots = LAST.with(|l| std::mem::take(&mut l.borrow_mut().2));
+        Spot::all(list, &mut spots);
+        self.xy.clear();
+        self.xy.extend(spots.iter().map(|s| (s.x, s.y)));
+        self.stale.clear();
+        self.is_stale.clear();
+        self.is_stale.resize(spots.len(), false);
+        self.age = 0;
+        LAST.with(|l| l.borrow_mut().2 = spots);
+    }
+
+    /// Goes on with those of the last index, which are about right, and
+    /// reads the ones of who came later. Whether it could.
+    fn go_on<I: 'static>(&mut self, list: &[Box<GameCharacter<I>>]) -> bool {
+        let good = self.good.min(self.xy.len()).min(list.len());
+        if self.age >= Self::OLD || list.len() - good > Self::FEW {
+            return false;
+        }
+        self.xy.truncate(good);
+        self.xy.extend(list[good..].iter().map(|c| (c.vars.x, c.vars.y)));
+        self.stale.retain(|i| *i < good);
+        self.is_stale.clear();
+        self.is_stale.resize(list.len(), false);
+        for i in &self.stale {
+            self.is_stale[*i] = true;
+        }
+        self.age += 1;
+        true
+    }
 }
 
 /// The slot of each id. They are given in order, so nearly everybody has a
@@ -107,6 +151,8 @@ pub(crate) struct CharacterIndex {
     players: Vec<i32>,
     /// Once somebody asks who is near.
     positions: RefCell<Option<Positions>>,
+    /// Where each one was a few frames ago will do.
+    nearly: bool,
 }
 
 thread_local! {
@@ -131,13 +177,15 @@ fn place<I: 'static>(c: &GameCharacter<I>) -> usize {
 }
 
 impl Table {
-    /// Brings it in step with `list`.
-    fn follow<I: 'static>(&mut self, list: &[Box<GameCharacter<I>>]) {
+    /// Brings it in step with `list`. How many of the first slots have who
+    /// they had.
+    fn follow<I: 'static>(&mut self, list: &[Box<GameCharacter<I>>]) -> usize {
         self.asked = false;
         let sure = list.len().saturating_sub(TAIL);
         let same = self.places.iter().zip(&list[..sure]).take_while(|(p, c)| **p == place(c)).count();
         if self.ambiguous || same < list.len() / 2 || same < self.places.len() / 2 {
-            return self.ask(list);
+            self.ask(list);
+            return if self.ambiguous { 0 } else { same };
         }
         let (ids, places) = (self.ids.split_off(same), self.places.split_off(same));
         for (id, i) in ids.iter().zip(same..) {
@@ -160,12 +208,14 @@ impl Table {
             self.ids.push(id);
             self.places.push(at);
             if self.by_id.insert(id, i).is_some() {
-                return self.ask(list);
+                self.ask(list);
+                return same;
             }
         }
         if self.by_id.len != list.len() {
             self.ask(list);
         }
+        same
     }
 
     /// Asks everybody.
@@ -204,7 +254,8 @@ impl Drop for CharacterIndex {
         let _ = LAST.try_with(|l| {
             let mut l = l.borrow_mut();
             l.0 = table;
-            if let Some(p) = positions {
+            if let Some(mut p) = positions {
+                p.good = if self.out.is_empty() { p.xy.len() } else { 0 };
                 l.1 = p;
             }
         });
@@ -214,11 +265,22 @@ impl Drop for CharacterIndex {
 impl CharacterIndex {
     pub(crate) fn new<I: 'static>(list: &[Box<GameCharacter<I>>]) -> Self {
         let mut table = LAST.with(|l| std::mem::take(&mut l.borrow_mut().0));
-        table.follow(list);
+        let same = table.follow(list);
+        LAST.with(|l| {
+            let good = &mut l.borrow_mut().1.good;
+            *good = same.min(*good);
+        });
         // Only the lent ones are players: the last of the list.
         let from = if table.asked { 0 } else { list.len().saturating_sub(TAIL) };
         let players = pz_jobs::boxes(&list[from..], GameCharacter::<I>::WHERE).filter(|c| c.is_player()).map(|c| c.id).collect();
-        CharacterIndex { table: RefCell::new(table), out: Vec::new(), players, positions: RefCell::new(None) }
+        CharacterIndex { table: RefCell::new(table), out: Vec::new(), players, positions: RefCell::new(None), nearly: false }
+    }
+
+    /// From now on [`Self::near`] may go by where each one was a few frames
+    /// ago: with a horde, to read where they all are now costs more than
+    /// what a few have to ask.
+    pub(crate) fn near_enough(&mut self) {
+        self.nearly = true;
     }
 
     /// `list.iter().position(|c| c.id == id)`.
@@ -328,31 +390,29 @@ impl CharacterIndex {
     /// The ids within `radius` of `(x, y)`, in list order.
     pub(crate) fn near<I: 'static>(&self, list: &[Box<GameCharacter<I>>], x: f32, y: f32, radius: f32) -> Vec<i32> {
         if self.positions.borrow().is_none() {
-            let (mut p, mut spots) = LAST.with(|l| {
-                let mut l = l.borrow_mut();
-                (std::mem::take(&mut l.1), std::mem::take(&mut l.2))
-            });
-            Spot::all(list, &mut spots);
-            p.xy.clear();
-            p.xy.extend(spots.iter().map(|s| (s.x, s.y)));
-            p.stale.clear();
-            p.is_stale.clear();
-            p.is_stale.resize(spots.len(), false);
-            LAST.with(|l| l.borrow_mut().2 = spots);
+            let mut p = LAST.with(|l| std::mem::take(&mut l.borrow_mut().1));
+            if !(self.nearly && p.go_on(list)) {
+                p.read(list);
+            }
             *self.positions.borrow_mut() = Some(p);
         }
         self.refresh(list, None);
         let r2 = radius * radius;
-        self.positions
-            .borrow()
-            .iter()
-            .flat_map(|p| p.xy.iter().zip(list))
-            .filter(|((cx, cy), _)| {
-                let (dx, dy) = (cx - x, cy - y);
-                dx * dx + dy * dy <= r2
-            })
-            .map(|(_, c)| c.id)
-            .collect()
+        let is_near = |(cx, cy): &(f32, f32)| {
+            let (dx, dy) = (cx - x, cy - y);
+            dx * dx + dy * dy <= r2
+        };
+        let mut found = Vec::new();
+        let positions = self.positions.borrow();
+        let xy = positions.as_ref().map_or(&[][..], |p| &p.xy);
+        // Nearly always there is nobody in a whole bunch of them.
+        const BUNCH: usize = 32;
+        for (bunch, who) in xy.chunks(BUNCH).zip(list.chunks(BUNCH)) {
+            if bunch.iter().fold(false, |any, at| any | is_near(at)) {
+                found.extend(bunch.iter().zip(who).filter(|(at, _)| is_near(at)).map(|(_, c)| c.id));
+            }
+        }
+        found
     }
 }
 
@@ -399,6 +459,48 @@ mod tests {
         }
         let near: Vec<i32> = list.iter().filter(|c| c.vars.x.hypot(c.vars.y) <= 9.0).map(|c| c.id).collect();
         assert_eq!(index.near(list, 0.0, 0.0, 9.0), near);
+    }
+
+    /// An index that only needs to know nearly goes by the positions of the
+    /// one before, but never takes one character for another.
+    #[test]
+    fn nearly_is_a_few_indexes_old_and_no_more() {
+        let sm = pz_scripts::ScriptManager::default();
+        let zombie = |id: i32| {
+            let mut c = Box::new(Chr::new(&sm, CharacterKind::Zombie));
+            (c.id, c.vars.x) = (id, id as f32 * 10.0);
+            c
+        };
+        let nearly = |list: &[Box<Chr>]| {
+            let mut index = CharacterIndex::new(list);
+            index.near_enough();
+            index
+        };
+        let mut list: Vec<Box<Chr>> = (0..100).map(zombie).collect();
+        assert_eq!(CharacterIndex::new(&list).near(&list, 50.0, 0.0, 1.0), [5]);
+        // Somebody moved with no index looking: it is seen a little later.
+        list[5].vars.x = 500.5;
+        let seen: Vec<bool> = (0..12).map(|_| nearly(&list).near(&list, 50.0, 0.0, 1.0).is_empty()).collect();
+        assert_eq!(seen.iter().position(|s| *s), Some(Positions::OLD.into()));
+        assert!(seen[Positions::OLD as usize..].iter().all(|s| *s));
+        // Who moves through the index, at once.
+        let mut index = nearly(&list);
+        assert_eq!(index.near(&list, 60.0, 0.0, 1.0), [6]);
+        index.lent(6);
+        list[6].vars.x = 700.0;
+        drop(index);
+        assert_eq!(nearly(&list).near(&list, 700.0, 0.0, 1.0), [6, 70]);
+        // One dies and everybody after it is in another slot.
+        list.remove(3);
+        assert_eq!(nearly(&list).near(&list, 400.0, 0.0, 1.0), [40]);
+        // Somebody new.
+        list.push(zombie(200));
+        assert_eq!(nearly(&list).near(&list, 2000.0, 0.0, 1.0), [200]);
+        assert_eq!(nearly(&list).near(&list, 990.0, 0.0, 1.0), [99]);
+        // Exactly is exactly.
+        list[30].vars.x = 3000.0;
+        let id = list[30].id;
+        assert_eq!(CharacterIndex::new(&list).near(&list, 3000.0, 0.0, 1.0), [id]);
     }
 
     /// The table left by the last index serves the next one whatever became
