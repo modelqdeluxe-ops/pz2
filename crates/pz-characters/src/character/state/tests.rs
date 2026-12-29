@@ -329,5 +329,7 @@ fn player_ai_states_follow_the_action_group() {
     assert!(c.vars.block_movement && c.vars.block_turning);
     c.initialize_player_states(&mut reg, true);
     assert!(c.try_get_ai_state("knockeddown").is_none());
-    assert_eq!(c.try_get_ai_state("melee").map(|s| s.name()), Some("SwipeStatePlayer"));
+    for swing in ["melee", "ranged"] {
+        assert_eq!(c.try_get_ai_state(swing).map(|s| s.name()), Some("SwipeStatePlayer"));
+    }
 }

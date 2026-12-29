@@ -353,7 +353,7 @@ impl<I: 'static> GameCharacter<I> {
             return Ok(ControlFlow::Continue(true));
         }
         if self.environment.in_vehicle {
-            self.update_while_in_vehicle(cx)?;
+            self.update_while_in_vehicle(input, out, cx)?;
             return Ok(ControlFlow::Continue(true));
         }
         self.player.collidable = true;
@@ -845,8 +845,8 @@ impl<I: 'static> GameCharacter<I> {
         }
     }
 
-    /// `checkActionGroup()`: the `player` group on foot (the vehicle group
-    /// is TODO(vehicles)).
+    /// `checkActionGroup()`: the `player` group on foot, `player-vehicle`
+    /// on a seat.
     pub fn check_action_group(&mut self, registry: &mut StateRegistry<I>, groups: &mut ActionGroups) {
         let in_vehicle = self.environment.in_vehicle;
         let want = if in_vehicle { "player-vehicle" } else { "player" };
@@ -1118,7 +1118,7 @@ impl<I: 'static> GameCharacter<I> {
     }
 
     /// `updateAimingDelay()`.
-    fn update_aiming_delay(&mut self, sm: &ScriptManager, chars: &Characters, ctx: &dyn SimContext) {
+    pub(crate) fn update_aiming_delay(&mut self, sm: &ScriptManager, chars: &Characters, ctx: &dyn SimContext) {
         let aiming = self.perk_lv(chars, "Aiming");
         let mut m = 0.0f32;
         let firearm = self.items.primary_hand_item().and_then(|i| crate::character::firearm::FirearmStats::of(sm, &i.borrow()));
@@ -1507,7 +1507,7 @@ impl<I: 'static> GameCharacter<I> {
     /// world reports ([`StateWorld::aim_reticle_iso`]).
     ///
     /// [`StateWorld::aim_reticle_iso`]: crate::character::state::StateWorld::aim_reticle_iso
-    fn set_angle_from_aim_player(&mut self, cx: &mut StateCx<'_, I>) {
+    pub(crate) fn set_angle_from_aim_player(&mut self, cx: &mut StateCx<'_, I>) {
         let (rx, ry) = cx.world.aim_reticle_iso(self.id);
         let (vx, vy) = normalize(rx - self.vars.x, ry - self.vars.y);
         if vx * vx + vy * vy <= 0.0 {

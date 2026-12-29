@@ -92,11 +92,11 @@ pub const ON_FOOT: &[(&str, &str)] = &[
     ("throwBodyIntoContainer-HeadEnd-onBack", "zombie.ai.states.PlayerDraggingCorpse"),
     ("throwBodyIntoContainer-HeadEnd-onFront", "zombie.ai.states.PlayerDraggingCorpse"),
     ("throwBodyIntoContainer-LegsEnd-onBack", "zombie.ai.states.PlayerDraggingCorpse"),
+    ("throwBodyIntoContainer-LegsEnd-onFront", "zombie.ai.states.PlayerDraggingCorpse"),
 ];
 
 /// In a vehicle.
 pub const IN_VEHICLE: &[(&str, &str)] = &[
-    ("throwBodyIntoContainer-LegsEnd-onFront", "zombie.ai.states.PlayerDraggingCorpse"),
     ("aim", "zombie.ai.states.PlayerAimState"),
     ("idle", "zombie.ai.states.IdleState"),
     ("melee", "zombie.ai.states.SwipeStatePlayer"),
@@ -105,6 +105,7 @@ pub const IN_VEHICLE: &[(&str, &str)] = &[
     ("shoveWithHandgun", "zombie.ai.states.SwipeStatePlayer"),
     ("shoveAim", "zombie.ai.states.SwipeStatePlayer"),
     ("stomp", "zombie.ai.states.SwipeStatePlayer"),
+    ("ranged", "zombie.ai.states.SwipeStatePlayer"),
 ];
 
 impl<I: 'static> GameCharacter<I> {

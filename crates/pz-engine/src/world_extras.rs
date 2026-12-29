@@ -167,7 +167,7 @@ impl WorldExtras {
             },
             None => (false, false),
         };
-        let (in_vehicle, look_vec) = pz_lua_api::bind_players::player(v.player)
+        let (in_vehicle, reversing, look_vec) = pz_lua_api::bind_players::player(v.player)
             .and_then(|p| {
                 p.try_borrow().ok().map(|c| {
                     let fx = c.vars.forward_x;
@@ -180,13 +180,13 @@ impl WorldExtras {
                         let dl = ((dx * dx + dy * dy) as f32).sqrt().max(1.0);
                         [dx as f32 / dl, dy as f32 / dl]
                     };
-                    (c.path.vehicle.is_some(), lv)
+                    (c.path.vehicle.is_some(), c.looks_behind(), lv)
                 })
             })
             .unwrap_or_else(|| {
                 let (dx, dy) = v.dir.delta();
                 let dl = ((dx * dx + dy * dy) as f32).sqrt().max(1.0);
-                (false, [dx as f32 / dl, dy as f32 / dl])
+                (false, false, [dx as f32 / dl, dy as f32 / dl])
             });
         let look_angle = pz_iso_render::vispoly::direction(look_vec[0], look_vec[1]);
 
@@ -214,7 +214,7 @@ impl WorldExtras {
             vision_cone: lighting.vision_cone(),
             look_angle,
             look_vector: look_vec,
-            reversing: false,
+            reversing,
             on_square,
             inside_tree,
             chunk_map,

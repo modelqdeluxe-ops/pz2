@@ -1963,6 +1963,7 @@ fn player_lighting_inputs(
         player.look_x = fx / flen;
         player.look_y = fy / flen;
     }
+    player.reversing_driver = chr.looks_behind();
     player.short_sighted = short_sighted;
     player.effective_fatigue = effective_fatigue(fatigue);
     player.detection_range = detection_range(

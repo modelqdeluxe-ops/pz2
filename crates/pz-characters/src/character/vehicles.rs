@@ -3,10 +3,11 @@
 //! `VehicleCollisionState`, `VehicleCollisionMinorStaggerState`,
 //! `VehicleCollisionOnGroundState`).
 
-use pz_anim::AnimEventRecord;
-use pz_scripts::ScriptResult;
+use pz_anim::{AnimEventRecord, AnimationVariableSource};
+use pz_scripts::{ScriptManager, ScriptResult};
 
 use super::context::{SimContext, SimEvent};
+use super::player::{PlayerEvent, PlayerInput, PlayerUpdate};
 use super::state::{State, StateCx, StateId, StateRef};
 use super::states::ids;
 use super::GameCharacter;
@@ -298,10 +299,13 @@ impl<I: 'static> GameCharacter<I> {
         ctx.event(SimEvent::PlayerGetDamage { kind: "CARCRASHDAMAGE", amount: damage });
     }
 
-    /// `updateWhileInVehicle()`: sitting still rests, and nothing of what
-    /// feet do goes on.
-    pub(crate) fn update_while_in_vehicle(&mut self, cx: &mut StateCx<'_, I>) -> ScriptResult {
+    /// `updateWhileInVehicle()`: sitting still rests, nothing of what feet
+    /// do goes on, and who sits looks where the vehicle goes, or where they
+    /// aim. Wheel and pedals are the vehicle's
+    /// ([`Self::hands_off_the_wheel`]).
+    pub(crate) fn update_while_in_vehicle(&mut self, input: &dyn PlayerInput, out: &mut PlayerUpdate, cx: &mut StateCx<'_, I>) -> ScriptResult {
         let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
+        self.environment.looking_while_in_vehicle = false;
         self.vars.fall_time = 0.0;
         self.player.seen_this_frame = false;
         self.player.could_be_seen_this_frame = false;
@@ -311,18 +315,76 @@ impl<I: 'static> GameCharacter<I> {
         self.running = false;
         self.environment.sprinting = false;
         self.environment.sneaking = false;
-        self.vars.charge_time = 0.0;
         self.player.collidable = false;
         self.path.collidable = false;
+        self.update_aiming_delay(sm, chars, ctx);
         self.vars.been_moving_for = (self.vars.been_moving_for - 0.625 * ctx.multiplier()).max(0.0);
         if !self.asleep {
-            let gain = ctx.zomboid_globals().imobile_endurance_reduce
-                * ctx.endurance_regen_multiplier()
-                * self.recovery_mod(sm, chars)? as f64
-                * ctx.multiplier() as f64;
-            self.stats.add(&Self::stat_ref_pub(chars, "ENDURANCE")?, gain as f32);
+            self.update_endurance_while_sitting(sm, chars, ctx)?;
+        }
+        // `isAimControlActive()` of somebody in a vehicle.
+        let aims = self.player.input.is_aim_key_down(input, self.input_owner());
+        self.vars.is_aiming = aims;
+        let (fx, fy) = self.environment.vehicle_forward;
+        if !aims && (fx, fy) != (0.0, 0.0) && self.is_current_state_id(ids::IDLE) {
+            self.set_forward_direction(fx, fy);
+        }
+        if self.environment.vehicle_window_clear {
+            self.attack_while_in_vehicle(aims, input, out, cx)?;
+        } else if aims {
+            self.environment.looking_while_in_vehicle = true;
+            self.set_angle_from_aim_player(cx);
+        }
+        if self.player.player_index == 0 && self.is_player_aiming() && !self.is_dead() {
+            out.events.push(PlayerEvent::HideCursor);
         }
         Ok(())
+    }
+
+    /// `attackWhileInVehicle()`: through the window of the seat.
+    fn attack_while_in_vehicle(&mut self, aims: bool, input: &dyn PlayerInput, out: &mut PlayerUpdate, cx: &mut StateCx<'_, I>) -> ScriptResult {
+        let owner = self.input_owner();
+        let aims = aims || self.player.input.force_aim;
+        self.vars.is_aiming = aims;
+        self.player.is_charging = aims;
+        let melee = self.player.input.is_melee_button_down(input, owner) && self.player.authorize_hand_to_hand_action;
+        let attacks = !melee && aims && self.player.input.is_attack_button_down(input, owner);
+        if !self.player.is_charging && !self.player.is_charging_lt {
+            self.vars.charge_time = 0.0;
+        }
+        if !self.is_player_aiming() || self.vars.banned_attacking || !self.can_attack(cx) {
+            return Ok(());
+        }
+        self.vars.charge_time += cx.ctx.multiplier();
+        self.player.use_charge_time = self.vars.charge_time;
+        self.vars.melee_pressed = melee;
+        self.set_angle_from_aim_player(cx);
+        if melee {
+            self.vars.do_shove = true;
+        }
+        if melee || attacks {
+            if melee || self.vars.recoil_delay <= 0.0 {
+                let charge = self.player.use_charge_time;
+                self.attempt_attack(charge, out, cx)?;
+            }
+            self.player.use_charge_time = 0.0;
+            self.vars.charge_time = 0.0;
+        }
+        Ok(())
+    }
+
+    /// The driver of a vehicle that goes back looks behind, unless they aim
+    /// or look somewhere else (`LightingJNI.updatePlayer`).
+    pub fn looks_behind(&self) -> bool {
+        let e = &self.environment;
+        self.path.vehicle.is_some() && e.vehicle_driver && e.vehicle_speed_kmh < -1.0 && !self.is_player_aiming() && !e.looking_while_in_vehicle
+    }
+
+    /// Whoever aims a long gun does not steer (`haveControl` of
+    /// `updateWhileInVehicle()`).
+    pub fn hands_off_the_wheel(&self, sm: &ScriptManager) -> bool {
+        self.is_player_aiming() && self.weapon_type_of(sm) == super::combat::WeaponType::Firearm
+            || self.get_variable_boolean("isLoading")
     }
 }
 

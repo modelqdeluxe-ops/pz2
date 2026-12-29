@@ -239,8 +239,10 @@ pub fn update_frame() {
     for v in cell_vehicles() {
         if v.is_elsewhere() {
             v.follow(seconds);
-        } else if v.driver().is_some() {
-            v.update_controls();
+        } else if let Some(driver) = v.driver() {
+            if !driver.hands_off_the_wheel() {
+                v.update_controls();
+            }
             v.update_physics();
         }
         v.update();

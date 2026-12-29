@@ -1023,6 +1023,9 @@ pub struct SeatedVehicleEnv {
     pub windshield_destroyed: bool,
     pub speed_kmh: f32,
     pub inside_temperature: f32,
+    pub forward: (f32, f32),
+    pub driver: bool,
+    pub window_clear: bool,
 }
 
 /// The vehicle and the seat of local player `idx`.
@@ -1835,6 +1838,12 @@ impl WorldVehicles {
             windshield_destroyed,
             speed_kmh,
             inside_temperature,
+            forward: {
+                let f = v.forward_vector();
+                (f.x, f.z)
+            },
+            driver: seat == 0,
+            window_clear: v.passenger_door(seat).and_then(|d| d.child_window()).is_some_and(|w| !w.window_is_hittable()),
         })
     }
 

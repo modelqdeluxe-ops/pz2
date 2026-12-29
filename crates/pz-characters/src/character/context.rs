@@ -1003,6 +1003,14 @@ pub struct CharacterEnvironment {
     pub square_z: i32,
     /// `getVehicle().getInsideTemperature()`.
     pub vehicle_inside_temperature: f32,
+    /// `getVehicle().getForwardVector()` on the ground.
+    pub vehicle_forward: (f32, f32),
+    /// `getVehicle().isDriver(this)`.
+    pub vehicle_driver: bool,
+    /// The window of the seat's door is open or gone: arms fit through it.
+    pub vehicle_window_clear: bool,
+    /// `lookingWhileInVehicle`: looking around through a closed window.
+    pub looking_while_in_vehicle: bool,
     /// The cell's heat sources on the square's level
     /// (`IsoCell.getHeatSourceHighestTemperature`).
     pub heat_sources: Vec<HeatSource>,
@@ -1068,6 +1076,10 @@ impl Default for CharacterEnvironment {
             air_and_wind_temperature: 0.0,
             square_z: 0,
             vehicle_inside_temperature: 0.0,
+            vehicle_forward: (0.0, 0.0),
+            vehicle_driver: false,
+            vehicle_window_clear: false,
+            looking_while_in_vehicle: false,
             heat_sources: Vec::new(),
             sprinting: false,
             allow_sprint: true,

@@ -134,6 +134,11 @@ impl VehicleCharacter for SeatedCharacter {
         }
     }
 
+    fn hands_off_the_wheel(&self) -> bool {
+        let sm = crate::bind_registry::shared_script_manager();
+        self.0.try_borrow().is_ok_and(|c| c.is_player() && c.hands_off_the_wheel(&sm))
+    }
+
     /// `CarController.updateControls()`: the keys for player 1, the
     /// joypad for whoever plays with one.
     fn driver_keys(&self) -> Option<DriverKeys> {

@@ -152,6 +152,16 @@ pub struct WorldModels {
     retired_textures: Vec<Texture>,
 }
 
+/// The tracks and the layers of a player that starts with an animation set.
+fn moves_of_a_player(rig: Rc<pz_anim::player::SharedRig>, set: Rc<AnimationSet>, chr: &LuaGameCharacter) -> (AnimationPlayer, AdvancedAnimator) {
+    let mut player = AnimationPlayer::with_rig(rig);
+    LuaGameCharacter::on_anim_player_created(&mut player, true);
+    player.set_target_and_current_direction(chr.vars.forward_x, chr.vars.forward_y);
+    let mut animator = AdvancedAnimator::new();
+    animator.set_anim_set(Some(set));
+    (player, animator)
+}
+
 /// `SeatingManager.getTotalDeferredMovement` of the animations that sit
 /// down, for whoever has to stand in the right place before.
 fn steps_into_a_seat(set: &AnimationSet, player: &mut AnimationPlayer) {
@@ -246,7 +256,7 @@ impl WorldModels {
             self.assets = Assets::load(&self.game_dir, &self.fs, &self.tm);
         }
         let Some(assets) = self.assets.as_mut() else { return };
-        for (set, female) in [("player", female), ("zombie", true), ("zombie", false)] {
+        for (set, female) in [("player", female), ("player-vehicle", female), ("zombie", true), ("zombie", false)] {
             let set = assets.anim_set(set);
             assets.skeleton(female, &set);
         }
@@ -384,11 +394,28 @@ impl WorldModels {
             chr.is_female()
         };
         let skeleton = chr.is_skeleton();
+        // `GetAnimSetName()`.
         let set_name = if zombie {
             chr.zombie_anim_set_name()
+        } else if chr.path.vehicle.is_some() {
+            "player-vehicle"
         } else {
             "player"
         };
+        // Getting in or out of a vehicle changes how somebody moves, not
+        // what they wear: `AdvancedAnimator.OnAnimDataChanged(false)`.
+        if let Some(model) = self.characters.get_mut(&chr.id) {
+            let same_body = model.female == female && !model.zombie && !zombie && model.skeleton == skeleton;
+            if same_body && model.set_name != set_name {
+                let set = assets.anim_set(set_name);
+                if let Some(rig) = assets.skeleton(female, &set) {
+                    (model.player, model.animator) = moves_of_a_player(rig, set, chr);
+                    model.set_name = set_name.into();
+                    model.initial_turn_around_target = 0.0;
+                    model.stride = None;
+                }
+            }
+        }
         let replace = self.characters.get(&chr.id).is_none_or(|m| {
             m.female != female
                 || m.zombie != zombie
@@ -400,18 +427,22 @@ impl WorldModels {
             let rig = assets.skeleton(female, &set).ok_or_else(|| {
                 format!("character body skeleton is unavailable ({set_name}, female={female})")
             })?;
-            let mut player = AnimationPlayer::with_rig(rig);
-            LuaGameCharacter::on_anim_player_created(&mut player, !zombie);
-            // Players are read by their own simulation (hands, muzzle).
-            if zombie {
+            let (player, animator) = if zombie {
+                let mut player = AnimationPlayer::with_rig(rig);
+                LuaGameCharacter::on_anim_player_created(&mut player, false);
+                // Players are read by their own simulation (hands, muzzle).
                 player.pose_when_asked();
-            }
-            player.set_target_and_current_direction(chr.vars.forward_x, chr.vars.forward_y);
-            if !zombie {
-                steps_into_a_seat(&set, &mut player);
-            }
-            let mut animator = AdvancedAnimator::new();
-            animator.set_anim_set(Some(set));
+                player.set_target_and_current_direction(chr.vars.forward_x, chr.vars.forward_y);
+                let mut animator = AdvancedAnimator::new();
+                animator.set_anim_set(Some(set));
+                (player, animator)
+            } else {
+                let mut moves = moves_of_a_player(rig, set.clone(), chr);
+                if set_name == "player" {
+                    steps_into_a_seat(&set, &mut moves.0);
+                }
+                moves
+            };
             let old = self.characters.remove(&chr.id);
             let model = CharacterModel {
                 female,
@@ -1033,6 +1064,10 @@ impl WorldModels {
 /// and `applyDeltas`. Timed-action delta overrides and the pathfinder's
 /// turning-to-obstacle override still need those owners to expose them.
 fn update_direction_and_turning(model: &mut CharacterModel, chr: &mut LuaGameCharacter) {
+    // Nobody turns little by little on a seat (`updateWhileInVehicle`).
+    if chr.path.vehicle.is_some() {
+        model.player.set_target_and_current_direction(chr.vars.forward_x, chr.vars.forward_y);
+    }
     model
         .player
         .set_target_direction(chr.vars.forward_x, chr.vars.forward_y);

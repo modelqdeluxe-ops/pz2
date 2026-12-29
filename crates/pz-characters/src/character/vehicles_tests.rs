@@ -103,3 +103,44 @@ fn the_sandbox_says_what_a_car_does_to_a_player() {
     assert_eq!(hurt(1), (0, false));
     assert_eq!(hurt(3), (1, true));
 }
+
+/// A reticle to the east of whoever sits at (5, 5).
+struct Street;
+
+impl crate::character::state::StateWorld<()> for Street {
+    fn aim_reticle_iso(&self, _chr: i32) -> (f32, f32) {
+        (9.0, 5.0)
+    }
+}
+
+#[test]
+fn who_drives_looks_where_the_car_goes_or_where_they_aim() {
+    use crate::character::player::{NoInput, PlayerUpdate};
+    use crate::character::states::ids;
+    let (sm, mut chars) = body_fixture();
+    let mut p = crate::character::tests::player(&sm, &mut chars);
+    let ctx = luck(99);
+    (p.vars.x, p.vars.y) = (5.0, 5.0);
+    p.path.vehicle = Some(1);
+    p.set_forward_direction(1.0, 0.0);
+    p.environment.in_vehicle = true;
+    p.environment.vehicle_driver = true;
+    p.environment.vehicle_forward = (0.0, 1.0);
+    p.environment.vehicle_speed_kmh = -5.0;
+    let mut registry = crate::character::state::StateRegistry::with_ported();
+    let idle = registry.get_or_opaque(ids::IDLE.0);
+    p.change_state(Some(idle), &mut StateCx::new(&sm, &chars, &ctx, &mut Street));
+    let sit = |p: &mut GameCharacter<()>| {
+        p.update_while_in_vehicle(&NoInput, &mut PlayerUpdate::default(), &mut StateCx::new(&sm, &chars, &ctx, &mut Street)).unwrap();
+        (p.vars.forward_x.round(), p.vars.forward_y.round())
+    };
+    assert_eq!(sit(&mut p), (0.0, 1.0), "with the car");
+    assert!(p.looks_behind(), "it goes back");
+    p.player.input.force_aim = true;
+    assert_eq!(sit(&mut p), (1.0, 0.0), "at the reticle");
+    assert!(p.environment.looking_while_in_vehicle && p.vars.is_aiming, "through a closed window");
+    assert!(!p.looks_behind());
+    p.environment.vehicle_window_clear = true;
+    assert_eq!(sit(&mut p), (1.0, 0.0));
+    assert!(!p.environment.looking_while_in_vehicle && p.player.is_charging, "ready to shoot");
+}

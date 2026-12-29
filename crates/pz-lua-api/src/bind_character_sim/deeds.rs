@@ -215,7 +215,7 @@ fn getters(b: &ClassBuilder, p: &ClassBuilder) {
     p.method("isLookingWhileInVehicle", |c| {
         let chr = chr_of(c)?;
         let o = chr.borrow();
-        Ok(c.push(o.path.vehicle.is_some() && o.vars.is_aiming))
+        Ok(c.push(o.path.vehicle.is_some() && o.environment.looking_while_in_vehicle))
     });
     // `isEnduranceSufficientForAction()`: not at the last level of
     // tiredness.

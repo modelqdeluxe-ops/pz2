@@ -71,6 +71,11 @@ pub trait VehicleCharacter {
     fn exited_vehicle(&self) {}
     /// `enter`: `setVehicle(vehicle)`, `setCollidable(false)`.
     fn entered_vehicle(&self, _vehicle: i16, _seat: i32) {}
+    /// The driver holds a long gun up, or loads one: wheel and pedals stay
+    /// as they were.
+    fn hands_off_the_wheel(&self) -> bool {
+        false
+    }
     /// What the driver holds down (`CarController.updateControls()`);
     /// `None` for a character whose input is not read (an NPC, or a player
     /// whose movement is blocked).

@@ -4851,12 +4851,19 @@ pub(crate) fn fill_square_environment(
         e.vehicle_windshield_destroyed = sv.windshield_destroyed;
         e.vehicle_speed_kmh = sv.speed_kmh;
         e.vehicle_inside_temperature = sv.inside_temperature;
+        e.vehicle_forward = sv.forward;
+        e.vehicle_driver = sv.driver;
+        e.vehicle_window_clear = sv.window_clear;
     } else {
         e.in_vehicle = false;
         e.vehicle_has_roof = false;
         e.vehicle_windshield_destroyed = false;
         e.vehicle_speed_kmh = 0.0;
         e.vehicle_inside_temperature = 0.0;
+        e.vehicle_forward = (0.0, 0.0);
+        e.vehicle_driver = false;
+        e.vehicle_window_clear = false;
+        e.looking_while_in_vehicle = false;
     }
     Ok(())
 }
