@@ -471,6 +471,13 @@ fn register_session(thread: &mut Thread) {
         }
         Ok(0)
     });
+    // The oldest one whose mods still work.
+    global(thread, "getBreakModGameVersion", |c| {
+        let core = c.thread.globals().get_str("getCore");
+        let core = c.thread.call1(&core, &[])?;
+        let version = crate::item_tooltip::chr::call_or(c.thread, &core, "getBreakModGameVersion", &[], Value::Nil)?;
+        Ok(c.push(version))
+    });
     global(thread, "getGameVersion", |c| {
         let core = call_global(c.thread, "getCore", &[])?;
         let v = call(c.thread, &core, "getVersion", &[])?;
@@ -648,6 +655,16 @@ fn register_helpers(thread: &mut Thread) {
         "sendForagePool",
         "sendForageRequestZone",
         "sendCorpse",
+        "sendAddAnimalFromHandsInTrailer",
+        "sendRemoveAnimalFromTrailer",
+        "sendFeedAnimalFromHand",
+        "sendHutchGrabAnimal",
+        "sendHutchGrabCorpseAction",
+        "sendHutchRemoveAnimalAction",
+        "sendPickupAnimal",
+        "sendPickupAnimalFromTrap",
+        "sendButcherAnimal",
+        "sendAnimalGenome",
         "sendPlayerEffects",
         "sendPlayerNutrition",
         "sendPlayerStat",

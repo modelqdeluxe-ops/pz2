@@ -25,6 +25,12 @@ type Lent = (Vec<LuaGameCharacterRef>, Vec<i32>, Vec<i32>);
 /// The animals lent to what a player does, and their ids.
 pub(crate) type Prey = (Rc<LiveAnimals>, Vec<i32>);
 
+/// The carcass a trailer carries: it is what it carries and nothing else, not
+/// even a corpse, until it is taken out.
+fn is_dead_cargo(a: &pz_lua_api::bind_character_sim::LuaGameCharacter) -> bool {
+    a.path.vehicle.is_some() && a.is_dead()
+}
+
 impl IsoWorld {
     pub(crate) fn live_animals(&self) -> Option<Rc<LiveAnimals>> {
         self.animals.as_ref().map(|a| a.live().clone())
@@ -145,6 +151,10 @@ impl IsoWorld {
                         let mut errors = Vec::new();
                         for &id in &lent.2 {
                             let Some(mut a) = StateWorld::<LuaItem>::take_character(w, id) else { continue };
+                            if is_dead_cargo(&a) {
+                                StateWorld::<LuaItem>::put_character(w, a);
+                                continue;
+                            }
                             if a.is_puppet() {
                                 let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
                                 for order in live.orders(id) {
@@ -178,9 +188,10 @@ impl IsoWorld {
                             }
                             let result = a.update_animal(registry, &mut out, &mut cx);
                             let state = cx.state_result();
+                            let stays_dead = is_dead_cargo(&a);
                             StateWorld::<LuaItem>::put_character(w, a);
                             state?;
-                            if died_since(sim, from) {
+                            if died_since(sim, from) && !stays_dead {
                                 dying.push(id);
                             }
                             if let Err(e) = result {
@@ -236,7 +247,7 @@ impl IsoWorld {
                     let chars = chars.borrow();
                     for &id in &lent.2 {
                         let Some(mut a) = StateWorld::<LuaItem>::take_character(w, id) else { continue };
-                        if a.is_puppet() {
+                        if a.is_puppet() || is_dead_cargo(&a) {
                             StateWorld::<LuaItem>::put_character(w, a);
                             continue;
                         }
@@ -244,9 +255,10 @@ impl IsoWorld {
                         let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
                         a.postupdate_player(&mut cx);
                         let state = cx.state_result();
+                        let stays_dead = is_dead_cargo(&a);
                         StateWorld::<LuaItem>::put_character(w, a);
                         state?;
-                        if died_since(sim, from) {
+                        if died_since(sim, from) && !stays_dead {
                             dying.push(id);
                         }
                     }

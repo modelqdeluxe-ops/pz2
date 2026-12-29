@@ -5,12 +5,11 @@ use pz_vehicles::vehicle::VehicleRef;
 
 use super::this_vehicle;
 use crate::bind_character_sim::{character_value, chr_from_value, LuaGameCharacterRef};
-use crate::bind_iso_animal::carry;
+use crate::bind_iso_animal::{carry, carcass};
 use crate::expose::{int_arg, num_arg, ClassBuilder};
 use crate::live_animals::{self, trailer, LiveAnimals};
 
-/// The live animal given as argument `i`; a dead one (`IsoDeadBody`) is not
-/// one that a trailer takes here.
+/// The live animal given as argument `i`; a corpse is not one.
 fn animal(c: &pz_kahlua::NativeCall<'_>, i: usize) -> Option<LuaGameCharacterRef> {
     chr_from_value(&c.arg(i)).filter(|a| a.try_borrow().is_ok_and(|a| a.animal_fields().is_some()))
 }
@@ -54,8 +53,10 @@ pub(super) fn register(b: &ClassBuilder) {
     });
     b.method("canAddAnimalInTrailer", |c| {
         let v = this_vehicle(c)?;
+        let body = c.arg(1);
         let ok = match (live_animals::current(), animal(c, 1)) {
             (Some(live), Some(a)) => fits(&live, &v, &a),
+            (Some(live), None) => room(&v) >= trailer::filled(&live, &v) + carcass::size(c.thread, &body)?,
             _ => false,
         };
         Ok(c.push(ok))
@@ -65,6 +66,12 @@ pub(super) fn register(b: &ClassBuilder) {
         if let (Some(live), Some(a)) = (live_animals::current(), animal(c, 1)) {
             crate::bind_iso_animal::untie(&a)?;
             trailer::board(&live, &a, &v)?;
+        } else if let Some(live) = live_animals::current() {
+            let body = c.arg(1);
+            if let Some(a) = carcass::back_to_animal(c.thread, &body)? {
+                trailer::board(&live, &a, &v)?;
+                carcass::off_the_ground(c.thread, &body)?;
+            }
         }
         Ok(0)
     });
@@ -75,20 +82,36 @@ pub(super) fn register(b: &ClassBuilder) {
                 carry::out_of_hands(c.thread, &player, &a)?;
             }
             trailer::board(&live, &a, &v)?;
+        } else if let Some(live) = live_animals::current() {
+            let (body, player) = (c.arg(1), c.arg(2));
+            if let Some(a) = carcass::back_to_animal(c.thread, &body)? {
+                carcass::out_of_hands(c.thread, &player)?;
+                trailer::board(&live, &a, &v)?;
+            }
         }
         Ok(0)
     });
-    // It stands beside the trailer; where exactly, who took it out says.
+    // Where one goes in it comes out, dead if it is dead. A live one is in
+    // the world when who took it out puts it there.
     b.method("removeAnimalFromTrailer", |c| {
         let v = this_vehicle(c)?;
         if let (Some(live), Some(a)) = (live_animals::current(), animal(c, 1)) {
             let id = a.try_borrow().map_err(|_| LuaError::runtime("the animal is in use"))?.id;
             if live.in_vehicle(v.id()).contains(&id) {
-                trailer::leave(&live, &a, v.x(), v.y(), v.z())?;
+                let (x, y) = v.area_center("AnimalEntry").map_or((v.x(), v.y()), |at| (at.x, at.y));
+                trailer::leave(&live, &a, x, y, v.z())?;
                 live.leaves(id);
+                let dead = a.try_borrow().is_ok_and(|a| a.is_dead());
+                let out = if dead {
+                    let body = crate::lua_zombies::dead_body(c.thread, &a, false, true)?;
+                    body.as_ref().map_or(Value::Nil, crate::bind_dead_body::dead_body_value)
+                } else {
+                    character_value(&a)
+                };
+                return Ok(c.push(out));
             }
         }
-        Ok(0)
+        Ok(c.push(Value::Nil))
     });
     b.method("replaceGrownAnimalInTrailer", |c| {
         let v = this_vehicle(c)?;

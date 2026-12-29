@@ -529,7 +529,7 @@ fn cell<R>(f: impl FnOnce(&IsoCell) -> LuaResult<R>) -> LuaResult<R> {
 /// when there is no such square or it is in use.
 pub(crate) fn with_cell_square<R>(x: i32, y: i32, z: i32, f: impl FnOnce(&pz_world::IsoGridSquare) -> R) -> Option<R> {
     with_world_state_cell(|w| {
-        let w = w.borrow();
+        let w = w.try_borrow().ok()?;
         let square = w.cell.as_ref()?.get_grid_square(x, y, z)?;
         let square = square.try_borrow().ok()?;
         Some(f(&square))
@@ -545,19 +545,18 @@ pub(crate) fn with_cell_square_mut<R>(
     f: impl FnOnce(&mut pz_world::IsoGridSquare) -> R,
 ) -> Option<R> {
     with_world_state_cell(|w| {
-        let w = w.borrow();
+        let w = w.try_borrow().ok()?;
         let square = w.cell.as_ref()?.get_grid_square(x, y, z)?;
         let mut square = square.try_borrow_mut().ok()?;
         Some(f(&mut square))
     })
 }
 
+/// While the world changes only who changes it knows its squares, and asks
+/// about none that is not there.
 fn square_exists(x: i32, y: i32, z: i32) -> bool {
     with_world_state_cell(|w| {
-        w.borrow()
-            .cell
-            .as_ref()
-            .is_some_and(|c| c.get_grid_square(x, y, z).is_some())
+        w.try_borrow().map_or(true, |w| w.cell.as_ref().is_some_and(|c| c.get_grid_square(x, y, z).is_some()))
     })
 }
 
