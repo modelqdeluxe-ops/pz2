@@ -241,7 +241,7 @@ impl StatesWorldAdapter<'_> {
     ) -> Option<pz_world::IsoObjectRef> {
         sq.objects
             .iter()
-            .find(|o| self.obj_sprite_name(&o.borrow()).as_deref() == Some(tiles[index].as_str()))
+            .find(|o| self.env().is_sprite_named(&o.borrow(), &tiles[index]))
             .map(|o| o.ref_handle())
     }
 
@@ -557,11 +557,23 @@ impl StatesWorldAdapter<'_> {
             return d;
         };
         let index = self.bf_tile_index(tiles, (f.0, &f.1), e, false);
+        // Those of all its squares at once: to look for them goes through
+        // everybody.
+        let there = self.people.is_some().then(|| {
+            let half = tiles.len() as f32 / 2.0;
+            let along = half - index as f32;
+            let (x, y) = (f.0.x as f32, f.0.y as f32);
+            let (x, y) = if e.is_north() { (x + along, y) } else { (x, y + along) };
+            self.thumpers_near(x, y, half.hypot(2.0) + 0.05)
+        });
         let count = |x: i32, y: i32, z: i32| -> i32 {
             if self.cell.get_grid_square(x, y, z).is_none() {
                 return 0;
             }
-            self.zombie_count_on((x, y, z))
+            match &there {
+                Some(there) => there.iter().filter(|t| t.zombie && t.current_square == Some((x, y, z))).count() as i32,
+                None => self.zombie_count_on((x, y, z)),
+            }
         };
         let exists = |x: i32, y: i32, z: i32| self.cell.get_grid_square(x, y, z).is_some();
         let (mut n, mut s, mut ea, mut w) = (0, 0, 0, 0);

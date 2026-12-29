@@ -49,15 +49,6 @@ impl StatesWorldAdapter<'_> {
             .unwrap_or(false)
     }
 
-    /// Nothing solid stands between two neighbouring squares.
-    pub fn clear_step(&self, a: Square, b: Square) -> bool {
-        let (Some(from), Some(to)) = (self.cell.get_grid_square(a.0, a.1, a.2), self.cell.get_grid_square(b.0, b.1, b.2)) else {
-            return false;
-        };
-        let (Ok(from), Ok(to)) = (from.try_borrow(), to.try_borrow()) else { return false };
-        !self.collide_env().is_blocked_to(&from, Some(&to))
-    }
-
     pub(crate) fn room_to_stand(&self, x: f32, y: f32, z: i32) -> bool {
         self.with_map(|map| PathHost::can_stand_at(map, x, y, z)).unwrap_or(true)
     }

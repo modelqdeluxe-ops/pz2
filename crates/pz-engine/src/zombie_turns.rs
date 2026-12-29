@@ -229,8 +229,6 @@ struct Told {
     id: i32,
     share: f32,
     kind: u8,
-    /// Near enough to a player to see it touch others.
-    near: bool,
     /// A player sees or could see where it is, or it is next to one.
     seen: bool,
     /// If it is on a screen, how far for [`Reach`]; if not, infinity.
@@ -367,48 +365,12 @@ impl HordeTime {
         ids
     }
 
-    /// Where in the list those that may touch somebody are: near a player
-    /// ([`NEAR`]), and one of the two moves. `others` are where the players
-    /// are about to be. Of a horde most stand there, far from all that.
-    pub(crate) fn may_touch(&self, zombies: &[Box<LuaGameCharacter>], others: impl Iterator<Item = (f32, f32)>) -> Vec<u32> {
-        if !self.told_to(zombies) {
-            return (0..zombies.len() as u32).collect();
-        }
-        // The squares around the ones that move, and the same ones a
-        // [`WIDE`] farther each time: some more, never one less.
-        const WIDE: i32 = 128;
-        let mut around = vec![0u128; WIDE as usize];
-        let row = |y: i32| (y & (WIDE - 1)) as usize;
-        let mut mark = |x: f32, y: f32| {
-            let (x, y) = (x.floor() as i32, y.floor() as i32);
-            let three = (-1..=1).fold(0, |m, dx| m | 1u128 << ((x + dx) & (WIDE - 1)));
-            for dy in -1..=1 {
-                around[row(y + dy)] |= three;
-            }
-        };
-        let near = || self.told.iter().enumerate().filter(|(_, t)| t.near);
-        for (i, _) in near().filter(|(_, t)| t.share > 0.0) {
-            let z = &zombies[i];
-            if z.turn.share > 0.0 {
-                mark(z.vars.next_x, z.vars.next_y);
-            }
-        }
-        others.for_each(|(x, y)| mark(x, y));
-        // One that moves is in the squares around itself.
-        let touched = |x: f32, y: f32| around[row(y.floor() as i32)] >> (x.floor() as i32 & (WIDE - 1)) & 1 != 0;
-        near().filter(|(_, t)| t.share > 0.0 || touched(t.x, t.y)).map(|(i, _)| i as u32).collect()
-    }
-
     /// The turns that fit in a frame.
     fn room(&self) -> Option<f32> {
         let less = 1.0 - 0.5 * crate::effort::short_of_time();
         self.allowed.map(|ms| (ms * less / self.turn).max(AT_LEAST))
     }
 }
-
-/// Farther than this from every player, each way, nobody can tell whether
-/// two zombies are in the same place.
-pub(crate) const NEAR: f32 = 32.0;
 
 fn place(z: &LuaGameCharacter) -> usize {
     std::ptr::from_ref(z) as usize
@@ -530,11 +492,6 @@ impl IsoWorld {
                     eyes::look(z, &eyes, full, |i| sights[i].sees(at))
                 });
                 let turn = &mut (*z).turn;
-                // A square more: they move a little until it is used.
-                let near = players
-                    .iter()
-                    .any(|(_, px, py, _)| ((*z).vars.x - px).abs() < NEAR + 1.0 && ((*z).vars.y - py).abs() < NEAR + 1.0)
-                    || others.iter().any(|(px, py)| ((*z).vars.x - px).abs() < NEAR + 1.0 && ((*z).vars.y - py).abs() < NEAR + 1.0);
                 let mut k = ALWAYS;
                 let mut far = f32::INFINITY;
                 (turn.resting, turn.strides, turn.drawn) = (false, 0.0, 1.0);
@@ -570,7 +527,7 @@ impl IsoWorld {
                     }
                 }
                 advance(turn, (*z).id, step, waits[k]);
-                Told { id: (*z).id, share: turn.share, kind: k as u8, near, seen: k == ALWAYS || turn.seen, far, appearing, x: (*z).vars.x, y: (*z).vars.y, z: (*z).vars.z }
+                Told { id: (*z).id, share: turn.share, kind: k as u8, seen: k == ALWAYS || turn.seen, far, appearing, x: (*z).vars.x, y: (*z).vars.y, z: (*z).vars.z }
             });
         }
         let mut counts = [0u32; PACES.len()];
@@ -744,50 +701,6 @@ mod tests {
         for (turn, lived) in crowd.iter().zip(&lived) {
             assert!((world - lived - f64::from(turn.owed)).abs() < 0.01, "{lived} of {world}");
         }
-    }
-
-    /// Nobody that touches another is left out, however far the crowd is
-    /// spread.
-    #[test]
-    fn those_that_may_touch_are_there() {
-        let sm = pz_scripts::ScriptManager::default();
-        let mut rand = 3u32;
-        let mut next = |n: u32| {
-            rand = rand.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (rand >> 16) % n
-        };
-        let zombies: Vec<Box<LuaGameCharacter>> = (0..600)
-            .map(|id| {
-                let mut z = Box::new(LuaGameCharacter::new(&sm, pz_characters::character::CharacterKind::Zombie));
-                z.id = id;
-                (z.vars.x, z.vars.y) = (next(3000) as f32 / 100.0 - 15.0, next(3000) as f32 / 100.0 - 15.0);
-                (z.vars.next_x, z.vars.next_y) = (z.vars.x + 0.1, z.vars.y - 0.1);
-                z.turn.share = if next(4) == 0 { 1.0 } else { 0.0 };
-                z
-            })
-            .collect();
-        let told = |z: &LuaGameCharacter| Told {
-            id: z.id, share: z.turn.share, kind: 0, near: true, seen: true, appearing: false, far: 0.0, x: z.vars.x, y: z.vars.y, z: 0.0,
-        };
-        let horde = HordeTime {
-            told: zombies.iter().map(|z| told(z)).collect(),
-            places: zombies.iter().map(|z| place(z)).collect(),
-            ..Default::default()
-        };
-        let player = (0.3f32, -0.2f32);
-        let some = horde.may_touch(&zombies, std::iter::once(player));
-        assert!(some.is_sorted() && some.len() < zombies.len(), "{}", some.len());
-        let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1) < 0.7;
-        for (i, z) in zombies.iter().enumerate() {
-            let next = (z.vars.next_x, z.vars.next_y);
-            let moves = z.turn.share > 0.0;
-            let here = if moves { next } else { (z.vars.x, z.vars.y) };
-            let touches = close(here, player)
-                || zombies.iter().any(|o| o.id != z.id && (moves || o.turn.share > 0.0) && close(here, if o.turn.share > 0.0 { (o.vars.next_x, o.vars.next_y) } else { (o.vars.x, o.vars.y) }));
-            assert!(!(touches || moves) || some.contains(&(i as u32)), "{i}");
-        }
-        // Another list than the one that was told: all of them.
-        assert_eq!(horde.may_touch(&zombies[1..], std::iter::empty()).len(), zombies.len() - 1);
     }
 
     /// A computer with time to spare draws the whole horde; one without it,

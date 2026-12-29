@@ -937,48 +937,6 @@ fn with_states_for_player<R>(
     )
 }
 
-/// Someone running meets a zombie on the way: both are thrown to a side,
-/// and the one that ran may trip over it. The faster, the likelier; the
-/// strong and the nimble keep their feet.
-fn run_into_zombie(p: &mut LuaGameCharacter, z: &mut LuaGameCharacter, sim: &FrameSim) {
-    use pz_characters::character::context::SimContext;
-    use pz_characters::character::states::ids;
-    /// Thirtieths of a second running before a knock throws anyone.
-    const RUN_UP: f32 = 12.0;
-    let fast = p.environment.sprinting;
-    if !(fast || p.running)
-        || p.player.running_time < RUN_UP
-        || p.is_bumped()
-        || p.is_current_state_id(ids::BUMPED)
-        || SimContext::game_mode(sim) == "Tutorial"
-    {
-        return;
-    }
-    let (dx, dy) = (z.vars.x - p.vars.x, z.vars.y - p.vars.y);
-    let (fx, fy) = (p.vars.forward_x, p.vars.forward_y);
-    // Only what is ahead.
-    if dx * fx + dy * fy <= 0.0 {
-        return;
-    }
-    let left = fx * dy - fy * dx > 0.0;
-    let chars = shared_characters();
-    let chars = chars.borrow();
-    let skill = ["Fitness", "Strength", "Nimble"].iter().map(|k| p.perk_lv(&chars, k)).sum::<i32>();
-
-    let odds = (if fast { 65 } else { 25 }) - skill;
-    let falls = SimContext::rand_next(sim, 100) < odds.max(3);
-    p.set_bump_type(if left { "left" } else { "right" });
-    p.set_var_bool("BumpDone", false);
-    p.set_var_bool("BumpFall", falls);
-    if falls {
-        p.set_var_str("TripObstacleType", "zombie");
-    }
-    p.report_event("wasBumped");
-    if !z.is_bumped() {
-        z.set_bump_type(if left { "right" } else { "left" });
-    }
-}
-
 /// `UIManager.speedControls.getCurrentGameSpeed()`.
 fn current_game_speed() -> i32 {
     pz_ui::with_ui(|ui| ui.speed_controls.clone())
@@ -1317,10 +1275,6 @@ impl IsoWorld {
         self.step("las zonas", |w| {
             w.update_regions(player);
             pz_lua_api::bind_halo_text::update();
-            Ok(())
-        })?;
-        self.step("separar a los personajes", |w| {
-            w.keep_apart(sim);
             Ok(())
         })?;
         self.step("mover a los personajes", |w| {
@@ -2035,95 +1989,6 @@ impl IsoWorld {
                     lua.trigger_event("OnZombieUpdate", &[z]);
                 }
             });
-        }
-    }
-
-    /// Pushes apart the characters about to be in the same place, near the
-    /// players: the move of this frame takes them there, walls permitting.
-    fn keep_apart(&mut self, sim: &FrameSim) {
-        use crate::contacts::{push_apart, Body, Touch};
-        use pz_characters::character::context::SimContext;
-        use pz_characters::character::states::ids;
-        use crate::zombie_turns::NEAR;
-        let players: Vec<LuaGameCharacterRef> = crate::net::people::everyone().into_iter().flatten().collect();
-        let mut bodies = Vec::new();
-        let mut who = Vec::new();
-        let mut eyes = Vec::new();
-        for (n, p) in players.iter().enumerate() {
-            let p = p.borrow();
-            eyes.push((p.vars.x, p.vars.y));
-            if p.is_dead() || p.path.vehicle.is_some() || !p.path.collidable || p.vars.on_floor || p.is_ghost_mode(sim) || p.vars.no_clip {
-                continue;
-            }
-            bodies.push(Body { x: p.vars.next_x, y: p.vars.next_y, level: p.vars.z.floor() as i32, radius: 0.3, weight: 3.0, turn: 1.0 });
-            who.push(-1 - n as i32);
-        }
-        let standing = bodies.len();
-        // SAFETY: plain values of each are read.
-        let body = |_, z: *const LuaGameCharacter| unsafe {
-            let v = &(*z).vars;
-            if !eyes.iter().any(|e| (e.0 - v.x).abs() < NEAR && (e.1 - v.y).abs() < NEAR) {
-                return None;
-            }
-            let z = &*z;
-            if !z.is_zombie()
-                || v.on_floor
-                || v.crawling
-                || z.is_dead()
-                || !z.path.collidable
-                || v.no_clip
-                || [ids::CLIMB_OVER_FENCE, ids::CLIMB_THROUGH_WINDOW, ids::ZOMBIE_SITTING, ids::ZOMBIE_FALL_DOWN]
-                    .iter()
-                    .any(|s| z.is_current_state_id(*s))
-            {
-                return None;
-            }
-            // One that waits is in the way, but it moves when its turn comes.
-            let (x, y) = if z.turn.share > 0.0 { (v.next_x, v.next_y) } else { (v.x, v.y) };
-            Some(Body { x, y, level: v.z.floor() as i32, radius: z.zombie.width, weight: 1.0, turn: z.turn.share })
-        };
-        let near = self.horde.may_touch(&self.zombies, bodies.iter().map(|b| (b.x, b.y)));
-        let mut found = Vec::new();
-        // SAFETY: as `body` says.
-        unsafe { pz_jobs::gather_some(&self.zombies, &near, LuaGameCharacter::BODY, &mut found, body) };
-        for (i, body) in near.iter().zip(found).filter_map(|(i, b)| Some((*i, b?))) {
-            bodies.push(body);
-            who.push(i as i32);
-        }
-        if bodies.len() < 2 {
-            return;
-        }
-        let IsoWorld { sprites, states_runtime, models, floor_world, .. } = self;
-        let Some(sprites) = sprites.as_mut() else { return };
-        let mut run_into: Vec<Touch> = Vec::new();
-        let ticks = SimContext::thirty_fps_multiplier(sim);
-        let pushes = with_states(sprites, states_runtime, models.as_mut(), sim, floor_world.as_ref(), |w| {
-            push_apart(&bodies, ticks, |a, b| w.clear_step(a, b), |t| {
-                if t.a < standing && t.b >= standing {
-                    run_into.push(t);
-                }
-            })
-        });
-        let Some(pushes) = pushes else { return };
-        for ((dx, dy), who) in pushes.into_iter().zip(&who) {
-            if (dx, dy) == (0.0, 0.0) {
-                continue;
-            }
-            let push = |c: &mut LuaGameCharacter| {
-                c.vars.next_x += dx;
-                c.vars.next_y += dy;
-            };
-            match usize::try_from(*who) {
-                Ok(i) => push(&mut self.zombies[i]),
-                Err(_) => push(&mut players[(-1 - who) as usize].borrow_mut()),
-            }
-        }
-        for t in run_into {
-            if players[(-1 - who[t.a]) as usize].borrow().player.elsewhere {
-                continue;
-            }
-            let zombie = &mut self.zombies[who[t.b] as usize];
-            run_into_zombie(&mut players[(-1 - who[t.a]) as usize].borrow_mut(), zombie, sim);
         }
     }
 

@@ -476,19 +476,6 @@ impl<I: 'static> GameCharacter<I> {
         &[offset_of!(Self, turn), offset_of!(Self, id), offset_of!(Self, vars.x), offset_of!(Self, vars.on_fire), offset_of!(Self, vars.ragdoll_fall)];
     /// The square it is on, and whether it is a player.
     pub const SQUARE: &'static [usize] = &[offset_of!(Self, id), offset_of!(Self, kind), offset_of!(Self, path.current_square)];
-    /// Whether it is in the way of others.
-    pub const BODY: &'static [usize] = &[
-        offset_of!(Self, vars.x),
-        offset_of!(Self, vars.next_x),
-        offset_of!(Self, vars.on_floor),
-        offset_of!(Self, vars.crawling),
-        offset_of!(Self, vars.no_clip),
-        offset_of!(Self, path.collidable),
-        offset_of!(Self, body_damage),
-        offset_of!(Self, state),
-        offset_of!(Self, zombie),
-        offset_of!(Self, turn),
-    ];
     /// What nearly every step of an update reads.
     pub const UPDATE: &'static [usize] = &{
         let mut lines = [0; UPDATE_LINES];

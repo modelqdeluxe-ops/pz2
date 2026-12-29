@@ -147,6 +147,12 @@ impl<'a> Env<'a> {
             .and_then(|sprite| sprite.name.clone()))
     }
 
+    /// `getSprite().getName().equals(name)`.
+    pub(crate) fn is_sprite_named(&self, obj: &IsoObject, name: &str) -> bool {
+        let sprite = obj.sprite.try_read(self.sprites).expect("state query requires unborrowed, resolved sprite name");
+        sprite.is_some_and(|sprite| sprite.name.as_deref() == Some(name))
+    }
+
     /// The current sprite name of `obj` (`getSprite().getName()`). The legacy
     /// wrapper requires unborrowed, resolved sprite metadata.
     pub fn sprite_name(&self, obj: &IsoObject) -> Option<String> {
