@@ -6,7 +6,8 @@ param([Parameter(Mandatory)][string]$Archivos)
 $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'Solo en GitHub Actions' }
 $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-$archivos = $Archivos -split ',' | ForEach-Object { (Resolve-Path $_).Path }
+# Con otro nombre: para PowerShell $archivos es el mismo $Archivos de arriba, que es texto y los juntaba en uno.
+$lista = $Archivos -split ',' | ForEach-Object { (Resolve-Path $_).Path }
 
 # Estas máquinas vienen con sus discos excluidos y sin mirar las descargas.
 $excluidas = (Get-MpPreference).ExclusionPath
@@ -68,7 +69,7 @@ $ve_descargas = Bajar "$casa\dos.com"
 Get-MpComputerStatus | Format-List AntivirusEnabled, RealTimeProtectionEnabled, IoavProtectionEnabled, AntivirusSignatureVersion
 
 $marcados = @()
-foreach ($f in $archivos) {
+foreach ($f in $lista) {
     Write-Host "===== $f"
     if (Analizar $f) { $marcados += $f; continue }
     $copia = "$casa\$(Split-Path $f -Leaf)"

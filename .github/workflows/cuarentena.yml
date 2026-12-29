@@ -41,7 +41,7 @@ jobs:
 
       # El contador de GitHub empezó de cero al pasar a este repositorio: el anterior llegó a la 20.
       - name: Número de la versión
-        run: echo "NUMERO=$((GITHUB_RUN_NUMBER + 20))" >> "$GITHUB_ENV"
+        run: echo "NUMERO=$((GITHUB_RUN_NUMBER + 19))" >> "$GITHUB_ENV"
 
       - name: Rust estable
         run: |
@@ -148,6 +148,15 @@ jobs:
           cat version.json
           ls -la
 
+      # Antes de Defender: si falla algo suyo, lo compilado no se pierde. Publicar espera a que lo dé por bueno.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cuarentena-windows
+          path: |
+            salida/
+            !salida/Cuarentena/**
+          if-no-files-found: error
+
       # Lo que diría el Defender de un jugador. Si marca algo, no se publica.
       - name: Microsoft Defender
         shell: powershell
@@ -155,15 +164,6 @@ jobs:
         run: >-
           ./launcher/herramientas/defender.ps1 -Archivos
           'salida/Cuarentena.zip,salida/Cuarentena/Cuarentena.exe,salida/Cuarentena/pz-client.exe,salida/Cuarentena/nvngx_dlss.dll'
-
-      - name: Quitar la carpeta que ya va en el .zip
-        run: rm -r salida/Cuarentena
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cuarentena-windows
-          path: salida/
-          if-no-files-found: error
 
   publicar:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

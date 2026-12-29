@@ -29,8 +29,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          COMPILACION: ${{ inputs.compilacion || '52149414636' }}
-        run: gh run download "$COMPILACION" -n cuarentena-windows -D "$RUNNER_TEMP/av" && ls -la "$RUNNER_TEMP/av"
+          COMPILACION: ${{ inputs.compilacion }}
+        # Sin compilación (al cambiar el guion) mira dos programas de Windows: solo prueba que el guion va.
+        run: |
+          mkdir -p "$RUNNER_TEMP/av"
+          if [ -n "$COMPILACION" ]; then
+            gh run download "$COMPILACION" -n cuarentena-windows -D "$RUNNER_TEMP/av"
+          else
+            cp /c/Windows/System32/notepad.exe /c/Windows/System32/where.exe "$RUNNER_TEMP/av/"
+          fi
+          ls -la "$RUNNER_TEMP/av"
       - name: Microsoft Defender
         shell: powershell
         timeout-minutes: 8
