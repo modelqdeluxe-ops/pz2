@@ -319,6 +319,8 @@ pub struct FireDeferredEffects {
     pub world_sounds: Vec<(i32, i32, i32, i32, i32)>,
     pub play_sounds: Vec<(String, i32, i32, i32)>,
     pub lua_events: Vec<(String, i32, i32, i32)>,
+    /// The hutches that burn: what they hold gets out.
+    pub hutches: Vec<pz_world::IsoObjectRef>,
 }
 
 /// Engine [`FireHooks`] + [`FireSoundHooks`] adapter for `IsoFireManager::update`.
@@ -401,6 +403,10 @@ impl FireHooks for EngineFireHooks<'_> {
 
     fn dict_object_name(&self, id: i8) -> Option<String> {
         self.object_names.get(&id).cloned()
+    }
+
+    fn hutch_release_contents(&mut self, master: pz_world::IsoObjectRef) {
+        self.deferred.hutches.push(master);
     }
 }
 

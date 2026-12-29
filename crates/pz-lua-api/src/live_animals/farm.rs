@@ -19,13 +19,26 @@ type Pos = (i32, i32, i32);
 pub struct Yard {
     pub troughs: Vec<IsoObjectRef>,
     pub hutches: Vec<IsoObjectRef>,
-    /// World items an animal could eat or drink from.
-    pub food: Vec<IsoObjectRef>,
+    /// World items an animal could eat or drink from ([`Yard::food_there`]).
+    food: Vec<IsoObjectRef>,
     pub near_water: Vec<Pos>,
     pub roofs: Vec<Pos>,
     pub corpses: Vec<Pos>,
     pub dung: i32,
     pub feathers: i32,
+}
+
+impl Yard {
+    /// The food nobody has taken from the ground since it was looked over
+    /// (`removeItemFromGround`).
+    pub fn food_there(&self) -> impl Iterator<Item = &IsoObjectRef> {
+        self.food.iter().filter(|f| {
+            let Ok(o) = f.try_borrow() else { return true };
+            let Some(square) = o.square_slot() else { return false };
+            let there = square.try_borrow().map_or(true, |s| s.object_index(o.id).is_some());
+            there
+        })
+    }
 }
 
 #[derive(Default)]
@@ -189,6 +202,27 @@ impl Farm {
         self.yards.get_mut(&(Rc::as_ptr(zone) as usize)).map(|(_, y)| y)
     }
 
+    /// `DesignationZoneAnimal.addItemOnGround(item, sq)`. A yard nobody has
+    /// looked over yet finds it by itself.
+    pub fn item_on_ground(&mut self, object: &IsoObjectRef, at: Pos) {
+        let item = object.try_borrow().ok().and_then(|o| floor_item(&o));
+        let Some(item) = item else { return };
+        let Ok(item) = item.try_borrow() else { return };
+        for (zone, yard) in self.yards.values_mut() {
+            let Some(zone) = zone.upgrade().filter(|z| Bounds::of(z).is_some_and(|b| b.contains(at))) else { continue };
+            if is_food(&item) && !yard.food.iter().any(|f| Rc::ptr_eq(f, object)) {
+                yard.food.push(object.clone());
+            }
+            yard.dung += is_dung(&item) as i32;
+            yard.feathers += is_feather(&item) as i32;
+            let kept = zone.try_borrow_mut().map(|mut z| {
+                z.nb_of_dung = yard.dung;
+                z.nb_of_feather = yard.feathers;
+            });
+            drop(kept);
+        }
+    }
+
     /// An item is no longer on the ground.
     pub fn food_gone(&mut self, object: &IsoObjectRef) {
         for (_, yard) in self.yards.values_mut() {
@@ -247,6 +281,6 @@ pub fn full_size(zone: &DesignationZoneRef) -> i32 {
 impl Farm {
     /// Every item on the ground of every zone.
     pub fn food(&self) -> impl Iterator<Item = &IsoObjectRef> {
-        self.yards.values().flat_map(|(_, y)| &y.food)
+        self.yards.values().flat_map(|(_, y)| y.food_there())
     }
 }

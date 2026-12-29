@@ -156,8 +156,8 @@ pub trait FireHooks: FireSoundHooks {
     /// was switched off.
     fn generator_switched_off(&mut self, x: i32, y: i32, z: i32) {}
     /// `IsoHutch.removeHutchObject(hutch)`'s `releaseAllAnimals()` and
-    /// `dropAllEggs()` of the hutch object `r`, before it leaves the world.
-    fn hutch_release_contents(&mut self, r: ObjectRef) {}
+    /// `dropAllEggs()`: what the hutch `master` holds, before it burns.
+    fn hutch_release_contents(&mut self, master: IsoObjectRef) {}
     /// The name of `WorldDictionary` object-name id `id`
     /// (`ObjectName::Dict`).
     fn dict_object_name(&self, id: i8) -> Option<String> {

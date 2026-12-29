@@ -794,28 +794,6 @@ pub fn try_reset_animal(
     clear_list(&list, retired)
 }
 
-/// Exact null-zone branch; found-zone item classification is deliberately a
-/// separate selected capability. It must never be skipped by item class/name.
-pub fn try_add_item_on_ground(
-    registry: &DesignationRegistryRef,
-    object: &IsoObjectRef,
-    square: &SquareRef,
-) -> HostResult<()> {
-    pin(object);
-    pin(square);
-    let (x, y, z) = {
-        let sq = square
-            .try_borrow()
-            .map_err(|_| RuntimeHostError::Borrowed("Designation supplied square"))?;
-        (sq.x, sq.y, sq.z)
-    };
-    let Some(zone) = try_get_zone(registry, x, y, z)? else {
-        return Ok(());
-    };
-    pin(&zone);
-    Err(unsupported("DesignationZoneAnimal.isItemFood"))
-}
-
 #[derive(Debug)]
 pub enum DesignationIoError {
     Io(io::Error),

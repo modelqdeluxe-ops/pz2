@@ -4050,6 +4050,11 @@ impl IsoWorld {
                 .borrow_mut()
                 .play_for_all(&name, [x as f32 + 0.5, y as f32 + 0.5, z as f32], true);
         }
+        for hutch in deferred.hutches {
+            if let Err(e) = pz_lua_api::bind_world_object::hutch::empty(&hutch) {
+                eprintln!("ERROR: IsoHutch.handleBurning: {e:?}");
+            }
+        }
         for (name, x, y, z) in deferred.lua_events {
             let arg = if name == "OnNewFire" {
                 let fire_obj = with_world(|w| {

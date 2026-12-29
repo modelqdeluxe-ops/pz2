@@ -513,6 +513,12 @@ pub(super) fn register(t: &mut Thread) {
     });
 }
 
+/// The animals of the hutch and their eggs, out at its door.
+pub fn empty(hutch: &Hutch) -> LuaResult<()> {
+    release_all(hutch)?;
+    drop_eggs(hutch)
+}
+
 fn release_all(hutch: &Hutch) -> LuaResult<()> {
     let Some(live) = live_animals::current() else { return Ok(()) };
     let places: Vec<Place> = with_master(hutch, |m| {

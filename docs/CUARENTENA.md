@@ -571,6 +571,8 @@ Lo que falló en la 19, y qué era:
   (`pz-world/src/fire/manager.rs`): se propagan, queman muebles, paredes, cadáveres y a quien los pisa, y se apagan; las
   hogueras alumbran y calientan. Un turno de quien no arde ni está sobre un fuego no cuesta nada
   (`fire::character::turn`). A un invitado los fuegos le llegan de quien hospeda.
+- **Dejar algo en el suelo de una granja daba error**, y si ardía un gallinero se perdían sus gallinas y sus huevos. Lo
+  del suelo se apunta en la zona (`pz-lua-api/src/live_animals/farm.rs`) y deja de contar cuando alguien lo recoge.
 - **La vista** es la del juego: el cono, y los personajes que aparecen y se van poco a poco.
 
 Lo que faltaba del juego y ya está: el botín con sus reglas, las cosas que cambian solas (comida, calor, secado),

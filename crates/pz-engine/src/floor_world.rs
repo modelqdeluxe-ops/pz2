@@ -200,8 +200,16 @@ impl pz_world::square_mutation::NativeFloorHost for LiveNativeFloorHost<'_> {
         square: &pz_world::SquareRef,
     ) -> HostResult<()> {
         self.0.validate()?;
-        let registry=self.0.designation.upgrade().ok_or_else(||unsupported("actual DesignationZoneAnimal.getZone registry"))?;
-        pz_world::designation::try_add_item_on_ground(&registry,object,square)
+        let at = {
+            let s = square.try_borrow().map_err(|_| RuntimeHostError::Borrowed("Designation supplied square"))?;
+            (s.x, s.y, s.z)
+        };
+        if let Some(live) = pz_lua_api::live_animals::current() {
+            if let Ok(mut farm) = live.farm.try_borrow_mut() {
+                farm.item_on_ground(object, at);
+            }
+        }
+        Ok(())
     }
 
 }

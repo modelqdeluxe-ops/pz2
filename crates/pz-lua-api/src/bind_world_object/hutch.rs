@@ -1,5 +1,6 @@
 //! Linked hutch tiles and the doors driven by the installed Lua definition.
 mod animals;
+pub use animals::empty;
 
 use super::*;
 use crate::bind_map_objects::{apply_tile, PlacedTile};

@@ -68,25 +68,16 @@ fn retained_drop(world: &IsoWorld, item: &ItemRef) -> HostResult<()> {
 }
 
 #[test]
-fn designation_placement_uses_the_initialized_physical_class_list_before_item_reads() {
+fn an_object_let_down_on_a_farm_needs_nothing_but_its_square() {
     use pz_world::square_mutation::NativeFloorHost;
-    let (_restore, mut world, square) = fixture();
-    let registry = pz_world::designation::new_registry();
-    world.meta_world = pz_world::meta_save::MetaWorld::with_designation_registry(registry.clone());
-    world.install_floor_world().unwrap();
+    let (_restore, world, square) = fixture();
     let service = world.floor_world.as_ref().unwrap().borrow();
     let mut host = LiveNativeFloorHost(&service, Default::default());
     let object = ObjectSlot::new(IsoObject::new(8, ObjectKind::Object, None)).ref_handle();
-    let object_guard = object.borrow_mut();
-    // A genuinely initialized empty animal class list returns before the
-    // object/item read, even while the actual object body is held.
     host.designation_item_on_ground(&object, &square).unwrap();
-    let list = registry.borrow().animal_zones_slot().unwrap().clone();
-    let guard = list.borrow_mut();
+    let guard = square.borrow_mut();
     assert!(matches!(host.designation_item_on_ground(&object, &square), Err(RuntimeHostError::Borrowed(_))));
     drop(guard);
-    drop(object_guard);
-    drop(service);
 }
 
 fn actual_name_item(class: ItemClass) -> (ItemRef, Rc<RefCell<pz_scripts::objects::items::Item>>) {

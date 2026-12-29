@@ -750,6 +750,10 @@ fn knowledge(b: &ClassBuilder, p: &ClassBuilder) {
         let v = str_arg(c, 1).is_some_and(|s| chr_of(c).is_ok_and(|o| o.borrow().known_media_lines.contains_key(s.trim())));
         Ok(c.push(v))
     });
+    // The sprite of a character has no properties of its own.
+    b.method("getProperties", |c| {
+        Ok(c.push(crate::bind_sprites::square_props_value(Default::default(), Box::new(|_| Ok(())))))
+    });
     b.method("addKnownMediaLine", |c| {
         if let Some(s) = str_arg(c, 1).filter(|s| !s.trim().is_empty()) {
             chr_of(c)?.borrow_mut().known_media_lines.insert(s.trim().to_string(), ());

@@ -323,7 +323,7 @@ fn a_fire_stands_on_its_square() {
     fire.life_stage_timer = 1;
     fire.update_from_timer(1.5, &mut pz_iso_render::fire::rand(&pz_core::random::Rand::new(2)));
     assert_eq!(fire.life_stage, 2);
-    let obj = pz_iso_render::fire::render_object(&fire, false, &|n: &str| if n.starts_with("Fire") { Some(flame.clone()) } else { Some(smoke.clone()) });
+    let obj = pz_iso_render::fire::render_object(&fire, &|n: &str| if n.starts_with("Fire") { Some(flame.clone()) } else { Some(smoke.clone()) });
     let mut sq = RenderSquare::new(4, 4, 0);
     sq.light_info = pz_iso_render::color::ColorInfo { r: 1.0, g: 0.5, b: 1.0, a: 1.0 };
     sq.objects.push(obj);

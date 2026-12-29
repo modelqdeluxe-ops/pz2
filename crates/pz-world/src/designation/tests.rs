@@ -190,27 +190,15 @@ fn native_random_collision_skips_base_add_but_registers_actual_animal_pool_then_
 }
 
 #[test]
-fn current_zone_body_fault_is_not_absent_and_null_zone_does_not_read_object() {
+fn current_zone_body_fault_is_not_absent() {
     let registry = new_registry();
-    let object = ObjectSlot::new(IsoObject::new(1, ObjectKind::Object, None)).ref_handle();
-    let square = SquareSlot::new(IsoGridSquare::new(1, 2, 3)).ref_handle();
-    let held = object.borrow_mut();
-    try_add_item_on_ground(&registry, &object, &square).unwrap();
     let zone = animal_data_projection(&registry, 8);
-    assert!(matches!(
-        try_add_item_on_ground(&registry, &object, &square),
-        Err(RuntimeHostError::Unsupported {
-            operation: "DesignationZoneAnimal.isItemFood",
-            ..
-        })
-    ));
     let held_zone = zone.borrow_mut();
     assert!(matches!(
         try_get_zone(&registry, 1, 2, 3),
         Err(RuntimeHostError::Borrowed(_))
     ));
     drop(held_zone);
-    drop(held);
 }
 
 #[test]

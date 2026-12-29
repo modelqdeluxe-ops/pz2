@@ -485,6 +485,14 @@ fn hutch_handle_burning(
     // insertion order here.
     let mut burn_squares = vec![r.pos];
     let master = hutch_master(w, r);
+    let holder = master.and_then(|m| {
+        let sq = w.sq(m.pos.0, m.pos.1, m.pos.2)?;
+        let sq = sq.borrow();
+        sq.object_index(m.id).map(|i| sq.objects[i].ref_handle())
+    });
+    if let Some(holder) = holder {
+        w.hooks.hutch_release_contents(holder);
+    }
     // getAllHutchObjects(): getHutchTiles(this) of the 5x5 squares around.
     let mut hutches = Vec::new();
     for x in r.pos.0 - 2..r.pos.0 + 3 {
@@ -507,13 +515,11 @@ fn hutch_handle_burning(
         }
     }
     for h in hutches {
-        if burn_squares.contains(&h.pos) {
-            continue;
+        if !burn_squares.contains(&h.pos) {
+            burn_squares.push(h.pos);
         }
-        burn_squares.push(h.pos);
-        // removeHutchObject: releaseAllAnimals, dropAllEggs,
+        // removeHutchObject: releaseAllAnimals, dropAllEggs (above),
         // removeFromWorld, transmitRemoveItemFromSquare.
-        w.hooks.hutch_release_contents(h);
         w.env(rand)
             .object_remove_from_world(h)
             .map_err(|error| format!("world removal host fault: {error:?}"))?;
@@ -641,11 +647,9 @@ pub fn burn_walls(
     if !burnt_already {
         if recursive {
             // handleBurning (only hutches and feeding troughs do anything).
-            let mut n = 0;
-            while let Some(o) = w
-                .sq(x, y, z)
-                .and_then(|s| s.borrow().objects.get(n).map(|o| o.ref_handle()))
-            {
+            let there: Vec<_> =
+                w.sq(x, y, z).map(|s| s.borrow().objects.iter().map(ObjectSlot::ref_handle).collect()).unwrap_or_default();
+            for o in there {
                 let (r, hutch, trough) = {
                     let o = o
                         .try_borrow()
@@ -656,12 +660,13 @@ pub fn burn_walls(
                         matches!(o.kind, ObjectKind::FeedingTrough(_)),
                     )
                 };
-                if hutch {
+                // One of them may have taken this one with it.
+                let still = w.sq(x, y, z).is_some_and(|s| s.borrow().object_index(r.id).is_some());
+                if hutch && still {
                     hutch_handle_burning(mgr, w, rand, r)?;
-                } else if trough {
+                } else if trough && still {
                     trough_handle_burning(mgr, w, rand, r)?;
                 }
-                n += 1;
             }
         }
         let mut power = 0;

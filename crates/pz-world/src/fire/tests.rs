@@ -817,20 +817,21 @@ fn a_burning_hutch_leaves_ashes_on_its_squares() {
     };
     w.add(3, 2, "hutch", ObjectKind::Hutch(Box::new(slave)));
     #[derive(Default)]
-    struct H(Vec<(i32, i32)>);
+    struct H(Vec<bool>);
     impl sound::FireSoundHooks for H {}
     impl FireHooks for H {
-        fn hutch_release_contents(&mut self, r: crate::square_mutation::ObjectRef) {
-            self.0.push((r.pos.0, r.pos.1));
+        fn hutch_release_contents(&mut self, master: crate::IsoObjectRef) {
+            let o = master.borrow();
+            self.0.push(matches!(&o.kind, ObjectKind::Hutch(h) if h.master.is_some()));
         }
     }
     let mut h = H::default();
     let mut mgr = IsoFireManager::new();
     let mut r = Script::new(&[]);
     burn::burn(&mut mgr, &mut w.fw(&mut h), &mut r, (2, 2, 0)).unwrap();
-    // The slave square's hutch is released and removed; both squares get
-    // ashes (Rand.Next(1, 2) each) and burn.
-    assert_eq!(h.0, [(3, 2)]);
+    // What the hutch holds is let out, once; the slave square's part is
+    // removed; both squares get ashes (Rand.Next(1, 2) each) and burn.
+    assert_eq!(h.0, [true]);
     assert_eq!(&r.calls[..2], ["next(1)", "next(1)"]);
     let ash = |x| {
         w.sq(x, 2).borrow()

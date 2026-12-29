@@ -257,7 +257,7 @@ impl AnimalWorld for AnimalView<'_> {
         self.yard(zone, |y| y.troughs.iter().map(|t| self.live.object_handle(t)).collect())
     }
     fn zone_food_on_ground(&self, zone: ObjectRef) -> Vec<ObjectRef> {
-        self.yard(zone, |y| y.food.iter().map(|t| self.live.object_handle(t)).collect())
+        self.yard(zone, |y| y.food_there().map(|t| self.live.object_handle(t)).collect())
     }
     fn zone_remove_food_on_ground(&mut self, _zone: ObjectRef, item: ObjectRef) {
         if let Some(object) = self.live.object(item) {

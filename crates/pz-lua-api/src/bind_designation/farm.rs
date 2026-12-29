@@ -130,7 +130,7 @@ pub(super) fn register(animal: &ClassBuilder) {
                 "getCorpses" => list_value(corpses(&on_ground(&zones, |y| y.corpses.clone())?)),
                 "getTroughs" => objects(on_ground(&zones, |y| y.troughs.clone())?)?,
                 "getHutchs" => objects(on_ground(&zones, |y| y.hutches.clone())?)?,
-                "getFoodOnGround" => objects(on_ground(&zones, |y| y.food.clone())?)?,
+                "getFoodOnGround" => objects(on_ground(&zones, |y| y.food_there().cloned().collect())?)?,
                 "getRoofAreas" => {
                     list_value(on_ground(&zones, |y| y.roofs.clone())?.into_iter().map(position).collect())
                 }
