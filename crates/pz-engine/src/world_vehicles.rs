@@ -726,12 +726,21 @@ impl EngineVehicleEvents {
         }
     }
 
-    fn sound_at(&self, v: &BaseVehicle, name: &str) {
-        let sound = pz_lua_api::bind_audio::sound_system();
-        if let Ok(mut s) = sound.try_borrow_mut() {
-            s.play_world_clip(name, [v.x(), v.y(), v.z()], true);
-        };
-    }
+}
+
+fn sound_at(v: &BaseVehicle, name: &str) {
+    let sound = pz_lua_api::bind_audio::sound_system();
+    if let Ok(mut s) = sound.try_borrow_mut() {
+        s.play_world_clip(name, [v.x(), v.y(), v.z()], true);
+    };
+}
+
+pub(crate) fn crash_heard(v: &BaseVehicle, damage: f32) {
+    sound_at(v, match damage {
+        d if d < 5.0 => "VehicleCrash1",
+        d if d < 30.0 => "VehicleCrash2",
+        _ => "VehicleCrash",
+    });
 }
 
 impl VehicleEvents for EngineVehicleEvents {
@@ -744,7 +753,7 @@ impl VehicleEvents for EngineVehicleEvents {
             return;
         }
         if let Some(name) = sounds::once(what) {
-            self.sound_at(v, name);
+            sound_at(v, name);
             return;
         }
         let (kind, value) = what.split_once(' ').unwrap_or((what, ""));
@@ -759,12 +768,8 @@ impl VehicleEvents for EngineVehicleEvents {
             "thumpWorldSound" => self.tell(VehicleNews::Noise { vehicle, radius: 20 }),
             "damageObjects" => self.tell(VehicleNews::DamageObjects { vehicle, damage: number() }),
             "crashSound" => {
-                let sound = match number() {
-                    d if d < 5.0 => "VehicleCrash1",
-                    d if d < 30.0 => "VehicleCrash2",
-                    _ => "VehicleCrash",
-                };
-                self.sound_at(v, sound);
+                crash_heard(v, number());
+                crate::net::cars::crashes(vehicle, -1, number());
             }
             "animalsCrashFront" | "animalsCrashRear" => {
                 self.tell(VehicleNews::AnimalsCrash { vehicle, delta: number(), front: kind == "animalsCrashFront" });
@@ -789,6 +794,7 @@ impl VehicleEvents for EngineVehicleEvents {
     }
 
     fn vehicle_removed_from_database(&self, vehicle: &BaseVehicle) {
+        crate::net::cars::gone(vehicle.id());
         let sql_id = vehicle.st().sql_id;
         if sql_id > 0 {
             self.state.borrow_mut().pending_db_removes.push(sql_id);
@@ -847,9 +853,14 @@ struct EngineVehicleItems {
 
 impl ItemFactory for EngineVehicleItems {
     fn create_item(&self, full_type: &str) -> Option<InventoryItem> {
+        if let Ok(Some(item)) = pz_lua_api::bind_items::try_create_item(full_type, 1.0) {
+            return Some(item.borrow().clone());
+        }
         let script = self.sm.find_item(full_type, true)?.downcast::<ScriptItem>()?;
         let template = ItemTemplate::from_script_ref(&self.sm, &script)?;
-        let mut item = InventoryItem::create(template, 0);
+        // Without its number it could not be read from a save.
+        let number = script.borrow().entity.registry_id();
+        let mut item = InventoryItem::create(template, number);
         item.id = pz_vehicles::rand::next(i32::MAX);
         Some(item)
     }
@@ -1464,7 +1475,7 @@ impl WorldVehicles {
         self.prune_render_and_lights();
     }
 
-    fn prune_render_and_lights(&self) {
+    pub(crate) fn prune_render_and_lights(&self) {
         let live: HashSet<usize> = manager::cell_vehicles()
             .iter()
             .map(|v| Rc::as_ptr(v) as usize)
@@ -1614,6 +1625,11 @@ impl WorldVehicles {
     }
 
     /// A vehicle whose containers are to be filled.
+    /// Who sits there is hurt in a crash.
+    pub(crate) fn hurt_in_a_crash(&self, vehicle: i16, seat: i32, damage: f32) {
+        self.events_state.borrow_mut().news.push(VehicleNews::Injury { vehicle, seat, damage });
+    }
+
     pub(crate) fn fill_later(&self, vehicle: i16) {
         self.events_state.borrow_mut().to_fill.push_back(vehicle);
     }
@@ -1737,7 +1753,9 @@ impl WorldVehicles {
                 }
             }
         }
-        for v in self.sounds.update(&vehicles, &ears, once, &around, seconds) {
+        let horns = self.sounds.update(&vehicles, &ears, once, &around, seconds);
+        // For the zombies it is heard where they are.
+        for v in horns.into_iter().filter(|_| !crate::net::is_guest()) {
             pz_lua_api::bind_vehicles::seats::horn_noise(&v);
         }
     }

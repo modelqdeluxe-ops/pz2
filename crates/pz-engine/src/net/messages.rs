@@ -1,14 +1,16 @@
 //! What the computers of a game say to each other. The host's world is the
 //! one that counts; the others play in a copy of it.
 
+use super::cars::{CarNow, Crash};
 use super::sky::{Clock, Sky, Thunder};
 use super::squares::SquareNow;
 use super::wire::{get_angle, put_angle, wire_enum, wire_struct, Bytes, Wire};
 use pz_anim::player::mirror::{Facing, TrackLook};
 use pz_characters::character::elsewhere::{Blow, Grab, Push};
+use pz_vehicles::elsewhere::Motion;
 
 /// Both ends must speak the same: it goes up with every change here.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The most a whole character, a chunk or a file may be, unpacked.
 pub const MOST: usize = 64 << 20;
@@ -105,7 +107,7 @@ wire_struct! {
         /// `hitReaction`: what a zombie that has them goes by.
         pub reaction: String,
         /// The vehicle and the seat.
-        pub seat: Option<(i32, i32)>,
+        pub seat: Option<(i16, i32)>,
         pub look: Look,
     }
 }
@@ -147,6 +149,15 @@ wire_enum! {
         9 Loud { noise: Loud },
         /// A square they have changed.
         10 Square { now: SquareNow },
+        /// A car they have changed.
+        11 Car { now: CarNow },
+        /// One they have taken away for good.
+        12 NoCar { id: i16 },
+        /// How those they drive go.
+        13 Drive { turn: u32, list: Vec<(i16, Motion)> },
+        /// One that is told of and is not there.
+        14 WhichCar { id: i16 },
+        15 Crashes { crash: Crash },
     }
 }
 
@@ -186,6 +197,15 @@ wire_enum! {
         17 Time { clock: Clock },
         18 Weather { sky: Sky },
         19 Thunders { thunder: Thunder },
+        /// A car as it is now; `motion` for one they did not have.
+        20 Car { now: CarNow, motion: Option<Motion> },
+        21 NoCar { id: i16 },
+        22 Drive { turn: u32, list: Vec<(i16, Motion)> },
+        /// Those that have come to rest.
+        23 Rest { list: Vec<(i16, Motion)> },
+        /// Somebody was already sitting there.
+        24 NoSeat {},
+        25 Crashes { crash: Crash },
     }
 }
 

@@ -214,6 +214,7 @@ pub struct IsoWorld {
     /// Those that are as they will be, loot and all.
     pub(crate) complete: rustc_hash::FxHashSet<(i32, i32)>,
     /// The squares that somebody has in another copy of the game.
+    pub(crate) cars: crate::net::cars::Cars,
     pub(crate) watch: crate::net::squares::Watch,
     /// Who plays on other computers.
     pub(crate) others: crate::net::people::Others,
@@ -445,6 +446,7 @@ impl IsoWorld {
             files: None,
             unfilled: Default::default(),
             complete: Default::default(),
+            cars: Default::default(),
             watch: Default::default(),
             others: Default::default(),
             hot_saved: HotSaved::default(),
@@ -720,7 +722,7 @@ impl IsoWorld {
                     no_save,
                     vehicles_db: vehicles.conn.as_mut(),
                     vehicle_saver: vehicles_runtime.is_some().then_some(&vehicle_saver as &dyn pz_world::save::vehicles_db::ChunkVehicleSaver),
-                    vehicle_meta: vehicles_runtime.is_some().then_some(&mut vehicle_meta as &mut dyn pz_world::save::vehicles_db::VehicleMetaHook),
+                    vehicle_meta: (vehicles_runtime.is_some() && !crate::net::is_guest()).then_some(&mut vehicle_meta as &mut dyn pz_world::save::vehicles_db::VehicleMetaHook),
                     vehicle_ids: vehicle_ids_guard.as_deref_mut(),
                 };
                 let result = Some(f(streamer, cell, &mut ctx));
@@ -904,8 +906,9 @@ impl IsoWorld {
         lua.trigger_event("OnPreDistributionMerge", &[]);
         lua.trigger_event("OnDistributionMerge", &[]);
         lua.trigger_event("OnPostDistributionMerge", &[]);
-        // `VehiclesDB2.instance.init()`.
-        if !no_save {
+        // `VehiclesDB2.instance.init()`. The cars of a guest come with the
+        // rest of what who hosts tells.
+        if !no_save && !crate::net::is_guest() {
             if let Err(e) = self.vehicles.create(&self.save_dir.to_string_lossy()) {
                 self.log_error(format!("VehiclesDB2.init: {e}"));
             }

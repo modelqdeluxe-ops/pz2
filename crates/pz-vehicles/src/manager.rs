@@ -48,6 +48,20 @@ impl VehicleIdMap {
         self.allocate()
     }
 
+    /// Takes that very id. Whether it was free.
+    pub fn take(&mut self, id: i16) -> bool {
+        while id >= 0 && id as usize >= self.id_to_vehicle.len() && self.id_to_vehicle.len() < i16::MAX as usize {
+            self.resize(self.id_to_vehicle.len() + 256);
+        }
+        match self.free_id.iter().position(|free| *free == id) {
+            Some(at) => {
+                self.free_id.remove(at);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// `put(id, vehicle)`.
     pub fn put(&mut self, id: i16, v: &VehicleRef) {
         assert!(
@@ -120,6 +134,12 @@ pub fn next_arrived() -> Option<(VehicleRef, bool)> {
 
 pub fn id_map_allocate() -> i16 {
     IDS.with(|m| m.borrow_mut().allocate())
+}
+
+/// The id another copy of the game knows a vehicle by, if nobody has it
+/// here.
+pub fn id_map_take(id: i16) -> bool {
+    IDS.with(|m| m.borrow_mut().take(id))
 }
 
 pub fn id_map_put(id: i16, v: &VehicleRef) {
@@ -215,8 +235,11 @@ pub fn add_crashed_to_world(v: &VehicleRef, crashed: bool) {
 /// driver), `update()` and `postupdate()`.
 pub fn update_frame() {
     crate::world_sim::update();
+    let seconds = crate::env::time().time_delta;
     for v in cell_vehicles() {
-        if v.driver().is_some() {
+        if v.is_elsewhere() {
+            v.follow(seconds);
+        } else if v.driver().is_some() {
             v.update_controls();
             v.update_physics();
         }

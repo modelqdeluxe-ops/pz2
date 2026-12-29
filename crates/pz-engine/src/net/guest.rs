@@ -55,6 +55,9 @@ pub struct Guest {
     own: Option<u64>,
     /// Of the zombies.
     heard: super::horde::Heard,
+    /// Of the cars, and when we last asked for one that is not here.
+    car_turn: u32,
+    asked_for: HashMap<i16, Instant>,
 }
 
 /// A name that is a good folder.
@@ -103,6 +106,8 @@ impl Guest {
             looked: now,
             own: None,
             heard: Default::default(),
+            car_turn: 0,
+            asked_for: HashMap::new(),
         })
     }
 
@@ -268,6 +273,27 @@ impl Guest {
                 ToGuest::Thunders { thunder: t } => {
                     pz_lua_api::bind_climate::thunder(&mut lua.thread, (t.at.0, t.at.1, t.strike, t.lightning, t.rumble));
                 }
+                ToGuest::Car { now, motion } => {
+                    self.asked_for.remove(&now.id);
+                    world.car_is(lua, &now, motion);
+                }
+                ToGuest::NoCar { id } => world.no_car(id),
+                ToGuest::Drive { turn, list } => {
+                    // Many come of the same turn.
+                    if turn >= self.car_turn {
+                        self.car_turn = turn;
+                        self.cars_go(world, &list);
+                    }
+                }
+                ToGuest::Rest { list } => self.cars_go(world, &list),
+                ToGuest::Crashes { crash } => {
+                    world.car_crashes(&crash);
+                }
+                ToGuest::NoSeat {} => {
+                    if let Some(me) = pz_lua_api::bind_players::player(0) {
+                        super::cars::out(&me);
+                    }
+                }
                 ToGuest::NotYours { ids } => world.not_ours(lua, &ids),
                 ToGuest::Noises { list } => world.zombie_sounds.noises.extend(list.iter().filter_map(crate::zombie_sounds::Noise::heard)),
                 _ => {}
@@ -277,6 +303,19 @@ impl Guest {
             clock.set(&mut pz_lua_api::bind_climate::shared_game_time().borrow_mut());
         }
         world.puppets_hear(&mut self.heard, &who);
+        world.cars_come(lua);
+        world.seat_others();
+    }
+
+    fn cars_go(&mut self, world: &mut IsoWorld, list: &[(i16, pz_vehicles::elsewhere::Motion)]) {
+        for id in world.cars_go(list, None) {
+            // It may be on its way.
+            let since = self.asked_for.entry(id).or_insert_with(Instant::now);
+            if since.elapsed() > Duration::from_secs(3) {
+                *since = Instant::now();
+                self.say(Way::Sure, &ToHost::WhichCar { id });
+            }
+        }
     }
 
     /// Where the player `who` of the game is here, where the first is us.
@@ -306,11 +345,20 @@ impl Guest {
             match deed {
                 super::horde::Deed::Blow(blow) => self.say(Way::Sure, &ToHost::Struck { blow }),
                 super::horde::Deed::Push(push) => self.say(Way::Sure, &ToHost::Pushed { push }),
-                super::horde::Deed::Grab { .. } => {}
+                super::horde::Deed::Grab { .. } | super::horde::Deed::Kill { .. } => {}
             }
         }
         for now in world.changed_squares(&super::people::where_we_are()) {
             self.say(Way::Long, &ToHost::Square { now });
+        }
+        for now in world.changed_cars(&super::people::where_we_are()) {
+            self.say(Way::Long, &ToHost::Car { now });
+        }
+        for id in world.gone_cars() {
+            self.say(Way::Long, &ToHost::NoCar { id });
+        }
+        for crash in super::cars::take_crashes() {
+            self.say(Way::Sure, &ToHost::Crashes { crash });
         }
         for noise in super::people::own_noises() {
             self.say(Way::Sure, &ToHost::Loud { noise });
@@ -328,6 +376,12 @@ impl Guest {
         self.turn += 1;
         if let Some(here) = world.own_here(self.turn) {
             self.say(Way::Now, &ToHost::Here { here });
+        }
+        let (going, rest) = world.cars_that_move();
+        for (way, list) in [(Way::Now, going), (Way::Sure, rest)] {
+            if !list.is_empty() {
+                self.say(way, &ToHost::Drive { turn: self.turn, list });
+            }
         }
     }
 }

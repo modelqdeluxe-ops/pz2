@@ -203,9 +203,11 @@ impl IsoWorld {
         }
         let seconds = pz_characters::SimContext::time_delta(sim);
         manager::with_cell_vehicles(|all| all.iter().for_each(|v| v.end_contacts(seconds)));
-        self.sirens_draw_zombies();
+        if !crate::net::is_guest() {
+            self.sirens_draw_zombies();
+            crush_crops(sim);
+        }
         self.vehicles_break_objects(sim);
-        crush_crops(sim);
         self.vehicle_news(lua, sim)
     }
 
@@ -246,6 +248,9 @@ impl IsoWorld {
         movers: &[VehicleRef],
     ) -> StateResult<()> {
         let mut touched = Vec::new();
+        // Those of a guest are somebody else's: they fall there, and here it
+        // is heard and felt in the car.
+        let guest = crate::net::is_guest();
         for (index, v) in movers.iter().enumerate() {
             let (vx, vy, vz) = (v.x(), v.y(), v.z());
             for z in self.zombies.iter() {
@@ -257,6 +262,10 @@ impl IsoWorld {
                     continue;
                 }
                 if let Some((hit, at)) = touches(v, z) {
+                    if guest {
+                        blow_heard(v, &hit, (c.x, c.y));
+                        continue;
+                    }
                     touched.push(Touched { id: z.id, vehicle: index, hit, at });
                 }
             }
@@ -316,7 +325,11 @@ impl IsoWorld {
             blow_heard(v, &t.hit, place);
             if killed.contains(&t.id) {
                 if let Some(chr) = v.driver_regardless_of_tow().as_ref().and_then(seated_character) {
-                    chr.borrow_mut().zombie_kills += 1;
+                    let mut chr = chr.borrow_mut();
+                    chr.zombie_kills += 1;
+                    if chr.player.elsewhere {
+                        crate::net::horde::kills(chr.id);
+                    }
                 }
             }
         }
@@ -389,7 +402,7 @@ impl IsoWorld {
     fn vehicles_break_objects(&mut self, sim: &FrameSim) {
         let movers: Vec<VehicleRef> = manager::with_cell_vehicles(|all| {
             all.iter()
-                .filter(|v| v.should_collide_with_objects() && v.speed_2d() > 0.05)
+                .filter(|v| v.should_collide_with_objects() && v.speed_2d() > 0.05 && !v.is_elsewhere())
                 .cloned()
                 .collect()
         });
@@ -532,6 +545,10 @@ impl IsoWorld {
                 VehicleNews::Injury { vehicle, seat, damage } => {
                     let Some(v) = manager::vehicle_by_id(vehicle) else { continue };
                     let Some(chr) = v.character(seat).as_ref().and_then(seated_character) else { continue };
+                    if chr.borrow().player.elsewhere {
+                        crate::net::cars::crashes(vehicle, seat, damage);
+                        continue;
+                    }
                     let protection = v.script().map_or(0.0, |s| s.borrow().player_damage_protection());
                     let glass = v.broken_windows();
                     self.with_player_in_world(lua, sim, &chr, |c, cx| {
@@ -558,7 +575,7 @@ impl IsoWorld {
                     lua.trigger_event("OnContainerUpdate", &[]);
                 }
                 VehicleNews::FillContainers { vehicle } => {
-                    if let Some(wv) = self.vehicles_runtime.as_ref() {
+                    if let Some(wv) = self.vehicles_runtime.as_ref().filter(|_| !crate::net::is_guest()) {
                         wv.fill_later(vehicle);
                     }
                 }

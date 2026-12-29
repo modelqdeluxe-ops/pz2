@@ -5,6 +5,7 @@
 //! ([`guest::Guest`]). For every copy the players that are somewhere else
 //! are characters of the world ([`people`]) that their own copies move.
 
+pub mod cars;
 pub mod guest;
 pub mod horde;
 pub mod host;
@@ -108,6 +109,7 @@ pub fn close() {
     pz_lua_api::shared_world::set_company(false);
     pz_lua_api::bind_zombie::forget_noises();
     horde::deeds();
+    cars::forget();
     let old = ROLE.with(|r| r.borrow_mut().take());
     drop(old);
 }
@@ -136,6 +138,7 @@ impl crate::iso_world::IsoWorld {
             Role::Host(h) => h.hear(self, lua),
             Role::Guest(g) => g.hear(self, lua),
         }
+        cars::share_out();
         ROLE.with(|r| *r.borrow_mut() = Some(role));
         pz_lua_api::shared_world::set_company(is_shared());
     }

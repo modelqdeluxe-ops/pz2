@@ -291,23 +291,25 @@ fn call(t: &mut Thread, on: &Value, name: &str, args: &[Value]) -> LuaResult<Val
     t.call1(&f, &all)
 }
 
-/// What is told of a square, being made true here.
-struct Merge<'a> {
-    now: &'a SquareNow,
-    /// Where each thing of the square is.
-    here: FxHashMap<i64, ContainerRef>,
-    any: bool,
+/// What is told of the things in a square, or in a car, being made true
+/// here.
+pub(super) struct Merge<'a> {
+    pub gone: &'a [i64],
+    pub fresh: &'a [i64],
+    /// Where each thing told of is.
+    pub here: FxHashMap<i64, ContainerRef>,
+    pub any: bool,
 }
 
 impl Merge<'_> {
     /// `ours` gets what is new in `theirs` and loses what is gone from it.
-    fn containers(&mut self, t: &mut Thread, ours: &ContainerRef, theirs: &ContainerRef) -> LuaResult<()> {
+    pub(super) fn containers(&mut self, t: &mut Thread, ours: &ContainerRef, theirs: &ContainerRef) -> LuaResult<()> {
         let told = std::mem::take(&mut theirs.borrow_mut().items);
         let own = ours.borrow().items.clone();
         let ids: FxHashSet<i64> = told.iter().map(id_of).collect();
         for i in &own {
             let id = id_of(i);
-            if !ids.contains(&id) && self.now.gone.contains(&id) {
+            if !ids.contains(&id) && self.gone.contains(&id) {
                 bind_item_container::remove(t, ours, i)?;
                 self.any = true;
             }
@@ -333,7 +335,7 @@ impl Merge<'_> {
                 if let Some(old) = old {
                     bind_item_container::remove(t, &other, &old)?;
                 }
-            } else if !self.now.fresh.contains(&id) {
+            } else if !self.fresh.contains(&id) {
                 // Somebody here has it by now.
                 continue;
             }
@@ -343,7 +345,7 @@ impl Merge<'_> {
         Ok(())
     }
 
-    fn is_here(&mut self, c: &ContainerRef) {
+    pub(super) fn is_here(&mut self, c: &ContainerRef) {
         for i in &c.borrow().items {
             self.here.insert(id_of(i), c.clone());
         }
@@ -481,7 +483,7 @@ impl IsoWorld {
         };
         let had: FxHashSet<i64> = before.1.iter().copied().collect();
         let missing = now.gone.iter().filter(|id| !had.contains(id)).filter_map(|id| i32::try_from(*id).ok()).collect();
-        let mut merge = Merge { now, here: FxHashMap::default(), any: false };
+        let mut merge = Merge { gone: &now.gone, fresh: &now.fresh, here: FxHashMap::default(), any: false };
         let mut built = false;
         if theirs.0 != before.0 {
             built = self.objects_are(lua, now, &told, &square, &mut merge)?;

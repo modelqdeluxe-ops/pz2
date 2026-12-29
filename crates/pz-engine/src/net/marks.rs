@@ -15,6 +15,8 @@ use pz_kahlua::{TableRef, Value};
 use pz_world::chunk::IsoGridSquare;
 use pz_world::objects::{IsoObject, ItemContainer, ObjectKind};
 use pz_inventory::SavedItem;
+use pz_vehicles::part::PartItem;
+use pz_vehicles::{PartRef, VehicleRef};
 use pz_world::save::visual::IsoDeadBody;
 use pz_world::sprite::IsoSpriteManager;
 use rustc_hash::FxHasher;
@@ -58,6 +60,10 @@ fn saved_table(t: &LuaTable) -> u64 {
 
 /// The same number for a table as Lua has it.
 fn live_table(t: &TableRef, deep: u8) -> u64 {
+    lua_table(t, deep, number)
+}
+
+fn lua_table(t: &TableRef, deep: u8, number: fn(f64) -> u64) -> u64 {
     let mut all = 0u64;
     let Ok(entries) = t.try_entries() else { return 0 };
     for (k, v) in entries {
@@ -71,7 +77,7 @@ fn live_table(t: &TableRef, deep: u8) -> u64 {
             Value::Str(s) => put(&mut h, &**s),
             Value::Num(n) => put(&mut h, number(*n)),
             Value::Bool(b) => put(&mut h, *b),
-            Value::Table(t) if deep < 8 => put(&mut h, live_table(t, deep + 1)),
+            Value::Table(t) if deep < 8 => put(&mut h, lua_table(t, deep + 1, number)),
             _ => continue,
         }
         all = all.wrapping_add(h.finish());
@@ -365,4 +371,59 @@ pub(super) fn square(sq: &IsoGridSquare, sprites: &IsoSpriteManager) -> (u64, Id
     }
     put(&mut h, bodies);
     (h.finish(), ids)
+}
+
+/// A part of a car: what it is like and what is in it. What wears out or
+/// runs out little by little goes in steps.
+pub(super) fn car_part(p: &PartRef, ids: &mut Ids) -> u64 {
+    let mut h = FxHasher::default();
+    let h = &mut h;
+    let st = p.st();
+    match &st.item {
+        Some(PartItem::Item(i)) => {
+            if let Ok(i) = i.try_borrow() {
+                item_and_inside(&i, h, ids);
+            }
+        }
+        Some(PartItem::Raw(i)) => put(h, saved(std::slice::from_ref(i), ids)),
+        None => put(h, 0u8),
+    }
+    if let Some(c) = &st.container {
+        container(c, h, ids);
+    }
+    put(h, st.mod_data.as_ref().map_or(0, |t| lua_table(t, 0, |n| (n * 5.0).round() as i64 as u64)));
+    if let Some(d) = &st.device_data {
+        put(h, (d.is_turned_on, d.channel, d.media_index, d.has_battery, d.headphone_type));
+        steps(h, d.device_volume, 0.05);
+    }
+    put(h, st.door.map(|d| (d.open, d.locked, d.lock_broken)));
+    put(h, st.window.map(|w| w.open));
+    put(h, st.light.as_ref().map(|l| (l.active, l.focusing)));
+    put(h, (st.created, st.condition, st.mechanic_skill_installer));
+    h.finish()
+}
+
+/// What a car is like, but for its parts, where it is and how it goes.
+pub(super) fn car(v: &VehicleRef) -> u64 {
+    let mut h = FxHasher::default();
+    let h = &mut h;
+    let engine = v.engine_part().map(|_| v.with_engine(|e| (e.loudness, e.quality, e.power)));
+    let st = v.st();
+    put(h, (engine, st.skin_index, st.key_id, st.key_spawned, st.headlights_on, st.sound_horn_on, st.sound_back_move_on));
+    put(h, (st.front_end_durability, st.rear_end_durability, st.current_front_end_durability, st.current_rear_end_durability));
+    put(h, (st.lightbar_lights_mode.mode, st.lightbar_siren_mode, st.key_is_on_door, st.hotwired, st.hotwired_broken));
+    put(h, (st.keys_in_ignition, st.alarmed, st.alarm.start_time > 0.0, st.previously_entered, st.previously_moved));
+    put(h, st.ignition_switch.first().and_then(|k| Some(k.try_borrow().ok()?.id)));
+    for v in [st.rust, st.color_hue, st.color_saturation, st.color_value, st.regulator_speed] {
+        steps(h, v, 0.02);
+    }
+    let mut blood: Vec<_> = st.blood_intensity.iter().map(|(place, much)| (place.as_str(), *much)).collect();
+    blood.sort_unstable();
+    put(h, blood);
+    put(h, st.vehicle_towing_id);
+    if st.vehicle_towing_id != -1 {
+        put(h, (st.tow_attachment_self.as_deref(), st.tow_attachment_other.as_deref()));
+    }
+    put(h, st.mod_data.as_ref().map_or(0, |t| live_table(t, 0)));
+    h.finish()
 }

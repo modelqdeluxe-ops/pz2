@@ -21,6 +21,7 @@ pub mod chunk_physics;
 pub mod contact;
 pub mod controller;
 pub mod devices;
+pub mod elsewhere;
 pub mod engine;
 pub mod env;
 pub mod geometry;

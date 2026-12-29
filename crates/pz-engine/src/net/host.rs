@@ -25,6 +25,8 @@ const NOT_THEIR_FOLDERS: [&str; 4] = ["map", "zpop", "apop", "chunkdata"];
 /// Chunks sent in a frame at most, and bytes on their way before more go.
 const CHUNKS: usize = 4;
 const ON_THE_WAY: usize = 256 << 10;
+/// Cars that are new to somebody, in a beat.
+const NEW_CARS: usize = 6;
 
 struct Visitor {
     peer: PeerId,
@@ -34,6 +36,9 @@ struct Visitor {
     /// The chunks they asked for and have not been sent.
     wanted: VecDeque<(i32, i32)>,
     has: rustc_hash::FxHashSet<(i32, i32)>,
+    /// The cars they have.
+    cars: rustc_hash::FxHashSet<i16>,
+    car_turn: u32,
     /// Their character, as it last came; the others get it too.
     person: Option<Bytes>,
     turn: u32,
@@ -91,6 +96,8 @@ impl Host {
                     place: None,
                     wanted: VecDeque::new(),
                     has: Default::default(),
+                    cars: Default::default(),
+                    car_turn: 0,
                     person: None,
                     turn: 0,
                     flock: Default::default(),
@@ -185,7 +192,53 @@ impl Host {
                 }
                 self.say_square(Some(peer), now);
             }
+            ToHost::Car { now } => {
+                if !self.visitors[i].cars.contains(&now.id) {
+                    return;
+                }
+                let ids = world.car_is(lua, &now, None);
+                if !ids.is_empty() {
+                    self.say(peer, Way::Long, &ToGuest::NotYours { ids });
+                }
+                self.say_car(Some(peer), now.id, Way::Long, &ToGuest::Car { now, motion: None });
+            }
+            ToHost::NoCar { id } => {
+                if self.visitors[i].cars.contains(&id) {
+                    world.no_car(id);
+                    self.no_car(Some(peer), id);
+                }
+            }
+            ToHost::Drive { turn, list } => {
+                let v = &mut self.visitors[i];
+                if let (Some(place), true) = (v.place, turn >= v.car_turn) {
+                    v.car_turn = turn;
+                    world.cars_go(&list, Some(place));
+                }
+            }
+            ToHost::WhichCar { id } => {
+                self.visitors[i].cars.remove(&id);
+            }
+            ToHost::Crashes { crash } => {
+                if self.visitors[i].cars.contains(&crash.car) && !world.car_crashes(&crash) {
+                    self.say_car(Some(peer), crash.car, Way::Sure, &ToGuest::Crashes { crash });
+                }
+            }
         }
+    }
+
+    /// To those who have the car, but `except`.
+    fn say_car(&self, except: Option<PeerId>, id: i16, way: Way, what: &ToGuest) {
+        let bytes = what.to_bytes();
+        for v in self.visitors.iter().filter(|v| v.cars.contains(&id) && Some(v.peer) != except) {
+            self.table.send(v.peer, way, bytes.clone());
+        }
+    }
+
+    fn no_car(&mut self, except: Option<PeerId>, id: i16) {
+        self.say_car(except, id, Way::Long, &ToGuest::NoCar { id });
+        self.visitors.iter_mut().for_each(|v| {
+            v.cars.remove(&id);
+        });
     }
 
     /// Lets visitor `i` in: their place and the save as it is now.
@@ -258,6 +311,15 @@ impl Host {
             self.say_square(None, now);
         }
         self.send_chunks(world);
+        for now in world.changed_cars(&super::people::where_all_are()) {
+            self.say_car(None, now.id, Way::Long, &ToGuest::Car { now, motion: None });
+        }
+        for id in world.gone_cars() {
+            self.no_car(None, id);
+        }
+        for crash in super::cars::take_crashes() {
+            self.say_car(None, crash.car, Way::Sure, &ToGuest::Crashes { crash });
+        }
         self.tell_deeds();
         // The host's own character when something about it has changed.
         if self.own.is_none() || self.looked.elapsed() >= super::people::LOOK_AGAIN {
@@ -276,6 +338,7 @@ impl Host {
         self.beat = Instant::now();
         self.turn += 1;
         self.tell_of_zombies(world);
+        self.tell_of_cars(world);
         self.tell_the_time();
         world.chunks_still_shared(|c| self.visitors.iter().any(|v| v.has.contains(&c)));
         let mut all: Vec<(u8, Here)> = Vec::new();
@@ -288,6 +351,50 @@ impl Host {
             let others = all.iter().filter(|(who, _)| Some(usize::from(*who)) != v.place);
             for one in others {
                 self.say(v.peer, Way::Now, &ToGuest::Others { list: vec![one.clone()] });
+            }
+        }
+    }
+
+    /// To each, the cars around them and how they go.
+    fn tell_of_cars(&mut self, world: &mut IsoWorld) {
+        for place in world.seat_others() {
+            if let Some(v) = self.visitors.iter().find(|v| v.place == Some(place)) {
+                self.say(v.peer, Way::Sure, &ToGuest::NoSeat {});
+            }
+        }
+        for i in 0..self.visitors.len() {
+            let v = &self.visitors[i];
+            let (peer, Some(place)) = (v.peer, v.place.filter(|_| v.person.is_some())) else { continue };
+            let now = super::cars::around(&v.has, place);
+            let left: Vec<i16> = v.cars.difference(&now).copied().collect();
+            let new: Vec<i16> = now.difference(&v.cars).copied().take(NEW_CARS).collect();
+            for id in left {
+                self.visitors[i].cars.remove(&id);
+                self.say(peer, Way::Long, &ToGuest::NoCar { id });
+            }
+            if self.table.waiting(peer) > ON_THE_WAY {
+                continue;
+            }
+            for id in new {
+                if let Some((now, motion)) = world.car_for_a_visitor(id) {
+                    self.visitors[i].cars.insert(id);
+                    self.say(peer, Way::Long, &ToGuest::Car { now, motion: Some(motion) });
+                }
+            }
+        }
+        world.cars_still_shared(|id| self.visitors.iter().any(|v| v.cars.contains(&id)));
+        let (going, rest) = world.cars_that_move();
+        for v in self.visitors.iter().filter(|v| !v.cars.is_empty()) {
+            let theirs = |all: &[(i16, pz_vehicles::elsewhere::Motion)]| -> Vec<_> {
+                let own = |id: i16| v.place.is_some_and(|place| super::cars::is_driven_by(id, place));
+                all.iter().filter(|(id, _)| v.cars.contains(id) && !own(*id)).copied().collect()
+            };
+            for some in theirs(&going).chunks(super::cars::IN_ONE) {
+                self.say(v.peer, Way::Now, &ToGuest::Drive { turn: self.turn, list: some.to_vec() });
+            }
+            let rest = theirs(&rest);
+            if !rest.is_empty() {
+                self.say(v.peer, Way::Sure, &ToGuest::Rest { list: rest });
             }
         }
     }
@@ -316,11 +423,17 @@ impl Host {
     /// What the zombies here have done to those who play elsewhere.
     fn tell_deeds(&self) {
         for deed in super::horde::deeds() {
-            let super::horde::Deed::Grab { who, zombie, how } = deed else { continue };
+            use super::horde::Deed;
+            let (Deed::Grab { who, .. } | Deed::Kill { who }) = deed else { continue };
             let is_them = |v: &&Visitor| v.place.and_then(pz_lua_api::bind_players::other).is_some_and(|p| p.borrow().id == who);
             let Some(v) = self.visitors.iter().find(is_them) else { continue };
-            if let Some(zombie) = v.flock.number(zombie) {
-                self.say(v.peer, Way::Sure, &ToGuest::Grab { zombie, how });
+            match deed {
+                Deed::Grab { zombie, how, .. } => {
+                    if let Some(zombie) = v.flock.number(zombie) {
+                        self.say(v.peer, Way::Sure, &ToGuest::Grab { zombie, how });
+                    }
+                }
+                _ => self.say(v.peer, Way::Sure, &ToGuest::Killed {}),
             }
         }
     }

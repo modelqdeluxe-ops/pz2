@@ -87,6 +87,18 @@ pub fn save(
     tile_scale: i32,
     items: &dyn ItemRegistry,
 ) -> SaveResult<()> {
+    save_some(v, w, class_id, tile_scale, items, &v.parts())
+}
+
+/// [`save`] with only these of its parts.
+pub fn save_some(
+    v: &BaseVehicle,
+    w: &mut Writer,
+    class_id: i8,
+    tile_scale: i32,
+    items: &dyn ItemRegistry,
+    parts: &[crate::PartRef],
+) -> SaveResult<()> {
     // `IsoMovingObject.save`, at the position clamped into `square`.
     {
         let st = v.st();
@@ -147,9 +159,8 @@ pub fn save(
         w.i8(st.lightbar_lights_mode.mode as i8);
         w.i8(st.lightbar_siren_mode as i8);
     }
-    let parts = v.parts();
     w.i16(parts.len() as i16);
-    for p in &parts {
+    for p in parts {
         part_to_save(p).save(w, items)?;
     }
     {

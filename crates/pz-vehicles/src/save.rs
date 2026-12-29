@@ -93,37 +93,22 @@ pub fn from_save_with(s: &saved::BaseVehicle, loading: impl FnOnce()) -> Vehicle
         let r = st.saved_rot;
         st.jni_transform.set_rotation(&r);
         st.script_name = s.script_name.clone();
-        st.skin_index = s.skin_index;
-        st.front_end_durability = s.front_end_durability;
-        st.rear_end_durability = s.rear_end_durability;
-        st.current_front_end_durability = s.current_front_end_durability;
-        st.current_rear_end_durability = s.current_rear_end_durability;
-        st.key_id = s.key_id;
-        st.key_spawned = s.key_spawned;
-        st.headlights_on = s.headlights_on;
         st.created = s.created;
-        st.sound_horn_on = s.sound_horn_on;
-        st.sound_back_move_on = s.sound_back_move_on;
-        st.lightbar_lights_mode.set(s.lightbar_lights_mode);
-        st.lightbar_siren_mode = s.lightbar_siren_mode;
         st.mod_data = s.base.mod_data.as_ref().map(mod_data_to_lua);
         st.iso_object = Some(s.base.clone());
     }
     for p in &s.parts {
         let part = VehiclePart::new(&v);
+        part_as(&part, p);
         {
             let mut ps = part.st_mut();
             ps.part_id = Some(p.part_id.clone());
-            ps.created = p.created;
-            ps.last_updated = p.last_updated;
-            ps.item = p.item.as_ref().map(part_item);
+            ps.mod_data = p.mod_data.as_ref().map(mod_data_to_lua);
             if let Some(c) = &p.container {
                 let mut c = c.clone();
                 c.id = 0;
                 ps.container = Some(SharedContainer::from_container(c));
             }
-            ps.mod_data = p.mod_data.as_ref().map(mod_data_to_lua);
-            ps.device_data = p.device_data.clone();
             ps.light = p.light.as_ref().map(|l| VehicleLight {
                 active: l.active,
                 offset: Vector3f::new(l.offset_x, l.offset_y, 0.0),
@@ -132,71 +117,190 @@ pub fn from_save_with(s: &saved::BaseVehicle, loading: impl FnOnce()) -> Vehicle
                 focusing: l.focusing,
                 ..Default::default()
             });
-            ps.door = p.door.as_ref().map(|d| VehicleDoor {
-                open: d.open,
-                locked: d.locked,
-                lock_broken: d.lock_broken,
-            });
             if p.part_id == "Engine" {
                 ps.engine = Some(VehicleEngine::default());
             }
-            ps.window = p.window.as_ref().map(|w| VehicleWindow {
-                openable: false,
-                open: w.open,
-                open_delta: w.open_delta,
-            });
-            ps.condition = p.condition;
-            ps.wheel_friction = p.wheel_friction;
-            ps.mechanic_skill_installer = p.mechanic_skill_installer;
-            ps.suspension_compression = p.suspension_compression;
-            ps.suspension_damping = p.suspension_damping;
             ps.components = p.components.clone();
         }
         v.add_part(part);
     }
-    {
-        let mut st = v.st_mut();
-        st.key_is_on_door = s.key_is_on_door;
-        st.hotwired = s.hotwired;
-        st.hotwired_broken = s.hotwired_broken;
-        st.keys_in_ignition = s.keys_in_ignition;
-        st.rust = s.rust;
-        st.color_hue = s.color_hue;
-        st.color_saturation = s.color_saturation;
-        st.color_value = s.color_value;
-    }
+    body_as(&v, s);
     if let Some(e) = &s.engine {
         if v.engine_part().is_some() {
             v.with_engine_mut(|en| en.load(e.running, e.loudness, e.quality, e.power));
         }
     }
-    {
-        let mut st = v.st_mut();
-        st.mechanical_id = s.mechanical_id;
-        st.alarmed = s.alarmed;
-        st.alarm.start_time = s.alarm_start_time;
-        st.alarm.chosen_sound = s.alarm_chosen_sound.clone();
-        st.siren_start_time = s.siren_start_time;
-    }
+    v.st_mut().mechanical_id = s.mechanical_id;
     if let Some(SavedItem::Item(k)) = &s.current_key {
         v.set_current_key(Rc::new(RefCell::new((**k).clone())));
     }
     {
         let mut st = v.st_mut();
-        st.blood_intensity = s.blood_intensity.clone();
         if let Some(t) = &s.towing {
             st.vehicle_towing_id = t.vehicle_id;
             st.tow_attachment_self = Some(t.attachment_self.clone());
             st.tow_attachment_other = Some(t.attachment_other.clone());
             st.row_constraint_z_offset = t.z_offset;
         }
-        st.regulator_speed = s.regulator_speed;
-        st.previously_entered = s.previously_entered;
-        st.previously_moved = s.previously_moved;
         st.animals = s.animals.clone();
         st.loaded = true;
     }
     v
+}
+
+/// The vehicle's own switches and marks, as `s` has them.
+fn body_as(v: &BaseVehicle, s: &saved::BaseVehicle) {
+    let mut st = v.st_mut();
+    st.skin_index = s.skin_index;
+    st.front_end_durability = s.front_end_durability;
+    st.rear_end_durability = s.rear_end_durability;
+    st.current_front_end_durability = s.current_front_end_durability;
+    st.current_rear_end_durability = s.current_rear_end_durability;
+    st.key_id = s.key_id;
+    st.key_spawned = s.key_spawned;
+    st.headlights_on = s.headlights_on;
+    st.sound_horn_on = s.sound_horn_on;
+    st.sound_back_move_on = s.sound_back_move_on;
+    st.lightbar_lights_mode.set(s.lightbar_lights_mode);
+    st.lightbar_siren_mode = s.lightbar_siren_mode;
+    st.key_is_on_door = s.key_is_on_door;
+    st.hotwired = s.hotwired;
+    st.hotwired_broken = s.hotwired_broken;
+    st.keys_in_ignition = s.keys_in_ignition;
+    st.rust = s.rust;
+    st.color_hue = s.color_hue;
+    st.color_saturation = s.color_saturation;
+    st.color_value = s.color_value;
+    st.alarmed = s.alarmed;
+    st.alarm.start_time = s.alarm_start_time;
+    st.alarm.chosen_sound = s.alarm_chosen_sound.clone();
+    st.siren_start_time = s.siren_start_time;
+    st.blood_intensity = s.blood_intensity.clone();
+    st.regulator_speed = s.regulator_speed;
+    st.previously_entered = s.previously_entered;
+    st.previously_moved = s.previously_moved;
+}
+
+/// What a part is like, as `p` has it: all but what it holds, its light
+/// and its own table.
+fn part_as(part: &VehiclePart, p: &saved::VehiclePart) {
+    let mut ps = part.st_mut();
+    ps.created = p.created;
+    ps.last_updated = p.last_updated;
+    ps.item = p.item.as_ref().map(part_item);
+    ps.device_data = p.device_data.clone();
+    ps.door = p.door.as_ref().map(|d| VehicleDoor { open: d.open, locked: d.locked, lock_broken: d.lock_broken });
+    ps.window = p.window.as_ref().map(|w| VehicleWindow { openable: false, open: w.open, open_delta: w.open_delta });
+    ps.condition = p.condition;
+    ps.wheel_friction = p.wheel_friction;
+    ps.mechanic_skill_installer = p.mechanic_skill_installer;
+    ps.suspension_compression = p.suspension_compression;
+    ps.suspension_damping = p.suspension_damping;
+}
+
+fn table_as(slot: &mut Option<TableRef>, told: Option<&LuaTable>) {
+    // Lua may have it in hand: it stays, with other things in it.
+    if let Some(t) = slot {
+        for (k, _) in t.entries() {
+            t.rawset(k, Value::Nil);
+        }
+        for (k, v) in told.map(|t| mod_data_to_lua(t).entries()).unwrap_or_default() {
+            t.rawset(k, v);
+        }
+    } else {
+        *slot = told.map(mod_data_to_lua);
+    }
+}
+
+/// `v`, which is in the world, comes to be as another copy of the game
+/// tells it is. Where it is and how it moves go apart (`elsewhere`), and so
+/// do its parts ([`part_told`]).
+pub fn body_told(v: &VehicleRef, s: &saved::BaseVehicle) {
+    let (siren, looks) = {
+        let st = v.st();
+        (st.lightbar_siren_mode, (st.skin_index, st.rust, st.color_hue, st.blood_intensity.clone()))
+    };
+    body_as(v, s);
+    table_as(&mut v.st_mut().mod_data, s.base.mod_data.as_ref());
+    if siren != s.lightbar_siren_mode {
+        v.set_lightbar_siren_mode(s.lightbar_siren_mode);
+        v.st_mut().siren_start_time = s.siren_start_time;
+    }
+    if let (Some(e), Some(_)) = (&s.engine, v.engine_part()) {
+        v.with_engine_mut(|en| (en.loudness, en.quality, en.power) = (e.loudness, e.quality, e.power));
+    }
+    {
+        let key = match &s.current_key {
+            Some(SavedItem::Item(k)) => Some(Rc::new(RefCell::new((**k).clone()))),
+            _ => None,
+        };
+        v.st_mut().ignition_switch.clear();
+        v.st_mut().current_key = None;
+        if let Some(key) = key {
+            v.set_current_key(key);
+        }
+    }
+    let towing = s.towing.as_ref().map_or(-1, |t| t.vehicle_id);
+    if towing != v.st().vehicle_towing_id {
+        if v.st().vehicle_towing_id != -1 {
+            v.break_constraint(true, false);
+        }
+        // It is hitched in its next update.
+        let mut st = v.st_mut();
+        st.vehicle_towing_id = towing;
+        if let Some(t) = &s.towing {
+            st.tow_attachment_self = Some(t.attachment_self.clone());
+            st.tow_attachment_other = Some(t.attachment_other.clone());
+            st.row_constraint_z_offset = t.z_offset;
+        }
+    }
+    let st = v.st();
+    if looks != (st.skin_index, st.rust, st.color_hue, st.blood_intensity.clone()) {
+        drop(st);
+        v.update_damage_overlay_later();
+    }
+}
+
+/// A part of `v` comes to be as another copy tells, but for the items in
+/// it, which whoever knows how to move them sees to.
+pub fn part_told(v: &VehicleRef, p: &saved::VehiclePart) -> Option<crate::PartRef> {
+    let part = v.part_by_id(&p.part_id)?;
+    let (had, openable, was_open, condition) = {
+        let st = part.st();
+        (st.item.is_some(), st.window.is_some_and(|w| w.openable), st.door.is_some_and(|d| d.open), st.condition)
+    };
+    part_as(&part, p);
+    {
+        let mut st = part.st_mut();
+        table_as(&mut st.mod_data, p.mod_data.as_ref());
+        if let Some(w) = st.window.as_mut() {
+            w.openable = openable;
+            w.open_delta = f32::from(u8::from(w.open));
+        }
+        if let (Some(l), Some(told)) = (st.light.as_mut(), &p.light) {
+            (l.active, l.focusing) = (told.active, told.focusing);
+        }
+    }
+    let has = part.has_item();
+    if had != has && part.is_set_all_models_visible() {
+        part.set_all_models_visible(has);
+    }
+    if had != has || (condition <= 0) != (p.condition <= 0) {
+        // Its models, as `init` has them when the vehicle comes.
+        v.part_init(&part);
+    }
+    if let Some(open) = p.door.as_ref().map(|d| d.open).filter(|open| *open != was_open) {
+        env::events().vehicle_event(v, &format!("partAnim {} {}", p.part_id, if open { "Open" } else { "Close" }));
+    }
+    v.update_damage_overlay_later();
+    Some(part)
+}
+
+/// After some [`part_told`]: what they come to in all.
+pub fn parts_told(v: &VehicleRef) {
+    v.update_total_mass();
+    v.update_part_stats();
+    v.update_bullet_stats();
 }
 
 /// The saved state of a runtime part (`VehiclePart.save`'s fields).

@@ -30,6 +30,8 @@ pub(crate) enum Deed {
     Push(Push),
     /// The zombie `zombie` has got hold of the player `who`: their ids.
     Grab { who: i32, zombie: i32, how: Grab },
+    /// The player `who` has killed one with a car.
+    Kill { who: i32 },
 }
 
 thread_local! {
@@ -38,6 +40,10 @@ thread_local! {
 
 pub(super) fn deeds() -> Vec<Deed> {
     DEEDS.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+pub(crate) fn kills(who: i32) {
+    DEEDS.with(|d| d.borrow_mut().push(Deed::Kill { who }));
 }
 
 /// Keeps `e` for the others if it is for them.

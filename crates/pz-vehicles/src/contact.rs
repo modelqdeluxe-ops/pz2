@@ -267,6 +267,9 @@ impl BaseVehicle {
     /// their mark on it (`applyDamageFromHitCharacters`).
     pub fn end_contacts(&self, seconds: f32) {
         let (front, rear) = self.st_mut().contacts.end_tick(seconds);
+        if self.is_elsewhere() {
+            return;
+        }
         if front > 0 {
             self.harm_front(front);
         }

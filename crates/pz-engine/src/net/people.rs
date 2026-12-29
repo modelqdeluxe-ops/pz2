@@ -161,6 +161,9 @@ impl IsoWorld {
 
     pub(super) fn other_leaves(&mut self, place: usize) {
         self.others.0[place] = None;
+        if let Some(chr) = bind_players::other(place) {
+            super::cars::out(&chr);
+        }
         bind_players::set_other(place, None);
         if !super::is_guest() && self.streamer.as_ref().is_some_and(|s| s.num_players() > place && place > 0) {
             self.with_stream(|s, cell, ctx| s.close_map(place, cell, ctx));
@@ -188,6 +191,10 @@ impl IsoWorld {
                 .map_err(|e| format!("{e:?}"))?;
         }
         let old = bind_players::other(place);
+        if let Some(old) = &old {
+            // The new one takes the seat.
+            super::cars::out(old);
+        }
         {
             let mut c = chr.borrow_mut();
             c.player.player_index = place as i32;
@@ -225,6 +232,19 @@ impl IsoWorld {
         other.since = 0.0;
         other.here = here;
         other.new = true;
+    }
+
+    /// Those who play elsewhere, in the seats they say. Gives who has found
+    /// theirs taken.
+    pub(super) fn seat_others(&mut self) -> Vec<usize> {
+        let mut without = Vec::new();
+        for (place, other) in self.others.0.iter().enumerate() {
+            let (Some(other), Some(chr)) = (other, bind_players::other(place)) else { continue };
+            if !super::cars::sit(&chr, other.here.seat) {
+                without.push(place);
+            }
+        }
+        without
     }
 
     pub(super) fn last_here(&self, place: usize) -> Option<Here> {
@@ -336,7 +356,7 @@ impl IsoWorld {
             doing,
             health: c.body_damage.health(),
             reaction: c.vars.hit_reaction.clone(),
-            seat: None,
+            seat: c.path.vehicle.map(|v| (v, c.path.vehicle_seat)),
             look,
         })
     }
@@ -354,10 +374,14 @@ impl Other {
 fn put_in_place(chr: &mut pz_lua_api::bind_character_sim::LuaGameCharacter, other: &Other) {
     let (x, y, z) = other.now();
     let is = |bit: u32| other.here.doing & bit != 0;
+    // The car puts who sits in it.
+    let seated = chr.path.vehicle.is_some();
     let v = &mut chr.vars;
-    (v.last_x, v.last_y) = (v.x, v.y);
-    (v.x, v.y, v.z) = (x, y, z);
-    (v.next_x, v.next_y) = (x, y);
+    if !seated {
+        (v.last_x, v.last_y) = (v.x, v.y);
+        (v.x, v.y, v.z) = (x, y, z);
+        (v.next_x, v.next_y) = (x, y);
+    }
     (v.forward_x, v.forward_y) = other.here.forward;
     v.is_aiming = is(doing::AIMING);
     v.on_floor = is(doing::ON_FLOOR);
@@ -368,7 +392,9 @@ fn put_in_place(chr: &mut pz_lua_api::bind_character_sim::LuaGameCharacter, othe
     chr.environment.sprinting = is(doing::SPRINTING);
     chr.asleep = is(doing::ASLEEP);
     chr.player.just_moved = is(doing::MOVING);
-    chr.path.current_square = Some((x.floor() as i32, y.floor() as i32, z.floor() as i32));
+    if !seated {
+        chr.path.current_square = Some((x.floor() as i32, y.floor() as i32, z.floor() as i32));
+    }
     chr.health = if is(doing::DEAD) { 0.0 } else { 1.0 };
     chr.body_damage.overall_body_health = if is(doing::DEAD) { 0.0 } else { other.here.health.max(1.0) };
 }

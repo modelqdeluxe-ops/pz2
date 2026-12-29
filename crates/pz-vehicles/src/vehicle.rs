@@ -122,17 +122,6 @@ pub struct VehicleImpulse {
     pub applied: bool,
 }
 
-/// `BaseVehicle.Authorization`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Authorization {
-    #[default]
-    Server,
-    LocalCollide,
-    RemoteCollide,
-    Local,
-    Remote,
-}
-
 /// `VehicleAlarm`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VehicleAlarm {
@@ -278,7 +267,8 @@ pub struct VehicleState {
     pub jni_is_collide: bool,
     pub jni_linear_velocity: Vector3f,
     pub last_linear_velocity: Vector3f,
-    pub net_player_authorization: Authorization,
+    /// Where another copy of the game has it go, when that one moves it.
+    pub elsewhere: Option<crate::elsewhere::Follow>,
     pub front_end_durability: i32,
     pub rear_end_durability: i32,
     pub rust: f32,
@@ -488,7 +478,7 @@ impl BaseVehicle {
             jni_is_collide: false,
             jni_linear_velocity: Vector3f::default(),
             last_linear_velocity: Vector3f::default(),
-            net_player_authorization: Authorization::Server,
+            elsewhere: None,
             front_end_durability: 100,
             rear_end_durability: 100,
             rust: 0.0,
@@ -1187,6 +1177,12 @@ impl BaseVehicle {
             {
                 part.st_mut().created = false;
             }
+            if has_types && matches!(part.st().item, Some(PartItem::Raw(_))) {
+                // Versions up to 19 wrote them so that nobody could read
+                // them: it gets another, as in a car that is found.
+                let mut st = part.st_mut();
+                (st.item, st.created) = (None, false);
+            }
             if !has_types {
                 part.st_mut().item = None;
             }
@@ -1211,14 +1207,15 @@ impl BaseVehicle {
 
     /// `VehicleParts.initParts()`.
     fn parts_init(&self) {
-        let me = self.rc();
         for part in self.parts() {
-            if let Some(f) = part.lua_function("init") {
-                lua::call_void(
-                    &f,
-                    &[LuaArg::Vehicle(me.clone()), LuaArg::Part(part.clone())],
-                );
-            }
+            self.part_init(&part);
+        }
+    }
+
+    /// The part's `init` function in Lua.
+    pub(crate) fn part_init(&self, part: &PartRef) {
+        if let Some(f) = part.lua_function("init") {
+            lua::call_void(&f, &[LuaArg::Vehicle(self.rc()), LuaArg::Part(part.clone())]);
         }
     }
 
@@ -1578,8 +1575,7 @@ impl BaseVehicle {
         }
         let ctrl = CarController::new(self);
         self.st_mut().ctrl = Some(ctrl);
-        let remote = self.st().net_player_authorization == Authorization::Remote;
-        self.set_physics_active(!remote, true);
+        self.set_physics_active(!self.is_elsewhere(), true);
         self.st_mut().saved_physics_z = f32::NAN;
         if !self.st().created {
             self.st_mut().created = true;
@@ -1618,7 +1614,7 @@ impl BaseVehicle {
                 .map(|_| (fastfloor(x), fastfloor(y), fastfloor(z)));
             self.st_mut().square = sq;
         }
-        if !self.should_not_have_loot() {
+        if !self.should_not_have_loot() && !self.is_elsewhere() {
             self.randomize_containers();
         }
         if self.engine_state() == EngineState::Running {
@@ -1992,12 +1988,10 @@ impl BaseVehicle {
         new: EngineState,
         reason: Option<EngineReason>,
     ) {
-        use EngineReason::{EngineConditionLow, EngineNotWorking, EngineQualityLow, NoPower, OutOfFuel};
-        let events = env::events();
-        let sounds = |what: &str| events.vehicle_event(self, &format!("engineSound {what}"));
+        self.engine_heard(new, reason);
         // The key stays where it is, for who wants that.
         let key_out = || {
-            if !events.leaves_key_in_ignition() {
+            if !env::events().leaves_key_in_ignition() {
                 self.set_keys_in_ignition(false);
             }
         };
@@ -2006,36 +2000,41 @@ impl BaseVehicle {
                 self.set_keys_in_ignition(true);
                 self.set_previously_moved(true);
             }
-            EngineState::RetryingStarting => sounds("fail"),
-            EngineState::StartingFailed => sounds(match reason {
-                Some(EngineConditionLow | EngineQualityLow) => "fail broken",
-                Some(NoPower) => "fail noPower",
-                Some(OutOfFuel) => "fail outOfGas",
-                _ => "fail",
-            }),
-            EngineState::StartingSuccess => {
-                sounds("start");
-                self.set_keys_in_ignition(true);
-            }
+            EngineState::StartingSuccess => self.set_keys_in_ignition(true),
             EngineState::Running => self.set_need_parts_update(true),
-            EngineState::Stalling => {
-                sounds("outOfGas");
-                key_out();
-            }
+            EngineState::Stalling => key_out(),
             EngineState::ShuttingDown => {
-                sounds(match reason {
-                    Some(EngineConditionLow | EngineNotWorking) => "broken",
-                    Some(OutOfFuel) => "outOfGas",
-                    _ => "turnOff",
-                });
                 key_out();
                 if let Some(h) = self.heater() {
                     h.mod_data()
                         .set_str("active", pz_kahlua::Value::Bool(false));
                 }
             }
-            EngineState::Idle => {}
+            EngineState::Idle | EngineState::RetryingStarting | EngineState::StartingFailed => {}
         }
+    }
+
+    /// What is heard when the engine comes to be like that.
+    pub(crate) fn engine_heard(&self, new: EngineState, reason: Option<EngineReason>) {
+        use EngineReason::{EngineConditionLow, EngineNotWorking, EngineQualityLow, NoPower, OutOfFuel};
+        let what = match new {
+            EngineState::RetryingStarting => "fail",
+            EngineState::StartingFailed => match reason {
+                Some(EngineConditionLow | EngineQualityLow) => "fail broken",
+                Some(NoPower) => "fail noPower",
+                Some(OutOfFuel) => "fail outOfGas",
+                _ => "fail",
+            },
+            EngineState::StartingSuccess => "start",
+            EngineState::Stalling => "outOfGas",
+            EngineState::ShuttingDown => match reason {
+                Some(EngineConditionLow | EngineNotWorking) => "broken",
+                Some(OutOfFuel) => "outOfGas",
+                _ => "turnOff",
+            },
+            EngineState::Starting | EngineState::Running | EngineState::Idle => return,
+        };
+        env::events().vehicle_event(self, &format!("engineSound {what}"));
     }
 
     /// `tryStartEngine(haveKey)`.
@@ -2572,6 +2571,9 @@ impl BaseVehicle {
 
     /// `setPhysicsActive(active, setStatic)`.
     pub fn set_physics_active(&self, active: bool, set_static: bool) {
+        if active && self.is_elsewhere() {
+            return;
+        }
         self.st_mut().desire_physics_active = active;
         let active = if self
             .st()
@@ -2807,7 +2809,8 @@ impl BaseVehicle {
                 towing = self.vehicle_towing().is_some_and(|t| t.driver().is_some());
             }
         }
-        if self.st().ctrl.is_some() {
+        let elsewhere = self.is_elsewhere();
+        if self.st().ctrl.is_some() && !elsewhere {
             let update_physics = self.driver().is_some() || towed || towing || !self.is_at_rest();
             let now = env::now_ms();
             if self.st().constraint_changed_time != -1 {
@@ -2856,6 +2859,8 @@ impl BaseVehicle {
             if self.driver().is_none() && !towed {
                 self.controller_park();
             }
+        }
+        if self.st().ctrl.is_some() {
             let (ox, oy) = env::offset();
             let o = self.st().jni_transform.origin;
             {
@@ -2918,7 +2923,7 @@ impl BaseVehicle {
                 }
             }
             let current_velocity = self.st().jni_linear_velocity;
-            if self.st().jni_is_collide && self.st_mut().limit_crash.check() {
+            if !elsewhere && self.st().jni_is_collide && self.st_mut().limit_crash.check() {
                 self.st_mut().jni_is_collide = false;
                 self.st_mut().limit_crash.reset();
                 let last = self.st().last_linear_velocity;
@@ -2981,6 +2986,10 @@ impl BaseVehicle {
             if self.st().lightbar_siren_mode != 0 && lb.condition() == 0 {
                 self.set_lightbar_siren_mode(0);
             }
+        }
+        if elsewhere {
+            // Its parts are looked after there.
+            return;
         }
         let alarm_active = self.st().alarm.start_time > 0.0;
         if self.need_parts_update() || self.st().mechanic_ui_open || alarm_active {
@@ -3335,8 +3344,10 @@ impl BaseVehicle {
         }
         // `VehiclesDB2.setVehicleLoaded`: a vehicle without an id gets one.
         if let Some(ids) = env::vehicle_ids() {
-            let id = ids.borrow_mut().set_vehicle_loaded(self.st().sql_id);
-            self.st_mut().sql_id = id;
+            if !self.is_elsewhere() {
+                let id = ids.borrow_mut().set_vehicle_loaded(self.st().sql_id);
+                self.st_mut().sql_id = id;
+            }
         }
         {
             let mut st = self.st_mut();
@@ -3347,7 +3358,7 @@ impl BaseVehicle {
             let st = self.st();
             st.previously_entered || st.previously_moved || st.key_spawned == 1
         };
-        if !known && !self.is_hotwired() && !self.is_burnt() {
+        if !known && !self.is_hotwired() && !self.is_burnt() && !self.is_elsewhere() {
             crate::manager::note_arrived(self.id(), crashed);
         }
         self.create_physics(false);
@@ -3512,7 +3523,7 @@ impl BaseVehicle {
     /// `applyAccumulatedImpulsesFromHitObjectsToPhysics()`.
     pub fn apply_accumulated_impulses_from_hit_objects(&self) {
         let imps = std::mem::take(&mut self.st_mut().impulses_from_hit_objects);
-        if imps.is_empty() {
+        if imps.is_empty() || self.is_elsewhere() {
             return;
         }
         let mut force = Vector3f::default();
@@ -3543,7 +3554,7 @@ impl BaseVehicle {
             .iter()
             .flatten()
             .any(|i| i.enable);
-        if !has {
+        if !has || self.is_elsewhere() {
             return;
         }
         let mut force = Vector3f::default();
