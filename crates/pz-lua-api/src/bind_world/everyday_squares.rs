@@ -280,8 +280,8 @@ fn remove_blood(c: &mut NativeCall<'_>) -> LuaResult<()> {
         let (wx, wy) = (x.div_euclid(8), y.div_euclid(8));
         if let Some(chunk) = cell.chunks.get_mut(&(wx, wy)) {
             chunk.saved.floor_blood_splats.retain(|s| {
-                let (sx, sy) = (fastfloor(s.x + (wx * 8) as f32), fastfloor(s.y + (wy * 8) as f32));
-                (sx, sy) != (x, y)
+                let (sx, sy) = ((s.x + (wx * 8) as f32) as i32, (s.y + (wy * 8) as f32) as i32);
+                (sx - x).abs() > 1 || (sy - y).abs() > 1
             });
         }
         Ok(())
