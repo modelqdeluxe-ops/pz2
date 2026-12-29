@@ -719,6 +719,9 @@ pub fn load_item_ref(
     ) {
         return Err(fail(error, retired, reader.pos, None));
     }
+    if let Err(error) = crate::item_texture::moveable_picture_ref(item, env) {
+        return Err(fail(error, retired, reader.pos, None));
+    }
     let subclass = match item.try_borrow() {
         Ok(body) => match body.kind {
             crate::ItemKind::Container(_) => 1,

@@ -128,7 +128,47 @@ pub fn observe_texture_ref(texture: &TextureRef) {
         observer(texture);
     }
 }
+thread_local! {
+    /// The `splitIcon()` of every texture that gave one, by its name.
+    static ICONS: RefCell<std::collections::HashMap<Rc<str>, TextureRef>> = RefCell::default();
+}
+/// `Texture.splitIcon()`: the picture alone, without the empty frame around
+/// it, named `<name>_Icon`. One still without its image stays as it is.
+pub fn split_icon(texture: &TextureRef) -> TextureResult<TextureRef> {
+    let whole = try_texture_descriptor(texture)?;
+    let name = format!("{}_Icon", whole.name);
+    if let Some(icon) = ICONS.with(|i| i.borrow().get(name.as_str()).cloned()) {
+        return Ok(icon);
+    }
+    if whole.width == 0 || whole.name.ends_with("_Icon") {
+        return Ok(texture.clone());
+    }
+    let name: Rc<str> = name.into();
+    let icon = Rc::new(LuaTexture::new(Texture {
+        name: name.clone(),
+        offset_x: 0.0,
+        offset_y: 0.0,
+        width_orig: whole.width as i32,
+        height_orig: whole.height as i32,
+        ..whole
+    }));
+    observe_texture_ref(&icon);
+    ICONS.with(|i| i.borrow_mut().insert(name, icon.clone()));
+    Ok(icon)
+}
 fn capture_texture(lookup: TextureLookup, name: &str) -> TextureResult<Option<TextureRef>> {
+    // An item saved with the icon of a tile asks for it by name.
+    if let Some(whole) = name.strip_suffix("_Icon") {
+        if let Some(icon) = ICONS.with(|i| i.borrow().get(name).cloned()) {
+            return Ok(Some(icon));
+        }
+        if let Some(whole) = load_texture_ref(TextureLookup::Try, whole)? {
+            return split_icon(&whole).map(Some);
+        }
+    }
+    load_texture_ref(lookup, name)
+}
+fn load_texture_ref(lookup: TextureLookup, name: &str) -> TextureResult<Option<TextureRef>> {
     let loader = REF_LOADER
         .with(|slot| {
             slot.try_borrow()

@@ -455,12 +455,59 @@ pub(crate) fn constructor_masks_ref(
 ) -> HostResult<()> {
     let capture = current_script_capture(template)?;
     if let Some(name) = capture.color_mask_name {
-        set_texture_color_mask_ref(item, &format!("{name}.png"))?;
+        set_texture_color_mask_ref(item, &format!("Item_{name}"))?;
     }
     if let Some(name) = capture.fluid_mask_name {
-        set_texture_fluid_mask_ref(item, &format!("{name}.png"))?;
+        set_texture_fluid_mask_ref(item, &format!("Item_{name}"))?;
     }
     Ok(())
+}
+
+/// The picture `Moveable.ReadFromWorldSprite` and `getCustomIcon` give a
+/// piece of furniture without one of its own: that of its tile, or the flat
+/// pack of what takes several.
+pub fn moveable_picture_ref(item: &ItemRef, env: &dyn crate::ItemEnv) -> HostResult<()> {
+    let sprite = read(item, |body| {
+        Ok(match &body.kind {
+            ItemKind::Moveable(m) | ItemKind::Radio(m, _) if !m.world_sprite.is_empty() => {
+                Some(m.world_sprite.clone())
+            }
+            _ => None,
+        })
+    })?;
+    let Some(sprite) = sprite else { return Ok(()) };
+    let Some(info) = env.world_sprite(&sprite) else { return Ok(()) };
+    let named = |name: &str| pz_render::get_shared_texture_ref(name).map_err(texture_host_error);
+    let picture = if info.sprite_grid.is_some() && info.custom_item.is_none() {
+        named("Item_Flatpack")?
+    } else {
+        let own = match slot(item, 0)? {
+            Some(texture) => Some(texture_name(&texture)?),
+            None => None,
+        };
+        let without = ["", "Item_Moveable_object", "Question_On"];
+        if own.is_some_and(|name| !without.contains(&name.as_str())) {
+            return Ok(());
+        }
+        match pz_render::try_get_texture_ref(&sprite).map_err(texture_host_error)? {
+            Some(tile) => Some(pz_render::split_icon(&tile).map_err(texture_host_error)?),
+            None => named(match info.move_type.as_deref() {
+                None => "Item_Moveable_object",
+                Some("WallObject") => "Item_Moveable_wallobject",
+                Some("WindowObject") => "Item_Moveable_windowobject",
+                Some("Window") => "Item_Moveable_window",
+                Some("FloorTile") => "Item_Moveable_floortile",
+                Some("FloorRug") => "Item_Moveable_floorrug",
+                Some("Vegitation") => "Item_Moveable_vegitation",
+                Some(_) => sprite.as_str(),
+            })?,
+        }
+    };
+    let picture = match picture {
+        Some(picture) => Some(picture),
+        None => named(QUESTION_TEXTURE)?,
+    };
+    set_texture_ref(item, picture.as_ref())
 }
 
 /// Native directly dereferences the actual script item; no world-name proxy.

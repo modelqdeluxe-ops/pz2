@@ -533,8 +533,8 @@ fn factory_mask_recipes_and_script_publication_follow_actual_condition_prefix() 
     assert_eq!(
         calls.borrow().as_slice(),
         &[
-            (TextureLookup::Try, "ColorMask.png".into()),
-            (TextureLookup::Try, "FluidMask.png".into()),
+            (TextureLookup::Try, "Item_ColorMask".into()),
+            (TextureLookup::Try, "Item_FluidMask".into()),
         ]
     );
     pointer(get_texture_color_mask_ref(&item).unwrap(), &base);
@@ -716,7 +716,7 @@ fn food_constructor_default_and_later_instance_copy_survive_texture_failures_at_
     captured.minutes_to_cook = 27;
     captured.texture_capture.as_mut().unwrap().color_mask_name = Some("Mask".into());
     pz_render::install_texture_ref_loader(Some(Rc::new(|_, name| {
-        assert_eq!(name, "Mask.png");
+        assert_eq!(name, "Item_Mask");
         Err(TextureHostError::Unavailable("later Food mask"))
     })));
     let failure = crate::env::create_from_template_ref(&Env, Rc::new(captured), 1).unwrap_err();
@@ -872,4 +872,42 @@ fn value_save_of_live_textures_writes_native_name_and_round_trips() {
         assert!(!has(&value.buf, "Item_"));
         assert!(!has(&value.buf, QUESTION_TEXTURE));
     }
+}
+
+/// A piece of furniture shows its tile without the empty frame around it;
+/// what takes several tiles, the flat pack; and what has an icon keeps it.
+#[test]
+fn furniture_shows_its_tile() {
+    struct Furniture;
+    impl crate::ItemEnv for Furniture {
+        fn world_sprite(&self, name: &str) -> Option<crate::env::WorldSpriteInfo> {
+            (name != "rock").then(|| crate::env::WorldSpriteInfo {
+                sprite_grid: (name == "sofa_1").then_some((1, 2)),
+                move_type: (name == "lost_1").then(|| "WallObject".to_string()),
+                ..Default::default()
+            })
+        }
+    }
+    let _restore = Restore::new();
+    pz_render::install_texture_ref_loader(Some(Rc::new(|_, name| {
+        let mut picture = Texture::empty(name);
+        (picture.width, picture.height, picture.offset_x) = (40, 60, 9.0);
+        (picture.width_orig, picture.height_orig) = (128, 256);
+        Ok((!name.starts_with("lost") && !name.ends_with("_Icon")).then(|| Rc::new(LuaTexture::new(picture))))
+    })));
+    let shown = |sprite: &str, own: &str| {
+        let mut t = template(ItemClass::Moveable, Some(texture(own)));
+        t.world_object_sprite = Some(sprite.to_string());
+        let item = crate::env::create_from_template_ref(&Furniture, Rc::new(t), 1).unwrap();
+        let picture = get_tex_ref(&item).unwrap().unwrap().get();
+        (picture.name.to_string(), picture.width_orig(), picture.offset_x)
+    };
+    assert_eq!(shown("chair_1", "Question_On"), ("chair_1_Icon".to_string(), 40, 0.0));
+    assert_eq!(shown("sofa_1", "Question_On").0, "Item_Flatpack");
+    assert_eq!(shown("lost_1", "Question_On").0, "Item_Moveable_wallobject");
+    assert_eq!(shown("chair_1", "Item_Own").0, "Item_Own");
+    assert_eq!(shown("rock", "Question_On").0, "Question_On");
+    // Saved by name, it is found again by name.
+    let again = pz_render::get_shared_texture_ref("chair_1_Icon").unwrap().unwrap();
+    assert_eq!(again.get().width_orig(), 40);
 }

@@ -20,6 +20,8 @@ pub struct WorldSpriteInfo {
     pub sprite_grid: Option<(i32, i32)>,
     /// `ForceSingleItem`.
     pub force_single_item: bool,
+    /// `MoveType`.
+    pub move_type: Option<String>,
 }
 
 /// Game state and lookups used by item `load`/`save`.
@@ -460,6 +462,11 @@ pub fn create_from_template_ref(
         }
     }
     finish_template_after_empty(env, &mut item.borrow_mut());
+    crate::item_texture::moveable_picture_ref(&item, env).map_err(|error| FactoryItemFailure {
+        error,
+        item: Some(item.clone()),
+        retired: std::mem::take(&mut retired),
+    })?;
     // Pool reuse can replace the last actual cached-script owner. Successful
     // construction is also callable under outer WORLD/sprite scopes.
     crate::component_host::retire_components(retired);

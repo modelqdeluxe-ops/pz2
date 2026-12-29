@@ -445,6 +445,7 @@ impl ChunkRenderer<'_> {
 /// The depth state each translucent square starts with.
 fn begin_translucent(ctx: &mut SpriteCtx<'_>) {
     ctx.out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
+    ctx.out.push(DrawCmd::GlEnable(gl::ALPHA_TEST));
     ctx.out.push(DrawCmd::DepthFunc(gl::LEQUAL));
     ctx.out.push(DrawCmd::DepthMask(false));
 }

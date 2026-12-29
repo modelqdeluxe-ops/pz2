@@ -147,6 +147,9 @@ impl ChunkTexture {
             DrawCmd::Ortho { left: 0.0, right: w as f32, bottom: 0.0, top: h as f32, width: w as u32, height: h as u32 },
             DrawCmd::GlEnable(pz_render::gl::BLEND),
             DrawCmd::DepthFunc(pz_render::gl::ALWAYS),
+            // On in the original from its first frame; without it the empty
+            // corners of a plant hide the fog behind them.
+            DrawCmd::GlEnable(pz_render::gl::ALPHA_TEST),
             DrawCmd::AlphaFunc(pz_render::gl::GREATER, 0.0),
             DrawCmd::BlendFuncSeparate(pz_render::gl::ONE, pz_render::gl::ONE_MINUS_SRC_ALPHA, pz_render::gl::ONE_MINUS_DST_ALPHA, pz_render::gl::ONE),
         ]

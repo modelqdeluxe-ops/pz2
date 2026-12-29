@@ -232,6 +232,7 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
         DrawCmd::OffscreenBegin { width: ow, height: oh },
         // glDoStartFrame: blending, depth func ALWAYS, zoomed projection.
         DrawCmd::GlEnable(gl::BLEND),
+        DrawCmd::GlEnable(gl::ALPHA_TEST),
         DrawCmd::DepthFunc(gl::ALWAYS),
         DrawCmd::Ortho { left: 0.0, right: w as f32 * z, bottom: h as f32 * z, top: 0.0, width: w, height: h },
     ]);

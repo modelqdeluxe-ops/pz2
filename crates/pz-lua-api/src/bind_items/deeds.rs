@@ -985,7 +985,11 @@ fn moveable(b: &ClassBuilder) {
     b.method("ReadFromWorldSprite", |c| {
         let item = this(c)?;
         let Some(name) = str_arg(c, 1) else { return Ok(c.push(false)) };
-        let ok = super::with_factory_env(|env, _| item.borrow_mut().read_from_world_sprite(&name, env));
+        let (ok, picture) = super::with_factory_env(|env, _| {
+            let ok = item.borrow_mut().read_from_world_sprite(&name, env);
+            (ok, pz_inventory::item_texture::moveable_picture_ref(&item, env))
+        });
+        picture.map_err(crate::bind_world_object::host_error)?;
         Ok(c.push(ok))
     });
     // A thing of several tiles goes down through the moveables cursor.

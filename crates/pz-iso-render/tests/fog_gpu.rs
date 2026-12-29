@@ -455,3 +455,53 @@ fn game_house_in_fog() {
         );
     }
 }
+
+/// The empty part of a plant's picture leaves the fog behind it alone, both
+/// in the chunk's picture and drawn on top, whatever was drawn before.
+#[test]
+fn a_plant_hides_the_fog_only_where_it_is() {
+    let Ok(mut gpu) = pz_gpu::Gpu::new_headless(W, H) else {
+        return;
+    };
+    let mut tm = TextureManager::new();
+    let grass = floor_tex(&mut tm, "grass", [40, 90, 40, 255]);
+    let noise = noise_tex(&mut tm);
+    let maps = Maps(depth_map(&mut tm));
+    // Only its left half has anything in it.
+    let half: Vec<u8> = (0..128 * 64).flat_map(|i| if i % 128 < 64 { [0, 0, 0, 255] } else { [0; 4] }).collect();
+    let mut plant = tm.texture_from_pixels("plant", 128, 64, half, flags::FILTER_MIN_NEAREST | flags::FILTER_MAG_NEAREST);
+    (plant.offset_y, plant.width_orig, plant.height_orig) = (192.0, 128, 256);
+    let sprite = |name: &str, texture: Texture, floor: bool| {
+        Rc::new(SpriteInfo {
+            name: name.into(),
+            texture: Some(texture),
+            flags: SpriteFlags { solidfloor: floor, exterior: true, ..Default::default() },
+            tint_mod: [1.0; 3],
+            ..Default::default()
+        })
+    };
+    let (grass, plant) = (sprite("grass", grass, true), sprite("plant", plant, false));
+    let field = |planted: bool| {
+        let mut w = GridWorld::default();
+        for (x, y) in (0..32).flat_map(|y| (0..32).map(move |x| (x, y))) {
+            let mut sq = RenderSquare::new(x, y, 0);
+            sq.objects.push(RenderObject::new(ObjectKind::Plain, Some(grass.clone())));
+            if planted && (x, y) == (14, 14) {
+                sq.objects.push(RenderObject::new(ObjectKind::Plain, Some(plant.clone())));
+            }
+            w.insert(sq);
+        }
+        w
+    };
+    let r = ChunkRenderer::new(Camera::centred(12.0, 12.0, 0.0, W as i32, H as i32, 1.0), &maps, (W, H));
+    let mut shot = |planted: bool| {
+        let w = field(planted);
+        let fog = fog_frame(1.0, 0, &noise, FogPlayer { x: 12.0, y: 12.0, ..Default::default() });
+        render(&mut gpu, &mut tm, &r, &chunks(&w, 4), Some(fog), W, H).0
+    };
+    let (bare, planted) = (shot(false), shot(true));
+    let changed: Vec<u32> = (0..W * H).filter(|i| (lum(&bare, i % W, i / W, W) - lum(&planted, i % W, i / W, W)).abs() > 2.0).map(|i| i % W).collect();
+    let (from, to) = (changed.iter().min().copied().unwrap_or(0), changed.iter().max().copied().unwrap_or(0));
+    assert!(!changed.is_empty(), "the plant is drawn");
+    assert!(to - from <= 65, "from {from} to {to}: more than the plant");
+}

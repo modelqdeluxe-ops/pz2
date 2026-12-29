@@ -234,11 +234,10 @@ pub fn register(mgr: &mut LuaManager) {
         let n = get(c, |t| t.name.clone())?;
         Ok(c.push(Value::Str(n)))
     });
-    // The menus ask for the piece that fits in a line; the draw makes the
-    // whole one fit.
     b.method("splitIcon", |c| {
-        let this = c.arg(0);
-        Ok(c.push(this))
+        let whole = TextureRef::new(LuaTexture::new(get(c, |t| t.clone())?));
+        let icon = pz_render::split_icon(&whole).map_err(|e| pz_kahlua::LuaError::runtime(e.to_string()))?;
+        Ok(c.push(texture_value_ref(Some(&icon))))
     });
     b.method("getWidth", |c| {
         let n = get(c, |t| t.width as f64)?;

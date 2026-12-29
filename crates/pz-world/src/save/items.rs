@@ -40,5 +40,6 @@ pub fn moveable_sprite(m: &IsoSpriteManager, name: &str) -> Option<WorldSpriteIn
         group_name: prop("GroupName"),
         sprite_grid,
         force_single_item: m.has_prop(s, "ForceSingleItem"),
+        move_type: prop("MoveType"),
     })
 }

@@ -365,7 +365,7 @@ fn body_atlas_keeps_coverage_alpha() {
     let _gpu_test_guard = serialized_gpu_test("body_atlas_keeps_coverage_alpha");
     use pz_iso_render::atlas::AtlasEntry;
     use pz_iso_render::body_atlas::to_body_atlas;
-    use pz_render::model::{ModelDraw, ModelLight, ModelPass};
+    use pz_render::model::{ModelDraw, ModelPlace, ModelLight, ModelPass};
     let Ok(mut gpu) = pz_gpu::Gpu::new_headless(256, 256) else {
         gpu_test_stage("body_atlas_keeps_coverage_alpha", "headless GPU unavailable; test skipped");
         return;

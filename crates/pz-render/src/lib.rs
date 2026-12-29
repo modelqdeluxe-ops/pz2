@@ -24,6 +24,7 @@ use std::rc::Rc;
 
 pub use image::{ImageData, Mask, MipLevel, RedImage};
 pub use lua::{
+    split_icon,
     get_shared_texture, install_shared_texture_loader, LuaTexture,
     TextureRef, TextureHostError, TextureResult, TextureLookup, TextureRefLoader,
     TextureObserver, install_texture_ref_loader, install_texture_observer,
