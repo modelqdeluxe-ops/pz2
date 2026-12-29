@@ -170,6 +170,12 @@ impl<I: 'static> GameCharacter<I> {
         floor_drop::drop_heavy_items(&mut chr, cx.floor)
     }
 
+    /// `dropPrimaryHandItem()` ([`floor_drop::drop_primary_hand_item`]).
+    pub fn drop_primary_hand_item(&mut self, sm: &ScriptManager, cx: FloorCx<'_>) -> HostResult<Option<Dropped>> {
+        let mut chr = CharacterDrop::new(self, sm, cx.ctx);
+        floor_drop::drop_primary_hand_item(&mut chr, cx.floor)
+    }
+
     /// `dropHandItems()`: nothing in the `Tutorial` game mode or for a
     /// player that is not local; else the heavy hand items, then the rest
     /// ([`floor_drop::drop_hand_items`]).

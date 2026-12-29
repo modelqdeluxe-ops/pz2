@@ -12,7 +12,7 @@ use crate::character::body_part::BodyPart;
 use crate::character::combat::{config, WeaponStats, WeaponType};
 use crate::character::state::StateCx;
 use crate::character::states::ids;
-use crate::character::GameCharacter;
+use crate::character::{FloorCx, GameCharacter};
 
 /// Body part indices (`BodyPartType.ToIndex`).
 pub mod part {
@@ -208,10 +208,33 @@ impl<I: 'static> GameCharacter<I> {
         Ok(s)
     }
 
-    /// `canPerformHandToHandCombat()` (the hand models' mask variables are
-    /// the renderer's; TODO(items): `getItemReplacementPrimaryHand`).
-    pub fn can_perform_hand_to_hand_combat(&self) -> bool {
-        true
+    /// `canPerformHandToHandCombat()`: one of the hands is empty, holds a
+    /// weapon or something light that does not take the hand up.
+    pub fn can_perform_hand_to_hand_combat(&self, sm: &pz_scripts::ScriptManager) -> bool {
+        let free = |item: Option<pz_inventory::shared::ItemRef>, first: bool| {
+            let Some(item) = item else { return true };
+            let item = item.borrow();
+            let taken = if first { item.get_item_replacement_primary_hand() } else { item.get_item_replacement_second_hand() };
+            crate::character::items::is_hand_weapon(&item)
+                || !(pz_inventory::floor_drop::is_heavy_item(Some(&item))
+                    || crate::character::items::has_tag(sm, &item, "HELD_ITEM_BLOCKS_SHOVE")
+                    || taken.is_some())
+        };
+        free(self.items.primary_hand_item(), true) || free(self.items.secondary_hand_item(), false)
+    }
+
+    /// `dropHandItemForHandToHand()`: who shoves with a load in both arms
+    /// lets it fall.
+    fn drop_hand_item_for_hand_to_hand(&mut self, cx: &mut StateCx<'_, I>) {
+        if cx.has_host_error() || self.can_perform_hand_to_hand_combat(cx.sm) || self.path.vehicle.is_some() {
+            return;
+        }
+        let (sm, ctx) = (cx.sm, cx.ctx);
+        if let Some(floor) = cx.world.floor() {
+            if let Err(error) = self.drop_primary_hand_item(sm, FloorCx::new(ctx, floor)) {
+                cx.record_host_error(error);
+            }
+        }
     }
 
     /// `IsoPlayer.clearHandToHandAttack()`.
@@ -289,7 +312,8 @@ impl<I: 'static> GameCharacter<I> {
         if self.vars.attack_started || self.is_current_state_id(ids::PLAYER_HIT_REACTION) || self.is_current_state_id(ids::FISHING) {
             return Ok(());
         }
-        if !self.can_perform_hand_to_hand_combat() {
+        self.drop_hand_item_for_hand_to_hand(cx);
+        if !self.can_perform_hand_to_hand_combat(sm) {
             self.clear_hand_to_hand_attack();
             return Ok(());
         }

@@ -193,3 +193,31 @@ Field names and order as FModBankParser 1.2.0 (Apache-2.0) has them; no code of 
   pitch at the minimum, conditions.
 * `PLST`: u32 play mode (0 and 4 in order for each instance, 1 random, 2 shuffled, 3 in order for all), u32
   selection mode, entries {GUID, f32 weight}.
+
+## How the original mixes, seen from outside
+
+1. Curves: p(t) = (e^(k*t) - 1)/(e^k - 1), k = 6.9522 * shape. Shape 3 is a step. Shape 1 is 2t^2 and then 1 - 2(1 - t)^2.
+2. Combining: 1 the greatest (on the scale shown), 2 adds after converting, 3 averages and then converts, 4 multiplies.
+   Automation takes the place of the base value; modulators add to it.
+3. Properties: 0 volume, 1 pitch (+-1 is +-24 semitones), 2 a parameter's value, 3 a snapshot's intensity, 4 fade,
+   5 to 7 scatter, 8 probability, 11 start in %, 22 spawn rate, 29 how long the silence is, 1000+i an effect's parameter.
+4. On curves over the timeline, x is a u32 frame kept in the bits of the float.
+5. `MODB`: 0 AHDSR, 1 random, 3 LFO, 4 seek (a part of the range a second; 0 is at once; discrete parameters move by whole
+   steps and where they go is rounded down).
+6. A bus applies effect list 1, its volume, then list 2.
+7. The mixer is automated by global parameters too; there are sends, and side chains go in `SCEF`.
+8. The compressor hears the sum of the channels' power; the limiter, the loudest channel. Master: +5 dB, compressor
+   -20/3.1/500/3000/+5, limiter 10 ms/-0.5/+10, linked.
+9. 5.1 panning: C 0, FR 30, SR 110, SL 250, FL 330 degrees. Each pair plays the part of the arc it covers, from its middle,
+   by 2D VBAP times (part / width of the pair); added up and normalised. Extent: max(least, 360 * r^2/(d^2 + r^2)). In
+   stereo each channel is half a circle shrunk to the arc. In 5.1: FL 290-345, FR 15-70, C 345-15, SL 180-290, SR 70-180,
+   and LFE is left alone. To stereo: L = FL + (C + SL)/sqrt(2).
+10. Polyphony: `stealing` from 0 to 4, `cooldown` in seconds and silences in milliseconds.
+11. VCAs bring a volume in the bank: `Mix_*` +3 dB; `Mix_Zombie_Thump` -6 dB.
+12. `TRTL`: u32 length; u32 0x00010001; u16 marker 1; u32 out; u32 in; two lists of (track, curve), where it comes from and
+    where it goes. The first goes on while it fades out; the second starts at length - in; the position stays still
+    meanwhile and there is no other transition until the end.
+13. The transmitter (effect 34) has four values: whether it sends or listens, the level in dB, the channel (0 to 31, shared
+    by everything) and the speakers (-1, those there are). A sender lets its signal through as it is; a listener adds the
+    channel's to its own. `World/Ambiance` sends rain, wind, birds and the rest on channels 0 to 9, and
+    `World/Ambient/Door` and `World/Ambient/Window` listen to them: the outside coming in. Ours hears the block before.

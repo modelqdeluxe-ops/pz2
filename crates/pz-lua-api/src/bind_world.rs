@@ -61,7 +61,7 @@ impl GeometryChanges {
             pending.insert(pos);
         }
         if let Some(queue) = &self.pathfind {
-            queue.notify(sprites, meta, cell, &pz_world::ObjectHooks::new(cell, sprites), pos);
+            queue.notify(sprites, meta, cell, &crate::path_squares::PathSquares::new(cell, sprites), pos);
         }
     }
 
@@ -69,7 +69,7 @@ impl GeometryChanges {
     pub fn new_level(&self, cell: &IsoCell, meta: &IsoMetaGrid, sprites: &pz_world::IsoSpriteManager,
         chunk: (i32, i32)) {
         if let Some(queue) = &self.pathfind {
-            queue.notify_new_level(sprites, meta, cell, &pz_world::ObjectHooks::new(cell, sprites), chunk);
+            queue.notify_new_level(sprites, meta, cell, &crate::path_squares::PathSquares::new(cell, sprites), chunk);
         }
     }
 

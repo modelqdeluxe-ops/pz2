@@ -279,7 +279,7 @@ impl IsoWorld {
         let mut dying = Vec::new();
         let mut killed = Vec::new();
         let mut places = Vec::new();
-        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
+        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, pathfind, .. } = self;
         let Some(sprites) = sprites.as_mut() else { return Ok(()) };
         let result = with_states_and_characters(
             sprites,
@@ -288,6 +288,7 @@ impl IsoWorld {
             sim,
             floor_world.as_ref(),
             Some(zombies),
+            pathfind.as_mut(),
             |w| {
                 let chars = chars.borrow();
                 for t in &touched {
@@ -421,7 +422,7 @@ impl IsoWorld {
         if movers.is_empty() {
             return;
         }
-        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
+        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, pathfind, .. } = self;
         let Some(sprites) = sprites.as_mut() else { return };
         let mut heard: Vec<Bang> = Vec::new();
         with_states_and_characters(
@@ -431,6 +432,7 @@ impl IsoWorld {
             sim,
             floor_world.as_ref(),
             Some(zombies),
+            pathfind.as_mut(),
             |w| {
                 let mut near: Vec<VehicleObstacle> = Vec::new();
                 for v in &movers {
@@ -484,7 +486,7 @@ impl IsoWorld {
         if !v.is_engine_running() {
             return;
         }
-        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
+        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, pathfind, .. } = self;
         let Some(sprites) = sprites.as_mut() else { return };
         let kmh = v.current_speed_kmh();
         let mut heard = Vec::new();
@@ -498,6 +500,7 @@ impl IsoWorld {
             sim,
             floor_world.as_ref(),
             Some(zombies),
+            pathfind.as_mut(),
             |w| {
                 let mut hit = Vec::new();
                 for dy in -r..r {

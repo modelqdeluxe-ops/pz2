@@ -479,6 +479,8 @@ impl<I: 'static> GameCharacter<I> {
         // chat element's part is queued).
         if self.current_square_xyz().is_some() && !self.is_dead() {
             self.update_seen_visibility(cx)?;
+            // Where a wall it walks into puts it back.
+            self.keep_last_position();
         }
         // What its state waits for: to get over a blow, to stand up, to go
         // for a walk.

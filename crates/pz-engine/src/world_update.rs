@@ -23,6 +23,7 @@ use pz_kahlua::Value;
 use pz_lua_api::bind_character_sim::{character_value, LuaGameCharacter, LuaGameCharacterRef};
 use pz_lua_api::bind_characters::{shared_characters, LuaItem};
 use pz_lua_api::bind_world::with_world;
+use pz_lua_api::path_squares::{global_object_at, lit_campfire_at};
 use pz_lua_api::live_animals::{self, view::AnimalView, LiveAnimals};
 use pz_lua_api::LuaManager;
 use pz_world::isoregion::IsoRegions;
@@ -887,11 +888,14 @@ pub(crate) fn with_states<R>(
     floor_world: Option<&Rc<RefCell<crate::floor_world::LiveFloorWorld>>>,
     f: impl FnOnce(&mut StatesWorldAdapter<'_>) -> R,
 ) -> Option<R> {
-    with_states_and_characters(sprites, runtime, models, sim, floor_world, None, f)
+    with_states_and_characters(sprites, runtime, models, sim, floor_world, None, None, f)
 }
 
 /// [`with_states`] where the states also reach `characters` by id (the
-/// real zombies a player's attack finds and hits).
+/// real zombies a player's attack finds and hits). Any of them can set off
+/// for somewhere, so whoever lends them lends the paths too: without `path`
+/// they stand there waiting for a way to nowhere.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn with_states_and_characters<R>(
     sprites: &Rc<RefCell<IsoSpriteManager>>,
     runtime: &mut StatesRuntime,
@@ -899,9 +903,10 @@ pub(crate) fn with_states_and_characters<R>(
     sim: &FrameSim,
     floor_world: Option<&Rc<RefCell<crate::floor_world::LiveFloorWorld>>>,
     characters: Option<&mut pz_characters::CharacterList<LuaItem>>,
+    path: Option<&mut pz_pathfind::host::PathHost>,
     f: impl FnOnce(&mut StatesWorldAdapter<'_>) -> R,
 ) -> Option<R> {
-    with_states_characters_and_path(sprites, runtime, LentModels::lend(models), sim, floor_world, characters, None, None, f)
+    with_states_characters_and_path(sprites, runtime, LentModels::lend(models), sim, floor_world, characters, path, None, f)
 }
 
 /// [`with_states_and_characters`] carrying a pre-borrow snapshot of the
@@ -2225,7 +2230,7 @@ impl IsoWorld {
         let chars = shared_characters();
         let prey = self.lend_prey();
         let lent = self.lend_players(&players);
-        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
+        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, pathfind, .. } = self;
         let result = sprites.as_mut().and_then(|sprites| with_states_and_characters(
             sprites,
             states_runtime,
@@ -2233,6 +2238,7 @@ impl IsoWorld {
             sim,
             floor_world.as_ref(),
             Some(zombies),
+            pathfind.as_mut(),
             |w| {
                 let chars = chars.borrow();
                 let mut cx = StateCx::<LuaItem>::new(&sm, &chars, player_sim, w);
@@ -3416,6 +3422,7 @@ impl IsoWorld {
                     sim,
                     self.floor_world.as_ref(),
                     Some(&mut self.zombies),
+                    self.pathfind.as_mut(),
                     |w| {
                         let chars = chars.borrow();
                         let cx = StateCx::new(&sm, &chars, sim, w);
@@ -3450,6 +3457,7 @@ impl IsoWorld {
                             sim,
                             self.floor_world.as_ref(),
                             Some(&mut self.zombies),
+                            self.pathfind.as_mut(),
                             |w| {
                                 let chars = chars.borrow();
                                 let mut cx = StateCx::new(&sm, &chars, sim, w);
@@ -3707,6 +3715,7 @@ impl IsoWorld {
             models,
             floor_world,
             zombie_places,
+            pathfind,
             ..
         } = self;
         let (Some(pop), Some(streamer), Some(sprites)) =
@@ -3755,6 +3764,10 @@ impl IsoWorld {
                 states_runtime,
                 &mut engine,
             );
+            let hooks = EnginePathHooks::new(sim);
+            if let Some(path) = pathfind.as_mut() {
+                adapter = adapter.with_path(path, &hooks);
+            }
             let mut ops = RealZombies {
                 sm: &sm,
                 chars: &chars,
@@ -4782,43 +4795,6 @@ pub(crate) fn fill_square_environment(
     Ok(())
 }
 
-/// Live [`pz_pathfind::square_bits::SquareBitsHooks`] wired to loaded
-/// barricades (`pz_world::ObjectHooks`), campfire/farming global objects,
-/// `BentFences`, and `SafeHouse` rectangles.
-pub(crate) struct EngineBitsHooks<'a> {
-    objects: pz_world::ObjectHooks<'a>,
-    sprites: &'a IsoSpriteManager,
-}
-
-impl<'a> EngineBitsHooks<'a> {
-    pub(crate) fn new(cell: &'a IsoCell, sprites: &'a IsoSpriteManager) -> Self {
-        Self {
-            objects: pz_world::ObjectHooks::new(cell, sprites),
-            sprites,
-        }
-    }
-
-    fn sprite_name<'b>(&'b self, obj: &'b pz_world::IsoObject) -> Option<&'b str> {
-        if let Some(idx) = obj.sprite.tile_projection() {
-            let n = self.sprites.sprites[idx].name();
-            if !n.is_empty() {
-                return Some(n);
-            }
-        }
-        if let Some(pz_world::objects::SpriteName::Str(s)) = &obj.sprite_name {
-            if !s.is_empty() {
-                return Some(s.as_str());
-            }
-        }
-        None
-    }
-}
-
-fn lit_campfire_at((x, y, z): (i32, i32, i32)) -> bool {
-    global_object_at("campfire", x, y, z)
-        .is_some_and(|o| matches!(o.mod_data.get_str("isLit"), pz_kahlua::Value::Bool(true)))
-}
-
 /// `GlobalObject.destroyThisObject()`: the crop on the square is ruined, or
 /// its campfire goes out, by the Lua of its system.
 fn call_global_object(lua: &mut LuaManager, system: &str, method: &str, square: (i32, i32, i32)) -> Result<(), String> {
@@ -4856,66 +4832,6 @@ pub(crate) fn crop_at((x, y, z): (i32, i32, i32)) -> bool {
     global_object_at("farming", x, y, z).is_some_and(|o| o.mod_data.get_str("state").as_str().is_none_or(|s| &*s != "destroyed"))
 }
 
-fn global_object_at(
-    name: &str,
-    x: i32,
-    y: i32,
-    z: i32,
-) -> Option<Rc<pz_lua_api::global_objects::GlobalObject>> {
-    use pz_lua_api::global_objects::{none_near, system_by_name, Side};
-    for side in [Side::Client, Side::Server] {
-        if none_near(side, x, y) {
-            continue;
-        }
-        if let Some(sys) = system_by_name(side, name) {
-            if let Ok(Some(obj)) = sys.get_object_at(x, y, z) {
-                return Some(obj);
-            }
-        }
-    }
-    None
-}
-
-impl pz_pathfind::square_bits::SquareBitsHooks for EngineBitsHooks<'_> {
-    fn is_barricaded(&self, sq: &pz_world::IsoGridSquare, obj: &pz_world::IsoObject) -> bool {
-        self.objects.object_barricaded(sq, obj)
-    }
-
-    fn has_lit_campfire(&self, sq: &pz_world::IsoGridSquare) -> bool {
-        if lit_campfire_at((sq.x, sq.y, sq.z)) {
-            return true;
-        }
-        sq.objects.iter().any(|slot| {
-            slot.owner_slot().try_borrow().is_ok_and(|o| {
-                matches!(o.kind, pz_world::ObjectKind::Fire(ref f) if f.perm && !f.smoke)
-            })
-        })
-    }
-
-    fn has_farming_plant(&self, sq: &pz_world::IsoGridSquare) -> bool {
-        global_object_at("farming", sq.x, sq.y, sq.z).is_some()
-    }
-
-    fn bent_fences_enabled(&self) -> bool {
-        pz_lua_api::bind_bent_fences::shared_bent_fences()
-            .try_borrow()
-            .is_ok_and(|bf| bf.is_enabled())
-    }
-
-    fn is_unbent_object(&self, _sq: &pz_world::IsoGridSquare, obj: &pz_world::IsoObject) -> bool {
-        let Some(name) = self.sprite_name(obj) else {
-            return false;
-        };
-        pz_lua_api::bind_bent_fences::shared_bent_fences()
-            .try_borrow()
-            .is_ok_and(|bf| bf.is_unbent_tile(name))
-    }
-
-    fn in_safehouse(&self, sq: &pz_world::IsoGridSquare) -> bool {
-        pz_lua_api::bind_safehouse::is_in_safehouse(sq.x, sq.y)
-    }
-}
-
 /// `PathfindNative.addChunkToWorld(chunk)`.
 fn add_chunk_to_pathfinder(
     h: &mut pz_pathfind::host::PathHost,
@@ -4929,7 +4845,7 @@ fn add_chunk_to_pathfinder(
     let Some(chunk) = cell.chunks.get(&(wx, wy)) else {
         return;
     };
-    let hooks = EngineBitsHooks::new(cell, sprites);
+    let hooks = pz_lua_api::path_squares::PathSquares::new(cell, sprites);
     match pz_pathfind::square_bits::SquareBits::new(sprites, meta, cell, &hooks) {
         Ok(bits) => h.service_mut().add_chunk_to_world(chunk, load_id, &bits),
         Err(e) => eprintln!("ERROR: PathfindNative.addChunkToWorld: {e}"),
@@ -4967,7 +4883,7 @@ impl QueuedPathfind {
             let (Some(meta), Some(cell)) = (w.meta_grid.as_ref(), w.cell.as_ref()) else {
                 return;
             };
-            let bits_hooks = EngineBitsHooks::new(cell, sprites);
+            let bits_hooks = pz_lua_api::path_squares::PathSquares::new(cell, sprites);
             let mut m = pz_pathfind::mutation_hooks::PathfindMutationHooks {
                 service: h.service_mut(),
                 sprites,
@@ -6282,7 +6198,7 @@ mod quit_save_tests {
 
         let sq_ref = cell.get_grid_square(11, 21, 0).unwrap();
         let sq_b = sq_ref.borrow();
-        let hooks = super::EngineBitsHooks::new(&cell, &sprites);
+        let hooks = pz_lua_api::path_squares::PathSquares::new(&cell, &sprites);
         assert!(hooks.has_lit_campfire(&sq_b));
         assert!(hooks.in_safehouse(&sq_b));
         assert!(hooks.bent_fences_enabled());

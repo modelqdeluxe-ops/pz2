@@ -378,6 +378,7 @@ fn a_player_hunts() {
             &sim,
             None,
             Some(&mut world.zombies),
+            None,
             |w| {
                 let chars = pz_lua_api::bind_characters::shared_characters();
                 let chars = chars.borrow();

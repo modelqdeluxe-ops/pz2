@@ -178,7 +178,7 @@ Cada paso termina cuando se cumple lo que pone en **Listo**.
 13. **Pruebas por escribir:** que cien llamadas fallidas no dejan marcos puestos; `remove_chunk_items`; `DistToProper` con una
     casilla; la ayuda de un objeto exclusivo; `load_defaults`/`set_scales`; que el corte de vallas solo es cerca;
     `step_of` (parámetros por pasos); y que `getCoveredParts` da los objetos del enum.
-14. **Documentar:** pasar el anexo A a `crates/pz-audio/FORMAT.md` y añadir la 21 a `docs/CUARENTENA.md`.
+14. **Documentar:** hecho. El anexo A está en `crates/pz-audio/FORMAT.md` y la 21 en `docs/CUARENTENA.md`.
 15. **Todas las pruebas:** `cargo test --workspace` (o `correr.py`), `cargo test` en `launcher/` y `win.sh`.
 16. **Publicar** (apartado 6).
 
@@ -206,32 +206,7 @@ hasta que esté. En este orden:
 
 ## Anexo A. Cómo mezcla el sonido el original
 
-Medido desde fuera; falta pasarlo a `FORMAT.md`.
-
-1. Curvas: p(t) = (e^(k·t) − 1)/(e^k − 1), k = 6,9522·forma. Forma 3, escalón. Forma 1, 2t² y luego 1 − 2(1 − t)².
-2. Combinar: 1 máximo (en la escala de la interfaz), 2 suma tras convertir, 3 media y luego convertir, 4 producto. La
-   automatización sustituye al valor base; los moduladores suman.
-3. Propiedades: 0 volumen, 1 tono (±1 son ±24 semitonos), 2 valor de parámetro, 3 intensidad de snapshot, 4 fundido,
-   5 a 7 dispersión, 8 probabilidad, 11 inicio en %, 22 frecuencia de aparición, 29 duración del silencio, 1000+i parámetro
-   de efecto.
-4. En las curvas sobre la línea de tiempo, la x es un fotograma u32 guardado en los bits del decimal.
-5. MODB: 0 AHDSR, 1 azar, 3 LFO, 4 Seek (fracción del rango por segundo; 0, al momento; los parámetros discretos van a
-   pasos enteros y el destino se redondea hacia abajo).
-6. Un bus aplica la lista de efectos 1, el volumen y la lista 2.
-7. El mezclador también se automatiza con parámetros globales; hay envíos, y las cadenas laterales van en SCEF.
-8. El compresor detecta la suma de potencias de los canales; el limitador, el canal más alto. Máster: +5 dB, compresor
-   −20/3,1/500/3000/+5, limitador 10 ms/−0,5/+10 enlazado.
-9. Panorama 5.1: C 0°, FR 30°, SR 110°, SL 250°, FL 330°. Cada par toca la parte del arco que cubre, desde su centro, con
-   VBAP 2D × (parte/ancho del par); se suma y se normaliza. Extensión: max(mínima, 360°·r²/(d² + r²)). En estéreo, cada canal
-   es medio círculo encogido al arco. En 5.1: FL 290–345, FR 15–70, C 345–15, SL 180–290, SR 70–180, y LFE no se toca. A
-   estéreo: L = FL + (C + SL)/√2.
-10. Polifonía: `stealing` de 0 a 4, `cooldown` en segundos y silencios en milisegundos.
-11. Los VCA traen volumen en el banco: `Mix_*` +3 dB; `Mix_Zombie_Thump` −6 dB.
-12. TRTL: u32 longitud; u32 0x00010001; u16 marca 1; u32 salida; u32 entrada; dos listas de (pista, curva), origen y destino.
-    El origen sigue durante la salida; el destino empieza en longitud − entrada; la posición se queda quieta mientras tanto y
-    no hay otra transición hasta el final.
-
-El transmisor (efecto 34) lleva cuatro valores: si envía o escucha, el nivel en dB, el canal (0 a 31, comunes a todo) y los altavoces (−1, los que lleguen). El que envía deja pasar su señal igual; el que escucha suma lo del canal a la suya. `World/Ambiance` envía lluvia, viento, pájaros y demás por los canales 0 a 9, y `World/Ambient/Door` y `World/Ambient/Window` los escuchan: es lo de fuera entrando por puertas y ventanas. Lo nuestro escucha el bloque anterior entero.
+Está en [`crates/pz-audio/FORMAT.md`](../crates/pz-audio/FORMAT.md), al final.
 
 ## Anexo B. Funciones que faltan
 

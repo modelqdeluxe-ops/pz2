@@ -515,6 +515,26 @@ fn a_player_sees_and_counts_a_zombie_next_to_it() {
     assert_eq!(p.player.spotted_list, vec![1]);
 }
 
+#[test]
+fn a_wall_leaves_a_zombie_where_it_was_and_not_where_it_was_born() {
+    let (sm, mut chars) = super::super::thermoregulator::body_tests::body_fixture();
+    let ctx = Lore::new(5);
+    let mut z = zombie(&sm, &mut chars, &ctx);
+    z.vars.x = 5.5;
+    z.vars.y = 5.5;
+    z.path.current_square = Some((5, 5, 0));
+    let mut reg = StateRegistry::with_ported();
+    let mut groups = ActionGroups::default();
+    let mut world = NullWorld;
+    let mut cx = StateCx::new(&sm, &chars, &ctx, &mut world);
+    // It has walked a good way since.
+    (z.vars.x, z.vars.y) = (z.vars.x + 0.3, z.vars.y - 0.2);
+    let here = (z.vars.x, z.vars.y);
+    assert_ne!((z.vars.last_x, z.vars.last_y), here);
+    z.update_zombie(&mut reg, &mut groups, &mut cx).unwrap();
+    assert_eq!((z.vars.last_x, z.vars.last_y), here);
+}
+
 /// What a zombie waits for passes: it gets over a blow, and does not stay
 /// staggering for ever.
 #[test]

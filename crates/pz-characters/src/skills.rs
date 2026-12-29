@@ -480,7 +480,8 @@ mod tests {
         .unwrap();
         assert_eq!(read.len(), 2);
         f.add_custom(&read, &|k| k.to_string()).unwrap();
-        assert_eq!(f.max_index(), before + 2);
+        // The two of them, and MAX between the built-in ones and them.
+        assert_eq!(f.max_index(), before + 3);
         let juggling = f.from_string("Juggling").unwrap();
         let juggling = juggling.borrow();
         assert!(juggling.is_custom() && juggling.is_passiv());

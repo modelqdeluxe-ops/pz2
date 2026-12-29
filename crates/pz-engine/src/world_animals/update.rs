@@ -222,7 +222,7 @@ impl IsoWorld {
         let chars = shared_characters();
         let lent = self.lend_animals(&live);
         let mut dying = Vec::new();
-        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, .. } = self;
+        let IsoWorld { sprites, states_runtime, zombies, models, floor_world, pathfind, .. } = self;
         let ran = sprites.as_ref().and_then(|sprites| {
             with_states_and_characters(
                 sprites,
@@ -231,6 +231,7 @@ impl IsoWorld {
                 sim,
                 floor_world.as_ref(),
                 Some(zombies),
+                pathfind.as_mut(),
                 |w| {
                     let chars = chars.borrow();
                     for &id in &lent.2 {
@@ -307,7 +308,7 @@ impl IsoWorld {
         }
         let lent = self.lend_animals(&live);
         let mut dying = Vec::new();
-        let IsoWorld { sprites, states_runtime, zombies, floor_world, .. } = self;
+        let IsoWorld { sprites, states_runtime, zombies, floor_world, pathfind, .. } = self;
         let ran = sprites.as_ref().and_then(|sprites| {
             with_states_and_characters(
                 sprites,
@@ -316,6 +317,7 @@ impl IsoWorld {
                 sim,
                 floor_world.as_ref(),
                 Some(zombies),
+                pathfind.as_mut(),
                 |w| {
                     let chars = chars.borrow();
                     for (id, events) in &happened {
@@ -354,7 +356,7 @@ impl IsoWorld {
                 crate::net::horde::rams(id, attack);
                 continue;
             };
-            let IsoWorld { sprites, states_runtime, models, floor_world, zombies, .. } = self;
+            let IsoWorld { sprites, states_runtime, models, floor_world, zombies, pathfind, .. } = self;
             let Some(sprites) = sprites.as_ref() else { return Ok(()) };
             let from = sim.events.borrow().len();
             let result = with_states_and_characters(
@@ -364,6 +366,7 @@ impl IsoWorld {
                 sim,
                 floor_world.as_ref(),
                 Some(zombies),
+                pathfind.as_mut(),
                 |w| {
                     let chars = chars.borrow();
                     let mut cx = StateCx::new(&sm, &chars, sim, w);

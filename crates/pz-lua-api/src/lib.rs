@@ -174,6 +174,7 @@ pub mod global_objects;
 pub mod global_objects_save;
 pub mod lua_census;
 pub mod lua_manager;
+pub mod path_squares;
 pub mod player_db;
 pub mod savefile;
 pub mod session_reset;

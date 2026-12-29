@@ -96,6 +96,12 @@ impl<I: 'static> GameCharacter<I> {
         self.vars.next_y = self.vars.y;
     }
 
+    /// `setLastX(getX())` and the rest of them (`IsoGameCharacter.update`):
+    /// what is moved from here on, a collision takes back.
+    pub fn keep_last_position(&mut self) {
+        (self.vars.last_x, self.vars.last_y, self.vars.last_z) = (self.vars.x, self.vars.y, self.vars.z);
+    }
+
     /// `moveUnmodded(dx, dy)` (`IsoMovingObject.moveUnmoddedInternal`;
     /// zombies first shorten a sprinter's step at its target).
     pub fn move_unmodded_step(&mut self, mut dx: f32, mut dy: f32, cx: &mut StateCx<'_, I>) {

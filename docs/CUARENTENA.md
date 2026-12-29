@@ -552,8 +552,16 @@ Lo que faltaba del juego y ya está: el botín con sus reglas, las cosas que cam
 los líquidos, las trampas y las bombas, los cadáveres que se arrastran y se guardan, los maniquíes vestidos, los animales
 vivos con sus granjas, los secaderos y el cuero, la pesca con sus bancos, las escaleras de mano, forzar puertas, los
 choques de los coches, los golpes y tiros a coches, puertas, ventanas y árboles, y las historias al azar de casas,
-carreteras y claros. Tras morir se puede seguir en el mismo mundo con otro personaje, y al cambiar de mods, de idioma o
+carreteras y claros. También los despertadores que suenan y despiertan, las vallas altas que una multitud dobla y acaba
+tumbando, las zonas de bosque donde se busca comida y las sendas por las que pasan los animales salvajes
+(`pz-worldgen/src/zone_generator.rs`), los parches de la ropa que protegen y la ropa que se ensucia de verdad. Tras morir se puede seguir en el mismo mundo con otro personaje, y al cambiar de mods, de idioma o
 de tamaño de letra el programa se cierra y se vuelve a abrir solo donde estaba.
+
+**Los mods** ponen también sus baldosas y muebles (`tiledef`), modelos, animaciones, mapas y habilidades (`perks.txt`):
+lo que trae el último mod ocupa el sitio de lo que traen el juego y los anteriores. Lo que no se mezcla son los
+`actiongroups`: el original tampoco lo hace, lee los de una sola carpeta.
+
+**Compilación.** El motor se compila para `x86-64-v2` (SSE4.2 y POPCNT), que Windows 11 ya exige y el i5-3470 tiene.
 
 **Jugar con amigos** (hasta cuatro) está en [MULTIJUGADOR.md](MULTIJUGADOR.md).
 
@@ -572,6 +580,9 @@ Se sabe y se ha dejado así:
 - Una explosión no mueve los cuerpos con física. Un objeto lanzado rebota en lo que cierra el paso y en lo macizo.
 - La suciedad y la salud de un gallinero cambian lo que cabe esperar por hora, sin azar.
 - La sangre de una pared guarda las últimas 32 manchas.
+- Las zonas de bosque se hacen para una celda entera (256 casillas) al acercarse a ella.
+- El sonido de un despertador sale de la casilla donde está, no de la mano que lo lleva.
+- Un zombi, un cadáver o un objeto cuyo modelo no se había leído aparece unos fotogramas después, mientras se lee.
 - `GameTime.getHoursSurvived` siempre responde 0.
 - Los guardados de versiones hasta la 19 se abren; las piezas de los coches que guardaron se hacen de nuevo.
 

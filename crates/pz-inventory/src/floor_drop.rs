@@ -524,6 +524,22 @@ pub fn drop_heavy_items(
     drop_hands(chr, world, true)
 }
 
+/// `dropPrimaryHandItem()`: what the first hand holds falls, out of the other
+/// hand as well if that held it too.
+pub fn drop_primary_hand_item(chr: &mut dyn DropCharacter, world: &mut dyn FloorWorld) -> HostResult<Option<Dropped>> {
+    let Some(item) = chr.primary_hand_item().filter(|_| chr.current_square().is_some()) else {
+        return Ok(None);
+    };
+    let Some(sq) = floor_under(chr, world)? else {
+        return Ok(None);
+    };
+    chr.set_primary_hand_item(None);
+    if chr.secondary_hand_item().is_some_and(|other| Rc::ptr_eq(&other, &item)) {
+        chr.set_secondary_hand_item(None);
+    }
+    drop_hand(chr, world, &sq, &item).map(Some)
+}
+
 /// `dropHandItems()`: nothing in the `Tutorial` game mode or for a player
 /// that is not local; else [`drop_heavy_items`], then every remaining
 /// hand item drops the same way.

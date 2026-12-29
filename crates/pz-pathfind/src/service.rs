@@ -332,6 +332,9 @@ impl Worker {
     }
 }
 
+/// `PZ_PATH_TRACE=1` tells what each path asked for came to.
+static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("PZ_PATH_TRACE").is_some());
+
 /// `PathfindNative` plus `PathfindNativeThread` (see the module doc).
 pub struct PathfindService {
     /// `None` while [`Self::thread`] has it.
@@ -618,6 +621,15 @@ impl PathfindService {
             };
             if self.request_map.get(&r.mover.id) == Some(&id) {
                 self.request_map.remove(&r.mover.id);
+            }
+            if *TRACE {
+                let first: Vec<_> = r.path.nodes.iter().take(4).map(|n| (n.x, n.y, n.z)).collect();
+                eprintln!(
+                    "CAMINO {:x} de ({:.2},{:.2},{}) a ({:.2},{:.2},{}) blanco={} dobla={} cola={}: {} nodos {first:?}{}",
+                    r.mover.id.0, r.start_x, r.start_y, r.start_z, r.target_x, r.target_y, r.target_z,
+                    r.mover.has_target, r.mover.can_bend, r.mover.queue, r.path.nodes.len(),
+                    if r.cancel { " cancelado" } else { "" },
+                );
             }
             if !r.cancel {
                 if r.path.is_empty() {
