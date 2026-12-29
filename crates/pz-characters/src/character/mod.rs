@@ -46,6 +46,7 @@ pub mod corpse;
 pub mod death;
 pub mod context;
 pub mod eat;
+pub mod elsewhere;
 pub mod fall;
 pub mod fire;
 pub mod firearm;

@@ -107,7 +107,25 @@ fn add_sound(c: &mut NativeCall<'_>, a: usize, repeating: bool) -> LuaResult<Val
     Ok(sound_value(emit_world_sound(c.thread, request, receiver, kind)?))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+type Made = (WorldSoundRequest<SoundSource>, NoiseKind);
+
+thread_local! {
+    /// The noises made here since they were last asked for, where somebody
+    /// asks.
+    static MADE: std::cell::RefCell<Option<Vec<Made>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The noises made in this copy of the game since the last time.
+pub fn noises_made() -> Vec<Made> {
+    MADE.with(|m| m.borrow_mut().replace(Vec::new()).unwrap_or_default())
+}
+
+/// Nobody asks any more.
+pub fn forget_noises() {
+    MADE.with(|m| *m.borrow_mut() = None);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoiseKind {
     Once,
     Repeating,
@@ -151,6 +169,11 @@ pub(crate) fn character_noise(thread: &mut Thread, actor: &crate::bind_character
 /// Register the noise after its Lua callbacks have finished. Embedders may
 /// supply their own sound world, otherwise the active cell and population own it.
 pub fn register_world_sound(request: WorldSoundRequest<SoundSource>, kind: NoiseKind) -> LuaResult<Option<SoundId>> {
+    MADE.with(|m| {
+        if let Some(made) = m.borrow_mut().as_mut() {
+            made.push((request, kind));
+        }
+    });
     let WorldSoundRequest { source, x, y, z, radius, volume, stress_humans: stress,
         zombie_ignore_dist: ignore, stress_mod } = request;
     let sounds = shared_world_sounds();

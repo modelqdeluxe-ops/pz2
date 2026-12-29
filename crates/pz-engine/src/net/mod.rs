@@ -6,6 +6,7 @@
 //! are characters of the world ([`people`]) that their own copies move.
 
 pub mod guest;
+pub mod horde;
 pub mod host;
 pub mod messages;
 pub mod people;
@@ -67,6 +68,11 @@ pub fn is_shared() -> bool {
     })
 }
 
+/// Whether this copy hosts and there is somebody else in its world.
+pub(crate) fn has_others() -> bool {
+    !is_guest() && (0..pz_lua_api::bind_players::MAX_PLAYERS).any(|i| pz_lua_api::bind_players::other(i).is_some())
+}
+
 pub(crate) fn with_guest<R>(f: impl FnOnce(&mut guest::Guest) -> R) -> Option<R> {
     ROLE.with(|r| match r.try_borrow_mut().ok()?.as_mut() {
         Some(Role::Guest(g)) => Some(f(g)),
@@ -89,6 +95,8 @@ pub fn set_guest(guest: guest::Guest) {
 /// It is over: whoever is at the other end is told.
 pub fn close() {
     GUEST.with(|g| g.set(false));
+    pz_lua_api::bind_zombie::forget_noises();
+    horde::deeds();
     let old = ROLE.with(|r| r.borrow_mut().take());
     drop(old);
 }

@@ -66,6 +66,11 @@ impl<I: 'static> StateMachine<I> {
     pub fn is_in(&self, id: StateId) -> bool {
         self.is_substate_id(id) || self.current.is_some_and(|s| s.id() == id)
     }
+    /// Puts `state` there as the one it is in: nothing begins or ends.
+    pub fn show(&mut self, state: Option<StateRef<I>>) {
+        self.previous = std::mem::replace(&mut self.current, state);
+        self.sub_states.clear();
+    }
     fn existing_slot(&self, s: StateRef<I>) -> Option<usize> {
         self.sub_states.iter().position(|slot| same_state(slot.state, Some(s)))
     }

@@ -35,6 +35,8 @@ struct Visitor {
     /// Their character, as it last came; the others get it too.
     person: Option<Bytes>,
     turn: u32,
+    /// The zombies they know of.
+    flock: super::horde::Flock,
 }
 
 pub struct Host {
@@ -86,6 +88,7 @@ impl Host {
                     has: Default::default(),
                     person: None,
                     turn: 0,
+                    flock: Default::default(),
                 }),
                 HostEvent::Left(peer, _) => self.goes(peer, world),
                 HostEvent::Message(peer, data) => match ToHost::from_bytes(&data) {
@@ -139,6 +142,32 @@ impl Host {
                 if let (Some(place), true) = (v.place, here.turn > v.turn) {
                     v.turn = here.turn;
                     world.other_is(place, here);
+                }
+            }
+            ToHost::Noticed { list } => {
+                let v = &self.visitors[i];
+                let ids: Vec<i32> = list.iter().filter_map(|n| v.flock.id(*n)).collect();
+                if let (Some(place), false) = (v.place, ids.is_empty()) {
+                    world.noticed_from_elsewhere(place, &ids, BEAT.as_secs_f32());
+                }
+            }
+            ToHost::Struck { blow } => {
+                let v = &self.visitors[i];
+                if let (Some(place), Some(id)) = (v.place, v.flock.id(blow.target)) {
+                    if world.struck_from_elsewhere(lua, place, id, &blow) {
+                        self.say(peer, Way::Sure, &ToGuest::Killed {});
+                    }
+                }
+            }
+            ToHost::Pushed { push } => {
+                let v = &self.visitors[i];
+                if let (Some(place), Some(id)) = (v.place, v.flock.id(push.target)) {
+                    world.pushed_from_elsewhere(place, id, &push);
+                }
+            }
+            ToHost::Loud { noise } => {
+                if let Some(place) = self.visitors[i].place {
+                    world.loud_from_elsewhere(lua, place, &noise);
                 }
             }
         }
@@ -200,6 +229,7 @@ impl Host {
             return;
         }
         self.send_chunks(world);
+        self.tell_deeds();
         // The host's own character when something about it has changed.
         if self.own.is_none() || self.looked.elapsed() >= super::people::LOOK_AGAIN {
             self.looked = Instant::now();
@@ -216,6 +246,7 @@ impl Host {
         }
         self.beat = Instant::now();
         self.turn += 1;
+        self.tell_of_zombies(world);
         let mut all: Vec<(u8, Here)> = Vec::new();
         all.extend(world.own_here(self.turn).map(|h| (0, h)));
         for v in self.visitors.iter().filter(|v| v.person.is_some()) {
@@ -228,6 +259,40 @@ impl Host {
                 self.say(v.peer, Way::Now, &ToGuest::Others { list: vec![one.clone()] });
             }
         }
+    }
+
+    /// What the zombies here have done to those who play elsewhere.
+    fn tell_deeds(&self) {
+        for deed in super::horde::deeds() {
+            let super::horde::Deed::Grab { who, zombie, how } = deed else { continue };
+            let is_them = |v: &&Visitor| v.place.and_then(pz_lua_api::bind_players::other).is_some_and(|p| p.borrow().id == who);
+            let Some(v) = self.visitors.iter().find(is_them) else { continue };
+            if let Some(zombie) = v.flock.number(zombie) {
+                self.say(v.peer, Way::Sure, &ToGuest::Grab { zombie, how });
+            }
+        }
+    }
+
+    /// To each, of the zombies around them.
+    fn tell_of_zombies(&mut self, world: &mut IsoWorld) {
+        for i in 0..self.visitors.len() {
+            let v = &self.visitors[i];
+            let (peer, Some(at)) = (v.peer, v.place.filter(|_| v.person.is_some()).and_then(|p| world.last_here(p)).map(|h| h.at)) else { continue };
+            let busy = self.table.waiting(peer) > super::horde::NEW_ON_THE_WAY;
+            let v = &mut self.visitors[i];
+            let news = v.flock.tell(world, (at.0, at.1), &v.has, busy);
+            for m in news.sure {
+                self.say(peer, Way::Sure, &m);
+            }
+            for m in news.now {
+                self.say(peer, Way::Now, &m);
+            }
+            let noises = world.noises_near([at.0, at.1, at.2]);
+            for some in noises.chunks(20) {
+                self.say(peer, Way::Now, &ToGuest::Noises { list: some.to_vec() });
+            }
+        }
+        world.zombie_sounds.for_others.clear();
     }
 
     /// The chunks that are ready of those they asked for.

@@ -63,8 +63,7 @@ impl AnimationPlayer {
     /// What shows of the tracks. A body that falls by itself has none for
     /// that ([`Self::is_ragdolling`]).
     pub fn looks(&self) -> Vec<TrackLook> {
-        let shown = self.tracks.iter().filter(|t| t.is_playing && !t.is_ragdoll() && t.blend_weight() > 0.001);
-        shown
+        self.shown_tracks()
             .filter_map(|t| {
                 let clip = t.current_clip.as_ref()?;
                 let bones = if t.has_bone_mask() {
@@ -88,6 +87,11 @@ impl AnimationPlayer {
                 })
             })
             .collect()
+    }
+
+    /// Those of [`Self::looks`].
+    pub fn shown_tracks(&self) -> impl Iterator<Item = &crate::track::AnimationTrack> {
+        self.tracks.iter().filter(|t| t.is_playing && !t.is_ragdoll() && t.blend_weight() > 0.001)
     }
 
     pub fn facing(&self) -> Facing {
@@ -165,6 +169,13 @@ impl AnimationPlayer {
         }
         mirror.tracks = wanted;
         self.mirror = Some(mirror);
+    }
+
+    /// Only where it looks has changed.
+    pub fn mirror_faces(&mut self, facing: Facing) {
+        if let Some(m) = self.mirror.as_mut() {
+            m.facing = facing;
+        }
     }
 
     /// The weights and the angles a step nearer to what is shown.

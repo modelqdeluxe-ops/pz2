@@ -11,7 +11,7 @@ use pz_characters::character::save::SaveEnv;
 use pz_lua_api::bind_character_sim::LuaGameCharacterRef;
 use pz_lua_api::{bind_players, LuaManager};
 
-use super::messages::{doing, Here, Look};
+use super::messages::{doing, Here, Look, Loud};
 use crate::iso_world::IsoWorld;
 use crate::sim::FrameSim;
 
@@ -40,6 +40,26 @@ pub(crate) struct Others([Option<Other>; bind_players::MAX_PLAYERS]);
 /// Every player in the world, those of this computer and the others.
 pub(crate) fn everyone() -> [Option<LuaGameCharacterRef>; bind_players::MAX_PLAYERS] {
     std::array::from_fn(|i| bind_players::player(i).or_else(|| bind_players::other(i)))
+}
+
+/// The noises this copy's players have made for the zombies, which live in
+/// another.
+pub(super) fn own_noises() -> Vec<Loud> {
+    use pz_lua_api::bind_zombie::NoiseKind;
+    pz_lua_api::bind_zombie::noises_made()
+        .into_iter()
+        .filter(|(r, _)| r.source.is_none_or(|s| s.is_player || s.is_vehicle))
+        .map(|(r, kind)| Loud {
+            at: (r.x, r.y, r.z),
+            radius: r.radius,
+            volume: r.volume,
+            stress: r.stress_humans,
+            ignore: r.zombie_ignore_dist,
+            stress_mod: r.stress_mod,
+            own: r.source.is_some_and(|s| s.is_player),
+            repeating: kind == NoiseKind::Repeating,
+        })
+        .collect()
 }
 
 /// The save's files from `folder` down, but those in `not` and the folders
@@ -116,6 +136,7 @@ impl IsoWorld {
                 forward: (0.0, 1.0),
                 doing: doing::HIDDEN,
                 health: 1.0,
+                reaction: String::new(),
                 seat: None,
                 look: Look { facing: Default::default(), tracks: Vec::new() },
             },
@@ -171,7 +192,7 @@ impl IsoWorld {
             let c = chr.borrow();
             let at = (c.vars.x, c.vars.y, c.vars.z);
             let look = Look { facing: Default::default(), tracks: Vec::new() };
-            let here = Here { turn: 0, at, forward: (c.vars.forward_x, c.vars.forward_y), doing: 0, health: 1.0, seat: None, look };
+            let here = Here { turn: 0, at, forward: (c.vars.forward_x, c.vars.forward_y), doing: 0, health: 1.0, reaction: String::new(), seat: None, look };
             Other { here, from: at, since: 0.0, span: 0.1, new: true }
         });
         if old.is_none() {
@@ -196,6 +217,40 @@ impl IsoWorld {
 
     pub(super) fn last_here(&self, place: usize) -> Option<Here> {
         self.others.0[place].as_ref().map(|o| o.here.clone())
+    }
+
+    /// A noise around the player in `place`.
+    pub(super) fn loud_from_elsewhere(&mut self, lua: &mut LuaManager, place: usize, noise: &Loud) {
+        use pz_lua_api::bind_zombie::{emit_world_sound, NoiseKind};
+        let Some(player) = bind_players::other(place) else { return };
+        let request = pz_characters::character::context::WorldSoundRequest {
+            source: noise.own.then(|| player.borrow().sound_source()),
+            x: noise.at.0,
+            y: noise.at.1,
+            z: noise.at.2,
+            radius: noise.radius,
+            volume: noise.volume,
+            stress_humans: noise.stress,
+            zombie_ignore_dist: noise.ignore,
+            stress_mod: noise.stress_mod,
+        };
+        let kind = if noise.repeating { NoiseKind::Repeating } else { NoiseKind::Once };
+        let by = if noise.own { pz_lua_api::bind_character_sim::character_value(&player) } else { pz_kahlua::Value::Nil };
+        if let Err(e) = emit_world_sound(&mut lua.thread, request, by, kind) {
+            self.log_update_error(format!("Un ruido de otro: {e}"));
+        }
+    }
+
+    /// A zombie our player struck has died where it lives.
+    pub(super) fn we_killed(&mut self) {
+        let Some(player) = bind_players::player(0) else { return };
+        let chars = pz_lua_api::bind_characters::shared_characters();
+        let mut c = player.borrow_mut();
+        c.zombie_kills += 1;
+        let stress = chars.borrow().sim.character_stats.field("STRESS");
+        if let Ok(stress) = stress {
+            c.stats.remove(&stress, 0.02);
+        }
     }
 
     /// Everybody else, `seconds` further on.
@@ -268,6 +323,7 @@ impl IsoWorld {
             forward: (c.vars.forward_x, c.vars.forward_y),
             doing,
             health: c.body_damage.health(),
+            reaction: c.vars.hit_reaction.clone(),
             seat: None,
             look,
         })
@@ -294,6 +350,7 @@ fn put_in_place(chr: &mut pz_lua_api::bind_character_sim::LuaGameCharacter, othe
     v.is_aiming = is(doing::AIMING);
     v.on_floor = is(doing::ON_FLOOR);
     v.died_body = is(doing::HIDDEN);
+    v.hit_reaction.clone_from(&other.here.reaction);
     chr.running = is(doing::RUNNING);
     chr.environment.sneaking = is(doing::SNEAKING);
     chr.environment.sprinting = is(doing::SPRINTING);

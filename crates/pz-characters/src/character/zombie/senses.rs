@@ -559,6 +559,11 @@ impl<I: 'static> GameCharacter<I> {
                 p.seen.seen_this_frame = true;
             }
         }
+        if self.is_puppet() {
+            // Told where it lives.
+            self.zombie.spotted_last = Some(o.id);
+            return Ok(Some(result));
+        }
         if !forced {
             self.zombie.bonus_spot_time = bonus_time;
         }

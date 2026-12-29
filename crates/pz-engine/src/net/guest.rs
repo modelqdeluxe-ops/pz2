@@ -51,6 +51,8 @@ pub struct Guest {
     looked: Instant,
     /// How our own character was when it was last sent.
     own: Option<u64>,
+    /// Of the zombies.
+    heard: super::horde::Heard,
 }
 
 /// A name that is a good folder.
@@ -97,6 +99,7 @@ impl Guest {
             beat: now,
             looked: now,
             own: None,
+            heard: Default::default(),
         })
     }
 
@@ -204,8 +207,15 @@ impl Guest {
         matches!(self.stage, Stage::Over(_))
     }
 
-    pub(super) fn hear(&mut self, world: &mut IsoWorld, _lua: &mut LuaManager) {
+    pub(super) fn hear(&mut self, world: &mut IsoWorld, lua: &mut LuaManager) {
         self.pump();
+        let seats: [usize; 4] = std::array::from_fn(|who| self.seat_of(who as u8));
+        let who = move |place: u8| {
+            let seat = *seats.get(usize::from(place))?;
+            let player = super::people::everyone()[seat].clone()?;
+            let id = player.borrow().id;
+            Some(id)
+        };
         for what in std::mem::take(&mut self.later) {
             match what {
                 ToGuest::Person { who, name, data } => {
@@ -229,9 +239,23 @@ impl Guest {
                     }
                     world.other_leaves(self.seat_of(who));
                 }
+                ToGuest::Zombies { data } => {
+                    let list = data.unpacked(MOST).and_then(|b| Vec::<super::horde::Newcomer>::from_bytes(&b));
+                    match list {
+                        Some(list) => world.new_puppets(list, &who),
+                        None => eprintln!("Unos zombis de quien hospeda no se entienden"),
+                    }
+                }
+                ToGuest::NoZombie { list } => world.no_puppets(&list),
+                ToGuest::Moves { turn, base, list } => self.heard.moves(turn, base, &list.0),
+                ToGuest::Gestures { data } => self.heard.gestures(&data),
+                ToGuest::Grab { zombie, how } => world.grabbed(lua, zombie, &how),
+                ToGuest::Killed {} => world.we_killed(),
+                ToGuest::Noises { list } => world.zombie_sounds.noises.extend(list.iter().filter_map(crate::zombie_sounds::Noise::heard)),
                 _ => {}
             }
         }
+        world.puppets_hear(&mut self.heard, &who);
     }
 
     /// Where the player `who` of the game is here, where the first is us.
@@ -256,10 +280,27 @@ impl Guest {
                 self.own = Some(mark);
             }
         }
+        // What we have done to what lives there, as it happens.
+        for deed in super::horde::deeds() {
+            match deed {
+                super::horde::Deed::Blow(blow) => self.say(Way::Sure, &ToHost::Struck { blow }),
+                super::horde::Deed::Push(push) => self.say(Way::Sure, &ToHost::Pushed { push }),
+                super::horde::Deed::Grab { .. } => {}
+            }
+        }
+        for noise in super::people::own_noises() {
+            self.say(Way::Sure, &ToHost::Loud { noise });
+        }
         if self.beat.elapsed() < BEAT {
             return;
         }
         self.beat = Instant::now();
+        if let Some(me) = pz_lua_api::bind_players::player(0).map(|p| p.borrow().id) {
+            let list = world.puppets_that_noticed(me);
+            for some in list.chunks(500) {
+                self.say(Way::Now, &ToHost::Noticed { list: some.to_vec() });
+            }
+        }
         self.turn += 1;
         if let Some(here) = world.own_here(self.turn) {
             self.say(Way::Now, &ToHost::Here { here });

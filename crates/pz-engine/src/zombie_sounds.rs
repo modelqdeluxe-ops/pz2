@@ -35,11 +35,7 @@ const LAST_WORDS: Duration = Duration::from_millis(2500);
 /// The emitters follow their owners this often, as the world's do.
 const TICK: Duration = Duration::from_millis(30);
 
-/// `ParameterZombieState.State`, in the game's order.
-const STATES: [&str; 14] = [
-    "Idle", "Eating", "SearchTarget", "LockTarget", "AttackScratch", "AttackLacerate", "AttackBite", "Hit", "Death",
-    "Reanimate", "Pushed", "GettingUp", "Attack", "RunOver",
-];
+use pz_characters::character::elsewhere::VOICES as STATES;
 const DEATH: f32 = 8.0;
 
 fn state(name: &str) -> f32 {
@@ -60,6 +56,49 @@ impl Noise {
 
     fn kind(&self) -> usize {
         match self { Noise::Step { .. } => 0, Noise::Thump { .. } => 1, Noise::Sound { .. } => 2 }
+    }
+}
+
+use crate::net::messages::Noise as Told;
+
+impl Noise {
+    fn range(&self) -> f32 {
+        [STEP_RANGE, THUMP_RANGE, NOISE_RANGE][self.kind()]
+    }
+
+    /// What another copy of the game is told of it.
+    fn told(&self) -> Told {
+        let [x, y, z] = self.at();
+        let (name, parameter, value) = match self {
+            Noise::Step { speed, .. } => (String::new(), String::new(), *speed),
+            Noise::Thump { sound, condition, .. } => (sound.to_string(), String::new(), *condition),
+            Noise::Sound { name, parameter, .. } => {
+                let (p, v) = parameter.unwrap_or_default();
+                (name.clone(), p.to_string(), v)
+            }
+        };
+        Told { kind: self.kind() as u8, at: (x, y, z), name, parameter, value }
+    }
+
+    /// One that another copy tells of.
+    pub fn heard(told: &Told) -> Option<Noise> {
+        let at = [told.at.0, told.at.1, told.at.2];
+        Some(match told.kind {
+            Told::STEP => Noise::Step { at, speed: told.value },
+            Told::THUMP => Noise::Thump { at, sound: (1..=8).filter_map(thump_sound).find(|s| *s == told.name)?, condition: told.value },
+            _ => {
+                let known = ["VehicleHitLocation", "MeleeHitSurface", "TripObstacleType", "FallSurface"];
+                let parameter = known.into_iter().find(|p| *p == told.parameter).map(|p| (p, told.value));
+                Noise::Sound { at, name: told.name.clone(), parameter }
+            }
+        })
+    }
+}
+
+impl Told {
+    pub fn is_heard_at(&self, at: [f32; 3]) -> bool {
+        let range = [STEP_RANGE, THUMP_RANGE, NOISE_RANGE][usize::from(self.kind.min(2))];
+        (self.at.0 - at[0]).hypot(self.at.1 - at[1]) < range
     }
 }
 
@@ -114,6 +153,8 @@ pub(crate) struct ZombieSounds {
     places: [Vec<EmitterRef>; 3],
     /// What was heard this frame.
     pub noises: Vec<Noise>,
+    /// And what those who play elsewhere may hear, until they are told.
+    pub for_others: Vec<Told>,
     /// Who could speak, by distance, of the zombies looked at so far, and
     /// how many of them that is.
     near: Vec<(f32, i32, usize)>,
@@ -136,7 +177,14 @@ fn place(at: [f32; 3], e: &mut FmodSoundEmitter) {
 impl ZombieSounds {
     /// Once a frame, after the zombies moved.
     pub fn update(&mut self, zombies: &mut [Box<LuaGameCharacter>], sim: &dyn SimContext) {
-        let noises = std::mem::take(&mut self.noises);
+        let mut noises = std::mem::take(&mut self.noises);
+        if crate::net::has_others() {
+            // Those that only somebody else hears are not for here.
+            self.for_others.extend(noises.iter().take(100).map(Noise::told));
+            let ears: Vec<[f32; 3]> = crate::world_update::local_players().iter().flatten()
+                .map(|p| { let p = p.borrow(); [p.vars.x, p.vars.y, p.vars.z] }).collect();
+            noises.retain(|n| ears.iter().any(|e| (e[0] - n.at()[0]).hypot(e[1] - n.at()[1]) < n.range()));
+        }
         let sound = pz_lua_api::bind_audio::sound_system();
         let mut system = sound.borrow_mut();
         if system.sounds.env.sound_disabled { return; }

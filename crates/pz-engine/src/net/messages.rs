@@ -1,11 +1,12 @@
 //! What the computers of a game say to each other. The host's world is the
 //! one that counts; the others play in a copy of it.
 
-use super::wire::{wire_enum, wire_struct, Bytes, Wire};
+use super::wire::{get_angle, put_angle, wire_enum, wire_struct, Bytes, Wire};
 use pz_anim::player::mirror::{Facing, TrackLook};
+use pz_characters::character::elsewhere::{Blow, Grab, Push};
 
 /// Both ends must speak the same: it goes up with every change here.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The most a whole character, a chunk or a file may be, unpacked.
 pub const MOST: usize = 64 << 20;
@@ -20,17 +21,6 @@ wire_struct! {
         pub facing: Facing,
         pub tracks: Vec<TrackLook>,
     }
-}
-
-/// An angle in 16 bits.
-fn put_angle(a: f32, out: &mut Vec<u8>) {
-    let turns = a / std::f32::consts::TAU;
-    (((turns - turns.floor()) * 65536.0) as u32 as u16).put(out);
-}
-
-fn get_angle(from: &mut &[u8]) -> Option<f32> {
-    let a = f32::from(u16::get(from)?) / 65536.0 * std::f32::consts::TAU;
-    Some(if a > std::f32::consts::PI { a - std::f32::consts::TAU } else { a })
 }
 
 impl Wire for Facing {
@@ -110,6 +100,8 @@ wire_struct! {
         /// [`doing`].
         pub doing: u32,
         pub health: f32,
+        /// `hitReaction`: what a zombie that has them goes by.
+        pub reaction: String,
         /// The vehicle and the seat.
         pub seat: Option<(i32, i32)>,
         pub look: Look,
@@ -145,6 +137,12 @@ wire_enum! {
         /// The whole character, as a save keeps it.
         4 Person { data: Bytes },
         5 Here { here: Here },
+        /// The zombies that have noticed them.
+        6 Noticed { list: Vec<u16> },
+        7 Struck { blow: Blow },
+        8 Pushed { push: Push },
+        /// Something that is heard around them.
+        9 Loud { noise: Loud },
     }
 }
 
@@ -165,6 +163,118 @@ wire_enum! {
         5 Others { list: Vec<(u8, Here)> },
         6 Person { who: u8, name: String, data: Bytes },
         7 Gone { who: u8 },
+        /// Zombies that are new to them, or look different: packed, a list of
+        /// [`super::horde::Newcomer`]s.
+        8 Zombies { data: Bytes },
+        9 NoZombie { list: Vec<u16> },
+        /// Where the zombies are, from the square `base`.
+        10 Moves { turn: u32, base: (i32, i32), list: Bytes },
+        /// Packed: of some zombies, their tracks.
+        11 Gestures { data: Bytes },
+        /// A zombie has got hold of them.
+        12 Grab { zombie: u16, how: Grab },
+        /// What they struck has died.
+        13 Killed {},
+        14 Noises { list: Vec<Noise> },
+    }
+}
+
+wire_struct! {
+    /// A noise for the zombies (`WorldSoundManager.addSound`).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Loud {
+        pub at: (i32, i32, i32),
+        pub radius: i32,
+        pub volume: i32,
+        pub stress: bool,
+        pub ignore: f32,
+        pub stress_mod: f32,
+        /// A player makes it.
+        pub own: bool,
+        pub repeating: bool,
+    }
+}
+
+wire_struct! {
+    /// What a zombie does that is heard.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Noise {
+        /// [`Noise::STEP`] and the rest.
+        pub kind: u8,
+        pub at: (f32, f32, f32),
+        pub name: String,
+        pub parameter: String,
+        pub value: f32,
+    }
+}
+
+impl Noise {
+    pub const STEP: u8 = 0;
+    pub const THUMP: u8 = 1;
+    pub const SOUND: u8 = 2;
+}
+
+impl Wire for Blow {
+    fn put(&self, out: &mut Vec<u8>) {
+        let bits = [self.ignore_damage, self.critical, self.shove, self.aim_at_floor, self.close_kill, self.from_behind, self.legs];
+        self.target.put(out);
+        out.push(bits.iter().enumerate().map(|(i, b)| u8::from(*b) << i).sum());
+        self.weapon.put(out);
+        (self.damage, self.mod_delta).put(out);
+        (self.knockback, self.angle).put(out);
+        (self.reaction.clone(), self.side.clone(), self.head).put(out);
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        let target = u16::get(from)?;
+        let bits = u8::get(from)?;
+        let is = |i: u8| bits & (1 << i) != 0;
+        let weapon = Wire::get(from)?;
+        let (damage, mod_delta) = Wire::get(from)?;
+        let (knockback, angle) = Wire::get(from)?;
+        let (reaction, side, head) = Wire::get(from)?;
+        Some(Blow {
+            target,
+            weapon,
+            damage,
+            ignore_damage: is(0),
+            mod_delta,
+            reaction,
+            critical: is(1),
+            shove: is(2),
+            aim_at_floor: is(3),
+            close_kill: is(4),
+            knockback,
+            from_behind: is(5),
+            side,
+            head,
+            legs: is(6),
+            angle,
+        })
+    }
+}
+
+impl Wire for Push {
+    fn put(&self, out: &mut Vec<u8>) {
+        (self.target, self.stagger, self.force).put(out);
+        (self.reaction.clone(), self.bump.clone()).put(out);
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        let (target, stagger, force) = Wire::get(from)?;
+        let (reaction, bump) = Wire::get(from)?;
+        Some(Push { target, stagger, force, reaction, bump })
+    }
+}
+
+impl Wire for Grab {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Grab::Hold => None,
+            Grab::Bite(reaction) => Some(reaction.clone()),
+        }
+        .put(out);
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        Some(Option::<String>::get(from)?.map_or(Grab::Hold, Grab::Bite))
     }
 }
 
@@ -198,7 +308,7 @@ mod tests {
         };
         let facing = Facing { angle: 1.0, twist: -0.5, shoulders: -0.25, back: 1.0, aiming: true };
         let look = Look { facing, tracks: vec![track.clone(), TrackLook { bones: Vec::new(), deferred_bone: None, ..track }] };
-        Here { turn: 9, at: (10.5, 20.25, 1.0), forward: (0.0, 1.0), doing: doing::AIMING, health: 0.5, seat: Some((3, 0)), look }
+        Here { turn: 9, at: (10.5, 20.25, 1.0), forward: (0.0, 1.0), doing: doing::AIMING, health: 0.5, reaction: "Bite".into(), seat: Some((3, 0)), look }
     }
 
     #[test]

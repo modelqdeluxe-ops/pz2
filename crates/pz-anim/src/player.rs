@@ -1013,6 +1013,7 @@ impl AnimationPlayer {
 
     fn update_internal<'h>(&mut self, dt: f32, vars: Option<&dyn AnimationVariableSource>, parent: Option<&AnimationPlayer>, mut host: Option<&mut (dyn RagdollHost + 'h)>) {
         if host.as_deref().is_some_and(|host| host.host_action_failed()) { return; }
+        self.follow_mirror(dt);
         let on_demand = self.pose_on_demand
             && self.update_bones
             && parent.is_none()
@@ -1504,7 +1505,7 @@ impl AnimationPlayer {
             return;
         }
         if self.mirror.is_some() {
-            self.follow_mirror(dt);
+            // Where it looks was told with its tracks.
             return;
         }
         let step = 0.15 * (dt * 0.8 * self.multiplier_bias * 60.0);

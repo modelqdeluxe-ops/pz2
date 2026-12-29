@@ -213,6 +213,8 @@ impl Default for ZombieTurn {
 /// `IsoZombie`'s fields (those not in `CharacterVars`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZombieFields {
+    /// It lives in another computer's copy of the game: here it is shown.
+    pub puppet: Option<Box<super::elsewhere::Puppet>>,
     pub no_teeth: bool,
     pub force_eating_animation: bool,
     pub last_target_seen_x: i32,
@@ -381,6 +383,7 @@ impl ZombieFields {
 impl Default for ZombieFields {
     fn default() -> Self {
         ZombieFields {
+            puppet: None,
             no_teeth: false,
             force_eating_animation: false,
             last_target_seen_x: -1,

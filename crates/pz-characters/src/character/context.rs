@@ -166,6 +166,13 @@ pub enum GibletKind {
 /// order it performs them.
 #[derive(Clone, Debug)]
 pub enum SimEvent {
+    /// A blow for a zombie that lives in another computer's copy.
+    BlowElsewhere(Box<super::elsewhere::Blow>),
+    /// And one that was pushed there.
+    PushElsewhere(Box<super::elsewhere::Push>),
+    /// `zombie` has got hold of the player `who`, who plays on another
+    /// computer.
+    GrabElsewhere { who: i32, zombie: i32, how: super::elsewhere::Grab },
     /// `LuaEventManager.triggerEvent("LevelPerk", chr, perk, level, increased)`.
     LevelPerk { perk: PerkRef, level: i32, increased: bool },
     /// `LuaEventManager.triggerEvent("LogLevelPerk", chr, perk, level, false)`

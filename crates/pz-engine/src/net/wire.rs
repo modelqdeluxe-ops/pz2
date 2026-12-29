@@ -41,6 +41,17 @@ macro_rules! numbers {
 }
 numbers!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
 
+/// An angle in 16 bits.
+pub(super) fn put_angle(a: f32, out: &mut Vec<u8>) {
+    let turns = a / std::f32::consts::TAU;
+    (((turns - turns.floor()) * 65536.0) as u32 as u16).put(out);
+}
+
+pub(super) fn get_angle(from: &mut &[u8]) -> Option<f32> {
+    let a = f32::from(u16::get(from)?) / 65536.0 * std::f32::consts::TAU;
+    Some(if a > std::f32::consts::PI { a - std::f32::consts::TAU } else { a })
+}
+
 impl Wire for bool {
     fn put(&self, out: &mut Vec<u8>) {
         out.push(u8::from(*self));

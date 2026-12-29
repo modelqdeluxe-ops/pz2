@@ -753,6 +753,9 @@ impl<I: 'static> GameCharacter<I> {
     ) -> ScriptResult<f32> {
         let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
         let Some(w) = WeaponStats::of(sm, weapon_item) else { return Ok(0.0) };
+        if self.is_puppet() {
+            return self.hit_elsewhere(&w, wielder, (damage_split, ignore_damage, mod_delta), cx);
+        }
         if self.is_zombie() {
             let types = &chars.sim.body_part_types;
             let torso_upper = types.index("Torso_Upper")? as i32;

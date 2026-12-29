@@ -305,6 +305,24 @@ impl WorldModels {
         Ok(())
     }
 
+    /// The body of a zombie that lives in another copy of the game.
+    pub fn update_puppet(&mut self, chr: &mut LuaGameCharacter, dt: f32, world_age_days: f32) -> Result<(), String> {
+        if self.assets.is_none() {
+            self.assets = Some(Assets::load(&self.game_dir, &self.fs, &self.tm).ok_or("character media index could not be loaded")?);
+        }
+        self.prepare_person(chr, world_age_days)?;
+        let model = self.characters.get_mut(&chr.id).expect("model inserted above");
+        if let Some(p) = chr.zombie.puppet.as_mut() {
+            if std::mem::take(&mut p.new) || !model.player.is_mirror() {
+                model.player.mirror(&p.tracks, p.facing());
+            } else {
+                model.player.mirror_faces(p.facing());
+            }
+        }
+        model.player.update(dt, Some(&*chr));
+        Ok(())
+    }
+
     /// Whether a turn of `dt` seconds of a zombie is only another step
     /// ([`Stride`]), and it has been taken.
     pub fn walks_on(&mut self, chr: &LuaGameCharacter, dt: f32) -> bool {

@@ -20,6 +20,7 @@ use crate::character::state::{
 };
 use crate::character::zombie::math::*;
 use crate::character::context::{GibletKind, SimContext};
+use crate::character::elsewhere::Grab;
 use crate::character::{GameCharacter, SimEvent};
 
 macro_rules! singleton {
@@ -673,7 +674,11 @@ impl<I: 'static> State<I> for AttackState {
 }
 
 /// `target.testDefense(zombie)`: who faces the zombie may push it away.
-fn test_defence<I: 'static>(owner: &mut GameCharacter<I>, t: i32, cx: &mut StateCx<'_, I>) -> pz_scripts::ScriptResult {
+pub fn test_defence<I: 'static>(owner: &mut GameCharacter<I>, t: i32, cx: &mut StateCx<'_, I>) -> pz_scripts::ScriptResult {
+    if is_elsewhere(cx, t) {
+        cx.ctx.event(SimEvent::GrabElsewhere { who: t, zombie: owner.id, how: Grab::Hold });
+        return Ok(());
+    }
     let attack = owner.zombie_attack_for(t, "", cx);
     let around = attack.surrounding_attacking_zombies;
     if attack.dot_side != "FRONT" || owner.vars.crawling || around > 3 {
@@ -789,9 +794,20 @@ pub fn trigger_player_reaction<I: 'static>(owner: &mut GameCharacter<I>, hit_rea
     damage_target(owner, t, &hit_reaction, cx)
 }
 
+/// Whether `t` is a player on another computer.
+fn is_elsewhere<I: 'static>(cx: &mut StateCx<'_, I>, t: i32) -> bool {
+    cx.world.character_mut(t).is_some_and(|c| c.player.elsewhere)
+}
+
 /// The zombie's blow lands on `t`: `AddRandomDamageFromZombie` and what
 /// follows from it.
 pub fn damage_target<I: 'static>(owner: &mut GameCharacter<I>, t: i32, hit_reaction: &str, cx: &mut StateCx<'_, I>) -> pz_scripts::ScriptResult {
+    if is_elsewhere(cx, t) {
+        cx.ctx.event(SimEvent::GrabElsewhere { who: t, zombie: owner.id, how: Grab::Bite(hit_reaction.into()) });
+        // Whether it did any harm is known there; here it looks as if.
+        owner.set_var_bool("AttackDidDamage", true);
+        return Ok(());
+    }
     let attack = owner.zombie_attack_for(t, hit_reaction, cx);
     let me_id = owner.id;
     let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
@@ -1613,7 +1629,9 @@ impl<I: 'static> State<I> for FakeDeadAttackState {
                 if let Some(t) = owner.vars.target {
                     // TODO(vehicles): `couldCrawlerAttackPassenger`.
                     let in_vehicle = cx.world.character_mut(t).is_some_and(|c| c.path.vehicle.is_some());
-                    if !in_vehicle {
+                    if !in_vehicle && is_elsewhere(cx, t) {
+                        cx.ctx.event(SimEvent::GrabElsewhere { who: t, zombie: owner.id, how: Grab::Bite(String::new()) });
+                    } else if !in_vehicle {
                         let attack = owner.zombie_attack_for(t, "", cx);
                         let (sm, chars, ctx) = (cx.sm, cx.chars, cx.ctx);
                         if let Some(tc) = cx.world.character_mut(t) {

@@ -19,8 +19,8 @@ impl HearingPlayers {
         let n = crate::bind_players::num_players().max(0) as usize;
         let scripts = crate::bind_registry::shared_script_manager();
         Self(std::array::from_fn(|i| {
-            if i >= n { return None; }
-            let actor = crate::bind_players::player(i)?;
+            // Those who play elsewhere are told what is heard around them.
+            let actor = crate::bind_players::player(i).filter(|_| i < n).or_else(|| crate::bind_players::other(i))?;
             let actor = actor.borrow();
             (!actor.has_trait(&scripts, "DEAF").unwrap_or(false)).then_some((actor.vars.x, actor.vars.y))
         }))

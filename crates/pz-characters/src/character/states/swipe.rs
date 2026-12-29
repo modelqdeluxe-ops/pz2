@@ -502,7 +502,7 @@ impl<I: 'static> GameCharacter<I> {
     /// `CombatManager.applyKnifeDeathEffect(owner, zombie)`: the knife may
     /// stay stuck in the jaw.
     fn knife_death(&mut self, sm: &pz_scripts::ScriptManager, chars: &crate::Characters, ctx: &dyn crate::SimContext, zombie: &mut GameCharacter<I>) -> ScriptResult {
-        if self.get_variable_string("ZombieHitReaction") != "KnifeDeath" || ctx.is_tutorial() {
+        if self.get_variable_string("ZombieHitReaction") != "KnifeDeath" || ctx.is_tutorial() || zombie.is_puppet() {
             return Ok(());
         }
         let base = if zombie.is_current_state_id(ids::ATTACK) { 3 } else { 8 };

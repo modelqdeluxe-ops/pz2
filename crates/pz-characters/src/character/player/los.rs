@@ -42,7 +42,7 @@ impl<I: 'static> GameCharacter<I> {
         let mut players = Vec::new();
         for id in cx.world.players() {
             if let Some(c) = cx.world.character_mut(id) {
-                if c.is_player() && !c.is_animal() && (0..4).contains(&c.player.player_index) {
+                if c.is_player() && !c.is_animal() && !c.player.elsewhere && (0..4).contains(&c.player.player_index) {
                     players.push((id, c.player.player_index));
                 }
             }

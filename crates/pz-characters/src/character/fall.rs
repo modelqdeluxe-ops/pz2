@@ -502,7 +502,7 @@ impl<I: 'static> GameCharacter<I> {
     /// better chance on a hit to the head. Returns whether any fell.
     pub fn helmet_fall(&mut self, hit_head: bool, cx: &mut StateCx<'_, I>) -> bool {
         let (sm, ctx) = (cx.sm, cx.ctx);
-        if ctx.is_client() {
+        if ctx.is_client() || self.is_puppet() {
             return false;
         }
         if self.is_zombie() && !self.is_using_worn_items() {

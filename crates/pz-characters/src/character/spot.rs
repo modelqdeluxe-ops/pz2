@@ -162,7 +162,7 @@ impl InSight {
                 moving: target.is_some() && {
                     use super::states::ids;
                     let machine = &(*c).state.machine;
-                    [ids::WALK_TOWARD, ids::LUNGE, ids::PATH_FIND].iter().any(|s| machine.is_in(*s))
+                    if (*c).zombie.puppet.is_some() { !(*c).turn.still } else { [ids::WALK_TOWARD, ids::LUNGE, ids::PATH_FIND].iter().any(|s| machine.is_in(*s)) }
                 },
             }
         }

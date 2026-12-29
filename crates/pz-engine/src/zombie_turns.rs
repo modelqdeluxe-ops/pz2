@@ -470,6 +470,13 @@ impl IsoWorld {
             })
             .collect();
         let touching = players.iter().map(|p| p.3).fold(TOUCHING, f32::max);
+        // Those who play elsewhere: what is around them moves as if they
+        // were here, and shows there.
+        let others: Vec<(f32, f32)> = (0..pz_lua_api::bind_players::MAX_PLAYERS)
+            .filter_map(pz_lua_api::bind_players::other)
+            .map(|p| { let p = p.borrow(); (p.vars.x, p.vars.y) })
+            .collect();
+        const SHOWN_THERE: f32 = 40.0;
         let step = sim.time_delta();
         self.horde.learn();
         // Where a lighting frame has not been decoded yet, and in the tests,
@@ -526,7 +533,8 @@ impl IsoWorld {
                 // A square more: they move a little until it is used.
                 let near = players
                     .iter()
-                    .any(|(_, px, py, _)| ((*z).vars.x - px).abs() < NEAR + 1.0 && ((*z).vars.y - py).abs() < NEAR + 1.0);
+                    .any(|(_, px, py, _)| ((*z).vars.x - px).abs() < NEAR + 1.0 && ((*z).vars.y - py).abs() < NEAR + 1.0)
+                    || others.iter().any(|(px, py)| ((*z).vars.x - px).abs() < NEAR + 1.0 && ((*z).vars.y - py).abs() < NEAR + 1.0);
                 let mut k = ALWAYS;
                 let mut far = f32::INFINITY;
                 (turn.resting, turn.strides, turn.drawn) = (false, 0.0, 1.0);
@@ -534,7 +542,8 @@ impl IsoWorld {
                 if tiered && !players.is_empty() && !(*z).vars.on_fire && !(*z).vars.ragdoll_fall {
                     let (x, y) = ((*z).vars.x, (*z).vars.y);
                     let distance = players.iter().map(|(_, px, py, _)| (x - px).hypot(y - py)).fold(f32::INFINITY, f32::min);
-                    if distance >= touching {
+                    let there = others.iter().map(|(px, py)| (x - px).hypot(y - py)).fold(f32::INFINITY, f32::min);
+                    if distance.min(there) >= touching {
                         let visible = turn.alpha.iter().any(|a| *a > 0.0);
                         let mut shown = (turn.seen || visible) && shows.as_ref().is_none_or(|s| s.iter().any(|f| f.sees(x, y, (*z).vars.z, OUT_OF_SCREEN)));
                         if shown && visible {
@@ -549,10 +558,14 @@ impl IsoWorld {
                             (true, false) => BEHIND,
                             (true, true) => IN_SIGHT,
                         };
-                        k = kind(distance, touching, shown, turn.runs, turn.still);
+                        let shown = if there < SHOWN_THERE { IN_SIGHT } else { shown };
+                        k = kind(distance.min(there), touching, shown, turn.runs, turn.still);
                         turn.resting = k >= RESTING;
                         if k >= HIDDEN {
                             turn.strides = STRIDES[usize::from(distance >= UNSEEN[0].0)];
+                            if there < SHOWN_THERE {
+                                turn.strides = 0.0;
+                            }
                         }
                     }
                 }

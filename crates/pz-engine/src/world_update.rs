@@ -1273,7 +1273,7 @@ impl IsoWorld {
     /// After a fault: the players and the animals still in the character
     /// list go back to their own cells.
     pub(crate) fn call_back_lent(&mut self) {
-        for (n, p) in local_players().into_iter().enumerate() {
+        for (n, p) in crate::net::people::everyone().into_iter().enumerate() {
             let Some(p) = p else { continue };
             let Ok(mut own) = p.try_borrow_mut() else { continue };
             if own.is_player() {
@@ -1595,6 +1595,10 @@ impl IsoWorld {
     /// removes decomposed/burnt corpses (`HoursForCorpseRemoval`), and
     /// reanimates corpses whose `reanimate_time` has elapsed into live zombies.
     pub(crate) fn update_dead_bodies(&mut self, lua: &mut LuaManager, sim: &FrameSim) {
+        // Where the world is somebody else's, they say what becomes of them.
+        if crate::net::is_guest() {
+            return;
+        }
         let options = crate::iso_world::sandbox(lua);
         let option = |name: &str, or: f32| {
             let options = options.as_ref().and_then(|o| o.try_borrow().ok());
@@ -1909,7 +1913,7 @@ impl IsoWorld {
         // the lent players stay reachable by id.
         let turns = std::mem::take(&mut self.horde.turns_now);
         let mut go_on = Vec::with_capacity(turns.len());
-        let players: Vec<LuaGameCharacterRef> = local_players().into_iter().flatten().collect();
+        let players: Vec<LuaGameCharacterRef> = crate::net::people::everyone().into_iter().flatten().collect();
         let lent = self.lend_players(&players);
         let IsoWorld {
             sprites,
@@ -1927,6 +1931,7 @@ impl IsoWorld {
             ..
         } = self;
         let mut dying = Vec::new();
+        let seconds = sim.multiplier / 48.0;
         let errors = sprites.as_mut().and_then(|sprites| with_states_characters_and_path(
             sprites,
             states_runtime,
@@ -1947,6 +1952,12 @@ impl IsoWorld {
                         sim.set_share(share);
                         let from = sim.events.borrow().len();
                         let ran = crate::guard::one_of_many("un zombi", || {
+                            if z.is_puppet() {
+                                let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
+                                let result = z.update_puppet(seconds * share, reg, &mut cx);
+                                cx.state_result()?;
+                                return Ok(result);
+                            }
                             z.preupdate_zombie();
                             fill_square_environment(
                                 &mut z,
@@ -2009,7 +2020,7 @@ impl IsoWorld {
         use pz_characters::character::context::SimContext;
         use pz_characters::character::states::ids;
         use crate::zombie_turns::NEAR;
-        let players: Vec<LuaGameCharacterRef> = local_players().into_iter().flatten().collect();
+        let players: Vec<LuaGameCharacterRef> = crate::net::people::everyone().into_iter().flatten().collect();
         let mut bodies = Vec::new();
         let mut who = Vec::new();
         let mut eyes = Vec::new();
@@ -2083,6 +2094,9 @@ impl IsoWorld {
             }
         }
         for t in run_into {
+            if players[(-1 - who[t.a]) as usize].borrow().player.elsewhere {
+                continue;
+            }
             let zombie = &mut self.zombies[who[t.b] as usize];
             run_into_zombie(&mut players[(-1 - who[t.a]) as usize].borrow_mut(), zombie, sim);
         }
@@ -2142,7 +2156,7 @@ impl IsoWorld {
         let mut dying = Vec::new();
         // The zombies count themselves on the player they chase.
         let turns = self.horde.turns_of(&self.zombies);
-        let players: Vec<LuaGameCharacterRef> = local_players().into_iter().flatten().collect();
+        let players: Vec<LuaGameCharacterRef> = crate::net::people::everyone().into_iter().flatten().collect();
         let lent = self.lend_players(&players);
         let IsoWorld { sprites, states_runtime, zombies, models, floor_world, horde, zombie_sounds, pathfind, .. } = self;
         let result = sprites.as_mut().and_then(|sprites| with_states_characters_and_path(
@@ -2162,6 +2176,10 @@ impl IsoWorld {
                     let Some(mut z) = StateWorld::<LuaItem>::take_character(w, id) else { continue };
                     sim.set_share(share);
                     let from = sim.events.borrow().len();
+                    if z.is_puppet() {
+                        StateWorld::<LuaItem>::put_character(w, z);
+                        continue;
+                    }
                     let state = crate::guard::one_of_many("mover a un zombi", || {
                         let mut cx = StateCx::new(&sm, &chars, sim, &mut *w);
                         z.postupdate_zombie(&mut cx);
@@ -2494,6 +2512,9 @@ impl IsoWorld {
     ) {
         let who = chr.map(character_value).unwrap_or_default();
         for e in sim.take_events() {
+            if crate::net::horde::is_for_others(&e) {
+                continue;
+            }
             let cv = who.clone();
             if let Some(actor) = chr {
                 match pz_lua_api::bind_eat::apply_audio_event(actor, &e) {
@@ -3543,7 +3564,7 @@ impl IsoWorld {
         // lent to the list and each zombie is out of it for its events.
         let turns = self.horde.turns_of(&self.zombies);
         let everyone = self.horde.ids_of(&self.zombies);
-        let players: Vec<LuaGameCharacterRef> = local_players().into_iter().flatten().collect();
+        let players: Vec<LuaGameCharacterRef> = crate::net::people::everyone().into_iter().flatten().collect();
         let lent = self.lend_players(&players);
         let mut dying = Vec::new();
         // The new ones, and what they cost: the population makes fewer at a
@@ -3590,6 +3611,12 @@ impl IsoWorld {
                         let state = crate::guard::one_of_many("animar a un zombi", || {
                             let updated = {
                                 let mut models = shared_models.borrow_mut();
+                                if chr.is_puppet() {
+                                    if let Err(e) = models.update_puppet(&mut chr, dt, days) {
+                                        errors.push(e);
+                                    }
+                                    return Ok(());
+                                }
                                 if models.walks_on(&chr, dt) {
                                     return Ok(());
                                 }
