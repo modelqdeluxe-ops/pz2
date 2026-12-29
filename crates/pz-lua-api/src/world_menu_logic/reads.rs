@@ -15,9 +15,15 @@ use pz_world::objects::IsoSpriteInstance;
 const SPRITE_INSTANCE: &str = "zombie.iso.sprite.IsoSpriteInstance";
 
 /// An `IsoSpriteInstance` of an object's `attachedAnimSprite`, copied when
-/// Lua reads the list.
+/// Lua reads the list; a character's has no sprite.
 struct SpriteInstance {
-    sprite: pz_world::sprite::SpriteIdx,
+    sprite: Option<pz_world::sprite::SpriteIdx>,
+}
+
+/// `getSpriteDef()` of a character: what is left of when they were drawn
+/// with sprites. It has no frames that could end.
+pub(crate) fn character_sprite_def() -> Value {
+    Value::Object(Rc::new(SpriteInstance { sprite: None }))
 }
 
 impl LuaObject for SpriteInstance {
@@ -32,7 +38,7 @@ impl LuaObject for SpriteInstance {
 /// The sprites of a list of instances, whole and in place.
 fn attached(list: &[Value]) -> Vec<IsoSpriteInstance> {
     let sprite = |v: &Value| match v {
-        Value::Object(o) => o.as_any().downcast_ref::<SpriteInstance>().map(|i| i.sprite),
+        Value::Object(o) => o.as_any().downcast_ref::<SpriteInstance>().and_then(|i| i.sprite),
         _ => None,
     };
     list.iter().filter_map(sprite).map(IsoSpriteInstance::new).collect()
@@ -47,8 +53,10 @@ pub(super) fn register(thread: &mut Thread) {
             _ => None,
         };
         let sprite = sprite.ok_or_else(|| crate::bind_java_util::class_cast(&c.arg(0), SPRITE_INSTANCE))?;
-        Ok(c.push(crate::bind_sprites::sprite_value(Some(sprite), false)))
+        Ok(c.push(crate::bind_sprites::sprite_value(sprite, false)))
     });
+    // isFinished(): a run of frames that does not start again is over.
+    instance.method("isFinished", |c| Ok(c.push(false)));
     let object = expose_class(thread, ISO_OBJECT, None);
     // getSquare(): `square`.
     object.method("getSquare", |c| {
@@ -88,7 +96,7 @@ pub(super) fn register(thread: &mut Thread) {
     // `sprite:newInstance()`: one to hang on an object.
     expose_class(thread, crate::bind_sprites::SPRITE, None).method("newInstance", |c| {
         let sprite = crate::bind_sprites::idx_of(&c.arg(0));
-        Ok(c.push(sprite.map_or(Value::Nil, |sprite| Value::Object(Rc::new(SpriteInstance { sprite })))))
+        Ok(c.push(sprite.map_or(Value::Nil, |sprite| Value::Object(Rc::new(SpriteInstance { sprite: Some(sprite) })))))
     });
     // getAttachedAnimSprite(): `attachedAnimSprite`. What is put in the list
     // is put on the object.
@@ -102,7 +110,7 @@ pub(super) fn register(thread: &mut Thread) {
         let (from, to) = (object.object.clone(), object.object.clone());
         let read = move || {
             let body = from.borrow();
-            let one = |i: &IsoSpriteInstance| Value::Object(Rc::new(SpriteInstance { sprite: i.sprite }));
+            let one = |i: &IsoSpriteInstance| Value::Object(Rc::new(SpriteInstance { sprite: Some(i.sprite) }));
             body.attached_anim_sprite.iter().flatten().map(one).collect()
         };
         let write = move |list: Vec<Value>| -> LuaResult<()> {

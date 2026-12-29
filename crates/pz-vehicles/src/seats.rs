@@ -88,14 +88,18 @@ impl BaseVehicle {
         self.part_for_seat_container(seat).is_some_and(|p| p.has_item())
     }
 
-    /// `isSeatHoldingItems(seat)`.
+    /// `isSeatHoldingItems(seat)`: what lies on it weighs more than a quarter
+    /// of what it can hold. With less than that there is room to sit.
     pub fn is_seat_holding_items(&self, seat: i32) -> bool {
-        self.part_for_seat_container(seat)
-            .and_then(|p| p.st().container.clone())
-            .is_some_and(|c| !c.borrow().is_empty())
+        let Some(part) = self.part_for_seat_container(seat) else { return false };
+        let things = part.st().container.clone();
+        things.is_some_and(|c| {
+            let c = c.borrow();
+            !c.is_empty() && crate::items::capacity_weight(&c) * 4.0 > part.container_capacity() as f32
+        })
     }
 
-    /// `isSeatOccupied(seat)`: items lie on it, or someone sits there.
+    /// `isSeatOccupied(seat)`: it is full of things, or someone sits there.
     pub fn is_seat_occupied(&self, seat: i32) -> bool {
         self.is_seat_holding_items(seat) || self.character(seat).is_some()
     }
@@ -131,7 +135,7 @@ impl BaseVehicle {
     }
 
     /// `isExitBlocked(seat)` for the "outside" or "outside2" position:
-    /// something between the seat and it, or no room to stand there.
+    /// something between the seat and it.
     pub fn is_exit_blocked(&self, seat: i32, outside: &str) -> bool {
         let (Some(inside), Some(outside)) =
             (self.passenger_position(seat, "inside"), self.passenger_position(seat, outside))
@@ -141,11 +145,7 @@ impl BaseVehicle {
         let from = self.passenger_position_world_pos(&inside);
         let to = self.outside_world_pos(&outside);
         let z = fastfloor(self.z());
-        let w = env::world();
-        if w.line_clear_collide_with(to.x, to.y, from.x, from.y, z, self, false, false) == Some(true) {
-            return true;
-        }
-        !w.can_stand_at(to.x, to.y, z, self)
+        env::world().line_clear_collide_with(from.x, from.y, to.x, to.y, z, self, false, false) == Some(true)
     }
 
     /// A position outside: where a player stands to use its area when it

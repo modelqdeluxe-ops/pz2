@@ -38,6 +38,7 @@ module Base {
         }
         part Engine { area = Engine, }
         part DoorFrontLeft { area = SeatFrontLeft, door { } }
+        part SeatFrontRight { area = SeatFrontRight, container { seat = FrontRight, capacity = 20, } }
     }
 }
 "#;
@@ -178,4 +179,24 @@ fn a_towed_car_is_attached_and_let_go() {
     )
     .unwrap();
     drop(front);
+}
+
+/// 42.23: what lies on a seat is in the way from a quarter of what it holds.
+#[test]
+fn a_can_on_the_seat_does_not_take_it() {
+    let (mut thread, _player, v) = world();
+    let seat = v.part_for_seat_container(1).expect("a seat");
+    let things = seat.st().container.clone().expect("with room for things");
+    let put = |weight: f32| {
+        let mut kind = pz_inventory::ItemTemplate::new(pz_inventory::ItemClass::Normal, "Base", "Thing");
+        kind.actual_weight = weight;
+        let mut item = pz_inventory::InventoryItem::create(std::rc::Rc::new(kind), 1);
+        item.actual_weight = weight;
+        item.weight = weight;
+        things.borrow_mut().items.push(pz_inventory::shared::new_item(item));
+    };
+    put(0.1);
+    lua(&mut thread, "assert(not car:isSeatHoldingItems(1) and not car:isSeatOccupied(1))").unwrap();
+    put(6.0);
+    lua(&mut thread, "assert(car:isSeatHoldingItems(1) and car:isSeatOccupied(1))").unwrap();
 }

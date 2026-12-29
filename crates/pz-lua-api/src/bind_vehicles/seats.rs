@@ -340,6 +340,10 @@ pub(super) fn register(b: &ClassBuilder) {
         }
         Value::Nil
     });
+    // Of an IsoObject: a car is not drawn any other way for them.
+    for name in ["setHighlighted", "setHighlightColor", "setOutlineHighlight", "setOutlineHighlightCol", "setOutlineHlAttached"] {
+        b.method(name, |_| Ok(0));
+    }
     vmethod!(b, "isSeatInstalled", |v, c| Value::Bool(v.is_seat_installed(int_arg(c, 1))));
     vmethod!(b, "isSeatOccupied", |v, c| Value::Bool(v.is_seat_occupied(int_arg(c, 1))));
     vmethod!(b, "isSeatHoldingItems", |v, c| {

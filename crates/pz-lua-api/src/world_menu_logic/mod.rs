@@ -18,6 +18,7 @@ mod object_power;
 mod objects;
 pub(crate) mod scripted;
 mod reads;
+pub(crate) use reads::character_sprite_def;
 pub(crate) mod sprite_grid;
 
 use pz_kahlua::{LuaError, LuaResult, NativeCall, NativeFunction, TableRef, Thread, Value};
