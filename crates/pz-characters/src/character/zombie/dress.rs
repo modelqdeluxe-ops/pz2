@@ -538,18 +538,22 @@ impl<I: 'static> GameCharacter<I> {
     /// clothing with a fresh randomized reference, unless an identical body
     /// visual is there.
     pub fn add_body_visual_from_item_type(&mut self, item_type: &str, cx: &mut ZombieDressCx<'_>) -> bool {
-        let Some(script) = get_item(cx.dress.scripts, item_type) else {
+        self.add_body_visual(item_type, cx.dress)
+    }
+
+    /// The same, for who has nothing else of a zombie to dress.
+    pub fn add_body_visual(&mut self, item_type: &str, dress: &DressContext<'_>) -> bool {
+        let Some(script) = get_item(dress.scripts, item_type) else {
             return false;
         };
-        let Some(clothing) = script.borrow().clothing_item.as_deref().and_then(|n| cx.dress.clothing.get(n)) else {
+        let Some(clothing) = script.borrow().clothing_item.as_deref().and_then(|n| dress.clothing.get(n)) else {
             return false;
         };
         let mut r = ClothingItemReference { item_guid: Some(clothing.guid.clone()), ..Default::default() };
-        if r.randomize(cx.dress.outfit).is_err() {
+        if r.randomize(dress.outfit).is_err() {
             return false;
         }
-        let picked = cx
-            .dress
+        let picked = dress
             .outfit
             .clothing_items
             .clothing_item(r.picked_guid().unwrap_or_default())

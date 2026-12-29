@@ -10,6 +10,7 @@ use pz_inventory::floor_drop::{HostResult, RuntimeHostError};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::character::separate::InCrowd;
 use crate::character::spot::InSight;
 use crate::character::{GameCharacter, SimContext};
 use crate::Characters;
@@ -575,9 +576,11 @@ pub trait StateWorld<I> {
     fn remove_moving_object(&mut self, _sq: (i32, i32, i32), _chr: i32) {}
     /// `if (!sq.getMovingObjects().contains(chr)) sq.getMovingObjects().add(chr)`.
     fn add_moving_object(&mut self, _sq: (i32, i32, i32), _chr: i32) {}
-    /// `IsoMovingObject.separate()` for `chr` (pushing apart overlapping
-    /// characters, bumps; the world owns the other characters).
-    fn separate(&mut self, _chr: &mut GameCharacter<I>) {}
+    /// Those that `me` overlaps, or would `reach` farther, when a player is
+    /// near enough to see it.
+    fn crowd_around(&mut self, _me: &InCrowd, _reach: f32, _out: &mut Vec<InCrowd>) {}
+    /// `me` was pushed to `at`.
+    fn moved_in_crowd(&mut self, _me: &InCrowd, _at: (f32, f32)) {}
     /// `getPathFindBehavior2().shouldBeMoving()`.
     fn path_should_be_moving(&self, chr: &GameCharacter<I>) -> bool {
         self.path_behavior(chr.id).is_some_and(|b| b.should_be_moving(chr))
@@ -618,9 +621,9 @@ pub trait StateWorld<I> {
     fn foot_injury_floor(&self, _sq: (i32, i32, i32)) -> crate::character::state::FootFloor {
         Default::default()
     }
-    /// A vehicle near `chr` has a part it can use (`getUseablePart`):
-    /// the context key is the vehicle's.
-    fn vehicle_useable_part_near(&self, _chr: i32) -> bool {
+    /// A vehicle has a part that a character at `at` looking `forward` can
+    /// use (`getUseablePart`): the context key is the vehicle's.
+    fn vehicle_useable_part_near(&self, _at: (f32, f32, f32), _forward: (f32, f32)) -> bool {
         false
     }
     /// `current.has(IsoFlagType.climbSheetN/S/W/E)` for `dir`: the square

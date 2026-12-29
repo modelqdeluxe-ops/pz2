@@ -532,6 +532,22 @@ fn random_uuid() -> String {
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
+/// `new` in every place `table` and the tables inside have `old`.
+fn replace_in_table(table: &TableRef, old: &Value, new: &Value, seen: &mut Vec<TableRef>) {
+    for (key, value) in table.entries() {
+        match value {
+            Value::Table(inner) => {
+                if !seen.iter().any(|t| Value::Table(t.clone()).raw_equals(&Value::Table(inner.clone()))) {
+                    seen.push(inner.clone());
+                    replace_in_table(&inner, old, new, seen);
+                }
+            }
+            value if value.raw_equals(old) => table.rawset(key, new.clone()),
+            _ => (),
+        }
+    }
+}
+
 fn register_helpers(thread: &mut Thread) {
     global(thread, "getRandomUUID", |c| Ok(c.push(random_uuid())));
     global(thread, "lineSeparator", |c| Ok(c.push(if cfg!(windows) { "\r\n" } else { "\n" })));
@@ -592,9 +608,37 @@ fn register_helpers(thread: &mut Thread) {
         global(thread, name, |c| Ok(c.push(0)));
     }
     global(thread, "getPickedUpFish", |c| Ok(c.push(Value::Nil)));
+    // What foraging teaches and counts.
+    global(thread, "sendIconFound", |c| {
+        let what = vec![c.arg(0), c.arg(1), c.arg(2)];
+        crate::chat::trigger_event("OnItemFound", what);
+        crate::chat::fire_pending_events(c.thread);
+        Ok(0)
+    });
+    global(thread, "setProgressBarValue", |c| {
+        if let Some(chr) = crate::bind_character_sim::chr_from_value(&c.arg(0)) {
+            let n = chr.borrow().player.player_index;
+            crate::hud::try_set_progress_bar_value(n.max(0) as usize, num_arg(c, 1) as f32);
+        }
+        Ok(0)
+    });
+    // `ActionManager.replaceObjectInQueuedActions`: what is waiting to be
+    // done with the old item is done with the new one.
+    global(thread, "replaceItemInContainer", |c| {
+        let holder = call(c.thread, &c.arg(0), "getParent", &[])?;
+        let table = |v: Value| v.as_table().cloned();
+        let queue = table(c.thread.globals().get_str("ISTimedActionQueue"))
+            .and_then(|q| table(q.get_str("queues")))
+            .filter(|_| !holder.is_nil())
+            .and_then(|q| table(q.rawget(&holder)))
+            .and_then(|q| table(q.get_str("queue")));
+        if let Some(queue) = queue {
+            replace_in_table(&queue, &c.arg(1), &c.arg(2), &mut Vec::new());
+        }
+        Ok(0)
+    });
     // Packets to a server, and switches of the original's debugger.
     for name in [
-        "replaceItemInContainer",
         "syncItemModData",
         "sendItemsInContainer",
         "sendVisual",
@@ -603,7 +647,6 @@ fn register_helpers(thread: &mut Thread) {
         "sendForageSpot",
         "sendForagePool",
         "sendForageRequestZone",
-        "sendIconFound",
         "sendCorpse",
         "sendPlayerEffects",
         "sendPlayerNutrition",
@@ -611,7 +654,6 @@ fn register_helpers(thread: &mut Thread) {
         "sendRequestInventory",
         "SyncXp",
         "addVariableToSyncList",
-        "setProgressBarValue",
         "getServerModData",
         "invalidateLighting",
         "configureLighting",

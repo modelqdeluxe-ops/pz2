@@ -66,6 +66,7 @@ pub mod rules;
 pub mod safety;
 mod scrapes;
 pub mod save;
+pub mod separate;
 pub mod sleeping_event;
 pub mod spot;
 pub mod state;

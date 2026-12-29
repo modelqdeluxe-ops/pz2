@@ -43,6 +43,10 @@ impl<I: 'static> StateMachine<I> {
     pub fn current(&self) -> Option<StateRef<I>> {
         self.current
     }
+    /// Which one it is.
+    pub fn current_id(&self) -> Option<StateId> {
+        self.current.map(|s| s.id())
+    }
     /// `getPrevious()`.
     pub fn previous(&self) -> Option<StateRef<I>> {
         self.previous

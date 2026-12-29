@@ -177,6 +177,7 @@ impl<I: 'static> State<I> for BumpedState {
         owner.vars.bump_fall_type = String::new();
         clear(owner, &["BumpFallAnimFinished", "BumpAnimFinished", "PlayerVoiceSound"]);
         owner.set_bump_type("");
+        owner.vars.bumped_chr = None;
         owner.vars.bump_staggered = false;
         if owner.is_player() {
             no_attack(owner);

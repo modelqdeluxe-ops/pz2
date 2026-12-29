@@ -230,7 +230,7 @@ pub fn on_square(x: i32, y: i32, z: i32) -> Vec<Value> {
 }
 
 /// The zombies `keep` chooses.
-pub(crate) fn which(keep: impl Fn(&LuaGameCharacter) -> bool) -> Vec<Value> {
+pub fn which(keep: impl Fn(&LuaGameCharacter) -> bool) -> Vec<Value> {
     values(places(keep))
 }
 

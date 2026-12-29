@@ -250,7 +250,7 @@ impl<I: 'static> GameCharacter<I> {
         // Vehicle collision (no vehicle to test: false).
         self.vars.vehicle_collision = false;
         // updateEquippedItemSounds, updateEmitter: sound.
-        // updateMechanicsItems (vehicle mechanics UI), updateHeavyBreathing (empty).
+        self.forget_old_repairs(ctx);
         self.update_temperature_check(sm);
         if self.is_weapon_ready(cx) {
             self.update_aiming_stance(cx);
@@ -341,6 +341,7 @@ impl<I: 'static> GameCharacter<I> {
             self.clear_use_key_variables();
             return Ok(ControlFlow::Continue(true));
         }
+        self.enter_exit_vehicle(out);
         self.check_action_group(registry, groups);
         self.check_reloading(input, out, cx);
         self.update_bring_to_bear_sound(cx);
@@ -605,7 +606,7 @@ impl<I: 'static> GameCharacter<I> {
         }
         self.player.closest_zombie = 1_000_000.0;
         self.player.weight = 0.3;
-        cx.world.separate(self);
+        self.separate(cx);
         self.update_sleeping_pills_taken(chars, ctx)?;
         // updateTorchStrength: the flicker is off (`flickTorch = false` first).
         self.player_moving = self.player.just_moved || self.path.path2.is_some() && cx.world.path_should_be_moving(self);
@@ -800,6 +801,38 @@ impl<I: 'static> GameCharacter<I> {
         }
         self.perform_fidget(sm, ctx);
         self.report_event("EventDoExt");
+    }
+
+    /// `updateMechanicsItems()`: a part teaches again a day after.
+    fn forget_old_repairs(&mut self, ctx: &dyn SimContext) {
+        if !self.player_fields.mechanics_item.is_empty() {
+            let now = ctx.calendar_time_in_millis();
+            self.player_fields.mechanics_item.retain(|(_, at)| now <= at + 86_400_000);
+        }
+    }
+
+    /// `enterExitVehicle()`: the context key opens what is at hand of a
+    /// vehicle, and leaves the one the player is in.
+    fn enter_exit_vehicle(&mut self, out: &mut PlayerUpdate) {
+        let interact = self.player.input.is_interact_button_clicked();
+        if interact {
+            self.player.use_vehicle = true;
+        } else {
+            if self.player.use_vehicle && !self.player.used_vehicle {
+                out.events.push(PlayerEvent::UseVehicle);
+            }
+            self.player.use_vehicle = false;
+            self.player.used_vehicle = false;
+        }
+    }
+
+    /// `setTimedActionToRetrigger(getCharacterActions().getFirst())`: what
+    /// opening a door in the middle of it goes back to.
+    pub fn go_back_to_this_action(&mut self) {
+        let first = self.character_actions.borrow().first().cloned();
+        if first.is_some() {
+            self.timed_action_to_retrigger = first;
+        }
     }
 
     /// `updateInteractKeyPanic()`.

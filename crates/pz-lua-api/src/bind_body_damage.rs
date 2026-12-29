@@ -19,6 +19,13 @@ use std::rc::Rc;
 pub const METABOLICS_CLASS: &str = "zombie.characters.BodyDamage.Metabolics";
 pub const BODY_PART_TYPE_CLASS: &str = "zombie.characters.BodyDamage.BodyPartType";
 
+/// `BodyPartType.FromIndex(index)`.
+pub fn body_part_type(index: i32) -> Value {
+    let chars = crate::bind_characters::shared_characters();
+    let chars = chars.borrow();
+    crate::expose::enum_value(BODY_PART_TYPE_CLASS, chars.sim.body_part_types.field_of(index))
+}
+
 fn leak(s: &str) -> &'static str {
     Box::leak(s.to_string().into_boxed_str())
 }

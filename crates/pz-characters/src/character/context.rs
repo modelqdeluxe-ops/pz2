@@ -279,6 +279,9 @@ pub enum SimEvent {
     /// `onKilled(killer, weapon, isGory)` (the subclass reaction, run by
     /// the owner of the corpse code) for the character `victim`.
     Killed { attacker: Option<i32>, victim: i32 },
+    /// `LuaEventManager.triggerEvent("OnHitZombie", zombie, wielder,
+    /// bodyPart, weapon)`: the wounds that are seen on it.
+    HitZombie { target: i32, part: i32 },
     /// `LuaEventManager.triggerEvent("OnWeaponHitCharacter", wielder,
     /// target, weapon, damageSplit)` (characters by id).
     WeaponHitCharacter { wielder: i32, target: i32, damage: f32 },

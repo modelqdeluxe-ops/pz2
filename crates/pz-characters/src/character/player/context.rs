@@ -175,12 +175,13 @@ impl<I: 'static> GameCharacter<I> {
         if self.is_picking_up_body() || self.is_putting_down_body() {
             return false;
         }
+        self.go_back_to_this_action();
         let millis = (self.player.time_pressed_context * 1000.0).floor() as f64;
         if self.is_sitting() {
             out.events.push(PlayerEvent::ContextKey { millis });
             return true;
         }
-        if cx.world.vehicle_useable_part_near(self.id) {
+        if cx.world.vehicle_useable_part_near((self.vars.x, self.vars.y, self.vars.z), (self.vars.forward_x, self.vars.forward_y)) {
             return false;
         }
         let Some(square) = self.current_square_xyz() else { return false };

@@ -101,6 +101,10 @@ pub struct PlayerControl {
     /// `pressContext`, `timePressedContext`.
     pub press_context: bool,
     pub time_pressed_context: f32,
+    /// `useVehicle`, `usedVehicle`: the context key was tapped, and what it
+    /// does with a vehicle is done.
+    pub use_vehicle: bool,
+    pub used_vehicle: bool,
     /// `isCharging`, `isChargingLT`, `useChargeTime` (`chargeTime` is
     /// [`crate::character::state::CharacterVars::charge_time`]).
     pub is_charging: bool,
@@ -244,6 +248,8 @@ impl Default for PlayerControl {
             time_since_last_stab: 0.0,
             press_context: false,
             time_pressed_context: 0.0,
+            use_vehicle: false,
+            used_vehicle: false,
             is_charging: false,
             is_charging_lt: false,
             use_charge_time: 0.0,
@@ -318,6 +324,9 @@ pub enum PlayerEvent {
     UpdateMusic { inside: bool, now_ms: i64, panic: i32 },
     /// `triggerEvent("OnContextKey", player, millis)`.
     ContextKey { millis: f64 },
+    /// `triggerEvent("OnUseVehicle", player, vehicle)`, with the vehicle the
+    /// player is in or the one with a part at hand.
+    UseVehicle,
     /// `triggerEvent("OnPressWalkTo", 0, 0, 0)`.
     PressWalkTo,
     /// `triggerEvent("OnPressReloadButton"/"OnPressRackButton", ...)`.

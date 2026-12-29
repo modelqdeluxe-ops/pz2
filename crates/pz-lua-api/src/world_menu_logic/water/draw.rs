@@ -94,6 +94,18 @@ fn draw(cx: &mut Cx<'_>, this: &Value, litres: f32) -> LuaResult<Option<Componen
     loose(FluidContainer { capacity: litres.max(held), fluids, ..Default::default() }).map(Some)
 }
 
+/// `OnWaterAmountChange(object, before)`, after a change.
+fn told<R>(c: &mut NativeCall<'_>, this: &Value, change: impl FnOnce(&mut NativeCall<'_>) -> LuaResult<R>) -> LuaResult<R> {
+    let before = Cx { t: c.thread }.call(this, "getFluidAmount", &[])?;
+    let r = change(c)?;
+    let after = Cx { t: c.thread }.call(this, "getFluidAmount", &[])?;
+    if !after.raw_equals(&before) {
+        crate::chat::trigger_event("OnWaterAmountChange", vec![this.clone(), before]);
+        crate::chat::fire_pending_events(c.thread);
+    }
+    Ok(r)
+}
+
 /// The chunk has to be saved with the change.
 fn keep(this: &Value) -> LuaResult<()> {
     pz_world::square_mutation::try_flag_object_for_hot_save(&receiver(this)?.object)
@@ -139,7 +151,7 @@ fn target(c: &NativeCall<'_>) -> Option<ComponentRef> {
 pub(super) fn register(object: &ClassBuilder) {
     object.method("useFluid", |c| {
         let (this, litres) = (c.arg(0), num_arg(c, 1) as f32);
-        let drawn = draw(&mut Cx { t: c.thread }, &this, litres)?;
+        let drawn = told(c, &this, |c| draw(&mut Cx { t: c.thread }, &this, litres))?;
         let n = drawn.map_or(Ok(0.0), |d| litres_in(&d))?;
         Ok(c.push(f64::from(n)))
     });
@@ -155,7 +167,7 @@ pub(super) fn register(object: &ClassBuilder) {
     object.method("transferFluidTo", |c| {
         let (this, litres) = (c.arg(0), num_arg(c, 2) as f32);
         let n = match target(c) {
-            Some(into) => fill(&mut Cx { t: c.thread }, &this, &into, litres)?,
+            Some(into) => told(c, &this, |c| fill(&mut Cx { t: c.thread }, &this, &into, litres))?,
             None => 0.0,
         };
         Ok(c.push(f64::from(n)))
@@ -174,7 +186,7 @@ pub(super) fn register(object: &ClassBuilder) {
         let (this, litres) = (c.arg(0), num_arg(c, 2) as f32);
         let own = container(&mut Cx { t: c.thread }, &this)?;
         let n = match (target(c), own) {
-            (Some(from), Some(own)) => pour(&from, &own, Some(litres), false)?,
+            (Some(from), Some(own)) => told(c, &this, |_| pour(&from, &own, Some(litres), false))?,
             _ => 0.0,
         };
         if n > 0.0 {
@@ -197,7 +209,7 @@ pub(super) fn register(object: &ClassBuilder) {
     object.method("addFluid", |c| {
         let (this, fluid, litres) = (c.arg(0), fluid_ref_of(&c.arg(1)), num_arg(c, 2) as f32);
         if let (Some(own), Some(fluid)) = (container(&mut Cx { t: c.thread }, &this)?, fluid) {
-            change(&own, |f, ctx| f.add_fluid(fluid, None, litres, ctx))?;
+            told(c, &this, |_| change(&own, |f, ctx| f.add_fluid(fluid, None, litres, ctx)))?;
             keep(&this)?;
         }
         Ok(0)
@@ -205,7 +217,7 @@ pub(super) fn register(object: &ClassBuilder) {
     object.method("emptyFluid", |c| {
         let this = c.arg(0);
         if let Some(own) = container(&mut Cx { t: c.thread }, &this)? {
-            change(&own, |f, _| f.fluids.clear())?;
+            told(c, &this, |_| change(&own, |f, _| f.fluids.clear()))?;
         } else if let Some(data) = (Cx { t: c.thread }).call(&this, "getModData", &[])?.as_table() {
             if !data.get_str("waterAmount").is_nil() {
                 data.set_str("waterAmount", 0.0);

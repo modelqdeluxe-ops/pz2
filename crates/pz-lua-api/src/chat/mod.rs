@@ -310,7 +310,7 @@ pub(crate) fn reset_session_callbacks() {
 
 /// `LuaEventManager.triggerEvent(name, args)`, deferred to
 /// [`fire_pending_events`].
-pub(crate) fn trigger_event(name: &'static str, args: Vec<Value>) {
+pub fn trigger_event(name: &'static str, args: Vec<Value>) {
     PENDING.with(|p| p.borrow_mut().push((name, args)));
 }
 

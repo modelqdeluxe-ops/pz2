@@ -215,6 +215,8 @@ impl Default for ZombieTurn {
 pub struct ZombieFields {
     /// It lives in another computer's copy of the game: here it is shown.
     pub puppet: Option<Box<super::elsewhere::Puppet>>,
+    /// Lua has been told of it (`OnZombieCreate`).
+    pub told: bool,
     pub no_teeth: bool,
     pub force_eating_animation: bool,
     pub last_target_seen_x: i32,
@@ -384,6 +386,7 @@ impl Default for ZombieFields {
     fn default() -> Self {
         ZombieFields {
             puppet: None,
+            told: false,
             no_teeth: false,
             force_eating_animation: false,
             last_target_seen_x: -1,

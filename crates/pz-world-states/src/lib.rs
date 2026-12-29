@@ -89,6 +89,7 @@ use pz_characters::character::player::context::{ContextQuery, ContextSpecial};
 use pz_characters::character::player::ContextualAction;
 use pz_characters::{CharacterList, GameCharacter};
 use character_index::CharacterIndex;
+use pz_characters::character::separate::{self, Crowd, InCrowd};
 use pz_characters::character::spot::InSight;
 use pz_characters::character::zombie::ZombieFields;
 use pz_pathfind::behavior::{BehaviorResult, CharacterLookup, PathFindBehavior2};
@@ -739,6 +740,30 @@ fn character_id(chr: &dyn PathMover) -> i32 {
     chr.mover_id().0 as u32 as i32
 }
 
+/// How many ask who is in their way before everybody is put in order.
+const FEW_ASK: u32 = 4;
+
+thread_local! {
+    /// The memory of the last [`Crowd`].
+    static SPARE_CROWD: std::cell::RefCell<Crowd> = std::cell::RefCell::default();
+}
+
+/// The [`Crowd`] of an adapter, which leaves its memory to the next one's.
+struct LentCrowd(Crowd);
+
+impl LentCrowd {
+    fn take() -> Self {
+        LentCrowd(SPARE_CROWD.with(|c| std::mem::take(&mut *c.borrow_mut())))
+    }
+}
+
+impl Drop for LentCrowd {
+    fn drop(&mut self) {
+        let crowd = std::mem::take(&mut self.0);
+        let _ = SPARE_CROWD.try_with(|c| *c.borrow_mut() = crowd);
+    }
+}
+
 /// [`StateWorld`] over the loaded cell.
 pub struct StatesWorldAdapter<'a> {
     pub cell: &'a mut IsoCell,
@@ -755,6 +780,10 @@ pub struct StatesWorldAdapter<'a> {
     characters: Option<&'a mut dyn std::any::Any>,
     /// Where each of `characters` is, from the first question on.
     index: Option<CharacterIndex>,
+    /// Those near the players by where they are, once enough have asked who
+    /// is in their way.
+    crowd: Option<LentCrowd>,
+    crowd_asked: u32,
     /// The questions to `characters` that need no item type.
     people: Option<people::People>,
     /// The characters out with `take_character`, as they were then.
@@ -900,6 +929,8 @@ impl<'a> StatesWorldAdapter<'a> {
             sounds: None,
             characters: None,
             index: None,
+            crowd: None,
+            crowd_asked: 0,
             people: None,
             updating: Vec::new(),
             taken: Vec::new(),
@@ -1304,6 +1335,46 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
             .map(|c| c.id)
             .collect()
     }
+    fn crowd_around(&mut self, me: &InCrowd, reach: f32, out: &mut Vec<InCrowd>) {
+        let Some(list) = self.characters.as_deref().and_then(|c| c.downcast_ref::<CharacterList<I>>()) else {
+            return;
+        };
+        self.crowd_asked += 1;
+        if self.crowd.is_none() {
+            let players = self.index.as_ref().map_or(&[][..], |i| i.players());
+            let find = |id: i32| match &self.index {
+                Some(index) => index.find(list, id).map(|i| &list[i]),
+                None => list.iter().find(|c| c.id == id),
+            };
+            let mut watchers: Vec<(f32, f32)> =
+                players.iter().filter_map(|id| find(*id)).map(|p| (p.vars.x, p.vars.y)).collect();
+            if me.player {
+                watchers.push((me.x, me.y));
+            }
+            // For a few it is less to go through the places of all than to
+            // put them in order.
+            if self.crowd_asked <= FEW_ASK {
+                if watchers.iter().any(|(x, y)| (me.x - x).abs() + (me.y - y).abs() < separate::WATCHED) {
+                    let near = StateWorld::<I>::characters_near(self, me.x, me.y, me.z, separate::widest_reach(me, reach));
+                    out.extend(near.into_iter().filter_map(|id| find(id)?.in_crowd()));
+                }
+                return;
+            }
+            let mut crowd = LentCrowd::take();
+            crowd.0.gather(list, &watchers);
+            self.crowd = Some(crowd);
+        }
+        if let Some(crowd) = &mut self.crowd {
+            crowd.0.around(me, reach, out);
+        }
+    }
+
+    fn moved_in_crowd(&mut self, me: &InCrowd, at: (f32, f32)) {
+        if let Some(crowd) = &mut self.crowd {
+            crowd.0.moved(me, at);
+        }
+    }
+
     fn floor(&mut self) -> Option<&mut dyn pz_inventory::floor_drop::FloorWorld> {
         Some(self)
     }
@@ -2260,6 +2331,19 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
 
     fn vehicle_near(&self, at: (f32, f32, f32), dist: f32) -> bool {
         near_vehicles(at, |v| v.closest_point_on_poly(at.0, at.1).0 <= dist * dist)
+    }
+
+    fn vehicle_useable_part_near(&self, at: (f32, f32, f32), forward: (f32, f32)) -> bool {
+        let who = pz_vehicles::interact::Interactor {
+            x: at.0,
+            y: at.1,
+            z: at.2,
+            forward,
+            in_vehicle: false,
+            is_local_player: true,
+            player_index: 0,
+        };
+        near_vehicles(at, |v| matches!(v.useable_part(&who, true), Ok(Some(_))))
     }
 
     fn under_vehicle(&self, at: (f32, f32, f32)) -> bool {

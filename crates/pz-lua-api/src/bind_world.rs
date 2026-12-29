@@ -571,6 +571,11 @@ pub fn square_value(x: i32, y: i32, z: i32) -> Value {
     opt(square_key(x, y, z))
 }
 
+/// The chunk `(wx, wy)` for Lua.
+pub fn chunk_value(wx: i32, wy: i32) -> Value {
+    obj(Key::Chunk(wx, wy))
+}
+
 /// Method returning one value.
 fn get(
     b: &ClassBuilder,

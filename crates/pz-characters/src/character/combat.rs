@@ -767,6 +767,7 @@ impl<I: 'static> GameCharacter<I> {
             if wielder.vars.critical_hit && super::body_part::next_bool(ctx, 3) {
                 part = types.index("Head")? as i32;
             }
+            ctx.event(SimEvent::HitZombie { target: self.id, part });
             self.vars.last_hit_part = part;
             wielder.vars.last_hit_character = Some(self.id);
         }

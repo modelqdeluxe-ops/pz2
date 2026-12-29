@@ -490,6 +490,9 @@ impl IsoWorld {
                                 chunk.is_some_and(|chunk| chunk.add_zombies)
                             });
                             self.unfilled.push_back(Unfilled { chunk: (wx, wy), done: 0, new });
+                            if lua.events.callbacks("LoadChunk") != 0 {
+                                lua.trigger_event("LoadChunk", &[pz_lua_api::bind_world::chunk_value(wx, wy)]);
+                            }
                             if self.streamer_time.is_none() {
                                 self.fill_new_chunks(lua, None);
                             }

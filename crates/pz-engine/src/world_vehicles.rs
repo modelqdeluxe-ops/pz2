@@ -1800,6 +1800,8 @@ impl WorldVehicles {
                 .map(|(_, v)| v.clone());
             let Some(v) = best else { continue };
             if pz_lua_api::bind_vehicles::seats::enter(&v, seat, &player) {
+                let who = pz_lua_api::bind_character_sim::character_value(&player);
+                pz_lua_api::chat::trigger_event("OnEnterVehicle", vec![who]);
                 if sv.running && !v.is_engine_running() {
                     v.engine_do_running();
                 }

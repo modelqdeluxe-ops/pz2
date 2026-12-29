@@ -1985,7 +1985,35 @@ impl IsoWorld {
             None => (),
         }
         self.fire_sim_events(lua, None, sim);
+        self.tell_of_zombies(lua, &turns);
         self.zombies_become_corpses(lua, sim, dying)
+    }
+
+    /// `OnZombieCreate` and `OnZombieUpdate`: the game's own Lua listens to
+    /// neither, many mods do.
+    fn tell_of_zombies(&mut self, lua: &mut LuaManager, turns: &[(i32, f32)]) {
+        use pz_lua_api::zombies_at_hand::{which, with};
+        if lua.events.callbacks("OnZombieCreate") != 0 {
+            let new: std::collections::HashSet<i32> = self.zombies.iter().filter(|z| !z.zombie.told).map(|z| z.id).collect();
+            for z in self.zombies.iter_mut() {
+                z.zombie.told = true;
+            }
+            if !new.is_empty() {
+                with(&mut self.zombies, || {
+                    for z in which(|z| new.contains(&z.id)) {
+                        lua.trigger_event("OnZombieCreate", &[z]);
+                    }
+                });
+            }
+        }
+        if lua.events.callbacks("OnZombieUpdate") != 0 {
+            let went: std::collections::HashSet<i32> = turns.iter().map(|t| t.0).collect();
+            with(&mut self.zombies, || {
+                for z in which(|z| went.contains(&z.id) && z.zombie.puppet.is_none()) {
+                    lua.trigger_event("OnZombieUpdate", &[z]);
+                }
+            });
+        }
     }
 
     /// Pushes apart the characters about to be in the same place, near the
@@ -2605,6 +2633,15 @@ impl IsoWorld {
                         }),
                         ("WeaponSwing", _) => drop(lua.trigger_hook(name, &[cv, weapon])),
                         _ => drop(lua.trigger_hook(name, &[cv])),
+                    }
+                }
+                SimEvent::HitZombie { target, part } if chr.is_some() => {
+                    if lua.events.callbacks("OnHitZombie") != 0 {
+                        let weapon = weapon_in_hands(chr.unwrap());
+                        let part = pz_lua_api::bind_body_damage::body_part_type(part);
+                        self.with_character_value(target, |target| {
+                            lua.trigger_event("OnHitZombie", &[target, cv, part, weapon]);
+                        });
                     }
                 }
                 SimEvent::WeaponHitCharacter { target, damage, .. } if chr.is_some() => {
@@ -4966,6 +5003,12 @@ fn fire_player_events(
             }
             PlayerEvent::ContextKey { millis } => {
                 lua.trigger_event("OnContextKey", &[pv.clone(), Value::Num(millis)]);
+            }
+            PlayerEvent::UseVehicle => {
+                if let Some(v) = pz_lua_api::bind_vehicles::seats::vehicle_to_use(p) {
+                    p.borrow_mut().go_back_to_this_action();
+                    lua.trigger_event("OnUseVehicle", &[pv.clone(), pz_vehicles::lua::vehicle_value(&v)]);
+                }
             }
             PlayerEvent::PressWalkTo => {
                 lua.trigger_event(

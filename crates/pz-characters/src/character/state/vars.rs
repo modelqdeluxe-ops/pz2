@@ -63,6 +63,10 @@ pub struct CharacterVars {
     pub bump_fall: bool,
     pub bump_staggered: bool,
     pub bump_fall_type: String,
+    /// `bumpedChr`: who it has run into, `bumpNbr` and `lastBump`.
+    pub bumped_chr: Option<i32>,
+    pub bump_nbr: i32,
+    pub last_bump: i64,
     /// `lungeFallTimer`: until when no other zombie coming through a window
     /// makes them stagger.
     pub lunge_fall_timer: f32,
@@ -345,6 +349,9 @@ impl Default for CharacterVars {
             bump_fall: false,
             bump_staggered: false,
             bump_fall_type: String::new(),
+            bumped_chr: None,
+            bump_nbr: 0,
+            last_bump: 0,
             lunge_fall_timer: 0.0,
             on_bed: false,
             near_wall_crouching: false,

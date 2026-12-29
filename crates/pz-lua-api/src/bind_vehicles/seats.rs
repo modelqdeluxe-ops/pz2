@@ -239,6 +239,19 @@ fn interactor(chr: &LuaGameCharacterRef) -> Interactor {
     }
 }
 
+/// What the context key acts on: the vehicle the character is in, or the one
+/// with a part at hand (`getUseableVehicle`).
+pub fn vehicle_to_use(chr: &LuaGameCharacterRef) -> Option<VehicleRef> {
+    let who = interactor(chr);
+    if who.in_vehicle {
+        let id = chr.borrow().path.vehicle?;
+        return pz_vehicles::manager::vehicle_by_id(id);
+    }
+    pz_vehicles::manager::cell_vehicles()
+        .into_iter()
+        .find(|v| matches!(v.useable_part(&who, true), Ok(Some(_))))
+}
+
 /// A `Vector2` argument filled with `(x, y)`, or a new one.
 fn vector(c: &NativeCall<'_>, i: usize, x: f32, y: f32) -> Value {
     if let Value::Object(o) = c.arg(i) {

@@ -346,9 +346,17 @@ fn characters(t: &mut Thread) {
         }
         Ok(0)
     });
-    for name in ["PlayAnim", "addVisualDamage"] {
-        b.method(name, |_| Ok(0));
-    }
+    b.method("PlayAnim", |_| Ok(0));
+    // The cut or the hole the item `Base.<name>` draws on the body.
+    b.method("addVisualDamage", |c| {
+        if let Some(name) = crate::expose::str_arg(c, 1) {
+            let chr = crate::bind_character_sim::chr_of(c)?;
+            crate::bind_appearance::with_dress_context(c.thread, |dress| {
+                chr.borrow_mut().add_body_visual(&format!("Base.{name}"), dress)
+            });
+        }
+        Ok(0)
+    });
     b.method("getSpriteDef", |c| Ok(c.push(Value::Nil)));
     let p = &expose_class(t, crate::bind_character_sim::ISO_PLAYER_CLASS, None);
     p.static_fn("getInstance", |c| Ok(c.push(crate::item_tooltip::chr::player_instance())));

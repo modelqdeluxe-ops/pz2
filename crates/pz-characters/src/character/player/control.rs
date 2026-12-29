@@ -451,6 +451,10 @@ impl CharacterInput {
     pub fn is_interact_button_down(&self) -> bool {
         self.interact.is_key_down()
     }
+    /// `isInteractButtonClicked()`.
+    pub fn is_interact_button_clicked(&self) -> bool {
+        self.interact.is_key_clicked()
+    }
     /// `isInteractButtonDownInternal()`.
     pub fn is_interact_button_down_internal(&self, input: &dyn PlayerInput, owner: InputOwner) -> bool {
         self.binding_or_button(input, owner, "Interact", "Interact", false)

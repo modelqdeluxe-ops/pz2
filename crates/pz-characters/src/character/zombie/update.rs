@@ -574,6 +574,7 @@ impl<I: 'static> GameCharacter<I> {
             self.respond_to_sound(cx);
         }
         self.zombie.time_since_respond_to_sound += ctx.thirty_fps_multiplier();
+        self.separate(cx);
         self.update_search_for_corpse(cx);
         Ok(())
     }

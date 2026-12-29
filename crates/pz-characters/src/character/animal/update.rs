@@ -81,7 +81,7 @@ impl<I: 'static> GameCharacter<I> {
         }
         if ctx.is_client() {
             self.animal_update_width();
-            cx.world.separate(self);
+            self.separate(cx);
             self.animal_reattach_to_tree(cx);
             // BaseVehicle.updateNetworkHitByVehicle: network.
             return self.animal_iso_player_update(out, cx);
@@ -98,7 +98,7 @@ impl<I: 'static> GameCharacter<I> {
             return Ok(());
         }
         self.animal_update_width();
-        cx.world.separate(self);
+        self.separate(cx);
         self.animal_check_tree_exists(cx);
         self.animal_reattach_to_tree(cx);
         if let Some(mut host) = cx.world.animal_host(self.id) {
