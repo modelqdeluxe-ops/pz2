@@ -118,12 +118,8 @@ pub fn render_square(
                     let sprite = slot.try_borrow().map_err(|_| RuntimeHostError::Borrowed("render runtime sprite"))?;
                     Some(cache.runtime(w.sprites, &sprite)?)
                 }
-                ObjectSprite::ArchiveUnmanaged(_) => {
-                    return Err(RuntimeHostError::Unsupported {
-                        operation: "archive unmanaged sprite render body",
-                        kind: None,
-                    })
-                }
+                // A tile this copy of the game does not have: nothing to show.
+                ObjectSprite::ArchiveUnmanaged(_) => None,
             }
         };
         let mut ro = RenderObject::new(kind, sprite);

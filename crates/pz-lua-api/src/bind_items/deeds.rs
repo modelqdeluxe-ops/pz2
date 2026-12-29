@@ -347,10 +347,30 @@ fn base(b: &ClassBuilder) {
         crate::item_tooltip::mod_set(&item, "itemNoRecipes", on.then_some(name))?;
         Ok(0)
     });
-    b.method("setRecordedMediaIndexInteger", |c| {
-        this(c)?.borrow_mut().recorded_media_index = int_arg(c, 1) as i16;
-        Ok(0)
-    });
+    // The tape or disc it is: its name is that of what is recorded on it.
+    for name in ["setRecordedMediaIndex", "setRecordedMediaIndexInteger"] {
+        b.method(name, |c| {
+            let (item, index) = (this(c)?, int_arg(c, 1) as i16);
+            let data = if index >= 0 { crate::bind_radio::media_data_from_index(index) } else { Value::Nil };
+            let title = if data.is_nil() {
+                None
+            } else {
+                call_or(c.thread, &data, "getTranslatedItemDisplayName", &[], Value::Nil)?.as_str().map(str::to_string)
+            };
+            let plain = if index < 0 {
+                let script = call_or(c.thread, &c.arg(0), "getScriptItem", &[], Value::Nil)?;
+                call_or(c.thread, &script, "getDisplayName", &[], Value::Nil)?.as_str().map(str::to_string)
+            } else {
+                None
+            };
+            let mut item = item.borrow_mut();
+            item.recorded_media_index = if data.is_nil() { -1 } else { index };
+            if let Some(name) = title.or(plain) {
+                item.name = name;
+            }
+            Ok(0)
+        });
+    }
     b.method("setRecordedMediaData", |c| {
         let item = this(c)?;
         let data = c.arg(1);

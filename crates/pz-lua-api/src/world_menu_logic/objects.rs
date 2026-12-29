@@ -933,10 +933,9 @@ impl Menu<'_> {
         Ok(())
     }
 
-    /// Picking up what lies on the ground near the click, and the corpse.
-    pub fn grab(&self, cx: &mut Cx<'_>, items: &TableRef, body: bool) -> LuaResult<()> {
-        let text = cx.text("ContextMenu_Grab")?;
-        let (_, sub) = self.folder(cx, &self.context, text)?;
+    /// Picking up what lies on the ground near the click, and the corpse;
+    /// and placing by hand what has a shape of its own.
+    pub fn grab(&self, cx: &mut Cx<'_>, items: &TableRef) -> LuaResult<()> {
         // One option for each name, in the order the click found them.
         let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
         for (_, object) in items.entries() {
@@ -944,53 +943,107 @@ impl Menu<'_> {
             if item.is_nil() {
                 continue;
             }
+            if instance_of(&item, "Food") {
+                cx.call(&item, "updateAge", &[])?;
+            }
             let name = shown(&cx.call(&item, "getName", &[])?);
             match groups.iter_mut().find(|(n, _)| *n == name) {
                 Some((_, group)) => group.push(object),
                 None => groups.push((name, vec![object])),
             }
         }
+        let text = cx.text("ContextMenu_Grab")?;
+        let (_, sub) = self.folder(cx, &self.context, text)?;
+        let here = cx.call(&self.player_obj, "getSquare", &[])?;
+        let mut shaped: Vec<(String, Vec<Value>)> = Vec::new();
         for (name, group) in groups {
-            cx.part("grab", |cx| {
-                let first = group[0].clone();
-                let item = cx.call(&first, "getItem", &[])?;
-                if let [one] = group.as_slice() {
-                    let args = [one.clone(), self.player()];
-                    let option = self.add_named(cx, &sub, Value::str(&name), &self.worldobjects, "onGrabWItem", &args)?;
-                    option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", item);
-                    let f = cx.func("ISWorldObjectContextMenu.initWorldItemHighlightOption");
-                    cx.t.call1(&f, &[option, one.clone()])?;
-                    return Ok(());
-                }
+            let square = cx.call(&group[0], "getSquare", &[])?;
+            if !square.is_nil() && !here.is_nil() && cx.is(&square, "isWallTo", &[here.clone()])? {
+                cx.call(&self.context, "removeLastOption", &[])?;
+                break;
+            }
+            let item = cx.call(&group[0], "getItem", &[])?;
+            if instance_of(&item, "HandWeapon")
+                || !cx.call(&item, "getWorldStaticItem", &[])?.is_nil()
+                || !cx.call(&item, "getClothingItem", &[])?.is_nil()
+            {
+                shaped.push((name.clone(), group.clone()));
+            }
+            cx.part("grab", |cx| self.grab_group(cx, &sub, &name, &group, &item));
+        }
+        if !shaped.is_empty() && joypad_state(cx, self.a.player).is_nil() {
+            cx.part("placing", |cx| self.placing(cx, shaped));
+        }
+        cx.part("grab corpse", |cx| {
+            let f = cx.func("ISWorldObjectContextMenu.handleGrabCorpseSubmenu");
+            cx.t.call1(&f, &[self.player_obj.clone(), self.worldobjects.clone(), sub.clone()])?;
+            Ok(())
+        });
+        Ok(())
+    }
+
+    /// The things of one name: all at once, or one, half or all of them.
+    fn grab_group(&self, cx: &mut Cx<'_>, sub: &Value, name: &str, group: &[Value], item: &Value) -> LuaResult<()> {
+        let all = TableRef::new();
+        for object in group {
+            append(&all, object.clone());
+        }
+        let all = Value::Table(all);
+        let title = if group.len() > 1 { format!("{name} ({})", group.len()) } else { name.to_string() };
+        let heavy = group.len() > 1 && cx.num(item, "getActualWeight", &[])? >= 3.0;
+        let plain = |cx: &mut Cx<'_>, menu: &Value, text: Value, on: &str, what: &Value| {
+            let f = cx.func(&format!("ISWorldObjectContextMenu.{on}"));
+            cx.option(menu, "addOption", text, self.worldobjects.clone(), f, &[what.clone(), self.player()])
+        };
+        if group.len() <= 2 && !heavy {
+            let option = plain(cx, sub, Value::str(&title), "onGrabAllWItems", &all)?;
+            option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", item.clone());
+            return lights_up(cx, &option, "handleGrabWorldItem_onHighlight", &group[0]);
+        }
+        let (option, menu) = self.folder(cx, sub, Value::str(&title))?;
+        if group.len() > 2 {
+            lights_up(cx, &option, "handleGrabWorldItem_onHighlightMultiple", &all)?;
+        }
+        let one = cx.text("ContextMenu_Grab_one")?;
+        plain(cx, &menu, one, "onGrabWItem", &group[0])?;
+        if group.len() > 2 {
+            let half = cx.text("ContextMenu_Grab_half")?;
+            plain(cx, &menu, half, "onGrabHalfWItems", &all)?;
+        }
+        let every = cx.text("ContextMenu_Grab_all")?;
+        plain(cx, &menu, every, "onGrabAllWItems", &all)?;
+        Ok(())
+    }
+
+    /// `ContextMenu_ExtendedPlacement`: turning and moving by hand what lies
+    /// there, by name.
+    fn placing(&self, cx: &mut Cx<'_>, mut shaped: Vec<(String, Vec<Value>)>) -> LuaResult<()> {
+        shaped.sort_by(|a, b| a.0.cmp(&b.0));
+        let text = cx.text("ContextMenu_ExtendedPlacement")?;
+        let (_, sub) = self.folder(cx, &self.context, text)?;
+        let several = shaped.len() > 1;
+        let on = cx.func("ISWorldObjectContextMenu.onExtendedPlacement");
+        for (name, group) in shaped {
+            let mut menu = sub.clone();
+            if group.len() > 2 && several {
+                let (option, inner) = self.folder(cx, &sub, Value::str(&name))?;
+                let first = cx.call(&group[0], "getItem", &[])?;
+                option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", first);
                 let all = TableRef::new();
                 for object in &group {
                     append(&all, object.clone());
                 }
-                let title = format!("{name} ({})", group.len());
-                let (option, menu) = self.folder(cx, &sub, Value::str(&title))?;
-                let t = option.as_table().ok_or_else(null_pointer)?.clone();
-                t.set_str("itemForTexture", item);
-                let params = TableRef::new();
-                append(&params, Value::Table(all.clone()));
-                t.set_str("onHighlightParams", Value::Table(params));
-                t.set_str("onHighlight", cx.func("ISWorldObjectContextMenu.handleGrabWorldItem_onHighlightMultiple"));
-                self.add(cx, &menu, "Grab_one", &self.worldobjects, "onGrabWItem", &[first, self.player()])?;
-                if group.len() > 2 {
-                    let args = [Value::Table(all.clone()), self.player()];
-                    self.add(cx, &menu, "Grab_half", &self.worldobjects, "onGrabHalfWItems", &args)?;
-                }
-                self.add(cx, &menu, "Grab_all", &self.worldobjects, "onGrabAllWItems", &[Value::Table(all), self.player()])?;
-                Ok(())
-            });
+                lights_up(cx, &option, "handleGrabWorldItem_onHighlightMultiple", &Value::Table(all))?;
+                menu = inner;
+            }
+            for object in &group {
+                let option = cx.option(&menu, "addOption", Value::str(&name), object.clone(), on.clone(), &[self.player_obj.clone()])?;
+                let item = cx.call(object, "getItem", &[])?;
+                option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", item);
+                lights_up(cx, &option, "handleGrabWorldItem_onHighlight", object)?;
+            }
         }
-        if body {
-            cx.part("grab corpse", |cx| {
-                let f = cx.func("ISWorldObjectContextMenu.handleGrabCorpseSubmenu");
-                cx.t.call1(&f, &[self.player_obj.clone(), self.worldobjects.clone(), sub.clone()])?;
-                Ok(())
-            });
-        }
-        self.close_empty(cx, &sub)
+        Ok(())
     }
 
     /// Fishing nets, and bait for the water.
@@ -1046,6 +1099,17 @@ impl Menu<'_> {
         }
         Ok(())
     }
+}
+
+/// What lights up while the mouse is over `option`.
+fn lights_up(cx: &mut Cx<'_>, option: &Value, on: &str, what: &Value) -> LuaResult<()> {
+    let params = TableRef::new();
+    append(&params, what.clone());
+    let f = cx.func(&format!("ISWorldObjectContextMenu.{on}"));
+    let t = option.as_table().ok_or_else(null_pointer)?;
+    t.set_str("onHighlightParams", Value::Table(params));
+    t.set_str("onHighlight", f);
+    Ok(())
 }
 
 /// The name shown for a piece of furniture, `fallback` when it has none.

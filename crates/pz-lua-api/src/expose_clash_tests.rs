@@ -83,14 +83,14 @@ fn what_the_engine_calls_by_name_exists() {
         learn(&statics);
     }
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = vec![src.join("rooms_seen.rs"), src.join("new_chunk.rs"), src.join("keys.rs"), src.join("bind_item_picker/after.rs"), src.join("bind_items/as_loot.rs")];
-    let mut folders = vec![src.join("stories"), src.join("new_chunk")];
+    let mut files = Vec::new();
+    let mut folders = vec![src.clone()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 folders.push(path);
-            } else {
+            } else if !path.file_stem().is_some_and(|n| n.to_string_lossy().contains("tests")) && !path.components().any(|c| c.as_os_str() == "tests") {
                 files.push(path);
             }
         }
@@ -98,7 +98,9 @@ fn what_the_engine_calls_by_name_exists() {
     let mut missing = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
-        for call in ["call(", "call_or(", "square(", "square_is(", ".of(", "statics(", "global("] {
+        // Not what its own tests make up.
+        let text = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+        for call in ["call(", "call_or(", "square(", "square_is(", ".of(", "statics(", "global(", ".num(", ".is("] {
             for (at, _) in text.match_indices(call) {
                 // `..of(` is not a call of a method, nor `square_of(` one of `of`.
                 let before = text[..at].chars().next_back().unwrap_or(' ');
@@ -111,7 +113,10 @@ fn what_the_engine_calls_by_name_exists() {
                 let Some(args) = args.split(['[', ';', '{', '|']).next() else { continue };
                 let Some(name) = args.split('"').nth(1) else { continue };
                 let is_name = name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(char::is_alphanumeric);
-                if is_name && args.matches('"').count() % 2 == 0 && !known.contains(name) {
+                // The menus are tables of Lua's, the cheats come from the
+                // game's files, and one is a room.
+                let known_to_be = ["addSubMenu", "removeLastOption", "playerAllowed", "getCheatTypes", "kitchen"].contains(&name);
+                if is_name && !known_to_be && args.matches('"').count() % 2 == 0 && !known.contains(name) {
                     missing.push(format!("{}: {name}", file.strip_prefix(&src).unwrap().display()));
                 }
             }

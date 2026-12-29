@@ -94,7 +94,7 @@ struct SpriteRegistry {
 }
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
-enum SpriteKey { Tile(SpriteIdx), Native(usize) }
+enum SpriteKey { Tile(SpriteIdx), Native(usize), Blank(i32) }
 
 struct SpriteObj {
     owner: Option<Rc<SpriteRegistry>>,
@@ -114,7 +114,9 @@ impl SpriteObj {
                 let mut sprite = slot.try_borrow_mut().map_err(|_| LuaError::runtime("IsoSprite is in use"))?;
                 f(tables, alias, &mut sprite.data)
             }
-            _ => Err(LuaError::runtime("IsoSprite is unavailable")),
+            // A dropped item's own sprite: one just made, with nothing on it.
+            ObjectSprite::ArchiveUnmanaged(_) => f(tables, alias, &mut IsoSprite::new(tables)),
+            ObjectSprite::None => Err(LuaError::runtime("IsoSprite is unavailable")),
         }
     }
 }
@@ -172,7 +174,6 @@ pub(crate) fn sprite_value(idx: Option<SpriteIdx>, props: bool) -> Value {
 pub(crate) fn object_sprite_value(body: &ObjectSprite, props: bool) -> LuaResult<Value> {
     match body {
         ObjectSprite::None => Ok(Value::Nil),
-        ObjectSprite::ArchiveUnmanaged(_) => Err(LuaError::runtime("sprite has no runtime body")),
         body => Ok(sprite_handle(SPRITES.with_borrow(Clone::clone), body.retained(), props)),
     }
 }
@@ -194,7 +195,8 @@ fn sprite_handle(owner: Option<Rc<SpriteRegistry>>, body: ObjectSprite, props: b
     let key = (match &body {
         ObjectSprite::Tile(idx) => SpriteKey::Tile(*idx),
         ObjectSprite::Native(slot) => SpriteKey::Native(Rc::as_ptr(slot) as usize),
-        _ => return Value::Nil,
+        ObjectSprite::ArchiveUnmanaged(id) => SpriteKey::Blank(*id),
+        ObjectSprite::None => return Value::Nil,
     }, props);
     let Some(registry) = &owner else {
         return Value::Object(Rc::new(SpriteObj { owner, body, props }));
@@ -512,5 +514,27 @@ mod tests {
         assert!(!r[0].truthy() && r[1].truthy() && !r[4].truthy(), "{shown:?}");
         assert_eq!(pz_kahlua::exec::java_value_of(&r[2]), "Grave");
         assert_eq!(pz_kahlua::exec::java_value_of(&r[3]), "Grave");
+    }
+
+    /// The menus go over what lies on a square and ask each thing for its
+    /// sprite: a dropped item has one with nothing on it.
+    #[test]
+    fn the_sprite_of_a_dropped_item_is_a_blank_one() {
+        let previous = manager().ok();
+        install_sprite_manager(Some(Rc::new(RefCell::new(IsoSpriteManager::new(pz_world::sprite::test_tables())))));
+        let mut t = Thread::new(TableRef::new());
+        pz_kahlua::stdlib::install(&mut t, None).unwrap();
+        register(&mut t);
+        let sprite = object_sprite_value(&ObjectSprite::ArchiveUnmanaged(20_000_000), false).unwrap();
+        t.globals().set_str("dropped", sprite);
+        let f = pz_kahlua::stdlib::load_string(
+            "return dropped ~= nil, dropped:getName() == nil, dropped:getProperties():get('CustomName') == nil",
+            Some("dropped item"),
+            t.globals().clone(),
+        )
+        .unwrap();
+        let values = t.call(&f, &[]).unwrap();
+        assert!(values.len() == 3 && values.iter().all(|v| matches!(v, Value::Bool(true))), "{values:?}");
+        install_sprite_manager(previous);
     }
 }

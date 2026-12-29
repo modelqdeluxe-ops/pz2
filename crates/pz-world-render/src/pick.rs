@@ -17,7 +17,6 @@ use pz_world::{IsoGridSquare, IsoObject, ObjectKind, SquareRef};
 
 use crate::render_world::{RenderWorld, WorldView};
 use crate::{HostResult, RuntimeHostError};
-use pz_world::sprite::runtime::ObjectSprite;
 
 /// The `IsoObject` subclass facts the picker's filters and score test.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -225,15 +224,6 @@ impl WorldPick<'_> {
     fn object(&self, sq: &IsoGridSquare, index: usize, o: &IsoObject) -> HostResult<ObjectPick> {
         let class = self.class(sq, o)?;
         let sprite = self.sprite_flags(o)?;
-        if matches!(
-            o.sprite,
-            ObjectSprite::Native(_) | ObjectSprite::ArchiveUnmanaged(_)
-        ) {
-            return Err(RuntimeHostError::Unsupported {
-                operation: "native sprite picking/mask host",
-                kind: None,
-            });
-        }
         let square = [sq.x, sq.y, sq.z];
         let ro = self
             .render
@@ -242,7 +232,9 @@ impl WorldPick<'_> {
             .and_then(|rs| rs.objects.get(index))
             .filter(|ro| ro.id == o.id);
         let (offset_x, offset_y) = ro.map_or((64.0, 192.0), |ro| (ro.offset_x, ro.offset_y));
-        // isMaskClicked: the overlay sprite, then the sprite.
+        // isMaskClicked: the overlay sprite, then the sprite, as they were
+        // drawn. A dropped item has no picture of its own there: it is found
+        // through its square.
         let mask = ro.filter(|_| o.sprite.is_some()).map(|ro| {
             let main = ro.sprite.as_ref().and_then(|s| s.texture.clone());
             let overlay = ro.overlay.as_ref().and_then(|o| o.sprite.texture.clone());

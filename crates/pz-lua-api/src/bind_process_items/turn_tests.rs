@@ -214,3 +214,20 @@ fn the_lamp_of_a_gun_runs_down() {
         assert_eq!((uses(&gun), gun.borrow().activated), (left, on), "minute {minute}");
     }
 }
+
+#[test]
+fn a_long_list_shared_out_takes_the_same_time() {
+    let (_w, mut t) = World::new();
+    let shelf = cupboard(&mut t, 0.0);
+    let cloths: Vec<ItemRef> = (0..LONG as i32 + 16).map(|_| add_item_type(&mut t, &shelf, "Base.WetCloth").unwrap().unwrap()).collect();
+    let left = |c: &ItemRef| c.borrow().wet_cooldown;
+    let before: Vec<f32> = cloths.iter().map(left).collect();
+    for _ in 0..SHARE * 2 {
+        pass(&mut t, 0.8);
+    }
+    for (cloth, before) in cloths.iter().zip(before) {
+        let gone = before - left(cloth);
+        // Sixteen passes: two turns of its share, the first perhaps short.
+        assert!(gone > 0.8 * SHARE as f32 && gone <= 0.8 * 2.0 * SHARE as f32 + 1.0e-3, "{gone}");
+    }
+}

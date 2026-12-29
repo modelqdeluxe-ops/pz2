@@ -324,9 +324,19 @@ fn characters(t: &mut Thread) {
         });
     }
     b.method("Dressup", |c| {
-        let (this, desc) = (c.arg(0), c.arg(1));
-        call_or(c.thread, &this, "InitSpriteParts", &[desc], Value::Nil)?;
+        let Some(chr) = crate::bind_character_sim::chr_from_value(&c.arg(0)) else { return Ok(0) };
+        let desc = crate::bind_characters::desc_arg(c, 1)?;
+        let scripts = crate::bind_registry::shared_script_manager();
+        crate::character_dressup::dressup(c.thread, &scripts, &chr, &desc).map_err(|e| LuaError::runtime(format!("Dressup: {e:?}")))?;
         Ok(0)
+    });
+    b.method("isCanShout", |c| {
+        let this = c.arg(0);
+        let v = match call_or(c.thread, &this, "getModData", &[], Value::Nil)? {
+            Value::Table(data) => data.get_str("canShout"),
+            _ => Value::Nil,
+        };
+        Ok(c.push(v.is_nil() || v.truthy()))
     });
     b.method("setCanShout", |c| {
         let this = c.arg(0);

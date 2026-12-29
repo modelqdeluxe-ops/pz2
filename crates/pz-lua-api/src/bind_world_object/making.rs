@@ -519,6 +519,44 @@ fn floor(t: &mut Thread) {
         let item = with(c, |w| w.item.item_ref())?.flatten();
         Ok(c.push(item.map_or(Value::Nil, |i| crate::bind_items::item_value(&i))))
     });
+    // `getScreenPosX(player)` and `getScreenPosY(player)`: where on the
+    // screen it lies, a quarter of its picture above the ground.
+    fn on_screen(c: &NativeCall<'_>) -> LuaResult<(f64, f64)> {
+        let (off, item) = with(c, |w| ([w.xoff, w.yoff, w.zoff], w.item.item_ref()))?.unwrap_or(([0.0; 3], None));
+        let square = match object_from_value(&c.arg(0)) {
+            Some(o) => crate::bind_world::square_coords(&object_square(o)?),
+            None => None,
+        };
+        let (x, y, z) = square.unwrap_or((0, 0, 0));
+        let height = item.map_or(0.0, |item| {
+            let picture = pz_inventory::item_texture::get_tex_ref(&item).ok().flatten();
+            let height = picture.and_then(|t| t.0.try_borrow().ok().map(|t| t.height_orig)).unwrap_or(0);
+            let script = pz_inventory::item_texture::get_script_item_ref(&item).ok().flatten();
+            let scale = script.and_then(|s| pz_inventory::item_texture::script_scale_world_icon(&s).ok()).unwrap_or(1.0);
+            height as f32 * scale / 4.0
+        });
+        let player = num_arg(c, 1) as usize;
+        let at = crate::hud::screen_iso::item_on_screen(player, [x as f32 + off[0], y as f32 + off[1], z as f32 + off[2]], height);
+        Ok((f64::from(at.0), f64::from(at.1)))
+    }
+    b.method("getScreenPosX", |c| {
+        let v = on_screen(c)?.0;
+        Ok(c.push(Value::Num(v)))
+    });
+    b.method("getScreenPosY", |c| {
+        let v = on_screen(c)?.1;
+        Ok(c.push(Value::Num(v)))
+    });
+    b.method("isIgnoreRemoveSandbox", |c| {
+        let v = with(c, |w| w.ignore_remove_sandbox)?.unwrap_or(false);
+        Ok(c.push(v))
+    });
+    b.method("getCustomMenuOption", |c| {
+        let this = c.arg(0);
+        let item = call_or(c.thread, &this, "getItem", &[], Value::Nil)?;
+        let v = if item.is_nil() { Value::Nil } else { call_or(c.thread, &item, "getCustomMenuOption", &[], Value::Nil)? };
+        Ok(c.push(v))
+    });
     b.method("setExtendedPlacement", |c| {
         let v = bool_arg(c, 1);
         with(c, |w| w.extended_placement = v)?;

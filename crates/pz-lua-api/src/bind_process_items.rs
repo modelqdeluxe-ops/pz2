@@ -147,7 +147,15 @@ thread_local! {
     static ADDED: RefCell<Vec<ItemRef>> = const { RefCell::new(Vec::new()) };
     /// The minute of the last pass.
     static MINUTE: std::cell::Cell<i32> = const { std::cell::Cell::new(-1) };
+    /// The pass, and the time each share of the list has waited for its own.
+    static SHARES: std::cell::Cell<(usize, [f32; SHARE])> = const { std::cell::Cell::new((0, [0.0; SHARE])) };
 }
+
+/// In how many passes a long list is gone over: what cools, dries or burns
+/// down takes the time of all of them at once. Food keeps its own count.
+const SHARE: usize = 8;
+/// A list shorter than this is gone over whole.
+const LONG: usize = 48;
 
 /// `addToProcessItems()` of an item that has just been put somewhere: it is
 /// taken up, with what it has inside, at the start of the next pass.
@@ -186,9 +194,19 @@ pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<Str
     let mut turn = turn::Turn::new(multiplier.max(0.0), MINUTE.with(|m| m.replace(minute)) != minute);
     let mut errors = Vec::new();
     let size = queues.items.borrow().len();
+    let (pass, mut waited) = SHARES.get();
+    waited.iter_mut().for_each(|w| *w += turn.by);
+    let (now, whole) = (turn.by, size < LONG);
     for index in 0..size {
         let entry = queues.items.borrow().get(index).cloned().flatten();
         let Some(item) = entry else { continue };
+        let Ok((share, food)) = item.try_borrow().map(|i| (i.id.rem_euclid(SHARE as i32) as usize, i.template.class == pz_inventory::ItemClass::Food)) else {
+            continue;
+        };
+        if !food && !whole && share != pass % SHARE {
+            continue;
+        }
+        turn.by = if food { now } else { waited[share] };
         match turn.update(thread, &item) {
             Ok(turn::Then::Stays) => (),
             Ok(turn::Then::Done) => queues.queue_remove(Some(item)),
@@ -200,6 +218,13 @@ pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<Str
             }
         }
     }
+    turn.by = now;
+    for (share, w) in waited.iter_mut().enumerate() {
+        if whole || share == pass % SHARE {
+            *w = 0.0;
+        }
+    }
+    SHARES.set((pass.wrapping_add(1), waited));
     for n in 0..4 {
         let Some(player) = crate::bind_players::player(n) else { continue };
         let me = crate::bind_character_sim::character_value(&player);

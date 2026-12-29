@@ -98,7 +98,6 @@ pub fn lands(t: &mut Thread, at: Pos, to: [f32; 3], shell: bool) -> LuaResult<()
         sound_there(at, "SmashWindow");
         let lamp = crate::bind_world_object::object_value(&lamp)?;
         call_or(t, &lamp, "setBulbItemRaw", &[Value::Nil], Value::Nil)?;
-        call_or(t, &lamp, "syncCustomizedSettings", &[Value::Nil], Value::Nil)?;
     }
     match nearest {
         Some((_, thing, made_of)) => {

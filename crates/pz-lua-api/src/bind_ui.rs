@@ -1447,7 +1447,7 @@ mod tests {
     }
 
     #[test]
-    fn tooltip_host_fault_stops_manager_tail_and_lua_caller_after_completed_update_prefix() {
+    fn tooltip_host_fault_is_told_once_the_update_is_done() {
         let mut t = setup();
         run(
             &mut t,
@@ -1493,10 +1493,7 @@ mod tests {
         with_ui(|m| {
             assert_eq!(m.fade_in_time, 2);
             assert_eq!((m.last_mouse_x, m.last_mouse_y), (123, 234));
-            assert!(
-                m.updating,
-                "native error bypasses the final updating=false write"
-            );
+            assert!(!m.updating, "the rest of the update is done all the same");
             m.update_tooltip_hook = None;
         });
         UIManager::update(&mut t).unwrap();

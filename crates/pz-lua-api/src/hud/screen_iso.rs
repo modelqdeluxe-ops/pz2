@@ -46,6 +46,17 @@ pub fn iso_to_screen(player: usize, x: f32, y: f32, z: f32) -> (f32, f32) {
     (l + (sx - ox) / zoom, t + (sy - oy) / zoom)
 }
 
+/// `IsoWorldInventoryObject.getScreenPosX/Y(player)`: `height` world pixels
+/// above where it lies, within the player's own screen.
+pub(crate) fn item_on_screen(player: usize, [x, y, z]: [f32; 3], height: f32) -> (f32, f32) {
+    let player = player.min(3);
+    let (zoom, (ox, oy)) = with_host(|h| (h.camera.zoom(player), h.camera.camera_offset(player)));
+    let ts = tile_scale();
+    let sx = (x - y) * (32.0 * ts);
+    let sy = (x + y) * (16.0 * ts) - z * (96.0 * ts);
+    ((sx - ox) / zoom, (sy - oy - height) / zoom)
+}
+
 fn args(c: &pz_kahlua::NativeCall<'_>) -> (usize, f32, f32, f32) {
     (player_arg(c), num_arg(c, 1) as f32, num_arg(c, 2) as f32, num_arg(c, 3) as f32)
 }

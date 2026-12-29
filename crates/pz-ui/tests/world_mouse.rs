@@ -14,6 +14,7 @@ struct World {
     /// `getObjectIndex()` of every object.
     index: Cell<i32>,
     cell: Cell<bool>,
+    faulty: Cell<bool>,
     player: Cell<Option<(bool, bool)>>,
     paused: Cell<bool>,
     calls: RefCell<Vec<String>>,
@@ -41,6 +42,9 @@ impl WorldMouse for World {
     }
     fn context_pick(&self, _: &mut Thread, mx: i32, my: i32) -> pz_kahlua::LuaResult<Option<PickedObject>> {
         self.call(format!("pick {mx} {my}"));
+        if self.faulty.get() {
+            return Err(pz_kahlua::LuaError::runtime("object picker"));
+        }
         Ok(self.pick.borrow().clone())
     }
     fn object_index(&self, _: &Value) -> i32 {
@@ -144,6 +148,18 @@ fn picks_under_the_mouse_each_frame_and_reports_the_move() {
     *s.world.pick.borrow_mut() = None;
     frame(&mut s, false);
     assert!(with_ui(|m| m.picked.is_none()));
+}
+
+/// The windows and their clicks do not wait for what is under the mouse.
+#[test]
+fn a_fault_under_the_mouse_leaves_the_rest_of_the_update() {
+    let mut s = setup();
+    s.world.faulty.set(true);
+    with_ui(|m| (m.last_mouse_x, m.last_mouse_y) = (-1, -1));
+    assert!(UIManager::update(&mut s.t).is_err(), "it is told");
+    let at = with_ui(|m| ((m.last_mouse_x, m.last_mouse_y) == (m.mouse.x, m.mouse.y), m.updating, m.picked.is_some()));
+    assert_eq!(at, (true, false, false));
+    assert!(names(&s).iter().any(|n| n.starts_with("OnMouseMove(")));
 }
 
 #[test]

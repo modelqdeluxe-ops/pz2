@@ -308,13 +308,10 @@ fn live_seam_floor_and_picking_read_faults_are_not_false_absence() {
         Err(RuntimeHostError::Borrowed("actual object sprite"))
     ));
     drop(held);
-    assert!(matches!(
-        pick.objects(0, 1, 0),
-        Err(RuntimeHostError::Unsupported {
-            operation: "native sprite picking/mask host",
-            ..
-        })
-    ));
+    // A sprite made while playing is picked like any other: refusing it left
+    // the whole interface without its frame, menus and clicks included.
+    let picked = pick.objects(0, 1, 0).unwrap().unwrap();
+    assert!(picked.iter().any(|o| o.sprite.is_some()));
     assert!(pick.objects(7, 7, 0).unwrap().is_none());
 }
 

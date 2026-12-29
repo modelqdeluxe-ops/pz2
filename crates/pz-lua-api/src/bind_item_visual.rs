@@ -566,7 +566,8 @@ fn register_item_visual(thread: &mut Thread) {
         });
     }
     type Set = fn(&mut ItemVisual, usize, usize);
-    let patches: [(&str, Set); 3] = [
+    let patches: [(&str, Set); 4] = [
+        ("setHole", ItemVisual::set_hole),
         ("setBasicPatch", ItemVisual::set_basic_patch),
         ("setDenimPatch", ItemVisual::set_denim_patch),
         ("setLeatherPatch", ItemVisual::set_leather_patch),

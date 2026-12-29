@@ -573,9 +573,15 @@ impl UIManager {
         // With a player, an unconsumed move picks the object under the
         // mouse and triggers OnMouseMove (every frame, as the original).
         // TODO(world): `getTileFromMouse` into `pickedTile`.
+        // A fault looking for it is told once the interface has had its
+        // frame: the windows and their clicks do not depend on it.
+        let mut fault = None;
         if !consumed_move {
             if let Some(host) = with_ui(|m| m.world_mouse.clone()).filter(|h| h.has_player0()) {
-                let picked = host.context_pick(t, mx, my)?;
+                let picked = host.context_pick(t, mx, my).unwrap_or_else(|error| {
+                    fault = Some(error);
+                    None
+                });
                 let world = with_ui(|m| {
                     m.picked = picked;
                     (m.mouse.world_x, m.mouse.world_y)
@@ -591,11 +597,13 @@ impl UIManager {
         Self::update_ui_elements(t);
         // updateTooltip (the shared tooltip over picked objects).
         if let Some(h) = with_ui(|m| m.update_tooltip_hook.clone()) {
-            h(t, mx, my)?;
+            if let Err(error) = h(t, mx, my) {
+                fault.get_or_insert(error);
+            }
         }
         // TODO(world): handleZoomKeys, IsoCamera last offsets.
         with_ui(|m| m.updating = false);
-        Ok(())
+        fault.map_or(Ok(()), Err)
     }
 
     /// The z-order pass of `update()`: always-on-top and `bringToTop`ped

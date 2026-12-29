@@ -615,8 +615,10 @@ impl InventoryItem {
         self.weapon().is_some_and(|w| w.contains_clip)
     }
 
-    /// Port of `HandWeapon.setContainsClip(boolean)`.
+    /// Port of `HandWeapon.setContainsClip(boolean)`: only what is loaded
+    /// with a magazine has one in.
     pub fn set_contains_clip(&mut self, contains: bool) {
+        let contains = contains && self.template.magazine_type.is_some();
         if let Some(w) = self.weapon_data_mut() {
             w.contains_clip = contains;
         }

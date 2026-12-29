@@ -201,10 +201,6 @@ fn world_items_near(cx: &mut Cx<'_>, squares: &TableRef, seen: &TableRef, player
 /// `handleInteraction(x, y, test, context, worldobjects, player, inventory)`:
 /// the device options of the radios lying near the click.
 pub(super) fn handle_interaction(cx: &mut Cx<'_>, m: &Menu<'_>, x: i32, y: i32, test: bool, worldobjects: &TableRef, player_obj: &Value) -> LuaResult<bool> {
-    let core = cx.global("getCore", &[])?;
-    if cx.call(&core, "getGameMode", &[])?.as_str() == Some("LastStand") {
-        return Ok(false);
-    }
     if test {
         return Ok(true);
     }
@@ -260,10 +256,6 @@ pub(super) fn handle_grab_world_item(cx: &mut Cx<'_>, m: &Menu<'_>, x: i32, y: i
     if !cx.call(player_obj, "getVehicle", &[])?.is_nil() {
         return Ok(false);
     }
-    let core = cx.global("getCore", &[])?;
-    if cx.call(&core, "getGameMode", &[])?.as_str() == Some("LastStand") {
-        return Ok(false);
-    }
     if test {
         return Ok(true);
     }
@@ -288,7 +280,7 @@ pub(super) fn handle_grab_world_item(cx: &mut Cx<'_>, m: &Menu<'_>, x: i32, y: i
     if items.is_empty() && !grab_body {
         return Ok(false);
     }
-    m.grab(cx, &items, grab_body)?;
+    m.grab(cx, &items)?;
     Ok(false)
 }
 

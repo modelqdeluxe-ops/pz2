@@ -12,13 +12,14 @@ use pz_fs::GameFs;
 use pz_inventory::shared::ItemRef;
 use pz_inventory::ItemComponents;
 use pz_iso_render::item_atlas::{
-    item_sprite_draw, item_world_draw, ItemPlacement, WorldItemAtlas,
+    item_sprite_draw, item_world_draw, ItemPlacement, ItemTexture, WorldItemAtlas,
 };
 use pz_iso_render::Camera;
 use pz_render::combiner::Combiner;
 use pz_render::{flags, DrawCmd, Texture, TextureManager};
 
 use super::WorldModels;
+use std::collections::HashMap;
 
 /// The first `WorldItemAtlas` texture id: disjoint from `DeadBodyAtlas`
 /// (`0x7FFF_FFF0_0000_0000`) and any world chunk texture id.
@@ -29,13 +30,32 @@ const ITEM_ATLAS_FIRST_ID: u64 = 0x7FFF_FFE0_0000_0000;
 pub(super) struct WorldItems {
     atlas: WorldItemAtlas,
     pending_jobs: Vec<DrawCmd>,
+    /// The picture each item lying about showed the last time it was worked
+    /// out, by where its body is.
+    looks: HashMap<usize, Look>,
+    frame: u32,
 }
+
+/// An item's picture: an item on the ground hardly ever changes, and finding
+/// out which one it shows is most of the work of drawing it.
+struct Look {
+    key: String,
+    /// What it is asked with: its number, how it is turned and the zoom.
+    of: (i32, [f32; 3], bool),
+    /// The frame it is worked out again: food rots, a pot fills.
+    until: u32,
+}
+
+/// How many frames a [`Look`] holds.
+const LOOK_FRAMES: u32 = 20;
 
 impl Default for WorldItems {
     fn default() -> Self {
         Self {
             atlas: WorldItemAtlas::new(ITEM_ATLAS_FIRST_ID),
             pending_jobs: Vec::new(),
+            looks: HashMap::new(),
+            frame: 0,
         }
     }
 }
@@ -69,12 +89,25 @@ impl WorldItems {
     /// so they execute before `FrameObjects.items` samples those atlas entries.
     pub(super) fn take_jobs(&mut self, out: &mut Vec<DrawCmd>) {
         out.append(&mut self.pending_jobs);
+        self.frame = self.frame.wrapping_add(1);
+        let frame = self.frame;
+        if frame % 512 == 0 {
+            self.looks.retain(|_, l| l.until > frame);
+        }
+    }
+
+    /// The picture of `item`, when it was worked out a moment ago and is
+    /// drawn already.
+    fn known(&self, at: usize, of: (i32, [f32; 3], bool)) -> Option<&ItemTexture> {
+        let look = self.looks.get(&at).filter(|l| l.of == of && l.until > self.frame)?;
+        self.atlas.textures.get(&look.key).filter(|t| t.ready)
     }
 
     /// Resets the atlas on world unload.
     pub(super) fn clear(&mut self) {
         self.atlas = WorldItemAtlas::new(ITEM_ATLAS_FIRST_ID);
         self.pending_jobs.clear();
+        self.looks.clear();
     }
 }
 
@@ -112,6 +145,14 @@ impl WorldModels {
         cam: &Camera,
         max_zoom_is_one: bool,
     ) -> Result<Vec<DrawCmd>, String> {
+        let slot = std::rc::Rc::as_ptr(item_ref) as *const () as usize;
+        let of = {
+            let i = item_ref.try_borrow().map_err(|_| "world inventory item is already borrowed")?;
+            (i.id, [i.world_x_rotation, i.world_y_rotation, i.world_z_rotation], max_zoom_is_one)
+        };
+        if let Some(tex) = self.world_items.known(slot, of) {
+            return Ok(item_world_draw(tex, cam, at));
+        }
         // `Item.isWorldRender()`.
         let script = pz_inventory::item_texture::get_script_item_ref(item_ref).ok().flatten();
         if script.is_some_and(|s| s.0.try_borrow().is_ok_and(|s| !s.world_render)) {
@@ -152,7 +193,11 @@ impl WorldModels {
             let key = self.world_items.atlas.item_texture(&params);
             if let Some(tex) = self.world_items.atlas.textures.get(&key) {
                 if tex.ready {
-                    return Ok(item_world_draw(tex, cam, at));
+                    let draws = item_world_draw(tex, cam, at);
+                    // Not all of them in the same frame.
+                    let until = self.world_items.frame + LOOK_FRAMES + of.0.rem_euclid(8) as u32;
+                    self.world_items.looks.insert(slot, Look { key, of, until });
+                    return Ok(draws);
                 }
                 if !tex.too_big {
                     // Atlas render job will execute on the next `WorldModels::prepare`.
