@@ -6160,7 +6160,9 @@ mod quit_save_tests {
 
 /// Apply `Meta.dealWithSquareSeen` / `Meta.update` to a batch of newly seen
 /// tile coordinates: mark their `RoomDef` explored, mark their `BuildingDef`
-/// seen and visited, and stamp `hour_last_seen` on overlapping meta zones.
+/// seen and visited, and stamp `hour_last_seen` on the zone of the square: on
+/// that one alone, or a farm or a story there would count as visited before
+/// it was ever filled.
 pub(crate) fn deal_with_squares_seen(
     meta: &mut pz_world::IsoMetaGrid,
     cell: Option<&pz_world::IsoCell>,
@@ -6191,7 +6193,7 @@ pub(crate) fn deal_with_squares_seen(
                 b.has_been_visited = true;
             }
         }
-        for zid in meta.get_zones_at(x, y, z) {
+        if let Some(zid) = meta.get_zone_at(x, y, z) {
             meta.zone_mut(zid).hour_last_seen = world_age_hours;
         }
     }
@@ -6224,6 +6226,7 @@ mod meta_seen_tests {
             .add_building(0, 0, building, vec![room], Vec::new())
             .expect("building added");
 
+        let farm = meta.register_zone("cow", "Ranch", 12, 12, 0, 10, 10);
         let zid = meta.register_zone("Town", "TownZone", 10, 10, 0, 20, 20);
         assert_eq!(meta.zone(zid).hour_last_seen, 0);
 
@@ -6234,6 +6237,7 @@ mod meta_seen_tests {
         assert!(bdef.seen);
         assert!(bdef.has_been_visited);
         assert_eq!(meta.zone(zid).hour_last_seen, 42);
+        assert_eq!(meta.zone(farm).hour_last_seen, 0, "nobody has filled the farm yet");
     }
 }
 

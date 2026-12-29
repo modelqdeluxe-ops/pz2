@@ -111,7 +111,7 @@ pub(super) fn fill(t: &mut Thread, chunk: (i32, i32)) -> LuaResult<()> {
         }) else {
             continue;
         };
-        if there(at) && there((at.0 + w, at.1 + h, at.2)) {
+        if there(at) && there((at.0 + w - 1, at.1 + h - 1, at.2)) {
             settle(t, id, &name, at, w, h)?;
         }
     }
