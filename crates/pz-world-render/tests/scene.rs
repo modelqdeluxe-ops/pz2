@@ -289,6 +289,28 @@ impl RenderSettingsSource for Night {
     }
 }
 
+/// Whoever stands still sees the night come and go: a new light in the sky
+/// is a new sun for every square.
+#[test]
+fn it_gets_dark_without_a_step() {
+    let (cell, m, meta) = scene();
+    let view = WorldView {
+        cell: &cell,
+        meta: &meta,
+        sprites: &m,
+    };
+    let (mut world, mut lighting) = build(&view);
+    let mut light = |lighting: &mut WorldLighting, settings: &mut dyn RenderSettingsSource| {
+        run(&view, lighting, settings, 12, IsoDirection::E);
+        lighting.apply(0, &mut world);
+        world.squares[&(16, 15, 0)].light_level
+    };
+    let noon = light(&mut lighting, &mut NoonSettings::default());
+    let night = light(&mut lighting, &mut Night);
+    assert!(noon > 0.9 && night < 0.1, "noon {noon} night {night}");
+    assert_eq!(light(&mut lighting, &mut NoonSettings::default()), noon);
+}
+
 #[test]
 fn lamp_lights_its_surroundings_at_night() {
     let (mut cell, m, meta) = scene();

@@ -543,6 +543,9 @@ Lo que falló en la 19, y qué era:
 - **OpenGL 4.0, otra vez** (Intel HD 2500 y 4000): agujeros por todo el mundo y personas invisibles donde el controlador
   trae sombreadores de cómputo como extensión (`third_party/wgpu-hal`). Las 101 pruebas de dibujo que hay sin DLSS pasan
   por ese camino en Linux; falta verlo en una Intel de verdad.
+- **No se hacía de noche** si no pasaba nada más (una lámpara, una puerta, un trozo de mapa nuevo): la luz del cielo
+  cambiaba, pero nadie mandaba recalcular la del suelo. Ahora cada cambio del cielo lo pide, como en el original
+  (`pz-world-render/src/lighting.rs`). Anochecer cuesta lo mismo que antes: 4,3 ms de media y 10 el fotograma más largo.
 - **El sonido salía roto.** Los sonidos de cuatro y seis canales se leían como si fueran de dos, y la suma de muchos pasaba
   del máximo y se recortaba. Ahora se pliegan bien a dos y un limitador que mira 5 ms por delante la contiene.
 - **Velocidades.** El personaje y los zombis andan, corren y esprintan lo mismo que en el juego original, también los

@@ -444,6 +444,10 @@ pub struct WorldLighting {
     grids: [Option<(i32, i32, i32)>; 4],
     /// `Core.dirtyGlobalLightsCount`.
     pub dirty_global_lights: i32,
+    /// `GameTime.lastSkyLight`.
+    last_sky_light: i32,
+    /// `LightingJNI.wasElecShut` and `wasNight`.
+    was: (bool, bool),
     /// `PerformanceSettings.getLockFPS()`.
     pub lock_fps: i32,
     /// `IsoGridSquare.recalcLightTime` (only stored: build 42 reads it
@@ -495,6 +499,8 @@ impl WorldLighting {
             chunk_maps: [None; 4],
             grids: [None; 4],
             dirty_global_lights: 0,
+            last_sky_light: 0,
+            was: (false, false),
             lock_fps: 60,
             recalc_light_time: 0.0,
             update_counters: [0; 4],
@@ -1337,6 +1343,10 @@ impl WorldLighting {
     ) -> Result<LightingFrame, LightingError> {
         let pi = p.index;
         let grid = (p.chunk_x_min, p.chunk_y_min, p.chunk_grid_width);
+        let now = (!hooks.hydro_power_off(), settings.night() < 0.5);
+        if std::mem::replace(&mut self.was, now) != now {
+            self.mark_lights_dirty();
+        }
         self.set_chunk_map(pi, Some(grid));
         self.move_grid(session, pi, grid)?;
         let lamps = self.lamp_list(settings, hooks);
@@ -1374,6 +1384,12 @@ impl WorldLighting {
         let cone = self.cone.calculate(&ci);
         let render = settings.player_settings(pi);
         note_ambient(pi, render.ambient);
+        // `GameTime.getSkyLightLevel`: a new light in the sky is a new sun
+        // for every square. Without this it never got dark.
+        let sky_light_level = render.sky_light_level();
+        if std::mem::replace(&mut self.last_sky_light, sky_light_level) != sky_light_level {
+            self.dirty_global_lights += 1;
+        }
         let mut infos = Vec::new();
         for cy in p.chunk_y_min..p.chunk_y_min + p.chunk_grid_width {
             for cx in p.chunk_x_min..p.chunk_x_min + p.chunk_grid_width {
@@ -1407,7 +1423,7 @@ impl WorldLighting {
         let params = FrameParams {
             view_dist_max: settings.view_dist_max(),
             light_source_update: self.light_source_update,
-            sky_light_level: render.sky_light_level(),
+            sky_light_level,
         };
         let res = update_player(session, &self.squares, &frame, &params)?;
         self.cache_cleared[pi as usize & 3] = false;
