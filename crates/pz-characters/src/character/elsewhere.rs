@@ -98,11 +98,13 @@ pub struct Puppet {
     pub new: bool,
     /// Its state here is not that of `to` yet.
     changed: bool,
+    /// The player here it has noticed since that was last told.
+    pub noticed: Option<i32>,
 }
 
 impl Puppet {
     pub fn new(number: u16, is: Whereabouts) -> Self {
-        Puppet { number, turn: 0, from: is.at, to: is, since: 0.0, span: 0.1, after: None, tracks: Vec::new(), new: false, changed: true }
+        Puppet { number, turn: 0, from: is.at, to: is, since: 0.0, span: 0.1, after: None, tracks: Vec::new(), new: false, changed: true, noticed: None }
     }
 
     /// News of it. `after` is who [`Whereabouts::after`] is here.
@@ -216,6 +218,7 @@ impl<I: 'static> GameCharacter<I> {
         self.path.current_square = Some((x.floor() as i32, y.floor() as i32, z.floor() as i32));
         self.path.collidable = true;
         self.zombie.fake_dead = is.fake_dead;
+        self.vars.time_since_seen_flesh += seconds * 48.0;
         self.zombie.speed_type = if is.runs { 1 } else { self.zombie.speed_type.max(2) };
         self.zombie.sound_state = VOICES[usize::from(is.voice).min(VOICES.len() - 1)];
         self.health = if is.dead { 0.0 } else { self.health.max(0.1) };

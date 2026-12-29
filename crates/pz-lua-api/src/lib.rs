@@ -177,6 +177,7 @@ pub mod lua_manager;
 pub mod player_db;
 pub mod savefile;
 pub mod session_reset;
+pub mod shared_world;
 pub mod world_save;
 pub mod world_mannequins;
 pub mod character_dressup;

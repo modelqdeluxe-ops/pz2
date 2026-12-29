@@ -42,6 +42,18 @@ pub(crate) fn everyone() -> [Option<LuaGameCharacterRef>; bind_players::MAX_PLAY
     std::array::from_fn(|i| bind_players::player(i).or_else(|| bind_players::other(i)))
 }
 
+fn places(who: impl Iterator<Item = LuaGameCharacterRef>) -> Vec<[f32; 3]> {
+    who.filter_map(|p| p.try_borrow().ok().map(|p| [p.vars.x, p.vars.y, p.vars.z])).collect()
+}
+
+pub(super) fn where_we_are() -> Vec<[f32; 3]> {
+    places(crate::world_update::local_players().into_iter().flatten())
+}
+
+pub(super) fn where_all_are() -> Vec<[f32; 3]> {
+    places(everyone().into_iter().flatten())
+}
+
 /// The noises this copy's players have made for the zombies, which live in
 /// another.
 pub(super) fn own_noises() -> Vec<Loud> {

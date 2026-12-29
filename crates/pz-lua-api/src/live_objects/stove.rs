@@ -68,7 +68,7 @@ pub(super) fn update(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> Lua
     }
     // One in 400 frames, sixty a second.
     let chance = multiplier() / 0.8 / 400.0;
-    if on && live(object, |l| l.stove.metal) && pz_core::random::next_float(0.0, 1.0) < chance {
+    if on && !crate::shared_world::is_guest() && live(object, |l| l.stove.metal) && pz_core::random::next_float(0.0, 1.0) < chance {
         look(object, |s| s.seconds_timer = -1)?;
         toggle(t, this, object)?;
         look(object, |s| s.broken = true)?;

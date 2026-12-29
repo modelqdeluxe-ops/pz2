@@ -8,11 +8,14 @@
 pub mod guest;
 pub mod horde;
 pub mod host;
+mod marks;
 pub mod messages;
 pub mod people;
+pub mod sky;
+pub mod squares;
 pub mod wire;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::time::Duration;
 
 /// The port of a game when nobody says another: the original's.
@@ -39,8 +42,6 @@ enum Role {
 thread_local! {
     static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
     static ROLE: RefCell<Option<Role>> = const { RefCell::new(None) };
-    /// Of [`ROLE`], which is away while it works.
-    static GUEST: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_plan(plan: Option<Plan>) {
@@ -53,7 +54,8 @@ pub fn plan() -> Option<Plan> {
 
 /// Whether the world is somebody else's.
 pub fn is_guest() -> bool {
-    GUEST.with(Cell::get)
+    // Of `ROLE`, which is away while it works.
+    pz_lua_api::shared_world::is_guest()
 }
 
 /// Whether there is, or may be, somebody else in the game: it does not stop
@@ -66,6 +68,14 @@ pub fn is_shared() -> bool {
             None => false,
         })
     })
+}
+
+/// What crosses, told in the log when `PZ_NET_TRACE` asks for it.
+pub(super) fn trace(what: impl FnOnce() -> String) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("PZ_NET_TRACE").is_some()) {
+        eprintln!("RED {}", what());
+    }
 }
 
 /// Whether this copy hosts and there is somebody else in its world.
@@ -88,13 +98,14 @@ pub(crate) fn with_host<R>(f: impl FnOnce(&mut host::Host) -> R) -> Option<R> {
 }
 
 pub fn set_guest(guest: guest::Guest) {
-    GUEST.with(|g| g.set(true));
+    pz_lua_api::shared_world::set_guest(true);
     ROLE.with(|r| *r.borrow_mut() = Some(Role::Guest(guest)));
 }
 
 /// It is over: whoever is at the other end is told.
 pub fn close() {
-    GUEST.with(|g| g.set(false));
+    pz_lua_api::shared_world::set_guest(false);
+    pz_lua_api::shared_world::set_company(false);
     pz_lua_api::bind_zombie::forget_noises();
     horde::deeds();
     let old = ROLE.with(|r| r.borrow_mut().take());
@@ -126,6 +137,7 @@ impl crate::iso_world::IsoWorld {
             Role::Guest(g) => g.hear(self, lua),
         }
         ROLE.with(|r| *r.borrow_mut() = Some(role));
+        pz_lua_api::shared_world::set_company(is_shared());
     }
 
     /// What the others have to know, once the world has moved.

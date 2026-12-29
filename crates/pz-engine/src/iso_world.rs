@@ -213,6 +213,8 @@ pub struct IsoWorld {
     pub(crate) unfilled: std::collections::VecDeque<crate::world_activation::Unfilled>,
     /// Those that are as they will be, loot and all.
     pub(crate) complete: rustc_hash::FxHashSet<(i32, i32)>,
+    /// The squares that somebody has in another copy of the game.
+    pub(crate) watch: crate::net::squares::Watch,
     /// Who plays on other computers.
     pub(crate) others: crate::net::people::Others,
     /// When the world's other files were last saved with the chunks.
@@ -443,6 +445,7 @@ impl IsoWorld {
             files: None,
             unfilled: Default::default(),
             complete: Default::default(),
+            watch: Default::default(),
             others: Default::default(),
             hot_saved: HotSaved::default(),
             failed_chunk_activation: None,

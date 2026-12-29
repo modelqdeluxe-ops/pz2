@@ -8,6 +8,8 @@ use pz_lua_api::LuaManager;
 use pz_network::host::{HostEvent, PeerId};
 use pz_network::link::{Table, Way};
 
+use super::sky::{Clock, Sky, Thunder};
+use super::squares::SquareNow;
 use super::messages::{why, Here, ToGuest, ToHost, MOST, VERSION};
 use super::wire::{Bytes, Wire};
 use super::{BEAT, ROOM};
@@ -45,6 +47,9 @@ pub struct Host {
     visitors: Vec<Visitor>,
     turn: u32,
     beat: Instant,
+    /// When the weather was last told, and whether it has to be told now.
+    sky: Instant,
+    sky_for_all: bool,
     /// The host's own character, as it was last sent.
     own: Option<(u64, Bytes)>,
     looked: Instant,
@@ -54,7 +59,7 @@ impl Host {
     pub fn open(port: u16, password: &str, name: String) -> std::io::Result<Self> {
         let table = Table::open(port, password.as_bytes(), ROOM)?;
         let now = Instant::now();
-        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, own: None, looked: now })
+        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now })
     }
 
     pub fn port(&self) -> u16 {
@@ -170,6 +175,16 @@ impl Host {
                     world.loud_from_elsewhere(lua, place, &noise);
                 }
             }
+            ToHost::Square { now } => {
+                if !self.visitors[i].has.contains(&now.chunk()) {
+                    return;
+                }
+                let ids = world.square_is(lua, &now);
+                if !ids.is_empty() {
+                    self.say(peer, Way::Long, &ToGuest::NotYours { ids });
+                }
+                self.say_square(Some(peer), now);
+            }
         }
     }
 
@@ -209,6 +224,7 @@ impl Host {
             return;
         }
         let new = v.person.replace(data.clone()).is_none();
+        self.sky_for_all |= new;
         let (peer, name) = (v.peer, v.name.clone());
         self.say_all(Some(peer), Way::Long, &ToGuest::Person { who: place as u8, name, data });
         if new {
@@ -224,9 +240,22 @@ impl Host {
         }
     }
 
+    /// To those who have it, but `except`.
+    fn say_square(&self, except: Option<PeerId>, now: SquareNow) {
+        let chunk = now.chunk();
+        let bytes = ToGuest::Square { now }.to_bytes();
+        for v in self.visitors.iter().filter(|v| v.has.contains(&chunk) && Some(v.peer) != except) {
+            self.table.send(v.peer, Way::Long, bytes.clone());
+        }
+    }
+
     pub(super) fn tell(&mut self, world: &mut IsoWorld) {
         if !self.has_company() {
             return;
+        }
+        // The squares first: a chunk sent now has them as they are.
+        for now in world.changed_squares(&super::people::where_all_are()) {
+            self.say_square(None, now);
         }
         self.send_chunks(world);
         self.tell_deeds();
@@ -247,6 +276,8 @@ impl Host {
         self.beat = Instant::now();
         self.turn += 1;
         self.tell_of_zombies(world);
+        self.tell_the_time();
+        world.chunks_still_shared(|c| self.visitors.iter().any(|v| v.has.contains(&c)));
         let mut all: Vec<(u8, Here)> = Vec::new();
         all.extend(world.own_here(self.turn).map(|h| (0, h)));
         for v in self.visitors.iter().filter(|v| v.person.is_some()) {
@@ -258,6 +289,27 @@ impl Host {
             for one in others {
                 self.say(v.peer, Way::Now, &ToGuest::Others { list: vec![one.clone()] });
             }
+        }
+    }
+
+    fn tell_the_time(&mut self) {
+        let time = pz_lua_api::bind_climate::shared_game_time();
+        let Ok(time) = time.try_borrow() else { return };
+        let clock = ToGuest::Time { clock: Clock::of(&time) };
+        let thunders = pz_lua_api::shared_world::take_thunders();
+        let sky = (self.sky.elapsed() >= super::sky::SKY || self.sky_for_all).then(|| ToGuest::Weather { sky: Sky::of(&time) });
+        for v in self.visitors.iter().filter(|v| v.person.is_some()) {
+            self.say(v.peer, Way::Now, &clock);
+            if let Some(sky) = &sky {
+                self.say(v.peer, Way::Sure, sky);
+            }
+            for (x, y, strike, lightning, rumble) in &thunders {
+                let thunder = Thunder { at: (*x, *y), strike: *strike, lightning: *lightning, rumble: *rumble };
+                self.say(v.peer, Way::Sure, &ToGuest::Thunders { thunder });
+            }
+        }
+        if sky.is_some() {
+            (self.sky, self.sky_for_all) = (Instant::now(), false);
         }
     }
 
@@ -310,6 +362,7 @@ impl Host {
                 left -= 1;
                 match world.chunk_for_a_visitor((wx, wy)) {
                     Ok(bytes) => {
+                        world.chunk_is_shared((wx, wy));
                         v.has.insert((wx, wy));
                         self.say(peer, Way::Long, &ToGuest::Chunk { wx, wy, data: Bytes::packed(&bytes) });
                     }

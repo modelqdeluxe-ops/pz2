@@ -490,6 +490,9 @@ impl SpeedControls {
 
     /// `SetCurrentGameSpeed(newSpeed)`.
     pub fn set_current_game_speed(&self, el: &UIElement, mut new_speed: i32) {
+        if crate::shared_world::has_company() {
+            new_speed = 1;
+        }
         let cur = self.state().current_speed;
         with_host(|h| {
             if cur > 0 && new_speed == 0 {

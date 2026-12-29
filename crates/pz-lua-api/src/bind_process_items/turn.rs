@@ -549,6 +549,11 @@ pub(super) fn leaves_floor(t: &mut Thread, item: &ItemRef, object: &Value) -> Lu
     pz_inventory::world_item::set_world_item_ref(item, None).map_err(crate::bind_world_object::host_error)
 }
 
+/// Whether a player carries `item`.
+pub(super) fn is_on_somebody(item: &ItemRef) -> bool {
+    outermost_container_of(item).is_some_and(|c| is_player(&bags::parent(&c)))
+}
+
 /// A campfire or a fireplace: what falls in it does no harm.
 pub(super) fn is_open_fire(t: &mut Thread, bag: &ContainerRef) -> LuaResult<bool> {
     let p = bags::parent(bag);

@@ -170,7 +170,51 @@ fn read<T>(item: &ItemRef, f: impl FnOnce(&InventoryItem) -> HostResult<T>) -> H
         .map_err(|_| RuntimeHostError::Borrowed("actual item texture field"))?;
     f(&body)
 }
+thread_local! {
+    static WAKE: std::cell::Cell<Option<fn(&ItemRef) -> HostResult<()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// How an item read from a save, which only has the name of its picture,
+/// gets what one that has just been made has: [`wake_ref`] with the
+/// environment of the game.
+pub fn set_wake(wake: Option<fn(&ItemRef) -> HostResult<()>>) {
+    WAKE.with(|w| w.set(wake));
+}
+
+/// `item` with its pictures and its script, if it came from a save.
+pub fn awake(item: &ItemRef) -> HostResult<()> {
+    if !item.try_borrow().is_ok_and(|i| matches!(i.textures, ItemTextures::Archive(_))) {
+        return Ok(());
+    }
+    match WAKE.with(std::cell::Cell::get) {
+        Some(wake) => wake(item),
+        None => Ok(()),
+    }
+}
+
+/// The pictures `InventoryItemFactory.CreateItem` and `InventoryItem.load`
+/// give an item that was read without them.
+pub fn wake_ref(item: &ItemRef, env: &dyn crate::ItemEnv) -> HostResult<()> {
+    let (template, name) = read(item, |body| {
+        Ok((body.template.clone(), body.textures.saved_name()?))
+    })?;
+    begin_native_constructor(item, None)?;
+    let capture = current_script_capture(&template)?;
+    base_textures(item, &capture)?;
+    if template.class == crate::ItemClass::Food {
+        food_textures(item, &capture)?;
+    }
+    set_script_item_ref(item, template.script.as_ref())?;
+    constructor_masks_ref(item, &template)?;
+    if let Some(name) = name {
+        load_texture_ref(item, &name)?;
+    }
+    synch_with_visual_ref(item, env.assets(), &crate::context::NoOwner, env.visual_rng(), &mut |m| env.rand_next(m))?;
+    moveable_picture_ref(item, env)
+}
+
 fn slot(item: &ItemRef, index: usize) -> HostResult<Option<TextureRef>> {
+    awake(item)?;
     read(item, |body| Ok(body.textures.live()?.slots[index].clone()))
 }
 pub fn get_texture_color_mask_ref(item: &ItemRef) -> HostResult<Option<TextureRef>> {
@@ -180,6 +224,7 @@ pub fn get_texture_fluid_mask_ref(item: &ItemRef) -> HostResult<Option<TextureRe
     slot(item, 2)
 }
 pub fn get_texture_ref(item: &ItemRef) -> HostResult<Option<TextureRef>> {
+    awake(item)?;
     read(item, |body| body.textures.live().map(|_| ()))?;
     if crate::moddata::has_mod_data_ref(item).map_err(crate::ModDataError::into_host)? {
         let table =
@@ -217,6 +262,7 @@ pub fn get_tex_ref(item: &ItemRef) -> HostResult<Option<TextureRef>> {
     }
 }
 pub fn get_world_texture_ref(item: &ItemRef) -> HostResult<Option<String>> {
+    awake(item)?;
     read(item, |body| {
         let textures = body.textures.live()?;
         let index = match &body.kind {
@@ -235,6 +281,7 @@ pub fn item_tint_ref(item: &ItemRef) -> HostResult<[f32; 4]> {
     read(item, |body| Ok(body.col))
 }
 pub fn get_script_item_ref(item: &ItemRef) -> HostResult<Option<ScriptItemRef>> {
+    awake(item)?;
     read(item, |body| Ok(body.textures.live()?.script_item.clone()))
 }
 /// InventoryItem.hasTag reads its actual mutable scriptItem field. A null
@@ -385,6 +432,17 @@ pub(crate) fn constructor_script_ref(
     crate::literature::initialize_java_fields(item)?;
     begin_native_constructor(item, None)?;
     let capture = current_script_capture(template)?;
+    base_textures(item, &capture)?;
+    crate::literature::finish_super_fields(item)?;
+    if template.class == crate::ItemClass::Food {
+        finish_food_super_fields(item)?;
+        food_textures(item, &capture)?;
+    }
+    shared::observe_item(item);
+    Ok(())
+}
+
+fn base_textures(item: &ItemRef, capture: &CapturedScriptTextures) -> HostResult<()> {
     set_texture_ref(item, capture.normal.as_ref())?;
     {
         let mut body = item
@@ -395,9 +453,11 @@ pub(crate) fn constructor_script_ref(
         };
         live.world_name = capture.world_name.clone();
     }
-    crate::literature::finish_super_fields(item)?;
-    if template.class == crate::ItemClass::Food {
-        finish_food_super_fields(item)?;
+    Ok(())
+}
+
+fn food_textures(item: &ItemRef, capture: &CapturedScriptTextures) -> HostResult<()> {
+    {
         pz_render::set_warn_fail_find_texture(false);
         for (n, index) in [3, 4, 5].into_iter().enumerate() {
             if let Some(texture) = capture.special.get(n) {
@@ -421,7 +481,6 @@ pub(crate) fn constructor_script_ref(
             live.food_world_names[n] = capture.special_world_names.get(n).cloned();
         }
     }
-    shared::observe_item(item);
     Ok(())
 }
 /// Item.InstanceItem.setScriptItem publication, separate from constructor reads.

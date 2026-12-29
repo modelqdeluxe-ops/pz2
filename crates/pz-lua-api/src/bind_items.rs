@@ -2061,6 +2061,9 @@ fn register_vehicle_part_methods(thread: &mut Thread) {
 }
 
 pub fn register(thread: &mut Thread) {
+    pz_inventory::item_texture::set_wake(Some(|item| {
+        with_factory_env(|env, _| pz_inventory::item_texture::wake_ref(item, env))
+    }));
     register_inventory_item(thread);
     // `instanceItem(String)` / `instanceItem(String, float useDelta)` /
     // `instanceItem(ItemKey)` / `instanceItem(Item)`:

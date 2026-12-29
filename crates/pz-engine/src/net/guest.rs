@@ -48,6 +48,8 @@ pub struct Guest {
     turns: [u32; 4],
     turn: u32,
     beat: Instant,
+    /// Some weather has come already.
+    sky: bool,
     looked: Instant,
     /// How our own character was when it was last sent.
     own: Option<u64>,
@@ -97,6 +99,7 @@ impl Guest {
             turns: [0; 4],
             turn: 0,
             beat: now,
+            sky: false,
             looked: now,
             own: None,
             heard: Default::default(),
@@ -209,6 +212,7 @@ impl Guest {
 
     pub(super) fn hear(&mut self, world: &mut IsoWorld, lua: &mut LuaManager) {
         self.pump();
+        world.watch_new_chunks(lua);
         let seats: [usize; 4] = std::array::from_fn(|who| self.seat_of(who as u8));
         let who = move |place: u8| {
             let seat = *seats.get(usize::from(place))?;
@@ -216,6 +220,7 @@ impl Guest {
             let id = player.borrow().id;
             Some(id)
         };
+        let mut last_clock = None;
         for what in std::mem::take(&mut self.later) {
             match what {
                 ToGuest::Person { who, name, data } => {
@@ -251,9 +256,25 @@ impl Guest {
                 ToGuest::Gestures { data } => self.heard.gestures(&data),
                 ToGuest::Grab { zombie, how } => world.grabbed(lua, zombie, &how),
                 ToGuest::Killed {} => world.we_killed(),
+                ToGuest::Square { now } => {
+                    world.square_is(lua, &now);
+                }
+                ToGuest::Time { clock } => last_clock = Some(clock),
+                ToGuest::Weather { sky } => {
+                    let time = pz_lua_api::bind_climate::shared_game_time();
+                    let now = pz_lua_api::player_db::current_time_millis();
+                    sky.set(&mut time.borrow_mut(), now, !std::mem::replace(&mut self.sky, true));
+                }
+                ToGuest::Thunders { thunder: t } => {
+                    pz_lua_api::bind_climate::thunder(&mut lua.thread, (t.at.0, t.at.1, t.strike, t.lightning, t.rumble));
+                }
+                ToGuest::NotYours { ids } => world.not_ours(lua, &ids),
                 ToGuest::Noises { list } => world.zombie_sounds.noises.extend(list.iter().filter_map(crate::zombie_sounds::Noise::heard)),
                 _ => {}
             }
+        }
+        if let Some(clock) = last_clock {
+            clock.set(&mut pz_lua_api::bind_climate::shared_game_time().borrow_mut());
         }
         world.puppets_hear(&mut self.heard, &who);
     }
@@ -287,6 +308,9 @@ impl Guest {
                 super::horde::Deed::Push(push) => self.say(Way::Sure, &ToHost::Pushed { push }),
                 super::horde::Deed::Grab { .. } => {}
             }
+        }
+        for now in world.changed_squares(&super::people::where_we_are()) {
+            self.say(Way::Long, &ToHost::Square { now });
         }
         for noise in super::people::own_noises() {
             self.say(Way::Sure, &ToHost::Loud { noise });

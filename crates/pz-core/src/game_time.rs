@@ -373,7 +373,9 @@ impl GameTime {
 
     /// `getMultiplier()`.
     pub fn get_multiplier(&self, ctx: &dyn GameTimeContext) -> f32 {
-        if !ctx.is_server() && !ctx.is_client() && ctx.all_players_asleep() {
+        // Those who play together sleep together too: with one awake nobody
+        // is said to.
+        if !ctx.is_server() && ctx.all_players_asleep() {
             return 200.0 * (30.0 / ctx.lock_fps() as f32);
         }
         let mut m = 1.0f32;
@@ -390,7 +392,9 @@ impl GameTime {
 
     /// `getUnmoddedMultiplier()`.
     pub fn get_unmodded_multiplier(&self, ctx: &dyn GameTimeContext) -> f32 {
-        if !ctx.is_server() && !ctx.is_client() && ctx.all_players_asleep() {
+        // Those who play together sleep together too: with one awake nobody
+        // is said to.
+        if !ctx.is_server() && ctx.all_players_asleep() {
             return 200.0 * (30.0 / ctx.lock_fps() as f32);
         }
         self.multiplier * self.fps_multiplier * self.per_object_multiplier

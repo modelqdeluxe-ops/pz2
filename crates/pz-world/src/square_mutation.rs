@@ -1005,6 +1005,20 @@ impl MutationEnv<'_> {
         Ok(Some(id))
     }
 
+    /// What follows from other objects on the square, whoever put them there.
+    pub fn square_changed(&mut self, pos: SquarePos) {
+        self.restack_sheet_rope(pos);
+        self.recalc_all_with_neighbours(pos);
+        self.fix_placed_item_render_offsets(pos);
+        self.check_have_roof(pos.0, pos.1);
+        self.invalidate_lighting();
+        self.render.grid_occlusion_square_changed();
+        self.map_collision_square_changed(pos);
+        self.polygonal_map2_square_changed(pos);
+        self.regions_square_changed(pos, false);
+        self.invalidate_render(pos, dirty::OBJECT_ADDED);
+    }
+
     /// `addFloor(sprite)`: the floors, vegetation, tainted water and grass
     /// overlays on the square are removed (rugs stay; the new floor goes
     /// under them), the sprite gets `solidfloor`, missing neighbours are

@@ -197,6 +197,8 @@ pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<Str
     let (pass, mut waited) = SHARES.get();
     waited.iter_mut().for_each(|w| *w += turn.by);
     let (now, whole) = (turn.by, size < LONG);
+    // What is not on somebody of this copy goes on where the world lives.
+    let guest = crate::shared_world::is_guest();
     for index in 0..size {
         let entry = queues.items.borrow().get(index).cloned().flatten();
         let Some(item) = entry else { continue };
@@ -204,6 +206,9 @@ pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<Str
             continue;
         };
         if !food && !whole && share != pass % SHARE {
+            continue;
+        }
+        if guest && !turn::is_on_somebody(&item) {
             continue;
         }
         turn.by = if food { now } else { waited[share] };

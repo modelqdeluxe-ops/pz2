@@ -24,6 +24,7 @@ use crate::sim::FrameSim;
 use crate::world_update::{died_since, with_states_characters_and_path, LentModels};
 
 /// What was done here that happens in another copy.
+#[derive(Debug)]
 pub(crate) enum Deed {
     Blow(Blow),
     Push(Push),
@@ -47,6 +48,7 @@ pub(crate) fn is_for_others(e: &SimEvent) -> bool {
         SimEvent::GrabElsewhere { who, zombie, how } => Deed::Grab { who: *who, zombie: *zombie, how: how.clone() },
         _ => return false,
     };
+    super::trace(|| format!("hecho {deed:?}"));
     DEEDS.with(|d| d.borrow_mut().push(deed));
     true
 }
@@ -425,6 +427,7 @@ impl IsoWorld {
             done.map(|()| dead)
         });
         let died = died_since(&sim, 0);
+        super::trace(|| format!("golpe a {id} {blow:?}: {done:?}"));
         self.fire_sim_events(lua, Some(&player), &sim);
         if died {
             if let Err(e) = self.zombies_become_corpses(lua, &sim, vec![id]) {
@@ -566,10 +569,9 @@ impl IsoWorld {
     pub(super) fn puppets_that_noticed(&mut self, id: i32) -> Vec<u16> {
         let mut found = Vec::new();
         for z in self.zombies.iter_mut() {
-            let Some(p) = &z.zombie.puppet else { continue };
-            if z.zombie.spotted_last == Some(id) {
+            let Some(p) = z.zombie.puppet.as_mut() else { continue };
+            if p.noticed.take() == Some(id) {
                 found.push(p.number);
-                z.zombie.spotted_last = None;
             }
         }
         found
@@ -590,6 +592,7 @@ impl IsoWorld {
             done
         });
         let died = died_since(&sim, 0);
+        super::trace(|| format!("nos agarra {number} {how:?}: {done:?}"));
         self.fire_sim_events(lua, Some(&player), &sim);
         if died {
             self.player_becomes_corpse(lua, &sim, &player);

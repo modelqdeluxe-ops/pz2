@@ -461,12 +461,17 @@ pub(crate) fn trigger_registered_event(
     }
     // Event.trigger: index-based loop that tolerates callbacks removing
     // themselves during the call.
+    let guest = crate::shared_world::is_guest();
     let mut n = 0;
     loop {
         let cb = match e.borrow().callbacks.get(n) {
             Some(cb) => cb.clone(),
             None => break,
         };
+        if guest && crate::shared_world::is_for_the_host(&e.borrow().name, cb.prototype.file.as_deref()) {
+            n += 1;
+            continue;
+        }
         if let Err((msg, trace)) = thread.pcall(&Value::Closure(cb.clone()), params) {
             (thread.log)(&format!(
                 "{}\n{}",

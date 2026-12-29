@@ -227,7 +227,7 @@ pub(super) fn lamp(t: &mut Thread, this: &Value, object: &IsoObjectRef) -> LuaRe
         }
         l.bulb_burn_minutes
     })?;
-    let look = live(object, |l| {
+    let look = !crate::shared_world::is_guest() && live(object, |l| {
         l.next_break -= passed;
         if l.next_break <= 0 {
             l.next_break = 60;

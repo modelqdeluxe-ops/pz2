@@ -28,6 +28,20 @@ use crate::sprite::IsoSpriteManager;
 use io::{err, SaveResult};
 use items::ItemRegistry;
 
+thread_local! {
+    static COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The world is a copy of somebody else's: what its chunks say goes before
+/// what is known of their rooms here.
+pub fn set_is_copy(copy: bool) {
+    COPY.with(|c| c.set(copy));
+}
+
+pub fn is_copy() -> bool {
+    COPY.with(std::cell::Cell::get)
+}
+
 /// `IsoChunk.Save` writes this world version.
 pub const WORLD_VERSION: i32 = 249;
 

@@ -3201,6 +3201,7 @@ impl IsoWorld {
             return self.finish_state_host_fault(lua, None, sim, Vec::new(), error);
         }
         for (id, body) in placed.iter().filter_map(|(id, body)| Some((id, body.as_ref()?))) {
+            crate::net::squares::touched_by(body);
             // `IsoDeadBody(chr, false, true)`: both with the body.
             let body = pz_lua_api::bind_dead_body::dead_body_value(body);
             lua.trigger_event("OnContainerUpdate", std::slice::from_ref(&body));
@@ -3374,6 +3375,7 @@ impl IsoWorld {
             self.log_update_error(e);
         }
         for body in placed.iter().filter_map(|(_, body)| body.as_ref()) {
+            crate::net::squares::touched_by(body);
             let body = pz_lua_api::bind_dead_body::dead_body_value(body);
             lua.trigger_event("OnContainerUpdate", std::slice::from_ref(&body));
             lua.trigger_event("OnDeadBodySpawn", &[body]);

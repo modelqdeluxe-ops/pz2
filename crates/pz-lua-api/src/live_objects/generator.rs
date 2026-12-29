@@ -108,7 +108,7 @@ fn an_hour_later(t: &mut Thread, this: &Value, object: &IsoObjectRef, at: (i32, 
         let (mut burnt, mut lost) = (0.0f32, 0);
         for _ in 0..elapsed.max(0) {
             burnt += per_hour;
-            if next(wear) == 0 {
+            if !crate::shared_world::is_guest() && next(wear) == 0 {
                 lost += next(2) + 1;
             }
             if g.fuel - burnt <= 0.0 || g.condition - lost <= 0 {
@@ -121,6 +121,9 @@ fn an_hour_later(t: &mut Thread, this: &Value, object: &IsoObjectRef, at: (i32, 
     })?;
     if empty || worn {
         activate(t, this, object, false)?;
+    }
+    if crate::shared_world::is_guest() {
+        return Ok(());
     }
     let condition = look(object, |g| g.condition)?;
     let one_in = match condition {

@@ -283,6 +283,9 @@ impl LuaClimateContext {
 }
 
 impl ClimateContext for LuaClimateContext {
+    fn is_client(&self) -> bool {
+        crate::shared_world::is_guest()
+    }
     fn climate_cycle(&self) -> i32 {
         self.settings.climate_cycle
     }
@@ -360,6 +363,13 @@ fn npe() -> LuaError {
     LuaError::Runtime { message: String::new(), class: "java.lang.NullPointerException" }
 }
 
+/// A thunder of the world this is a copy of.
+pub fn thunder(thread: &mut Thread, (x, y, strike, lightning, rumble): crate::shared_world::Thunder) {
+    let mut ctx = LuaClimateContext::new();
+    shared_game_time().borrow_mut().climate.thunder_storm.enqueue_thunder_event(x, y, strike, lightning, rumble, &mut ctx);
+    fire_events(thread, ctx);
+}
+
 /// Fires collected events through the installed sink.
 pub fn fire_events(thread: &mut Thread, ctx: LuaClimateContext) {
     SNOW.with(|s| {
@@ -369,6 +379,9 @@ pub fn fire_events(thread: &mut Thread, ctx: LuaClimateContext) {
                 ClimateEvent::ThunderSound { x, y, rumble } => far_sound(FarSound::Thunder { x, y, rumble }),
                 ClimateEvent::SnowTarget(t) => s.target = Some(t),
                 ClimateEvent::IceQueenSnow(b) => s.ice_queen = Some(b),
+                ClimateEvent::ThunderEvent { x, y, strike, lightning, rumble } => {
+                    crate::shared_world::thunders((x, y, strike, lightning, rumble));
+                }
                 _ => {}
             }
         }

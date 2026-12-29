@@ -207,6 +207,9 @@ pub enum PlacedTile {
     Named(String),
     /// `addFloor(sprite)`: the floors of the square give way to this one.
     Floor(String),
+    /// The square's list of objects has been changed from outside: all that
+    /// is worked out from it is worked out again.
+    Changed,
     /// `getOrCreateGridSquare`: an empty square.
     Square,
     /// `checkHaveRoof`: which squares of the column have a roof above.
@@ -249,7 +252,7 @@ pub(crate) fn remove_tile(c: &mut NativeCall<'_>, pos: SquarePos, transmit: bool
     apply_tile(c.thread,pos,PlacedTile::Remove {object:object.object.clone(),transmit,safe})
 }
 
-pub(crate) fn apply_tile(thread: &mut Thread, pos: SquarePos, tile: PlacedTile) -> LuaResult<Value> {
+pub fn apply_tile(thread: &mut Thread, pos: SquarePos, tile: PlacedTile) -> LuaResult<Value> {
     let place = TILE_PLACEMENT.with(|host| host.borrow().clone())
         .ok_or_else(|| LuaError::runtime("tile placement requires a loaded world"))?;
     place(thread, pos, tile)

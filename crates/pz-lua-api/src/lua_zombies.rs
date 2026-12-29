@@ -336,6 +336,33 @@ pub(crate) fn register(thread: &mut Thread) {
             Ok(0)
         });
     }
+    b.method("getTarget", |c| {
+        let id = zombie(c, 0)?.try_borrow().ok().and_then(|z| z.vars.target);
+        let found = id.and_then(|id| {
+            let people = (0..crate::bind_players::MAX_PLAYERS).flat_map(|i| [crate::bind_players::player(i), crate::bind_players::other(i)]);
+            let person = people.flatten().find(|p| p.try_borrow().is_ok_and(|p| p.id == id));
+            person.map(|p| crate::bind_character_sim::character_value(&p)).or_else(|| crate::zombies_at_hand::by_id(id))
+        });
+        Ok(c.push(found.unwrap_or(Value::Nil)))
+    });
+    b.method("setTarget", |c| {
+        let target = crate::bind_character_sim::chr_from_value(&c.arg(1)).and_then(|t| t.try_borrow().ok().map(|t| t.id));
+        if let Ok(mut z) = zombie(c, 0)?.try_borrow_mut() {
+            z.set_zombie_target(target);
+        }
+        Ok(0)
+    });
+    b.method("getTargetSeenTime", |c| {
+        let v = zombie(c, 0)?.try_borrow().map_or(0.0, |z| z.zombie.target_seen_time);
+        Ok(c.push(Value::Num(f64::from(v))))
+    });
+    b.method("setTargetSeenTime", |c| {
+        let v = crate::expose::num_arg(c, 1) as f32;
+        if let Ok(mut z) = zombie(c, 0)?.try_borrow_mut() {
+            z.zombie.target_seen_time = v;
+        }
+        Ok(0)
+    });
     let b = expose_class(thread, crate::bind_dead_body::ISO_DEAD_BODY, Some(crate::bind_dead_body::ISO_MOVING_OBJECT));
     b.static_fn("new", new_dead_body);
 }

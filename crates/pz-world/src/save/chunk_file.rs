@@ -443,7 +443,10 @@ pub fn load_square(
             continue;
         };
         match room {
-            Some(room) if s.light_room => s.activated = room.lights_active.get(),
+            Some(room) if s.light_room => match super::is_copy() {
+                true => room.lights_active.set(s.activated),
+                false => s.activated = room.lights_active.get(),
+            },
             _ => load_light_source(ctx, sprite.as_ref(), s, (x, y, z))?,
         }
     }

@@ -1,6 +1,8 @@
 //! What the computers of a game say to each other. The host's world is the
 //! one that counts; the others play in a copy of it.
 
+use super::sky::{Clock, Sky, Thunder};
+use super::squares::SquareNow;
 use super::wire::{get_angle, put_angle, wire_enum, wire_struct, Bytes, Wire};
 use pz_anim::player::mirror::{Facing, TrackLook};
 use pz_characters::character::elsewhere::{Blow, Grab, Push};
@@ -143,6 +145,8 @@ wire_enum! {
         8 Pushed { push: Push },
         /// Something that is heard around them.
         9 Loud { noise: Loud },
+        /// A square they have changed.
+        10 Square { now: SquareNow },
     }
 }
 
@@ -176,6 +180,12 @@ wire_enum! {
         /// What they struck has died.
         13 Killed {},
         14 Noises { list: Vec<Noise> },
+        15 Square { now: SquareNow },
+        /// Items they took that somebody else had taken before.
+        16 NotYours { ids: Vec<i32> },
+        17 Time { clock: Clock },
+        18 Weather { sky: Sky },
+        19 Thunders { thunder: Thunder },
     }
 }
 

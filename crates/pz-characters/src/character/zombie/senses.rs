@@ -559,9 +559,11 @@ impl<I: 'static> GameCharacter<I> {
                 p.seen.seen_this_frame = true;
             }
         }
-        if self.is_puppet() {
+        if let Some(p) = self.zombie.puppet.as_mut() {
             // Told where it lives.
+            p.noticed = Some(o.id);
             self.zombie.spotted_last = Some(o.id);
+            self.vars.time_since_seen_flesh = 0.0;
             return Ok(Some(result));
         }
         if !forced {
@@ -716,6 +718,9 @@ impl<I: 'static> GameCharacter<I> {
         let Some(t) = self.vars.target else { return false };
         let Some(sq) = self.current_square_xyz() else { return false };
         let index = match cx.world.character_mut(t) {
+            // What they see is known where they are: from there comes that
+            // it has noticed them.
+            Some(p) if p.player.elsewhere => return self.vars.time_since_seen_flesh < 48.0,
             Some(p) if p.is_player() => p.seen.player_index,
             _ => return false,
         };

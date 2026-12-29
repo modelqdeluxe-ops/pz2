@@ -187,7 +187,8 @@ pub fn all_players_asleep() -> bool {
             }
         }
     }
-    any
+    let up = |p: LuaGameCharacterRef| p.try_borrow().is_ok_and(|p| !p.is_dead() && !p.is_asleep());
+    any && !(0..MAX_PLAYERS).filter_map(other).any(up)
 }
 
 /// Clears every slot, the instance and `numPlayers` (back to 1), e.g. when

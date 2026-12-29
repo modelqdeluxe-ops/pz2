@@ -55,7 +55,7 @@ fn square_of(body: &DeadBodyRef) -> LuaResult<(i32, i32, i32)> {
 }
 
 /// Takes the corpse off its square; whether it was on it.
-pub(crate) fn take_up(body: &DeadBodyRef) -> LuaResult<bool> {
+pub fn take_up(body: &DeadBodyRef) -> LuaResult<bool> {
     let (x, y, z) = square_of(body)?;
     let taken = crate::bind_world::with_world_state_cell(|w| {
         let Ok(mut w) = w.try_borrow_mut() else { return false };
@@ -79,7 +79,7 @@ pub(crate) fn take_up(body: &DeadBodyRef) -> LuaResult<bool> {
 }
 
 /// `square:addCorpse(body, ...)`: the corpse moves there.
-pub(crate) fn lay_on((x, y, z): (i32, i32, i32), body: &DeadBodyRef) -> LuaResult<bool> {
+pub fn lay_on((x, y, z): (i32, i32, i32), body: &DeadBodyRef) -> LuaResult<bool> {
     {
         let mut b = body.try_borrow_mut().map_err(|_| borrowed("IsoDeadBody"))?;
         let inside = |v: f32, at: i32| if v.floor() as i32 == at { v } else { at as f32 + 0.5 };
