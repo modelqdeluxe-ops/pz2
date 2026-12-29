@@ -211,6 +211,21 @@ fn base(b: &ClassBuilder) {
             Ok(c.push(at))
         });
     }
+    // What it holds, or what the object it is on the ground holds.
+    b.method("getFluidContainerFromSelfOrWorldItem", |c| {
+        let item = c.arg(0);
+        let mut inside = call_or(c.thread, &item, "getFluidContainer", &[], Value::Nil)?;
+        if inside.is_nil() {
+            let world = call_or(c.thread, &item, "getWorldItem", &[], Value::Nil)?;
+            inside = call_or(c.thread, &world, "getFluidContainer", &[], Value::Nil)?;
+        }
+        Ok(c.push(inside))
+    });
+    b.method("isFluidContainer", |c| {
+        let item = c.arg(0);
+        let inside = call_or(c.thread, &item, "getFluidContainer", &[], Value::Nil)?;
+        Ok(c.push(!inside.is_nil()))
+    });
     b.method("isPureWater", |c| {
         let (item, tainted_too) = (c.arg(0), bool_arg(c, 1));
         let mut inside = call_or(c.thread, &item, "getFluidContainer", &[], Value::Nil)?;

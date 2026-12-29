@@ -368,7 +368,7 @@ pub struct PowerSettings {
 impl PowerSettings {
     /// `SandboxOptions.doesPowerGridExist(offset)`.
     pub fn does_power_grid_exist(&self, offset: i32) -> bool {
-        self.world_age_days <= (self.elec_shut_modifier + offset) as f32
+        pz_core::supply::grid() || self.world_age_days <= (self.elec_shut_modifier + offset) as f32
     }
 }
 
@@ -631,7 +631,7 @@ impl<'a> WorldState<'a> {
         }
     }
 
-    fn square(&self, x: i32, y: i32, z: i32) -> Option<SquareRef> {
+    pub fn square(&self, x: i32, y: i32, z: i32) -> Option<SquareRef> {
         self.cell.get_grid_square(x, y, z)
     }
 

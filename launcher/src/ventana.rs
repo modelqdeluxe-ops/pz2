@@ -1,4 +1,6 @@
-//! La ventana: jugar, partidas, gráficos y consola.
+//! La ventana: jugar, partidas, mods, gráficos y consola.
+mod mods;
+
 use crate::ajustes::{mapas, Ajustes, Inicio, DLSS, IMAGENES_MAX, LIMITES, RESOLUCIONES, TAMANOS};
 use crate::estilo::*;
 use crate::motor::{self, Aviso};
@@ -23,13 +25,19 @@ const LINEAS_MAX: usize = 2000;
 enum Pagina {
     Jugar,
     Partidas,
+    Mods,
     Graficos,
     Consola,
 }
 
 impl Pagina {
-    const TODAS: [(Self, &'static str); 4] =
-        [(Self::Jugar, "Jugar"), (Self::Partidas, "Partidas"), (Self::Graficos, "Gráficos"), (Self::Consola, "Consola")];
+    const TODAS: [(Self, &'static str); 5] = [
+        (Self::Jugar, "Jugar"),
+        (Self::Partidas, "Partidas"),
+        (Self::Mods, "Mods"),
+        (Self::Graficos, "Gráficos"),
+        (Self::Consola, "Consola"),
+    ];
 
     /// `CUARENTENA_PAGINA` abre en otra: para las capturas de las pruebas.
     fn primera() -> Self {
@@ -171,6 +179,7 @@ pub struct Launcher {
     mapa: usize,
     /// La partida que se ha pedido borrar y falta confirmar.
     por_borrar: Option<String>,
+    mods: mods::Mods,
     raiz: FocusHandle,
 }
 
@@ -199,10 +208,12 @@ impl Launcher {
             semilla: Campo::nuevo(32, cx),
             mapa: 0,
             por_borrar: None,
+            mods: mods::Mods::default(),
             raiz: cx.focus_handle(),
         };
         yo.buscar_juego();
         yo.releer();
+        yo.mods.releer();
         window.focus(&yo.raiz, cx);
         // Diez veces por segundo se miran los avisos del motor y de las descargas. Solo se vuelve a
         // dibujar si hay algo nuevo, así que con el juego abierto el launcher no gasta nada.
@@ -393,6 +404,7 @@ impl Launcher {
             }
             Actualizacion::Nada | Actualizacion::Hay(_) => {}
         }
+        algo |= self.atender_mods();
         if algo {
             if self.pagina == Pagina::Consola {
                 self.consola_scroll.scroll_to_bottom();
@@ -504,6 +516,10 @@ impl Launcher {
                     yo.por_borrar = None;
                     if p == Pagina::Partidas {
                         yo.partidas = partidas::listar(&rutas::datos());
+                        yo.mods.releer();
+                    }
+                    if p == Pagina::Mods {
+                        yo.mods.abrir();
                     }
                     if p == Pagina::Consola {
                         yo.consola_scroll.scroll_to_bottom();
@@ -995,6 +1011,7 @@ impl Launcher {
                                 .child(format!("{} · {}", p.modo, partidas::hace(p.jugada, ahora))),
                         ),
                 )
+                .children(self.mods_de_partida(i, p.carpeta.clone(), cx))
                 .child(
                     con_icono(boton(("cargar", i), Tono::Normal, 38.), "jugar", Tono::Normal, "Cargar")
                         .when(!puede, |d| d.opacity(0.4).cursor_default())
@@ -1096,6 +1113,7 @@ impl Render for Launcher {
         let pagina = match self.pagina {
             Pagina::Jugar => self.pagina_jugar(cx),
             Pagina::Partidas => self.pagina_partidas(window, cx),
+            Pagina::Mods => self.pagina_mods(cx),
             Pagina::Graficos => self.pagina_graficos(cx),
             Pagina::Consola => self.pagina_consola(cx),
         };

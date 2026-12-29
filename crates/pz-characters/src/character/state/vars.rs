@@ -197,6 +197,8 @@ pub struct CharacterVars {
     /// first rope climb).
     pub climb_data: Option<ClimbData>,
     pub on_kill_done: bool,
+    /// Lua called `die()` out of the zombie's update.
+    pub die_asked: bool,
     /// `diedBody != null`: `becomeCorpse()` made the character's corpse
     /// (the corpse itself is the world's). The character is then off the
     /// world (`removeFromWorld`).
@@ -292,6 +294,8 @@ pub struct CharacterVars {
     /// `isRagdollSimulationActive()`, `IsoPlayer.isNoClip()`, `destroyed`.
     pub ragdoll_simulation_active: bool,
     pub no_clip: bool,
+    /// `!isSolid()`: the others walk through them.
+    pub not_solid: bool,
     pub destroyed: bool,
     /// `IsoPlayer.lastCollidedW/N`.
     pub last_collided_w: bool,
@@ -449,6 +453,7 @@ impl Default for CharacterVars {
             head_camera: false,
             climb_data: None,
             on_kill_done: false,
+            die_asked: false,
             died_body: false,
             attacked_by: None,
             on_fire: false,
@@ -519,6 +524,7 @@ impl Default for CharacterVars {
             last_square: None,
             ragdoll_simulation_active: false,
             no_clip: false,
+            not_solid: false,
             destroyed: false,
             last_collided_w: false,
             last_collided_n: false,

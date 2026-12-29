@@ -313,6 +313,94 @@ fn getters(b: &ClassBuilder, p: &ClassBuilder) {
             Ok(0)
         });
     }
+    // `setCurrentSquareFromPosition([x, y[, z]])`: the square there, or the
+    // first below it.
+    b.method("setCurrentSquareFromPosition", |c| {
+        let chr = chr_of(c)?;
+        let (x, y, z) = {
+            let chr = chr.borrow();
+            let or = |i: usize, v: f32| c.arg(i).as_num().map_or(v, |n| n as f32);
+            (or(1, chr.vars.x), or(2, chr.vars.y), or(3, chr.vars.z))
+        };
+        let (x, y, z) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+        let there = |z: i32| crate::bind_world::square_coords(&crate::bind_world::square_value(x, y, z));
+        let square = there(z).or_else(|| (0..=z).rev().find_map(there));
+        chr.borrow_mut().path.current_square = square;
+        Ok(0)
+    });
+    b.method("setLastHeardSound", |c| {
+        let at = [1, 2, 3].map(|i| crate::expose::int_arg(c, i));
+        chr_of(c)?.borrow_mut().zombie.last_heard_sound = at.into();
+        Ok(0)
+    });
+    // `applyDamage(n)`: less health, whoever they are.
+    b.method("applyDamage", |c| {
+        let n = crate::expose::num_arg(c, 1) as f32;
+        let ctx = crate::bind_character_sim::current_sim_context();
+        let chr = chr_of(c)?;
+        let mut chr = chr.borrow_mut();
+        let left = (chr.health - n).max(0.0);
+        chr.set_health(&*ctx, left);
+        Ok(0)
+    });
+    b.method("playBloodSplatterSound", |c| {
+        let this = c.arg(0);
+        call_or(c.thread, &this, "playSoundLocal", &[Value::str("BloodSplatter")], Value::Nil)?;
+        Ok(0)
+    });
+    b.method("setHurtSound", |c| {
+        let v = crate::expose::str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
+        chr_of(c)?.borrow_mut().zombie.hurt_sound = v;
+        Ok(0)
+    });
+    b.method("isBeingGrappled", |c| {
+        let v = chr_of(c)?.borrow().is_being_grappled();
+        Ok(c.push(v))
+    });
+    b.method("splatBloodFloorBig", |c| {
+        let chr = chr_of(c)?;
+        let at = {
+            let chr = chr.borrow();
+            chr.path.current_square.map(|_| (chr.vars.x, chr.vars.y, chr.vars.z, pz_core::random::next(20)))
+        };
+        if let Some(at) = at {
+            crate::new_chunk::splat(&[at])?;
+        }
+        Ok(0)
+    });
+    // Whether nobody sees them: what is not on a player's screen is not drawn.
+    b.method("isSceneCulled", |c| {
+        let v = chr_of(c)?.borrow().is_visible_to_player.iter().all(|seen| !seen);
+        Ok(c.push(v))
+    });
+    // The square an explosive that is thrown should reach: it goes where the
+    // mouse is here, and nobody asks for this one.
+    b.method("setAttackTargetSquare", |_| Ok(0));
+    // `setSolid(on)`: whether others run into them.
+    b.method("setSolid", |c| {
+        let v = bool_arg(c, 1);
+        chr_of(c)?.borrow_mut().vars.not_solid = !v;
+        Ok(0)
+    });
+    // `onHitByVehicle(vehicle, speed, dir, where)`.
+    b.method("onHitByVehicle", |c| {
+        let pair = |v: Value| match &v {
+            Value::Object(o) => o.as_any().downcast_ref::<crate::bind_misc_classes::Vector2>().map_or((0.0, 0.0), |v| (v.x.get(), v.y.get())),
+            _ => (0.0, 0.0),
+        };
+        let vehicle = c.arg(1);
+        let driver = call_or(c.thread, &vehicle, "getDriver", &[], Value::Nil)?;
+        let driver = crate::bind_character_sim::chr_from_value(&driver).map(|d| d.borrow().id);
+        let hit = pz_characters::character::vehicles::VehicleHit {
+            speed: crate::expose::num_arg(c, 2) as f32,
+            dir: pair(c.arg(3)),
+            at: pair(c.arg(4)),
+            first: true,
+            driver,
+        };
+        crate::bind_states::with_state_cx(c, |chr, cx| chr.on_hit_by_vehicle(&hit, cx))?;
+        Ok(0)
+    });
     b.method("setDoContinueGrapple", |c| {
         let v = bool_arg(c, 1);
         chr_of(c)?.borrow().set_do_continue_grapple(v);
@@ -578,6 +666,10 @@ fn player(p: &ClassBuilder) {
         let line = str_arg(c, 1).unwrap_or_default();
         crate::bind_eat::stop_voice(&chr_of(c)?, &line);
         Ok(0)
+    });
+    p.method("AttemptAttack", |c| {
+        chr_of(c)?.borrow_mut().player.asked_to_attack = Some(None);
+        Ok(c.push(false))
     });
     p.method("DoAttack", |c| {
         let click_sound = str_arg(c, 2).map(|s| s.to_string());

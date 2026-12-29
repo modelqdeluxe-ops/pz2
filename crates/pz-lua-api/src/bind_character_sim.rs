@@ -2626,6 +2626,10 @@ fn register_character(
         let v = chr_of(c)?.borrow().max_weight();
         Ok(c.push(v))
     });
+    b.method("getWeightMod", |c| {
+        let v = chr_of(c)?.borrow().weight_mod(&crate::bind_characters::shared_characters().borrow());
+        Ok(c.push(f64::from(v)))
+    });
     b.method("setMaxWeight", |c| {
         let v = int_arg(c, 1);
         chr_of(c)?.borrow_mut().max_weight = v;

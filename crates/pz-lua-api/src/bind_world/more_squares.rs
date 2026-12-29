@@ -14,7 +14,7 @@ fn on<R>(c: &NativeCall<'_>, f: impl FnOnce(&IsoGridSquare) -> R) -> LuaResult<O
     Ok(with_cell_square(x, y, z, f))
 }
 
-fn direction(v: &Value) -> Option<IsoDirections> {
+pub(super) fn direction(v: &Value) -> Option<IsoDirections> {
     let Value::Object(o) = v else { return None };
     IsoDirections::from_name(&o.to_lua_string())
 }

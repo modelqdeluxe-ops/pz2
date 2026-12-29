@@ -109,6 +109,24 @@ pub(crate) fn world_emitter_value(at: Option<[f32; 3]>) -> Value {
     Value::Object(Rc::new(SoundEmitterObject::World(emitter)))
 }
 
+/// `IsoWorld.takeOwnershipOfEmitter(emitter)` and `returnOwnershipOfEmitter`:
+/// who has a sound of the world start and stop as they like.
+fn own_emitter(c: &NativeCall<'_>, take: bool) -> LuaResult<()> {
+    let arg = c.arg(1);
+    let Value::Object(o) = &arg else { return Ok(()) };
+    let Some(SoundEmitterObject::World(emitter)) = o.as_any().downcast_ref::<SoundEmitterObject>() else { return Ok(()) };
+    let emitter = emitter.clone();
+    sound_system().borrow_mut().with_world_emitters(|pool, _| {
+        if take { pool.take_ownership(&emitter) } else { pool.return_ownership(emitter) }
+    });
+    Ok(())
+}
+
+pub(crate) fn register_emitter_owners(b: &crate::expose::ClassBuilder) {
+    b.method("takeOwnershipOfEmitter", |c| own_emitter(c, true).map(|()| 0));
+    b.method("returnOwnershipOfEmitter", |c| own_emitter(c, false).map(|()| 0));
+}
+
 /// `vehicle:getEmitter()`.
 pub fn vehicle_emitter_value(v: &pz_vehicles::VehicleRef) -> Value {
     Value::Object(Rc::new(SoundEmitterObject::Vehicle(v.clone())))

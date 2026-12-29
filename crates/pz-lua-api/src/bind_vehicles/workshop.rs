@@ -18,6 +18,8 @@ use pz_vehicles::env;
 
 use super::seats::{play_at, seated_character};
 
+pub(super) const ENGINE_STATES: &str = "zombie.vehicles.BaseVehicle$engineStateTypes";
+
 macro_rules! vmethod {
     ($b:expr, $name:literal, |$v:ident, $c:ident| $body:expr) => {
         $b.method($name, |$c| {
@@ -356,6 +358,37 @@ pub(super) fn register(b: &ClassBuilder) {
     vset!(b, "addEngineSpeed", |v, c| v.add_engine_speed(num_arg(c, 1)));
     vmethod!(b, "isStarting", |v, c| Value::Bool(v.is_starting()));
     vmethod!(b, "isEngineSounding", |v, c| Value::Bool(v.engine_state() != EngineState::Idle));
+    // `addImpulse(impulse, from)`: a push, at a place of the vehicle.
+    vset!(b, "addImpulse", |v, c| {
+        let of = |i: usize| match c.arg(i) {
+            Value::Object(o) => o.as_any().downcast_ref::<Vector3f>().map(|v| v.get()),
+            _ => None,
+        };
+        if let (Some(push), Some(from)) = (of(1), of(2)) {
+            let (push, from) = (V3::new(push[0], push[1], push[2]), V3::new(from[0], from[1], from[2]));
+            v.add_impulse(push, from);
+        }
+    });
+    vset!(b, "setMaxSpeed", |v, c| v.st_mut().max_speed = num_arg(c, 1) as f32);
+    vset!(b, "setMass", |v, c| v.st_mut().mass = num_arg(c, 1) as f32);
+    // `testCollisionWithCharacter(chr, radius, out)`: where it would leave
+    // them, `nil` when it does not touch them.
+    vmethod!(b, "testCollisionWithCharacter", |v, c| {
+        let Some(chr) = crate::bind_character_sim::chr_from_value(&c.arg(1)) else { return Ok(c.push(Value::Nil)) };
+        let (x, y, nx, ny) = {
+            let chr = chr.borrow();
+            (chr.vars.x, chr.vars.y, chr.vars.next_x, chr.vars.next_y)
+        };
+        let far = (v.x() - x).hypot(v.y() - y);
+        match (v.test_collision_with_character(nx, ny, far, num_arg(c, 2) as f32), c.arg(3)) {
+            (Some(at), out) => Vector2::out(&out, at.0, at.1),
+            _ => Value::Nil,
+        }
+    });
+    vmethod!(b, "getEngineState", |v, c| crate::expose::enum_value(ENGINE_STATES, v.engine_state().name()));
+    // The engine sounds with the other noises of the vehicle.
+    vmethod!(b, "getVehicleSoundEmitter", |v, c| crate::bind_audio::vehicle_emitter_value(&v));
+    vmethod!(b, "getMaxWheelSteering", |v, c| f(v.st().wheel_info.iter().fold(0.0, |most, w| w.steering.abs().max(most))));
     vmethod!(b, "getThrottle", |v, c| f(v.st().throttle));
     vmethod!(b, "getTransmissionNumberLetter", |v, c| Value::str(&match v.transmission_number() {
         n if n < 0 => "R".to_string(),

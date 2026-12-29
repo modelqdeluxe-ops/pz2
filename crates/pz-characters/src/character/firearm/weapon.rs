@@ -108,7 +108,7 @@ impl FirearmStats {
             projectile_spread: s.map_or(0.0, |s| s.projectile_spread) + parts(|s| s.projectile_spread_modifier),
             projectile_weight_center: s.map_or(1.0, |s| s.projectile_weight_center),
             stop_power: s.map_or(5.0, |s| s.stop_power),
-            jam_gun_chance: s.map_or(5.0, |s| s.jam_gun_chance),
+            jam_gun_chance: data.and_then(|d| d.jam_gun_chance).unwrap_or_else(|| s.map_or(5.0, |s| s.jam_gun_chance)),
             have_chamber: s.is_none_or(|s| s.have_chamber),
             rack_after_shoot: s.is_some_and(|s| s.rack_after_shoot),
             manually_remove_spent_rounds: s.is_some_and(|s| s.manually_remove_spent_rounds),

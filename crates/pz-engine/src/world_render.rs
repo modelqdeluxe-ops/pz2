@@ -1787,6 +1787,7 @@ impl WorldRender {
         let mut late = |out: &mut Vec<DrawCmd>| {
             if v.player == 0 {
                 crate::world_extras::draw_ghosts(&cam, out);
+                crate::world_extras::draw_loose(&cam, out);
             }
             crate::gore::draw_tracers(&cam, out);
             let iso_markers = pz_lua_api::hud::iso_markers::snapshot();

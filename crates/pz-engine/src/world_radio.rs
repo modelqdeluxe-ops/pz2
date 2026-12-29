@@ -623,7 +623,7 @@ fn with_power<R>(
         .borrow()
         .world_age_days_since_begin(cfg.time_since_apo) as f32;
     let power = PowerSettings {
-        hydro_power_on: world_age_days <= cfg.elec_shut_modifier as f32,
+        hydro_power_on: pz_core::supply::grid() || world_age_days <= cfg.elec_shut_modifier as f32,
         world_age_days,
         elec_shut_modifier: cfg.elec_shut_modifier,
         allow_exterior_generator: cfg.allow_exterior_generator,

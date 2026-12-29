@@ -8,7 +8,8 @@ Para la IA que siga este trabajo. Punto de guardado del 27 de diciembre de 2026.
 - **Qué es:** `modelqdeluxe-ops/pz2` (hasta el 27 de diciembre de 2026, `drazydaniel2002-bit/pz`), el motor de Project Zomboid (Build 42) reescrito en Rust a partir de
   `H4ZM47/pz-rs` (MIT), con launcher propio, «Cuarentena». El dueño habla español: respóndele en español.
 - **Qué hay publicado:** la **19**. La compilación 20 falló (`unzip` no existe en el Windows de GitHub) y no se publicó.
-- **Qué se está haciendo:** la **21**, con todo lo que falló en la 19 y un repaso completo del juego. **Sin publicar.**
+- **Qué se está haciendo:** la **21**, con todo lo que falló en la 19 y un repaso completo del juego. Terminada; ver cómo va su
+  publicación en [CONTINUAR-V22.md](CONTINUAR-V22.md), que es por donde se sigue.
 - **Dónde está:** todo subido a la rama `rendimiento`. `main` sigue en `65b19c54`, lo mismo que la 20.
 - **Lo siguiente:** apartado 5, en orden. Al final, una sola publicación (apartado 6).
 

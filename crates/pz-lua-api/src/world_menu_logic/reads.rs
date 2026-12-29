@@ -55,6 +55,11 @@ pub(super) fn register(thread: &mut Thread) {
         let sprite = sprite.ok_or_else(|| crate::bind_java_util::class_cast(&c.arg(0), SPRITE_INSTANCE))?;
         Ok(c.push(crate::bind_sprites::sprite_value(sprite, false)))
     });
+    // IsoSpriteInstance.get(sprite): one of its own.
+    instance.static_fn("get", |c| {
+        let sprite = crate::bind_sprites::sprite_index(&c.arg(0));
+        Ok(c.push(Value::Object(Rc::new(SpriteInstance { sprite }))))
+    });
     // isFinished(): a run of frames that does not start again is over.
     instance.method("isFinished", |c| Ok(c.push(false)));
     let object = expose_class(thread, ISO_OBJECT, None);

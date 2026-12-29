@@ -2644,6 +2644,18 @@ impl BaseVehicle {
         jmath::jsqrt(v.x * v.x + v.z * v.z)
     }
 
+    /// `addImpulse(impulse, relPos)`: the push the next step gives. Of two
+    /// in the same step the stronger one takes both away, as in the original.
+    pub fn add_impulse(&self, impulse: Vector3f, rel_pos: Vector3f) {
+        let mut st = self.st_mut();
+        let now = &mut st.impulse_from_server;
+        let long = |v: &Vector3f| (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+        if !now.enable || long(&now.impulse) < long(&impulse) {
+            let enable = !now.enable;
+            *now = VehicleImpulse { impulse, rel_pos, enable, applied: false };
+        }
+    }
+
     /// `isAtRest()`.
     pub fn is_at_rest(&self) -> bool {
         let st = self.st();

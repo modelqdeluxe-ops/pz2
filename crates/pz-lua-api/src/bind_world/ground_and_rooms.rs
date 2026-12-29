@@ -338,6 +338,10 @@ pub(super) fn areas(t: &mut Thread) {
     let b = &expose_class(t, "zombie.iso.areas.IsoRoom", Some("java.lang.Object"));
     let room = |c: &NativeCall<'_>| runtime_rooms::room_arg(c).map(|r| r.0 as usize);
     get(b, "getRandomSquare", move |c| Ok(one_of(&loaded(room(c)?)?)));
+    get(b, "getRandomFreeSquare", move |c| {
+        let places = loaded(room(c)?)?;
+        Ok(one_of(&free(c, places)?))
+    });
     get(b, "isShop", move |c| {
         let room = room(c)?;
         let name = grid(|g| Ok(g.room_defs[room].name.clone()))?;

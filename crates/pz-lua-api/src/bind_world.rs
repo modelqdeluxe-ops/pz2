@@ -36,6 +36,7 @@ pub use snow::set_snow_target;
 mod reachability;
 mod player_vehicles;
 mod square_walk;
+mod for_mods;
 mod cell_everyday;
 pub(crate) mod everyday_squares;
 mod more_squares;
@@ -719,6 +720,7 @@ fn register_world(thread: &mut Thread, drag_event: Option<Rc<RefCell<crate::even
     register_array_list(thread);
     register_room_def(thread);
     runtime_rooms::register(thread);
+    for_mods::register(thread);
     ground_and_rooms::areas(thread);
     ground_and_rooms::room_defs(thread);
     register_room_rect(thread);
@@ -788,6 +790,7 @@ fn register_room_def(thread: &mut Thread) {
     room_get(&b, "isEmptyOutside", |r| r.is_empty_outside().into());
     room_get(&b, "isRoofFixed", |r| r.roof_fixed.into());
     room_get(&b, "isUserDefined", |r| r.user_defined.into());
+    for_mods::register_room_def(&b);
     room_get(&b, "getBuilding", |r| {
         opt(r.building.map(|b| Key::Building(b.0)))
     });
@@ -1806,6 +1809,7 @@ fn register_meta_grid(thread: &mut Thread) {
         })?;
         Ok(opt(k))
     });
+    for_mods::register_grid(&b);
     get(&b, "getBuildingAtRelax", |c| {
         self_meta_grid(c)?;
         let (x, y) = (int_arg(c, 1), int_arg(c, 2));
@@ -2171,6 +2175,7 @@ fn register_grid_square(thread: &mut Thread) {
     });
     reachability::register(&b);
     square_walk::register(&b);
+    for_mods::register_square(&b);
     get(&b, "addTileObject", |c| {
         let pos = self_square(c)?;
         crate::bind_map_objects::place_tile(c, pos, None)

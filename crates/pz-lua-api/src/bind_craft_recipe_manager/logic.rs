@@ -1083,6 +1083,12 @@ fn methods(b: &ClassBuilder) {
         categories.sort_by(|a, b| java_compare_ignore_case(a, b));
         Ok(c.push(crate::bind_scripts::string_list(categories)))
     });
+    b.method("canCharacterPerformRecipe", |c| {
+        let o = logic(c)?;
+        let recipe = recipe_arg(&c.arg(1))?.ok_or_else(npe)?;
+        let v = get_cached_recipe_info(c.thread, &o, &recipe)?.can_perform;
+        Ok(c.push(v))
+    });
     b.method("getCachedRecipeInfo", |c| {
         let o = logic(c)?;
         let recipe = recipe_arg(&c.arg(1))?.ok_or_else(npe)?;

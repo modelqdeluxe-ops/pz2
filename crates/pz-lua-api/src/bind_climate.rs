@@ -1066,6 +1066,9 @@ fn register_game_time(thread: &mut Thread) {
         let v = with_gt(c, |g, _| h.clamp(0.0, g.world_age_hours().max(0.0)))?;
         Ok(c.push(v))
     });
+    // `updateCalendar(...)`: the calendar is asked of the time each time
+    // here, and the original's own is written over in the next frame.
+    b.method("updateCalendar", |_| Ok(0));
     // `GameTime.getCalender()`: `PZCalendar` positioned at the current in-game date/time.
     b.method("getCalender", |c| {
         let ms = with_gt(c, |g, _| g.calendar_time_in_millis())?;

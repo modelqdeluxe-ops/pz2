@@ -206,6 +206,21 @@ pub fn register_character_methods(b: &ClassBuilder) {
         with_state_cx(c, |chr, cx| chr.kill_by(killer, cx))?;
         Ok(0)
     });
+    // `die()`: killed if nobody had, and a corpse from this frame on.
+    b.method("die", |c| {
+        with_state_cx(c, |chr, cx| {
+            if chr.vars.died_body {
+                return;
+            }
+            if !chr.vars.on_kill_done {
+                let by = chr.vars.attacked_by;
+                chr.kill_by(by, cx);
+            }
+            // The world makes the corpse, when their turn comes.
+            chr.vars.die_asked = chr.is_zombie();
+        })?;
+        Ok(0)
+    });
     b.method("getWeaponLevel", |c| {
         let sm = shared_script_manager();
         let chars = shared_characters();

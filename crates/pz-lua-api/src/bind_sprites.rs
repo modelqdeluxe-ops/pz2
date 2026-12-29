@@ -177,6 +177,19 @@ fn edit_props(
     })
 }
 
+/// A copy of the `PropertyContainer` in argument `i`.
+fn props_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<PropertyContainer> {
+    let arg = c.arg(i);
+    let Value::Object(o) = &arg else { return Err(LuaError::runtime("Expected a PropertyContainer")) };
+    if let Some(square) = o.as_any().downcast_ref::<SquareProps>() {
+        return Ok(square.copy.borrow().clone());
+    }
+    let sprite = o.as_any().downcast_ref::<SpriteObj>().filter(|s| s.props);
+    let sprite = sprite.ok_or_else(|| LuaError::runtime(format!("Expected {PROPS} but got {}", o.class_name())))?;
+    let sprite = SpriteObj { owner: sprite.owner.clone(), body: sprite.body.retained(), props: true };
+    sprite.edit(|_, _, s| Ok(s.properties.clone()))
+}
+
 /// Run `f` on the `PropertyContainer` that receives `has` or `get`.
 fn with_props<R>(
     c: &NativeCall<'_>,
@@ -283,6 +296,18 @@ fn self_sprite(c: &NativeCall<'_>, props: bool) -> LuaResult<SpriteObj> {
     }
 }
 
+/// The sprite a Lua `IsoSprite` is of.
+pub(crate) fn sprite_index(v: &Value) -> Option<SpriteIdx> {
+    let Value::Object(o) = v else { return None };
+    if let Some(loose) = o.as_any().downcast_ref::<crate::ghost_tiles::LooseSprite>() {
+        return loose_idx(loose).ok().flatten();
+    }
+    match &o.as_any().downcast_ref::<SpriteObj>()?.body {
+        ObjectSprite::Tile(idx) => Some(*idx),
+        _ => None,
+    }
+}
+
 /// An `IsoFlagType` Lua constant's name.
 fn flag_name(v: &Value) -> Option<&'static str> {
     match v {
@@ -366,6 +391,12 @@ pub fn register(thread: &mut Thread) {
                 props.set(tables, alias, &name, value.as_deref().unwrap_or(""), true);
             }
         })?;
+        Ok(0)
+    });
+    // `AddProperties(other)`: what the other says, over what this one does.
+    p.method("AddProperties", |c| {
+        let other = props_arg(c, 1)?;
+        edit_props(c, |_, _, props| props.add_properties(&other))?;
         Ok(0)
     });
     // `unset(String)` / `unset(IsoFlagType)` / `unset(IsoPropertyType)`.

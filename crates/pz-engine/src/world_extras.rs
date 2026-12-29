@@ -380,6 +380,47 @@ pub(crate) fn draw_ghosts(cam: &Camera, out: &mut Vec<pz_render::DrawCmd>) {
     });
 }
 
+/// What a mod drew over the world in the frame before.
+pub(crate) fn draw_loose(cam: &Camera, out: &mut Vec<pz_render::DrawCmd>) {
+    use pz_lua_api::loose_draws::LooseDraw;
+    use pz_render::{gl, DrawCmd, DrawList, Rgba, WorldShader};
+    let all = pz_lua_api::loose_draws::take();
+    if all.is_empty() {
+        return;
+    }
+    out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
+    out.push(DrawCmd::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA));
+    let mut deep = true;
+    for d in all {
+        match d {
+            LooseDraw::Upright { texture, size: [w, h], rgba, at: [x, y, z] } => {
+                if !std::mem::replace(&mut deep, true) {
+                    out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
+                }
+                pz_iso_render::markers::render_texture_with_depth(cam, &texture, w, h, rgba, x, y, z, out);
+            }
+            LooseDraw::Flat { texture, x, y, rgba: [r, g, b, a], uv } => {
+                if std::mem::replace(&mut deep, false) {
+                    out.push(DrawCmd::GlDisable(gl::DEPTH_TEST));
+                }
+                let mut dl = DrawList::default();
+                let (x, y) = (x.map(|x| x - cam.off_x as f32), y.map(|y| y - cam.off_y as f32));
+                match uv {
+                    Some((u, v)) => dl.render_poly_uv(texture.as_ref(), x, y, Rgba(r, g, b, a), u, v),
+                    None => dl.render_poly(texture.as_ref(), x, y, Rgba(r, g, b, a)),
+                }
+                out.extend(dl.cmds.into_iter().filter_map(|c| match c {
+                    DrawCmd::Sprite(s) => Some(DrawCmd::WorldSprite(s, WorldShader::Default { z: 0.0 })),
+                    _ => None,
+                }));
+            }
+        }
+    }
+    if !deep {
+        out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
+    }
+}
+
 /// Converts the current mouse screen position into an isometric tile coordinate
 /// on `floor(cam.z)` (`UIManager.getTileFromMouse`).
 pub(crate) fn picked_tile_from_mouse(cam: &Camera) -> Option<[f32; 2]> {

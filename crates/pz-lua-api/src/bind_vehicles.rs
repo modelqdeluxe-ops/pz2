@@ -109,6 +109,11 @@ macro_rules! pmethod {
 }
 
 fn register_vehicle(thread: &mut Thread) {
+    crate::expose::expose_enum(
+        thread,
+        workshop::ENGINE_STATES,
+        &["Idle", "Starting", "RetryingStarting", "StartingSuccess", "StartingFailed", "Running", "Stalling", "ShuttingDown"],
+    );
     let b = expose_class(thread, vlua::BASE_VEHICLE_CLASS, None);
     vmethod!(b, "getId", |v, c| Value::Num(v.id() as f64));
     vmethod!(b, "getX", |v, c| f(v.x()));

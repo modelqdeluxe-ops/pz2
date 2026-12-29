@@ -1778,6 +1778,18 @@ fn register_human_visual(thread: &mut Thread) {
         );
         Ok(c.push(v as f64))
     });
+    b.method("addClothingItem", |c| {
+        let v = crate::zombie_clothes::add_clothing(c)?;
+        Ok(c.push(v))
+    });
+    b.method("getBodyVisuals", |c| {
+        let (from, to) = (with_this::<HumanVisualObject, _>(c, |o| o.clone())?, with_this::<HumanVisualObject, _>(c, |o| o.clone())?);
+        let v = crate::zombie_clothes::list_of_looks(
+            move || from.with(|hv, _| hv.body_visuals.clone()),
+            move |looks| to.with(|hv, _| hv.body_visuals = looks),
+        );
+        Ok(c.push(v))
+    });
     b.method("hasBodyVisualFromItemType", |c| {
         let t = opt_string(c, 1).ok_or_else(npe)?;
         let v = visual(c, |hv, _| hv.has_body_visual_from_item_type(&t))?;
@@ -1954,6 +1966,15 @@ fn register_worn_items(thread: &mut Thread) {
             b.value(item)
         });
         Ok(c.push(v))
+    });
+    b.method("setFromItemVisuals", |c| {
+        let who = match with_this::<WornItemsObject, _>(c, |o| o.clone())? {
+            WornItemsObject::Character(chr) => Some(crate::bind_character_sim::character_value(&chr)),
+            _ => None,
+        };
+        let (this, looks) = (c.arg(0), c.arg(1));
+        crate::zombie_clothes::wear_looks(c.thread, &this, &looks, who)?;
+        Ok(0)
     });
     b.method("setItem", |c| {
         let loc = key_arg(c, 1)?;

@@ -19,7 +19,18 @@ fn building((x, y, z): (i32, i32, i32)) -> Option<u64> {
     })
 }
 
+/// Whether a mod keeps the fumes out of it.
+fn kept_clear(building: u64) -> bool {
+    pz_core::supply::in_use()
+        && crate::bind_world::look_at_world(|w| {
+            let def = w.meta_grid.as_ref()?.building_defs.get(building as usize)?;
+            Some(pz_core::supply::is_fume_free(def.x, def.y))
+        })
+        .unwrap_or(false)
+}
+
 fn put(building: u64, on: bool) {
+    let on = on && !kept_clear(building);
     TOXIC.with(|t| {
         let mut t = t.borrow_mut();
         if on { t.insert(building); } else { t.remove(&building); }

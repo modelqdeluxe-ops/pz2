@@ -1024,6 +1024,16 @@ impl ObjectOutlineState {
     }
 }
 
+/// What Lua put in the place of an object's lit picture.
+#[derive(Clone, Debug, Default)]
+pub struct OnOverlay(pub pz_kahlua::Value);
+
+impl PartialEq for OnOverlay {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.raw_equals(&other.0)
+    }
+}
+
 /// `IsoObject` plus its class.
 #[derive(Debug, PartialEq)]
 pub struct IsoObject {
@@ -1083,6 +1093,9 @@ pub struct IsoObject {
     /// `rerouteCollide`: the window an `IsoWindow` made from the map set
     /// on its square's wall (runtime only, not saved).
     pub reroute_collide: Option<ObjectId>,
+    /// `onOverlay`: what Lua put in the place of its lit picture (runtime
+    /// only, not saved). While it is there the lit picture is not drawn.
+    pub on_overlay: OnOverlay,
     /// Per-player outline highlight state (`FBORenderObjectOutline`, runtime only).
     pub outline: ObjectOutlineState,
 }
@@ -1148,6 +1161,7 @@ impl IsoObject {
             moved_thumpable: self.moved_thumpable.clone(),
             sprite_model_name: self.sprite_model_name.clone(),
             reroute_collide: self.reroute_collide.clone(),
+            on_overlay: OnOverlay::default(),
             outline: self.outline,
         }
     }
@@ -1232,6 +1246,7 @@ impl IsoObject {
             moved_thumpable: false,
             sprite_model_name: None,
             reroute_collide: None,
+            on_overlay: OnOverlay::default(),
             outline: ObjectOutlineState::default(),
         }
     }

@@ -421,6 +421,11 @@ impl<I: 'static> GameCharacter<I> {
                 }
             }
         }
+        // `die()` from a script: the body falls where they stand.
+        if std::mem::take(&mut self.vars.die_asked) && !self.vars.died_body {
+            self.pop_die(cx);
+            return Ok(());
+        }
         self.make_inactive(ctx, ctx.is_zombie_inactivity_phase());
         if self.zombie.persistent_id != 0 && self.is_dead() {
             self.zombie.persistent_id = 0;

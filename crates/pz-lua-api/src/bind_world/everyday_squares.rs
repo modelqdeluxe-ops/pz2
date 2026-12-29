@@ -621,6 +621,10 @@ pub(super) fn register(b: &ClassBuilder) {
         let floor = crate::bind_map_objects::PlacedTile::Floor(name.to_string());
         crate::bind_map_objects::apply_tile(c.thread, pos, floor)
     });
+    void(b, "addAshes", |c| {
+        let ashes = crate::bind_map_objects::PlacedTile::Named("floors_burnt_01_1".into());
+        crate::bind_map_objects::apply_tile(c.thread, self_square(c)?, ashes).map(|_| ())
+    });
     void(b, "addBrokenGlass", |c| {
         let pos = self_square(c)?;
         crate::world_actions::act(c.thread, None, |w| w.square_add_broken_glass(pos))?;

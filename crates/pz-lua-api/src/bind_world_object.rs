@@ -533,6 +533,21 @@ pub(crate) fn register_classes(thread: &mut Thread) {
         let (main, _) = containers(c)?;
         Ok(c.push(opt_container(main.as_ref())))
     });
+    // addSecondaryContainer(container): one more, after the others.
+    object.method("addSecondaryContainer", |c| {
+        let container = crate::bind_item_container::container_arg(c, 1)?;
+        let this = c.arg(0);
+        // Those it has are shared ones from here on.
+        containers(c)?;
+        let object = receiver_object(c)?;
+        let mut body = object.try_borrow_mut().map_err(|_| borrowed("IsoObject body"))?;
+        if let Some(all) = &mut body.runtime_containers {
+            all.secondary.push(container.clone());
+        }
+        drop(body);
+        crate::bind_item_container::set_parent(&container, this);
+        Ok(0)
+    });
     // getContainerByIndex(i): container at 0, then secondaryContainers;
     // null out of range.
     object.method("getContainerByIndex", |c| {

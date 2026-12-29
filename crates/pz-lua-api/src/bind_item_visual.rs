@@ -293,7 +293,7 @@ impl LuaObject for ItemVisualObject {
     }
 }
 
-fn visual_value(item: &ItemRef) -> Value {
+pub(crate) fn visual_value(item: &ItemRef) -> Value {
     let key = Rc::as_ptr(item) as usize;
     VISUALS.with(|m| {
         let mut m = m.borrow_mut();
@@ -591,6 +591,22 @@ fn register_item_visual(thread: &mut Thread) {
     b.method("removePatch", |c| {
         let p = part_index(c, 1);
         vis(c, |v, _| v.remove_patch(p))?;
+        Ok(0)
+    });
+    // `setInventoryItem(item)`: the item a look is of, which it knows here.
+    b.method("setInventoryItem", |_| Ok(0));
+    // `copyVisualFrom(other)`: how it is coloured, not its dirt or holes.
+    b.method("copyVisualFrom", |c| {
+        let Value::Object(o) = c.arg(1) else { return Ok(0) };
+        let other = o.as_any().downcast_ref::<ItemVisualObject>().ok_or_else(|| LuaError::runtime("Expected an ItemVisual"))?;
+        let other = other.0.try_borrow().map_err(|_| LuaError::runtime("ItemVisual is borrowed"))?.visual.clone();
+        let Some(from) = other else { return Ok(0) };
+        vis(c, |v, _| {
+            (v.hue, v.tint, v.base_texture, v.texture_choice) = (from.hue, from.tint, from.base_texture, from.texture_choice);
+            if from.decal.is_some() {
+                v.decal = from.decal;
+            }
+        })?;
         Ok(0)
     });
     b.method("copyFrom", |c| {

@@ -92,7 +92,8 @@ impl WorldHooks for WorldState<'_> {
     }
 
     fn hydro_power_off(&self) -> bool {
-        !self.power.hydro_power_on
+        // With a mod that runs the power stations each room asks its square.
+        !self.power.hydro_power_on || pz_core::supply::room_lighting()
     }
 
     fn light_switch_unpowered(&self, x: i32, y: i32, z: i32) -> bool {
@@ -101,6 +102,7 @@ impl WorldHooks for WorldState<'_> {
 
     fn room_switch_has_power(&self, x: i32, y: i32, z: i32) -> bool {
         self.room_switch_square_powered(x, y, z)
+            || pz_core::supply::room_lighting() && self.square(x, y, z).is_some_and(|sq| self.has_grid_power(&sq.borrow()))
     }
 
     /// The players' light items. STUB: vehicle lights

@@ -335,6 +335,13 @@ impl JavaList {
         self.commit()
     }
 
+    /// These elements in the place of those it has.
+    pub fn replace_all(&self, new: Vec<Value>) -> LuaResult<()> {
+        self.check_writable()?;
+        *self.items.borrow_mut() = new;
+        self.commit()
+    }
+
     /// `size()`.
     pub fn len(&self) -> usize {
         let _scope = self.snapshot_scope();

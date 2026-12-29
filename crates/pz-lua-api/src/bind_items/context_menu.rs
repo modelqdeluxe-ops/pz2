@@ -259,6 +259,31 @@ pub(super) fn register(thread: &mut Thread) {
             Ok(c.push(v))
         });
     }
+    weapon.method("setJamGunChance", |c| {
+        let v = crate::expose::num_arg(c, 1) as f32;
+        let item = this(c)?;
+        if let ItemKind::Weapon(w) = &mut item.borrow_mut().kind {
+            w.jam_gun_chance = Some(v);
+        }
+        Ok(0)
+    });
+    // See `IsoGameCharacter.setAttackTargetSquare`.
+    weapon.method("setAttackTargetSquare", |_| Ok(0));
+    // What a weapon has from its script and never changes.
+    for (name, get) in [
+        ("getPlacedSprite", (|s| s.placed_sprite.as_deref().map_or(Value::Nil, Value::str)) as ScriptGetter),
+        ("getRunAnim", |s| s.run_anim.as_deref().map_or(Value::Nil, Value::str)),
+        ("getZombieHitSound", |s| s.hit_sound.as_deref().map_or(Value::Nil, Value::str)),
+        ("getProjectileCount", |s| Value::from(s.projectile_count)),
+        ("isMelee", |s| Value::from(!s.weapon_categories.is_empty())),
+    ] {
+        weapon.method(name, move |c| {
+            let item = this(c)?;
+            let script = pz_inventory::item_texture::get_script_item_ref(&item).map_err(crate::bind_world_object::host_error)?;
+            let v = script.map_or(Value::Nil, |s| get(&s.0.borrow()));
+            Ok(c.push(v))
+        });
+    }
 }
 
 #[cfg(test)]

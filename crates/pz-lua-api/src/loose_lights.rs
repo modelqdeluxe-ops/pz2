@@ -112,6 +112,17 @@ fn make(c: &NativeCall<'_>, from: usize) -> (Rc<Body>, Value) {
     (body.clone(), Value::Object(Rc::new(LuaLight(body))))
 }
 
+/// A light as [`make`] makes it, that lights nothing: what an object that
+/// gives light says of its own.
+pub(crate) fn told(at: (i32, i32, i32), rgb: [f32; 3], radius: i32) -> Value {
+    let now = Light { at, rgb, radius, active: true, life: -1 };
+    let id = LIGHTS.with_borrow_mut(|l| {
+        l.last_id += 1;
+        l.last_id
+    });
+    Value::Object(Rc::new(LuaLight(Rc::new(Body { id, now: Cell::new(now), hydro: Cell::new(true), was_active: Cell::new(false) }))))
+}
+
 fn add(light: &Rc<Body>, value: Value) {
     let new = LIGHTS.with_borrow_mut(|l| {
         let new = !l.there.iter().any(|x| x.0.id == light.id);
@@ -219,6 +230,10 @@ pub fn register(t: &mut Thread) {
             take_out(&light);
         }
         Ok(0)
+    });
+    cell.method("getLamppostPositions", |c| {
+        let all = LIGHTS.with_borrow(|l| l.there.iter().map(|l| l.1.clone()).collect());
+        Ok(c.push(crate::bind_java_util::list_value(all)))
     });
     cell.method("getLightSourceAt", |c| {
         let light = found(place(c, 1));

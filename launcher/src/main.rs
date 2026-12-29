@@ -7,6 +7,7 @@
 
 mod ajustes;
 mod estilo;
+mod mods;
 mod motor;
 mod novedades;
 mod partidas;
@@ -69,7 +70,7 @@ fn main() {
             let bien = motor::preparar().and_then(|m| {
                 let r = std::process::Command::new(&m).arg("--help").output().map_err(|e| e.to_string())?;
                 let ayuda = String::from_utf8_lossy(&r.stdout).to_string();
-                ["--frame-gen", "--world-scale", "--dynamic-scale", "--dlss", "--max-fps", "--vsync", "--view", "--size", "--load-game"]
+                ["--frame-gen", "--world-scale", "--dynamic-scale", "--dlss", "--max-fps", "--vsync", "--view", "--size", "--load-game", "--workshop"]
                     .iter()
                     .all(|a| ayuda.contains(a))
                     .then_some(m)

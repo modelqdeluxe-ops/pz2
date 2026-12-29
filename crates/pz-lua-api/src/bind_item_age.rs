@@ -5,6 +5,7 @@
 //! container or world borrow across a potentially reentrant host call.
 
 use crate::events::EventManager;
+use crate::item_tooltip::chr::call_or;
 use pz_inventory::food_age;
 use pz_inventory::item::FoodData;
 use pz_inventory::shared::{self, ContainerRef, ItemRef};
@@ -102,19 +103,38 @@ impl Runtime {
 
 pub(crate) fn in_fridge(thread: &mut Thread, container: Option<&ContainerRef>) -> LuaResult<bool> {
     match container {
-        Some(c) => crate::bind_item_container::is_fridge(thread, c),
+        Some(c) => Ok(crate::bind_item_container::is_fridge(thread, c)? && keeps_cold(thread, c)?),
         None => Ok(false),
     }
 }
 
-pub(crate) fn in_freezer(container: Option<&ContainerRef>) -> bool {
-    container.is_some_and(|c| c.borrow().is_freezer())
+/// With a mod that runs the power stations, a fridge of a region without
+/// power is a cupboard, though the grid is there.
+fn keeps_cold(thread: &mut Thread, container: &ContainerRef) -> LuaResult<bool> {
+    if !pz_core::supply::in_use() {
+        return Ok(true);
+    }
+    let days = crate::bind_climate::world_age_days_since_begin() as f32;
+    let grid = crate::bind_sandbox::with_current(|sb| sb.does_power_grid_exist(days, 0));
+    if !grid.unwrap_or(false) || crate::bind_item_container::is_powered(thread, container)? {
+        return Ok(true);
+    }
+    let owner = crate::bind_item_container::parent(container);
+    let square = call_or(thread, &owner, "getSquare", &[], Value::Nil)?;
+    Ok(call_or(thread, &square, "hasGridPower", &[], Value::Bool(false))?.truthy())
+}
+
+pub(crate) fn in_freezer(thread: &mut Thread, container: Option<&ContainerRef>) -> LuaResult<bool> {
+    match container {
+        Some(c) => Ok(c.borrow().is_freezer() && keeps_cold(thread, c)?),
+        None => Ok(false),
+    }
 }
 
 pub(crate) fn is_freezing(thread: &mut Thread, item: &ItemRef) -> LuaResult<bool> {
     let outer = shared::outermost_container_of(item);
     let excluded = food(item, |f| !f.can_be_frozen || f.freezing_time >= 100.0)?;
-    if excluded || !in_freezer(outer.as_ref()) {
+    if excluded || !in_freezer(thread, outer.as_ref())? {
         return Ok(false);
     }
     crate::bind_item_container::is_powered(thread, outer.as_ref().unwrap())
@@ -126,7 +146,7 @@ pub(crate) fn is_thawing(thread: &mut Thread, item: &ItemRef) -> LuaResult<bool>
     if excluded {
         return Ok(false);
     }
-    if !in_freezer(outer.as_ref()) {
+    if !in_freezer(thread, outer.as_ref())? {
         return Ok(true);
     }
     Ok(!crate::bind_item_container::is_powered(
@@ -230,7 +250,7 @@ fn update_food(
 
     if food(item, |f| f.frozen)? {
         elapsed = food_age::frozen_age_hours(elapsed);
-    } else if in_fridge(thread, container.as_ref())? || in_freezer(container.as_ref()) {
+    } else if in_fridge(thread, container.as_ref())? || in_freezer(thread, container.as_ref())? {
         let c = container.as_ref().unwrap();
         if source_electricity(thread, c)? {
             elapsed *= food_age::fridge_factor(runtime.option(thread, "FridgeFactor")?) as f64;

@@ -76,6 +76,23 @@ pub fn dead_body_of(v: &Value) -> Option<DeadBodyRef> {
     }
 }
 
+const BODY_ID: &str = "zombie.network.id.ObjectID";
+
+/// What tells a corpse from the others (`ObjectID`).
+struct BodyId(i16);
+
+impl LuaObject for BodyId {
+    fn class_name(&self) -> &str {
+        BODY_ID
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn to_lua_string(&self) -> String {
+        format!("DeadBody-{}", self.0)
+    }
+}
+
 fn this(c: &NativeCall<'_>) -> LuaResult<DeadBodyRef> {
     dead_body_of(&c.arg(0)).ok_or_else(|| {
         LuaError::runtime(format!(
@@ -300,6 +317,26 @@ pub(crate) fn register(thread: &mut Thread) {
             Ok(0)
         });
     }
+    get(&b, "isPlayer", |c| {
+        let body = this(c)?;
+        let body = body.try_borrow().map_err(|_| borrowed())?;
+        Ok(Value::Bool(!body.was_zombie && body.animal.is_none()))
+    });
+    get(&b, "getObjectID", |c| {
+        let body = this(c)?;
+        let id = body.try_borrow().map_err(|_| borrowed())?.object_id.0;
+        Ok(Value::Object(Rc::new(BodyId(id))))
+    });
+    get(&b, "getObjectIDAsLong", |c| {
+        let body = this(c)?;
+        let id = body.try_borrow().map_err(|_| borrowed())?.object_id.0;
+        Ok(Value::Num(f64::from(id)))
+    });
+    let id = expose_class(thread, BODY_ID, Some("java.lang.Object"));
+    get(&id, "getObjectID", |c| match c.arg(0) {
+        Value::Object(o) => Ok(o.as_any().downcast_ref::<BodyId>().map_or(Value::Nil, |i| Value::Num(f64::from(i.0)))),
+        _ => Ok(Value::Nil),
+    });
     // `getInventoryWeight()`: 0 without a container; else per item the
     // hotbar weight of an attached item not equipped, the equipped weight
     // of an equipped one, or the unequipped weight.

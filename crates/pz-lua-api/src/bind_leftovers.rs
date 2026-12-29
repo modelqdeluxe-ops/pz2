@@ -63,6 +63,7 @@ fn dead_bodies(t: &mut Thread) {
 
 fn sprites(t: &mut Thread) {
     crate::ghost_tiles::register(t);
+    crate::loose_draws::register(t);
     crate::loose_lights::register(t);
     let b = &expose_class(t, "zombie.iso.sprite.IsoSprite", None);
     let prop = |name: &'static str, key: &'static str| {

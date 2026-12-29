@@ -40,6 +40,7 @@ pub(super) fn register(t: &mut Thread) {
         let at = [1, 2, 3].map(|i| num_arg(c, i) as f32);
         Ok(c.push(crate::bind_audio::world_emitter_value((c.nargs() > 3).then_some(at))))
     });
+    crate::bind_audio::register_emitter_owners(b);
     b.method("getZombiesEnabled", |c| {
         let off = crate::bind_sandbox::current_int("Zombies").unwrap_or(4) == 6;
         Ok(c.push(!off))

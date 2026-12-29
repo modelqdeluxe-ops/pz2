@@ -303,6 +303,8 @@ pub struct WeaponData {
     pub fire_mode_possibilities: Option<Rc<Vec<String>>>,
     pub can_be_placed: bool,
     pub sensor_range: i32,
+    /// `setJamGunChance`: another than its script's (not saved).
+    pub jam_gun_chance: Option<f32>,
     pub max_angle: f32,
     pub blood_level: f32,
     pub contains_clip: bool,
@@ -2076,6 +2078,7 @@ impl WeaponData {
             fire_mode_possibilities: t.fire_mode_possibilities.clone(),
             can_be_placed: t.can_be_placed,
             sensor_range: t.sensor_range,
+            jam_gun_chance: None,
             max_angle: 1.0,
             blood_level: 0.0,
             contains_clip: false,

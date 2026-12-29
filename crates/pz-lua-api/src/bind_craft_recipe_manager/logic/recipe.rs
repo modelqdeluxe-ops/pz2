@@ -1228,6 +1228,22 @@ pub(super) fn register(b: &ClassBuilder) {
         }
         Ok(c.push(script_list(&scripts)))
     });
+    // The items themselves: those applied to an input, and all that would do.
+    b.method("getSatisfiedInputInventoryItems", |c| {
+        let o = logic_arg(c)?;
+        let keys = match input_data(&o, &c.arg(1))? {
+            Some(i) => state(&o).borrow().data.inputs[i].cache.applied.clone(),
+            None => Vec::new(),
+        };
+        let v = item_list(&items_for_keys(&o, &keys))?;
+        Ok(c.push(v))
+    });
+    b.method("getAllViableInputInventoryItems", |c| {
+        let o = logic_arg(c)?;
+        let keys = if selected(&o).is_some() { state(&o).borrow().data.all_viable_items.clone() } else { Vec::new() };
+        let v = item_list(&items_for_keys(&o, &keys))?;
+        Ok(c.push(v))
+    });
     b.method("clearManualInputs", |c| {
         let o = logic_arg(c)?;
         with_data(c.thread, &o, &[], |d, _, _| {
@@ -1577,6 +1593,23 @@ pub(super) fn register_recipe_data(thread: &mut Thread) {
     });
 
     let d = expose_class(thread, INPUT_DATA_CLASS, None);
+    // `getAppliedItemsCount()` and `getAppliedItem(i)`: what was found for
+    // the input.
+    fn applied(c: &NativeCall<'_>) -> LuaResult<Vec<ItemRef>> {
+        let o = this::<InputDataObject>(c)?;
+        let d = o.as_any().downcast_ref::<InputDataObject>().unwrap();
+        let keys = state(&d.logic).borrow().data.inputs[d.input].cache.applied.clone();
+        Ok(items_for_keys(&d.logic, &keys))
+    }
+    d.method("getAppliedItemsCount", |c| {
+        let n = applied(c)?.len();
+        Ok(c.push(n as f64))
+    });
+    d.method("getAppliedItem", |c| {
+        let i = crate::expose::int_arg(c, 1);
+        let v = applied(c)?.get(i.max(0) as usize).map_or(Ok(Value::Nil), crate::bind_items::try_item_value)?;
+        Ok(c.push(v))
+    });
     d.method("isInputItemsSatisfied", |c| {
         let o = this::<InputDataObject>(c)?;
         let d = o.as_any().downcast_ref::<InputDataObject>().unwrap();

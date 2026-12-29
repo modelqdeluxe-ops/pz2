@@ -1382,7 +1382,8 @@ impl WorldLighting {
         ci.day_light_strength = settings.day_light_strength();
         ci.luma_inverted = luma_inverted(here, ahead);
         let cone = self.cone.calculate(&ci);
-        let render = settings.player_settings(pi);
+        let mut render = settings.player_settings(pi);
+        render.ambient = pz_core::supply::dimmed(render.ambient);
         note_ambient(pi, render.ambient);
         // `GameTime.getSkyLightLevel`: a new light in the sky is a new sun
         // for every square. Without this it never got dark.

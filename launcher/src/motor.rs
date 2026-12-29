@@ -118,6 +118,7 @@ pub fn arrancar(motor: &Path, juego: &Path, ajustes: &Ajustes, inicio: &Inicio) 
     let mut orden = Command::new(motor);
     orden
         .args(ajustes.argumentos(juego, &datos, inicio))
+        .args(crate::mods::taller::carpetas().into_iter().flat_map(|c| ["--workshop".into(), c.into_os_string()]))
         .current_dir(juego)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

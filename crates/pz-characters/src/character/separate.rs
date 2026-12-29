@@ -58,7 +58,7 @@ unsafe fn read<I: 'static>(c: *const GameCharacter<I>) -> Option<InCrowd> {
     // SAFETY: as asked.
     unsafe {
         let square = (*c).path.current_square?;
-        if (*c).vars.on_floor {
+        if (*c).vars.on_floor || (*c).vars.not_solid {
             return None;
         }
         let zombie = matches!((*c).kind, CharacterKind::Zombie);

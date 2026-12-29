@@ -514,6 +514,20 @@ fn floor(t: &mut Thread) {
             Ok(c.push(Value::Num(f64::from(base as f32 + v))))
         });
     }
+    // `setOffset(x, y, z)`: all three at once, and seen there.
+    b.method("setOffset", |c| {
+        let to = [1, 2, 3].map(|i| num_arg(c, i) as f32);
+        let moved = with(c, |w| {
+            let moved = [w.xoff, w.yoff, w.zoff] != to;
+            [w.xoff, w.yoff, w.zoff] = to;
+            moved
+        })?;
+        if moved == Some(true) {
+            let this = c.arg(0);
+            call_or(c.thread, &this, "invalidateRenderChunkLevel", &[Value::Num(256.0)], Value::Nil)?;
+        }
+        Ok(0)
+    });
     // `getItem()`: the item that lies there.
     b.method("getItem", |c| {
         let item = with(c, |w| w.item.item_ref())?.flatten();
@@ -555,6 +569,10 @@ fn floor(t: &mut Thread) {
         let this = c.arg(0);
         let item = call_or(c.thread, &this, "getItem", &[], Value::Nil)?;
         let v = if item.is_nil() { Value::Nil } else { call_or(c.thread, &item, "getCustomMenuOption", &[], Value::Nil)? };
+        Ok(c.push(v))
+    });
+    b.method("isExtendedPlacement", |c| {
+        let v = with(c, |w| w.extended_placement)?.unwrap_or(false);
         Ok(c.push(v))
     });
     b.method("setExtendedPlacement", |c| {

@@ -89,7 +89,7 @@ pub(crate) fn auto_age(t: &mut Thread, item: &ItemRef) -> LuaResult<()> {
     let option = |name: &str| crate::bind_sandbox::current_int(name).unwrap_or(3);
     let mut older = days;
     let fridge = crate::bind_item_age::in_fridge(t, outer.as_ref())?;
-    if fridge || crate::bind_item_age::in_freezer(outer.as_ref()) {
+    if fridge || crate::bind_item_age::in_freezer(t, outer.as_ref())? {
         let shut = option("ElecShutModifier");
         if shut > -1 {
             let powered = (shut as f32).min(days);

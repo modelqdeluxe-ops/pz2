@@ -71,14 +71,34 @@ pub fn carpeta_del_juego(elegida: &Path) -> Option<PathBuf> {
         .find(|p| p.join("media").is_dir())
 }
 
-fn buscar_en(raices: &[PathBuf]) -> Option<PathBuf> {
+/// Las raíces y las demás bibliotecas que apuntan.
+fn con_sus_bibliotecas(raices: &[PathBuf]) -> Vec<PathBuf> {
     let mut todas = raices.to_vec();
     for raiz in raices {
         if let Ok(vdf) = std::fs::read_to_string(raiz.join("steamapps/libraryfolders.vdf")) {
             todas.extend(bibliotecas(&vdf));
         }
     }
-    todas.iter().find_map(|b| carpeta_del_juego(&b.join("steamapps/common/ProjectZomboid")))
+    todas
+}
+
+/// Todas las bibliotecas de Steam de este equipo, cada una una vez.
+pub fn bibliotecas_todas() -> Vec<PathBuf> {
+    let mut vistas = Vec::new();
+    con_sus_bibliotecas(&raices(&casa()))
+        .into_iter()
+        .filter(|b| {
+            // La misma, por un enlace o escrita de otra manera, no cuenta dos veces.
+            let Ok(real) = b.canonicalize() else { return false };
+            let nueva = !vistas.contains(&real);
+            vistas.push(real);
+            nueva
+        })
+        .collect()
+}
+
+fn buscar_en(raices: &[PathBuf]) -> Option<PathBuf> {
+    con_sus_bibliotecas(raices).iter().find_map(|b| carpeta_del_juego(&b.join("steamapps/common/ProjectZomboid")))
 }
 
 /// La instalación de Steam, si la hay (`PZ_GAME_DIR` va primero, como en el motor).

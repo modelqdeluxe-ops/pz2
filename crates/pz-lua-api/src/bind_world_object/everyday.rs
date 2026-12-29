@@ -371,6 +371,45 @@ fn register_fields(b: &ClassBuilder) {
         }
         Ok(c.push(changed))
     });
+    // The light of a lamp, a sign or a machine that shines: its tile says
+    // its colour. Those of the fires, the switches and the televisions are
+    // theirs, not the object's.
+    b.method("getLightSource", |c| {
+        let this = c.arg(0);
+        let name = call_or(c.thread, &this, "getObjectName", &[], Value::Nil)?;
+        if name.as_str().is_some_and(|n| ["Fire", "Fireplace", "LightSwitch", "Television"].contains(&n)) {
+            return Ok(c.push(Value::Nil));
+        }
+        let tile = call_or(c.thread, &this, "getProperties", &[], Value::Nil)?;
+        let mut of = |t: &mut pz_kahlua::Thread, name: &str| -> LuaResult<Option<f32>> {
+            let v = call_or(t, &tile, "get", &[Value::str(name)], Value::Nil)?;
+            Ok(v.as_str().and_then(|s| s.parse().ok()))
+        };
+        let (Some(r), Some(g), Some(b)) = (of(c.thread, "lightR")?, of(c.thread, "lightG")?, of(c.thread, "lightB")?) else {
+            return Ok(c.push(Value::Nil));
+        };
+        let radius = of(c.thread, "LightRadius")?.filter(|r| *r > 0.0).unwrap_or(10.0) as i32;
+        let square = call_or(c.thread, &this, "getSquare", &[], Value::Nil)?;
+        let Some(at) = crate::bind_world::square_coords(&square) else { return Ok(c.push(Value::Nil)) };
+        Ok(c.push(crate::loose_lights::told(at, [r, g, b].map(|v| v / 255.0), radius)))
+    });
+    // `onOverlay`: ours holds only what Lua puts there, which hides the lit
+    // picture as there it takes its place.
+    b.method("getOnOverlay", |c| {
+        let v = body(c, |o| o.on_overlay.0.clone())?;
+        Ok(c.push(v))
+    });
+    b.method("setOnOverlay", |c| {
+        let v = c.arg(1);
+        let old = body(c, |o| std::mem::replace(&mut o.on_overlay.0, v))?;
+        drop(old);
+        Ok(0)
+    });
+    b.method("clearOnOverlay", |c| {
+        let old = body(c, |o| std::mem::replace(&mut o.on_overlay.0, Value::Nil))?;
+        drop(old);
+        Ok(0)
+    });
     b.method("setOverlaySpriteColor", |c| {
         let color = [1, 2, 3, 4].map(|i| num_arg(c, i) as f32);
         body(c, |o| {

@@ -134,6 +134,9 @@ fn powered(ws: &WorldState<'_>, sq: &IsoGridSquare, o: &IsoObject, night: bool) 
 
 /// `shouldShowOnOverlay()`, but for the square having been seen.
 fn glows(ws: &WorldState<'_>, sq: &IsoGridSquare, o: &IsoObject, night: bool) -> bool {
+    if !o.on_overlay.0.is_nil() {
+        return false;
+    }
     match &o.kind {
         ObjectKind::Generator(g) => g.activated,
         ObjectKind::Stove(s) => s.activated,

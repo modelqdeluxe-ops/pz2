@@ -258,6 +258,45 @@ pub fn register(thread: &mut Thread) {
     zfield!(b, "getThumpTimer", zombie.thump_timer, int);
     zfield!(b, "getHitTime", vars.hit_time, int);
     zfield!(b, "getHitHeadWhileOnFloor", vars.hit_head_while_on_floor, int);
+    b.method("setHitHeadWhileOnFloor", |c| {
+        let v = int_arg(c, 1);
+        chr_of(c)?.borrow_mut().vars.hit_head_while_on_floor = v;
+        Ok(0)
+    });
+    b.method("clearAggroList", |c| {
+        chr_of(c)?.borrow_mut().clear_aggro_list();
+        Ok(0)
+    });
+    b.method("addAggro", |c| {
+        let Some(other) = crate::bind_character_sim::chr_from_value(&c.arg(1)) else { return Ok(0) };
+        let id = other.borrow().id;
+        let harm = num_arg(c, 2) as f32;
+        let now = crate::bind_character_sim::current_sim_context().current_time_millis();
+        chr_of(c)?.borrow_mut().add_aggro(id, harm, now);
+        Ok(0)
+    });
+    b.method("setAttackOutcome", |c| {
+        let v = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
+        chr_of(c)?.borrow_mut().zombie.attack_outcome = v;
+        Ok(0)
+    });
+    b.method("setFemaleEtc", |c| {
+        let v = bool_arg(c, 1);
+        chr_of(c)?.borrow_mut().set_female_etc(v);
+        Ok(0)
+    });
+    // `spottedNew(other, forced)`: looks whether it sees them, and follows.
+    b.method("spottedNew", |c| {
+        let Some(other) = crate::bind_character_sim::chr_from_value(&c.arg(1)) else { return Ok(0) };
+        let id = other.borrow().id;
+        let forced = bool_arg(c, 2);
+        with_state_cx(c, |chr, cx| chr.spotted_new(id, forced, cx))?.map_err(crate::bind_registry::java_error)?;
+        Ok(0)
+    });
+    b.method("isRemoteZombie", |c| {
+        let v = chr_of(c)?.borrow().vars.remote;
+        Ok(c.push(v))
+    });
     b.method("setImmortalTutorialZombie", |c| {
         let v = bool_arg(c, 1);
         chr_of(c)?.borrow_mut().zombie.immortal_tutorial_zombie = v;

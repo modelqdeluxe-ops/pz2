@@ -358,6 +358,11 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         let idx = h.read(|r: &CraftRecipe| r.output_indices().to_vec())?;
         Ok(list(idx.into_iter().map(|i| io_value(h, i)).collect::<LuaResult<_>>()?))
     });
+    // `canOutputItem(item)`: of an item, or of its script.
+    method(&b, "canOutputItem", |c, h| {
+        let Some(item) = script_of_item_arg(c, 1)? else { return Ok(false.into_lua()) };
+        h.read(|r: &CraftRecipe| r.outputs().any(|o| makes(r, o, &item)).into_lua())
+    });
     method(&b, "getIoLines", |_, h| {
         let n = h.read(|r: &CraftRecipe| r.io_lines().len())?;
         Ok(list((0..n).map(|i| io_value(h, i)).collect::<LuaResult<_>>()?))
@@ -582,6 +587,12 @@ fn register_input(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     }
     method(&b, "getPossibleInputEnergies", |_, _| Ok(list(Vec::new())));
     method(&b, "getPossibleInputFluids", |_, h| h.read(|i: &InputScript| list(possible_input_fluids(i))));
+    method(&b, "containsFluid", |c, h| {
+        let Some(asked) = crate::bind_fluid_barricade_regions::fluid_ref_of(&c.arg(1)).map(|f| f.name()) else { return Ok(false.into_lua()) };
+        let takes = h.read(|i: &InputScript| possible_input_fluids(i))?;
+        let same = |v: &Value| crate::bind_fluid_barricade_regions::fluid_ref_of(v).is_some_and(|f| f.name() == asked);
+        Ok(takes.iter().any(same).into_lua())
+    });
     let s = sm.clone();
     method(&b, "hasPossibleFrozenFoodInputItems", move |_, h| h.read(|i: &InputScript| frozen_food(&s, i).into_lua()));
     let s = sm.clone();
@@ -734,16 +745,34 @@ fn register_output(thread: &mut Thread) {
             }
         })
     });
-    method(&b, "containsItem", |c, h| {
-        let Some(item) = handle_arg(c, 1)? else { return Ok(false.into_lua()) };
-        let Some((recipe, i)) = line_index(h)? else { return Ok(false.into_lua()) };
-        recipe.read(|r: &CraftRecipe| {
-            let out = r.io_lines()[i].as_output();
-            out.and_then(|o| r.output_mapper_for(o))
-                .is_some_and(|m| m.result_items().iter().any(|s| s.ptr_eq(&item.root)))
-                .into_lua()
-        })
+    for name in ["containsItem", "canOutputItem"] {
+        method(&b, name, |c, h| {
+            let Some(item) = script_of_item_arg(c, 1)? else { return Ok(false.into_lua()) };
+            let Some((recipe, i)) = line_index(h)? else { return Ok(false.into_lua()) };
+            recipe.read(|r: &CraftRecipe| r.io_lines()[i].as_output().is_some_and(|o| makes(r, o, &item)).into_lua())
+        });
+    }
+    method(&b, "containsFluid", |c, h| {
+        let Some(asked) = crate::bind_fluid_barricade_regions::fluid_ref_of(&c.arg(1)).map(|f| f.name()) else { return Ok(false.into_lua()) };
+        h.read(|o: &OutputScript| o.loaded_fluid().is_some_and(|f| pz_entity::FluidRef::named(f).name() == asked).into_lua())
     });
+}
+
+/// Whether the output `o` of `r` can be `item`.
+fn makes(r: &CraftRecipe, o: &OutputScript, item: &pz_scripts::ScriptRef) -> bool {
+    r.output_mapper_for(o).is_some_and(|m| m.result_items().iter().any(|s| s.ptr_eq(item)))
+}
+
+/// The item script in argument `i`, or that of the item there.
+fn script_of_item_arg(c: &mut NativeCall<'_>, i: usize) -> LuaResult<Option<pz_scripts::ScriptRef>> {
+    let mut arg = c.arg(i);
+    if crate::bind_items::item_arg(c, i).is_ok() {
+        arg = crate::item_tooltip::chr::call_or(c.thread, &arg, "getScriptItem", &[], Value::Nil)?;
+    }
+    Ok(match &arg {
+        Value::Object(o) => o.as_any().downcast_ref::<ScriptHandle>().map(|h| h.root.clone()),
+        _ => None,
+    })
 }
 
 /// `CraftRecipe.iconTexture`, as `OnScriptsLoaded` and

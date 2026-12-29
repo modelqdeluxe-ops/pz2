@@ -273,11 +273,17 @@ fn what_it_is(b: &ClassBuilder, p: &ClassBuilder) {
         "postUpdateEquippedTextures",
     ] {
         b.method(name, |c| {
-            chr_of(c)?;
+            crate::zombie_clothes::settle(&chr_of(c)?)?;
             Ok(0)
         });
     }
+    b.method("isUsingWornItems", |c| {
+        let chr = chr_of(c)?;
+        let v = !crate::zombie_clothes::has_looks_only(&chr.borrow());
+        Ok(c.push(v))
+    });
     b.method("onWornItemsChanged", |c| {
+        crate::zombie_clothes::settle(&chr_of(c)?)?;
         chr_of(c)?.borrow_mut().on_worn_items_changed(&shared_script_manager());
         Ok(0)
     });
@@ -1053,7 +1059,17 @@ fn body(b: &ClassBuilder) {
     });
     // `getItemVisuals([out])`: the visual of each worn item.
     b.method("getItemVisuals", |c| {
-        let items = chr_of(c)?.borrow().items.worn().collect::<Vec<_>>();
+        let chr = chr_of(c)?;
+        if crate::zombie_clothes::has_looks_only(&chr.borrow()) {
+            let looks = crate::zombie_clothes::looks_value(&chr);
+            let Value::Object(o) = c.arg(1) else { return Ok(c.push(looks)) };
+            if let (Some(out), Value::Object(from)) = (o.as_any().downcast_ref::<JavaList>(), &looks) {
+                let from = from.as_any().downcast_ref::<JavaList>().map(JavaList::snapshot).unwrap_or_default();
+                from.into_iter().try_for_each(|v| out.push(v))?;
+            }
+            return Ok(0);
+        }
+        let items = chr.borrow().items.worn().collect::<Vec<_>>();
         let mut visuals = Vec::new();
         for item in &items {
             let v = crate::bind_item_visual::get_visual(item)?;

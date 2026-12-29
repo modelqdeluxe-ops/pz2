@@ -803,7 +803,7 @@ impl SandboxOptions {
     }
 
     pub fn water_shut_modifier(&self) -> i32 {
-        self.int("WaterShutModifier")
+        if pz_core::supply::water() { pz_core::supply::NEVER } else { self.int("WaterShutModifier") }
     }
 
     pub fn elec_shut_modifier(&self) -> i32 {
@@ -980,7 +980,7 @@ impl SandboxOptions {
 
     /// `doesPowerGridExist(offset)` for a world `world_age_days` old.
     pub fn does_power_grid_exist(&self, world_age_days: f32, offset: i32) -> bool {
-        world_age_days <= (self.elec_shut_modifier() + offset) as f32
+        pz_core::supply::grid() || world_age_days <= (self.elec_shut_modifier() + offset) as f32
     }
 
     /// `newCustomOption`: a mod option, added after the built-in ones.
