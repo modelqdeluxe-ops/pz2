@@ -330,6 +330,18 @@ pub(crate) fn build_cursor(lua: &mut pz_lua_api::LuaManager) {
     let Some(cam) = CAMERA.get() else { return };
     let Some([x, y]) = picked_tile_from_mouse(&cam) else { return };
     let (x, y, z) = (pz_render::iso::fastfloor(x), pz_render::iso::fastfloor(y), pz_render::iso::fastfloor(cam.z));
+    // `FBORenderCell.callBeforeWorldRender`: what is being turned hides.
+    let thread = &mut lua.thread;
+    let at = [x, y, z].map(|v| pz_kahlua::Value::Num(v as f64));
+    let table = pz_kahlua::Value::Table(cursor.clone());
+    if let Ok(before) = thread.table_get(&table, &pz_kahlua::Value::str("beforeWorldRender")) {
+        if !before.is_nil() {
+            let [x, y, z] = at;
+            if let Err((_, why)) = thread.pcall(&before, &[table, x, y, z]) {
+                crate::guard::note("el cursor de construir", &why);
+            }
+        }
+    }
     // Build 42.23 has one event for the mouse and one for the pad; before, one
     // for both.
     let event = ["OnDoTileBuilding_Keyboard", "OnDoTileBuilding2"].into_iter().find(|e| lua.events.callbacks(e) > 0);

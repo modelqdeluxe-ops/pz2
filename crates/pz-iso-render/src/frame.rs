@@ -78,11 +78,12 @@ pub fn world_frame(r: &ChunkRenderer<'_>, size: FrameSize, chunks: &[ChunkLevels
 }
 
 /// `FBORenderCell.renderAnimatedAttachments` (after the water): each
-/// on-screen chunk holding a fireplace's or barbecue's flames or smoke,
+/// on-screen chunk holding a fireplace's or barbecue's flames or smoke, a
+/// lit sign or lamp or a clock,
 /// its squares level by level.
 pub fn render_animated_attachments(r: &ChunkRenderer<'_>, chunks: &[ChunkLevels<'_>], out: &mut Vec<DrawCmd>) {
     let mut done: Vec<(i32, i32)> = Vec::new();
-    let burns = |c: &ChunkLevels<'_>| c.levels.iter().any(|(_, l)| l.iter().flatten().any(|s| s.objects.iter().any(crate::hearth::has_animated_attachments)));
+    let burns = |c: &ChunkLevels<'_>| c.levels.iter().any(|(_, l)| l.iter().flatten().any(|s| s.objects.iter().any(|o| crate::hearth::has_animated_attachments(o) || crate::lit::shows(s, o))));
     // The chunks in their order, though only those with a fire are looked
     // at closer.
     let burning: Vec<(i32, i32)> = chunks.iter().filter(|c| burns(c)).map(|c| (c.texture.wx, c.texture.wy)).collect();

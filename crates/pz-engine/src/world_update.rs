@@ -4067,6 +4067,20 @@ impl IsoWorld {
         });
     }
 
+    /// Which signs, lamps and machines show their lit picture, and the time
+    /// the clocks show.
+    pub fn update_lit(&mut self) {
+        let IsoWorld { lit, sprites: Some(sprites), radio: Some(radio), render, .. } = self else { return };
+        let (Ok(sprites), Ok(mut render)) = (sprites.try_borrow(), render.try_borrow_mut()) else { return };
+        let Some(render) = render.as_mut() else { return };
+        let (night, now) = {
+            let time = pz_lua_api::bind_climate::shared_game_time();
+            let time = time.borrow();
+            (time.get_night() >= 0.5, time.time_of_day)
+        };
+        pz_lua_api::bind_world::look_at_world(|w| radio.with_power(w, &sprites, |ws| lit.update(ws, render, night, now)));
+    }
+
     /// Removes all fireplace lights and stops all looping hearth audio emitters.
     pub fn reset_hearths(&mut self) {
         let mut render_guard = self.render.try_borrow_mut().ok();

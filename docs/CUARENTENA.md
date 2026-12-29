@@ -561,6 +561,11 @@ Lo que falló en la 19, y qué era:
   iconos de muebles y botellas.
 - **Las granjas del mapa estaban vacías.** Al ver una casilla se daban por visitadas todas las zonas de ese punto, y la
   granja o la historia que hubiera debajo ya no se llenaba. Ahora se marca una sola, como en el original.
+- **Los letreros de neón, las farolas, las lámparas y las máquinas encendidas no brillaban**, y los relojes de pared no
+  tenían agujas. Ahora lo encendido se ve a plena luz mientras hay corriente (`pz-iso-render/src/lit.rs`,
+  `pz-engine/src/world_lit.rs`), y los relojes dan la hora.
+- La sábana colgada en una puerta con cristal no se dibujaba, y la silueta de lo que se construye o se gira salía
+  desplazada (`door_sheet.rs`, `markers.rs`).
 - **La vista** es la del juego: el cono, y los personajes que aparecen y se van poco a poco.
 
 Lo que faltaba del juego y ya está: el botín con sus reglas, las cosas que cambian solas (comida, calor, secado),
@@ -597,6 +602,9 @@ Se sabe y se ha dejado así:
 - Las historias se cuentan de una en una, una parte por fotograma, y las casas quemadas se queman poco a poco mientras
   están lejos. Un coche de una historia que no cabe se queda fuera.
 - Los edificios sin luz se oscurecen un fotograma después de abrirse a la vista.
+- Lo que brilla y los relojes se repasan por turnos: unas ocho veces por segundo en pantalla, menos fuera de ella. Un
+  surtidor vacío sigue iluminado mientras haya corriente.
+- Una casa que deja de verse se apaga de golpe, sin el fundido del original.
 - El jukebox y la luz de una cocina usan dibujos cercanos a los suyos.
 - Una explosión no mueve los cuerpos con física. Un objeto lanzado rebota en lo que cierra el paso y en lo macizo.
 - La suciedad y la salud de un gallinero cambian lo que cabe esperar por hora, sin azar.

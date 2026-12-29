@@ -28,7 +28,9 @@ pub mod flies;
 pub mod fog;
 pub mod frame;
 pub mod grid;
+pub mod door_sheet;
 pub mod hearth;
+pub mod lit;
 pub mod highlight;
 pub mod item_atlas;
 /// `org.joml` (moved to the `pz-joml` crate; re-exported here).

@@ -640,7 +640,7 @@ fn anything(t: &mut Thread) {
         }
         Ok(0)
     });
-    for name in ["setDoRender", "setOutlineThickness", "setSatChair"] {
+    for name in ["setOutlineThickness", "setSatChair"] {
         b.method(name, |_| Ok(0));
     }
     b.method("isCanPath", |c| {

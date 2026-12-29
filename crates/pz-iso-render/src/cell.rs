@@ -209,6 +209,11 @@ impl<'a> ChunkRenderer<'a> {
         self.surfaces.as_ref().filter(|s| s.settings.blood_decals != 0).map(|s| s.world_age_hours)
     }
 
+    /// The size of the picture the world is drawn into.
+    pub(crate) fn size(&self) -> [f32; 2] {
+        [self.view_size.0 as f32 * self.cam.zoom, self.view_size.1 as f32 * self.cam.zoom]
+    }
+
     pub(crate) fn ambient(&self) -> f32 {
         self.surfaces.as_ref().map_or(1.0, |s| s.ambient)
     }
@@ -267,7 +272,7 @@ impl ChunkRenderer<'_> {
                 minus_floor.push(*sq);
             }
         }
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: Some(tex), depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: Some(tex), depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient(), size: self.size() };
         for sq in &solid_floor {
             for (i, obj) in sq.objects.iter().enumerate() {
                 if alpha::render_layer(cv, sq, obj) == Layer::Floor {
@@ -309,7 +314,7 @@ impl ChunkRenderer<'_> {
 
     /// `renderTranslucentFloorObjects` for level `z`.
     pub fn render_translucent_floors(&self, squares: &[&RenderSquare], z: i32, out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient(), size: self.size() };
         let cv = self.cutaways.as_ref();
         let at_level: Vec<&RenderSquare> = squares.iter().copied().filter(|s| s.z == z && cv.is_none_or(|cv| cv.is_visible(s))).collect();
         let has = |sq: &RenderSquare, l: &[Layer]| sq.objects.iter().any(|o| l.contains(&alpha::render_layer(cv, sq, o)));
@@ -339,7 +344,7 @@ impl ChunkRenderer<'_> {
 
     /// [`Self::render_translucent_objects`] of the ones found.
     pub(crate) fn render_those_translucent(&self, found: &mut TranslucentObjects<'_>, out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: self.recording(), wall_blood: self.wall_blood(), ambient: self.ambient(), size: self.size() };
         let cv = self.cutaways.as_ref();
         // Translucent objects, sorted by x + y * worldRight. Trees are
         // collected and drawn (FBORenderTrees) before the next other
@@ -416,17 +421,23 @@ impl ChunkRenderer<'_> {
     /// squares, levels ascending) whose objects are not drawn in the
     /// translucent pass (those draw theirs there).
     pub fn render_animated_attachments(&self, squares: &[&RenderSquare], out: &mut Vec<DrawCmd>) {
-        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: None, wall_blood: None, ambient: self.ambient() };
+        let mut ctx = SpriteCtx { cam: &self.cam, chunk: None, depth_maps: self.depth_maps, out, highlight_pass: false, record: None, wall_blood: None, ambient: self.ambient(), size: self.size() };
         let cv = self.cutaways.as_ref();
         ctx.out.push(DrawCmd::GlEnable(gl::DEPTH_TEST));
         ctx.out.push(DrawCmd::DepthFunc(gl::LEQUAL));
         ctx.out.push(DrawCmd::DepthMask(false));
         for sq in squares.iter().copied().filter(|s| cv.is_none_or(|cv| cv.is_visible(s))) {
             for obj in &sq.objects {
-                if !crate::hearth::has_animated_attachments(obj) || matches!(alpha::render_layer(cv, sq, obj), Layer::None | Layer::Translucent | Layer::TranslucentSE) {
+                let (burns, shows) = (crate::hearth::has_animated_attachments(obj), crate::lit::shows(sq, obj));
+                if !burns && !shows || matches!(alpha::render_layer(cv, sq, obj), Layer::None | Layer::Translucent | Layer::TranslucentSE) {
                     continue;
                 }
-                crate::hearth::render_animated_attachments(&mut ctx, sq, obj);
+                if burns {
+                    crate::hearth::render_animated_attachments(&mut ctx, sq, obj);
+                }
+                if shows {
+                    crate::lit::render(&mut ctx, sq, obj);
+                }
             }
         }
         ctx.out.push(DrawCmd::DepthMask(false));
@@ -797,6 +808,9 @@ pub(crate) fn render_translucent(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj
     if crate::hearth::has_animated_attachments(&o) {
         crate::hearth::render_animated_attachments(ctx, sq, &o);
     }
+    if crate::lit::shows(sq, &o) {
+        crate::lit::render(ctx, sq, &o);
+    }
 }
 
 /// `FBORenderCell.renderMinusFloor(object)`.
@@ -819,8 +833,21 @@ fn plain_wall(obj: &RenderObject) -> WallDraw {
     WallDraw::Normal { no_wall_lighting: obj.flags().no_wall_lighting }
 }
 
-/// `renderMinusFloor_DoorOrWall`.
+/// `renderMinusFloor_DoorOrWall`, and the sheet hung on a door.
 fn render_door_or_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObject, t: TileType, cv: Option<&CutawayView<'_>>) {
+    let Some(sheet) = obj.sheet.as_deref() else {
+        render_leaf_or_wall(ctx, sq, obj, t, cv);
+        return;
+    };
+    let [dx, dy] = sheet.lit_from;
+    let there = cv.filter(|_| (dx, dy) != (0, 0)).and_then(|cv| cv.world.square(sq.x + dx, sq.y + dy, sq.z));
+    let light = there.map_or(sq.light_info, |s| s.light_info);
+    crate::door_sheet::render(ctx, sq, obj, true, light);
+    render_leaf_or_wall(ctx, sq, obj, t, cv);
+    crate::door_sheet::render(ctx, sq, obj, false, light);
+}
+
+fn render_leaf_or_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObject, t: TileType, cv: Option<&CutawayView<'_>>) {
     let sprite = obj.sprite.as_deref().expect("sprite");
     let draw = |side: WallSide| match cv {
         Some(cv) => cv.wall_draw(sq, obj, side, &cv.wall_cutaway(sq, obj)),
@@ -1234,6 +1261,10 @@ fn render_not_door_or_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &Ren
     // `IsoFireplace.render` draws its logs itself.
     if crate::hearth::has_animated_attachments(obj) {
         crate::hearth::render_static(ctx, sq, obj, sq.light_info);
+        return;
+    }
+    // Nor a lit thing: they go over its lit picture.
+    if obj.lit && crate::lit::shows(sq, obj) {
         return;
     }
     let attached_col = if highlighted { col } else { sq.light_info };

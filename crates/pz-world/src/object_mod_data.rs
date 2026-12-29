@@ -61,6 +61,15 @@ impl IsoObject {
         }
     }
 
+    /// Whether what Lua keeps in the object says `key`: true.
+    pub fn says(&self, key: &str) -> bool {
+        if let Some(LiveModData(table)) = &self.runtime_mod_data {
+            return matches!(table.get_str(key), pz_kahlua::Value::Bool(true));
+        }
+        let key = LuaKey::Str(key.into());
+        matches!(self.mod_data.as_ref().and_then(|t| t.rawget(&key)), Some(LuaValue::Bool(true)))
+    }
+
     /// The mod data as a saved value: the codec value, or a snapshot of the
     /// live table.
     pub fn saved_mod_data(&self) -> SaveResult<Option<Cow<'_, LuaTable>>> {

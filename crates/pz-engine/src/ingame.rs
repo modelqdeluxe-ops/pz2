@@ -301,6 +301,7 @@ impl IngameState {
                     },
                 );
                 w.update_hearths(&sim);
+                crate::guard::part("las luces de las cosas", || w.update_lit());
                 // TODO(port): `RainManager.Update`, `Meta.instance.update`,
                 w.update_meta(&sim);
                 // TODO(port): `RainManager.Update`,

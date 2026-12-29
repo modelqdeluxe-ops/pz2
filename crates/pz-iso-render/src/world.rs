@@ -86,6 +86,8 @@ pub struct SpriteInfo {
     pub window_shape: Option<i32>,
     /// The texture of the frame drawn (`getTextureForFrame`).
     pub texture: Option<Texture>,
+    /// The picture with its light on (`<tileset>_on_<index>`).
+    pub lit: Option<Rc<SpriteInfo>>,
     pub soff_x: i32,
     pub soff_y: i32,
     pub render_layer: i32,
@@ -135,6 +137,7 @@ impl Default for SpriteInfo {
             cutaway_hint: None,
             window_shape: None,
             texture: None,
+            lit: None,
             soff_x: 0,
             soff_y: 0,
             render_layer: 0,
@@ -279,6 +282,13 @@ pub struct RenderObject {
     pub highlight: Option<ObjectHighlight>,
     /// ObjectRenderEffects corner offsets as fractions of the drawn texture size.
     pub render_effect: Option<Box<[[f32; 2]; 4]>>,
+    /// It has power, so its lit picture shows ([`SpriteInfo::lit`],
+    /// `shouldShowOnOverlay`).
+    pub lit: bool,
+    /// For a clock with hands: them and the time.
+    pub clock: Option<Box<crate::lit::Clock>>,
+    /// For a door with a sheet hung on it.
+    pub sheet: Option<Box<crate::door_sheet::DoorSheet>>,
 }
 
 /// An object's highlight for the viewing player.
@@ -323,6 +333,9 @@ impl RenderObject {
             hearth: None,
             highlight: None,
             render_effect: None,
+            lit: false,
+            clock: None,
+            sheet: None,
         }
     }
 

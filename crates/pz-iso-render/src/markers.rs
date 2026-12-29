@@ -331,13 +331,14 @@ pub fn render_texture_with_depth(
 pub fn render_ghost_tile(cam: &Camera, tex: &Texture, rgba: [f32; 4], at: [f32; 3], offset: [f32; 2], out: &mut Vec<DrawCmd>) {
     let ts = iso::TILE_SCALE as f32;
     let [x, y, z] = at;
-    // A tile's picture is 64 by 128 with its square at the bottom.
-    let (left, top) = (32.0 * ts, 96.0 * ts);
+    // A tile's picture is 64 by 128 with its square at the bottom, but for
+    // the biggest trees; the packs keep it without its empty edges.
+    let (left, top) = if tex.name.contains("JUMBO") { (96.0 * ts, 224.0 * ts) } else { (32.0 * ts, 96.0 * ts) };
     let sx = iso::x_to_screen(x, y) - cam.off_x as f32 + cam.fix_jiggly_x * cam.zoom - left - offset[0];
     let sy = iso::y_to_screen(x, y, z, 0) - cam.off_y as f32 + cam.fix_jiggly_y * cam.zoom - top - offset[1];
     let mut dl = DrawList::default();
     let [r, g, b, a] = rgba;
-    dl.render(Some(tex), sx, sy, tex.width as f32, tex.height as f32, Rgba(r, g, b, a));
+    dl.render(Some(tex), sx + tex.offset_x, sy + tex.offset_y, tex.width as f32, tex.height as f32, Rgba(r, g, b, a));
     for c in dl.cmds {
         if let DrawCmd::Sprite(s) = c {
             out.push(DrawCmd::WorldSprite(s, WorldShader::Default { z: 0.0 }));
@@ -421,6 +422,25 @@ pub fn render_frame_text(
 mod tests {
     use super::*;
     use crate::world::{DepthMaps, DepthPreset};
+
+    #[test]
+    fn a_ghost_is_where_the_tile_will_be() {
+        let cam = Camera::centred(10.0, 10.0, 0.0, 1280, 720, 1.0);
+        let mut tex = crate::hearth::tests::tex("furniture_seating_outdoor_01_16", 60, 90, 7);
+        let at = |tex: &Texture| {
+            let mut out = Vec::new();
+            render_ghost_tile(&cam, tex, [1.0; 4], [10.0, 10.0, 0.0], [0.0; 2], &mut out);
+            out.iter().find_map(|c| match c {
+                DrawCmd::WorldSprite(s, _) => Some((s.x[0], s.y[0])),
+                _ => None,
+            }).expect("a ghost")
+        };
+        let whole = at(&tex);
+        // The pack cut away its empty edges.
+        (tex.offset_x, tex.offset_y) = (17.0, 140.0);
+        let cut = at(&tex);
+        assert_eq!((cut.0 - whole.0, cut.1 - whole.1), (17.0, 140.0));
+    }
 
     struct NoMaps;
     impl DepthMaps for NoMaps {

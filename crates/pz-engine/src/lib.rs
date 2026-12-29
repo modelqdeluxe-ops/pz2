@@ -40,6 +40,7 @@ pub mod world_fire;
 pub mod world_hearths;
 pub mod world_extras;
 pub mod world_hud;
+mod world_lit;
 pub mod world_models;
 pub mod world_pick;
 pub mod world_radio;

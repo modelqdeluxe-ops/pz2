@@ -96,7 +96,7 @@ pub fn render_square(
         };
         // A mannequin is its model (`IsoMannequin.render`), never its sprite.
         let model = matches!(o.kind, pz_world::ObjectKind::Mannequin(_));
-        let world_item = kind == ObjectKind::WorldInventory || model;
+        let world_item = kind == ObjectKind::WorldInventory || model || o.outline.hidden;
         let sprite = if world_item {
             // `IsoWorldInventoryObject.render` draws its item, never the
             // object's sprite, and not into the chunk's texture: the
@@ -131,6 +131,9 @@ pub fn render_square(
                 *t *= c;
             }
         }
+        if let pz_world::ObjectKind::Door(d) = &o.kind {
+            ro.sheet = door_sheet(w, d, ro.sprite.as_deref(), cache, tex).map(Box::new);
+        }
         ro.container_count = o.container_count() as u32;
         if !world_item {
             for attached in o.attached_anim_sprite.iter().flatten() {
@@ -163,6 +166,28 @@ pub fn render_square(
         rs.objects.push(ro);
     }
     Ok(rs)
+}
+
+/// The sheet hung on door `d`, whose sprite is `shown`.
+fn door_sheet(
+    w: &WorldView<'_>,
+    d: &pz_world::objects::IsoDoor,
+    shown: Option<&pz_iso_render::world::SpriteInfo>,
+    cache: &mut SpriteCache,
+    tex: &mut dyn SpriteTextures,
+) -> Option<pz_iso_render::door_sheet::DoorSheet> {
+    use pz_iso_render::door_sheet::{hangs_in, place, DoorSheet, Edge};
+    let flags = &shown.filter(|_| d.has_curtain)?.flags;
+    // `getSpriteEdge(false)`.
+    let edge = match (d.open, d.north) {
+        (true, _) if flags.attached_e => Edge::E,
+        (true, _) if flags.attached_s => Edge::S,
+        (true, true) | (false, false) => Edge::W,
+        (true, false) | (false, true) => Edge::N,
+    };
+    let place = place(edge, d.north, d.curtain_inside, d.curtain_open);
+    let index = *w.sprites.named_map.get(format!("fixtures_windows_curtains_01_{}", place.picture).as_str())?;
+    Some(DoorSheet { sprite: cache.get(w.sprites, index, tex), place, lit_from: hangs_in(edge, d.open, d.curtain_inside) })
 }
 
 /// What cutaways and occlusion read from `sq` (lighting fields keep their

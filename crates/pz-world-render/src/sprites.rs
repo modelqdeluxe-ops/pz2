@@ -102,11 +102,20 @@ struct NamedFlags {
 pub struct SpriteCache {
     cache: HashMap<SpriteIdx, Rc<SpriteInfo>>,
     named: Option<NamedFlags>,
+    /// The clocks drawn with another picture, that has no hands.
+    clocks: HashMap<String, String>,
 }
 
 impl SpriteCache {
     pub fn new() -> Self {
         SpriteCache::default()
+    }
+
+    /// What clocks are drawn as (`ClockScript.replacementSprite`), by the
+    /// name of their sprite. What was built before is forgotten.
+    pub fn set_clocks(&mut self, clocks: HashMap<String, String>) {
+        self.clocks = clocks;
+        self.cache.clear();
     }
 
     /// Forget every built sprite (after texture packs change).
@@ -124,7 +133,17 @@ impl SpriteCache {
         if let Some(s) = self.cache.get(&idx) {
             return s.clone();
         }
-        let info = Rc::new(build(sprites, &sprites.sprites[idx], Some(idx), self.named_flags(sprites), tex));
+        let sprite = &sprites.sprites[idx];
+        let mut info = build(sprites, sprite, Some(idx), self.named_flags(sprites), tex);
+        if sprite.properties.has(sprites.tables.flag.HasLightOnSprite) {
+            let on = format!("{}_on_{}", sprite.tileset_name.as_deref().unwrap_or("null"), sprite.tile_sheet_index);
+            info.lit = sprites.named_map.get(&on).filter(|&&i| i != idx).map(|&i| self.get(sprites, i, tex));
+        }
+        // `IsoObject.checkClockTexture`: a clock without its painted hands.
+        if let Some(blank) = self.clocks.get(&info.name) {
+            info.texture = tex.texture(blank).or(info.texture);
+        }
+        let info = Rc::new(info);
         self.cache.insert(idx, info.clone());
         info
     }

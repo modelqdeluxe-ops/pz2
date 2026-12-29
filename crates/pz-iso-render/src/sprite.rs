@@ -77,6 +77,8 @@ pub struct SpriteCtx<'a> {
     /// (`RenderSettings.getAmbientForPlayer`), which some things show
     /// wherever they are.
     pub ambient: f32,
+    /// The size of the picture drawn into, in its pixels.
+    pub size: [f32; 2],
 }
 
 impl SpriteCtx<'_> {
@@ -222,6 +224,13 @@ fn wall_depth(ctx: &SpriteCtx<'_>, sprite: &SpriteInfo, dir: Dir) -> Option<Text
     sprite.depth_texture.clone().or_else(|| ctx.depth_maps.preset(wall_preset(sprite, dir)))
 }
 
+/// The object of a draw of its lit picture ([`crate::lit`]).
+fn lit_picture<'a>(d: &SpriteDraw<'a>) -> Option<&'a RenderObject> {
+    let lit = d.obj.filter(|o| !d.main && o.lit)?;
+    let of = lit.sprite.as_ref()?.lit.as_ref()?;
+    std::ptr::eq(&**of, d.sprite).then_some(lit)
+}
+
 /// `setupTileDepth`: the depth texture for a non-wall draw, or `None` for
 /// sprites drawn with the plain shader (trees, items).
 fn setup_tile_depth(ctx: &SpriteCtx<'_>, d: &SpriteDraw<'_>) -> Option<Texture> {
@@ -239,6 +248,10 @@ fn setup_tile_depth(ctx: &SpriteCtx<'_>, d: &SpriteDraw<'_>) -> Option<Texture> 
     }
     let s = d.sprite;
     let f = &s.flags;
+    // The lit picture is where the plain one is.
+    if let Some(t) = lit_picture(d).and_then(|o| o.sprite.as_ref()?.depth_texture.clone()) {
+        return Some(t);
+    }
     if let Some(t) = &s.depth_texture {
         return Some(t.clone());
     }
@@ -377,7 +390,7 @@ fn render_inst(ctx: &mut SpriteCtx<'_>, d: &SpriteDraw<'_>, inst_scale: Option<f
             let (mut front, mut far) = tile_depths(ctx, d.x - back, d.y - back, d.z, z2);
             // In the per-frame passes a fireplace's attached sprites sit
             // just in front of the fireplace.
-            if ctx.chunk.is_none() && !ctx.highlight_pass && !d.main && matches!(d.obj.and_then(|o| o.hearth), Some(HearthRender::Fireplace { .. })) {
+            if ctx.chunk.is_none() && !ctx.highlight_pass && !d.main && (matches!(d.obj.and_then(|o| o.hearth), Some(HearthRender::Fireplace { .. })) || lit_picture(d).is_some()) {
                 front -= 5.0e-5;
                 far -= 5.0e-5;
             }

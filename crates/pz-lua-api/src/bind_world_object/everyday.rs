@@ -342,6 +342,17 @@ fn register_fields(b: &ClassBuilder) {
         redrawn(c)?;
         Ok(0)
     });
+    b.method("setDoRender", |c| {
+        let hidden = !bool_arg(c, 1);
+        if body(c, |o| std::mem::replace(&mut o.outline.hidden, hidden) != hidden)? {
+            redrawn(c)?;
+        }
+        Ok(0)
+    });
+    b.method("getDoRender", |c| {
+        let v = body(c, |o| !o.outline.hidden)?;
+        Ok(c.push(v))
+    });
     b.method("getCustomColor", |c| {
         let v = body(c, |o| o.custom_color)?;
         Ok(c.push(v.map_or(Value::Nil, |[r, g, b]| color_info([r, g, b, 1.0]))))

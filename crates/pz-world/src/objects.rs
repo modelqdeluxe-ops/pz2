@@ -879,6 +879,8 @@ pub struct ObjectOutlineState {
     /// `highlightRenderOnce`: only for the next frame.
     pub painted_once: u8,
     pub paint: [u32; 4],
+    /// `setDoRender(false)`: not drawn (what is being turned in the hands).
+    pub hidden: bool,
 }
 
 impl Default for ObjectOutlineState {
@@ -892,6 +894,7 @@ impl Default for ObjectOutlineState {
             painted: 0,
             painted_once: 0,
             paint: [Self::color_to_abgr(0.9, 1.0, 0.0, 1.0); 4],
+            hidden: false,
         }
     }
 }

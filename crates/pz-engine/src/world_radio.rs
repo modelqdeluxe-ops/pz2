@@ -592,47 +592,51 @@ fn query_square_power(
     let Ok(sprites) = sprites.try_borrow() else {
         return (MainsPower::Square(None), false);
     };
+    look_at_world(|w| {
+        with_power(w, &sprites, cfg, pos.2, |ws| {
+            let sq_ref = ws.cell.get_grid_square(pos.0, pos.1, pos.2)?;
+            let sq = sq_ref.borrow();
+            let has_room = sq.room_id != -1;
+            let sp = SquarePower {
+                grid_power: ws.has_grid_power(&sq),
+                have_electricity: ws.have_electricity(&sq),
+                has_room,
+            };
+            Some((MainsPower::Square(Some(sp)), has_room))
+        })
+        .flatten()
+    })
+    .unwrap_or((MainsPower::Square(None), false))
+}
+
+/// What the world knows of electricity now, with the zones without it of
+/// level `z`.
+fn with_power<R>(
+    w: &pz_lua_api::bind_world::WorldState,
+    sprites: &IsoSpriteManager,
+    cfg: RadioPowerConfig,
+    z: i32,
+    f: impl FnOnce(&WorldState<'_>) -> R,
+) -> Option<R> {
+    let (cell, meta) = (w.cell.as_ref()?, w.meta_grid.as_ref()?);
     let world_age_days = pz_lua_api::bind_climate::shared_game_time()
         .borrow()
         .world_age_days_since_begin(cfg.time_since_apo) as f32;
-    look_at_world(|w| {
-        let (Some(cell), Some(meta)) = (w.cell.as_ref(), w.meta_grid.as_ref()) else {
-            return (MainsPower::Square(None), false);
-        };
-        let Some(sq_ref) = cell.get_grid_square(pos.0, pos.1, pos.2) else {
-            return (MainsPower::Square(None), false);
-        };
-        let sq = sq_ref.borrow();
-        let has_room = sq.room_id != -1;
-        let power = PowerSettings {
-            hydro_power_on: world_age_days <= cfg.elec_shut_modifier as f32,
-            world_age_days,
-            elec_shut_modifier: cfg.elec_shut_modifier,
-            allow_exterior_generator: cfg.allow_exterior_generator,
-            generator_tile_range: cfg.generator_tile_range,
-            generator_vertical_power_range: cfg.generator_vertical_power_range,
-        };
-        let no_power = |x: i32, y: i32| {
-            meta.get_zones_at(x, y, pos.2).iter().any(|&zid| {
-                let zt = meta.zone(zid).zone_type.as_str();
-                zt == "NoPower" || zt == "NoPowerOrWater"
-            })
-        };
-        let ws = WorldState {
-            cell,
-            meta,
-            sprites: &sprites,
-            power,
-            no_power_zone: &no_power,
-            players: Vec::new(),
-        };
-        let sp = SquarePower {
-            grid_power: ws.has_grid_power(&sq),
-            have_electricity: ws.have_electricity(&sq),
-            has_room,
-        };
-        (MainsPower::Square(Some(sp)), has_room)
-    })
+    let power = PowerSettings {
+        hydro_power_on: world_age_days <= cfg.elec_shut_modifier as f32,
+        world_age_days,
+        elec_shut_modifier: cfg.elec_shut_modifier,
+        allow_exterior_generator: cfg.allow_exterior_generator,
+        generator_tile_range: cfg.generator_tile_range,
+        generator_vertical_power_range: cfg.generator_vertical_power_range,
+    };
+    let no_power = |x: i32, y: i32| {
+        meta.get_zones_at(x, y, z).iter().any(|&zid| {
+            let zt = meta.zone(zid).zone_type.as_str();
+            zt == "NoPower" || zt == "NoPowerOrWater"
+        })
+    };
+    Some(f(&WorldState { cell, meta, sprites, power, no_power_zone: &no_power, players: Vec::new() }))
 }
 
 fn radio_local_players() -> [Option<LuaGameCharacterRef>; MAX_PLAYERS] {
@@ -1959,6 +1963,12 @@ impl WorldRadio {
             MainsPower::Square(Some(p)) => p.grid_power || p.have_electricity,
             _ => false,
         }
+    }
+
+    /// `f` with what world `w` knows of electricity now.
+    pub(crate) fn with_power<R>(&self, w: &pz_lua_api::bind_world::WorldState, sprites: &IsoSpriteManager, f: impl FnOnce(&WorldState<'_>) -> R) -> Option<R> {
+        let cfg = self.state.try_borrow().ok()?.power;
+        with_power(w, sprites, cfg, 0, f)
     }
 
     /// `ZomboidRadio.getInstance().Init(savedWorldVersion)`.

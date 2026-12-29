@@ -510,6 +510,13 @@ impl WorldRender {
         }
     }
 
+    /// The chunk's level is drawn again for everyone.
+    pub(crate) fn redraw(&mut self, wx: i32, wy: i32, z: i32, why: u64) {
+        for cache in &mut self.caches {
+            cache.invalidate(wx, wy, z, why);
+        }
+    }
+
     /// Drain squares seen for the first time since the last `Meta.update`.
     pub fn take_first_seen(&mut self) -> Vec<(i32, i32, i32)> {
         std::mem::take(&mut self.pending_first_seen)
@@ -2179,6 +2186,7 @@ fn new_renderer(
         .try_borrow_mut()
         .map_err(|_| RuntimeHostError::Borrowed("actual render texture manager"))?;
     let mut fresh = WorldRender::new(game_dir, fs, &mut textures);
+    fresh.sprites.set_clocks(crate::world_lit::blank_clocks());
     drop(textures);
     pz_lua_api::bind_world::try_with_world(|world| {
         let meta = world

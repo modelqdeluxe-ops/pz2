@@ -372,6 +372,7 @@ fn flames_and_smoke_stand_on_the_square_centre() {
         record: None,
         wall_blood: None,
         ambient: 1.0,
+        size: [1280.0, 720.0],
     };
     let mut obj = sq.objects[0].clone();
     obj.alpha = 0.9;
@@ -418,6 +419,7 @@ fn campfires_are_smaller_and_fires_use_the_billboard_depth() {
         record: None,
         wall_blood: None,
         ambient: 1.0,
+        size: [1280.0, 720.0],
     };
     render_animated_attachments(&mut ctx, &sq, &sq.objects[0]);
     let s = sprites(&out);
