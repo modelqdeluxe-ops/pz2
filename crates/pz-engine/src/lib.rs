@@ -6,6 +6,7 @@
 #[global_allocator]
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+pub mod again;
 pub mod boot;
 pub mod failure;
 mod contacts;
@@ -33,6 +34,7 @@ pub mod ui_models;
 mod world_activation;
 pub mod world_animals;
 pub mod world_dictionary;
+mod world_newcomer;
 mod world_drag;
 pub mod world_fire;
 pub mod world_hearths;

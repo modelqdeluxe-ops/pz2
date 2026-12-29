@@ -146,6 +146,8 @@ impl MainScreenState {
             alpha_step: 0.2 * 0.9,
         });
         self.menu_failure = enter_menu(lua);
+        crate::again::goes_on(lua);
+        crate::net::lobby::opens(lua);
         report_missing(lua);
         if !self.menu_failure.is_empty() {
             println!("menu: {}", self.menu_failure.join(" "));
@@ -155,7 +157,10 @@ impl MainScreenState {
 
     /// `update()`.
     pub fn update(&mut self, lua: &mut LuaManager, multiplier: f32) {
+        // `Core.CheckDelayResetLua`: the options ask for it so.
+        pz_lua_api::bind_core::shared_core().borrow_mut().check_delay_reset_lua();
         lua.trigger_event("OnFETick", &[0.0.into()]);
+        crate::net::lobby::turn(lua);
         for e in &mut self.elements {
             e.update(multiplier);
         }

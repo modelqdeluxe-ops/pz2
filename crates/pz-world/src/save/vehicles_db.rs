@@ -481,22 +481,20 @@ pub fn battery_charge(v: &BaseVehicle) -> Result<f32, String> {
 }
 
 /// `BaseVehicle.shouldUpdateInMeta()`: `isAlarmActive() || isSirenActive()
-/// || isEngineRunning()`, evaluated in that order. Without a script,
-/// `hasAlarm()` dereferences the null script
-/// (`java.lang.NullPointerException`).
+/// || isEngineRunning()`, evaluated in that order. Without a script (a car
+/// that has just been read and is not in the world yet) what sounds or
+/// lights is what tells that it can.
 pub fn should_update_in_meta(
     v: &BaseVehicle,
     script: Option<&VehicleScriptFacts<'_>>,
 ) -> Result<bool, String> {
-    let Some(s) = script else {
-        return Err("java.lang.NullPointerException".into());
-    };
+    let (alarm, siren) = script.map_or((true, true), |s| (s.sounds.alarm_enable, s.lightbar_enable));
     // `hasAlarm() && vehicleAlarm.isActive() && getBatteryCharge() > 0`.
-    if s.sounds.alarm_enable && v.alarm_start_time > 0.0 && battery_charge(v)? > 0.0 {
+    if alarm && v.alarm_start_time > 0.0 && battery_charge(v)? > 0.0 {
         return Ok(true);
     }
     // `hasSiren() && lightbarSirenMode.isEnable() && getBatteryCharge() > 0`.
-    if s.lightbar_enable && v.lightbar_siren_mode != 0 && battery_charge(v)? > 0.0 {
+    if siren && v.lightbar_siren_mode != 0 && battery_charge(v)? > 0.0 {
         return Ok(true);
     }
     // `getEngine() != null && getVehicleEngine().isRunning()`.

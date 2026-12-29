@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use pz_lua_api::LuaManager;
+use pz_network::door::{Door, Opening};
 use pz_network::host::{HostEvent, PeerId};
 use pz_network::link::{Table, Way};
 
@@ -68,13 +69,19 @@ pub struct Host {
     bodies: super::wounds::Bodies,
     /// What is to go off once it is here, and since when.
     to_go_off: Vec<(Blast, Instant)>,
+    /// The router is asked to let others in.
+    router: Opening,
+    door: Door,
+    /// The others hear a helicopter.
+    helicopter: bool,
 }
 
 impl Host {
     pub fn open(port: u16, password: &str, name: String) -> std::io::Result<Self> {
         let table = Table::open(port, password.as_bytes(), ROOM)?;
         let now = Instant::now();
-        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new() })
+        let router = Opening::ask(table.port());
+        Ok(Self { table, router, door: Door::Asking, helicopter: false, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new() })
     }
 
     pub fn port(&self) -> u16 {
@@ -132,6 +139,10 @@ impl Host {
     }
 
     pub(super) fn hear(&mut self, world: &mut IsoWorld, lua: &mut LuaManager) {
+        let door = self.router.door();
+        if std::mem::replace(&mut self.door, door) != door {
+            super::lobby::tells_the_door(lua, door, self.port());
+        }
         for news in self.table.news() {
             match news {
                 HostEvent::Joined(peer, _) => self.visitors.push(Visitor {
@@ -470,7 +481,7 @@ impl Host {
         self.turn += 1;
         self.tell_of_zombies(world);
         self.tell_of_cars(world);
-        self.tell_the_time();
+        self.tell_the_time(world);
         if let Some(zones) = self.zones.changed() {
             self.say_all(None, Way::Sure, &ToGuest::Zones { zones });
         }
@@ -533,10 +544,19 @@ impl Host {
         }
     }
 
-    fn tell_the_time(&mut self) {
+    fn tell_the_time(&mut self, world: &IsoWorld) {
         let time = pz_lua_api::bind_climate::shared_game_time();
         let Ok(time) = time.try_borrow() else { return };
         let clock = ToGuest::Time { clock: Clock::of(&time) };
+        for (name, at) in super::sky::take_far() {
+            self.say_all(None, Way::Sure, &ToGuest::Far { name, at });
+        }
+        let helicopter = world.where_the_helicopter_is();
+        if helicopter.is_some() || self.helicopter {
+            // Once more when it has gone.
+            self.helicopter = helicopter.is_some();
+            self.say_all(None, Way::Sure, &ToGuest::Helicopter { at: helicopter });
+        }
         let thunders = pz_lua_api::shared_world::take_thunders();
         let sky = (self.sky.elapsed() >= super::sky::SKY || self.sky_for_all).then(|| ToGuest::Weather { sky: Sky::of(&time) });
         for v in self.visitors.iter().filter(|v| v.person.is_some()) {

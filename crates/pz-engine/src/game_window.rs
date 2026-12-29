@@ -478,7 +478,7 @@ impl App {
 
     fn desktop_exit_requested(&self) -> bool {
         let core = self.core.borrow();
-        core.close_requested || core.process_exit_requested()
+        core.close_requested || core.process_exit_requested() || crate::again::is_asked()
     }
 
     /// Both event loops service Lua exit requests at a frame boundary. A
@@ -487,6 +487,11 @@ impl App {
         if !self.desktop_exit_requested() {
             crate::guard::times::of("lo demas", || self.frame());
             crate::guard::times::end_of_frame();
+            // `Core.ResetLua`, once the Lua that asked for it is done.
+            let reset = self.core.borrow_mut().take_reset_request();
+            if let Some((mods, reason)) = reset {
+                crate::again::asked(mods, reason);
+            }
         }
         if self.desktop_exit_requested() {
             self.close();

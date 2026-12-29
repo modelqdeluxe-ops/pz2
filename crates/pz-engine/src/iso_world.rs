@@ -177,6 +177,7 @@ pub struct IsoWorld {
     pub world_y: i32,
     /// `IsoChunkMap.worldXa/Ya/Za`.
     pub world_xa: (i32, i32, i32),
+    pub(crate) newcomer: Option<crate::world_newcomer::Newcomer>,
     pub world_gen_params: pz_lua_api::bind_world_gen_params::WorldGenParamsRef,
     pub world_gen: Option<pz_worldgen::WorldGenHook>,
     /// `Basements.getInstance()` after `beforeLoadMetaGrid`, handed to the
@@ -431,6 +432,7 @@ impl IsoWorld {
             world_x: 0,
             world_y: 0,
             world_xa: (0, 0, 0),
+            newcomer: None,
             world_gen_params: pz_lua_api::bind_world_gen_params::shared_world_gen_params(),
             world_gen: None,
             basements: None,
@@ -536,7 +538,7 @@ impl IsoWorld {
         self.game_dir.join("projectzomboid.jar")
     }
 
-    fn log_error(&mut self, e: impl Into<String>) {
+    pub(crate) fn log_error(&mut self, e: impl Into<String>) {
         let e = e.into();
         eprintln!("ERROR: IsoWorld.init: {e}");
         self.errors.push(e);
@@ -2137,7 +2139,7 @@ end
     /// tile of its room), `new IsoPlayer(cell, luaDesc, x, y, z)`, traits
     /// and granted recipes, the spawn building explored, then
     /// `OnNewGame(player, square)`.
-    fn create_new_player(
+    pub(crate) fn create_new_player(
         &mut self,
         lua: &mut LuaManager,
         sm: &pz_scripts::ScriptManager,

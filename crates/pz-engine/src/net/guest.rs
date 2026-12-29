@@ -62,13 +62,16 @@ pub struct Guest {
     asked_for: HashMap<i16, Instant>,
     zones: super::animals::Zones,
     bodies: super::wounds::Bodies,
+    /// Whoever plays knows that it is over.
+    told: bool,
 }
 
 /// A name that is a good folder.
 fn folder_name(world: &str, mark: u32) -> String {
     let good = |c: char| c.is_alphanumeric() || " -_.".contains(c);
     let clean: String = world.chars().filter(|c| good(*c)).take(40).collect();
-    format!("{} (de otro) {mark:08x}", clean.trim_matches([' ', '.']))
+    // As the game leaves the names it is given, or it would make another one.
+    pz_lua_api::savefile::sanitize_world_name(&format!("{} de otro {mark:08x}", clean.trim_matches([' ', '.'])))
 }
 
 /// Whether `name` is a file inside the save and nowhere else.
@@ -118,6 +121,7 @@ impl Guest {
             asked_for: HashMap::new(),
             zones: Default::default(),
             bodies: Default::default(),
+            told: false,
         })
     }
 
@@ -137,10 +141,15 @@ impl Guest {
             match &self.stage {
                 Stage::Over(why) => return Err(why.clone()),
                 Stage::Ready { mode, name } => return Ok((mode.clone(), name.clone())),
-                _ if self.fed.elapsed() > PATIENCE => return Err("Quien hospeda no contesta.".into()),
+                _ if self.is_forgotten() => return Err("Quien hospeda no contesta.".into()),
                 _ => std::thread::sleep(Duration::from_millis(5)),
             }
         }
+    }
+
+    /// Nothing has been heard of who hosts for too long.
+    pub fn is_forgotten(&self) -> bool {
+        self.fed.elapsed() > PATIENCE
     }
 
     fn say(&self, way: Way, what: &ToHost) {
@@ -220,6 +229,14 @@ impl Guest {
         self.fed = Instant::now();
         self.say(Way::Sure, &ToHost::Enter { wx, wy });
         self.stage = Stage::Playing;
+    }
+
+    /// Why it is over, once.
+    pub(super) fn ended(&mut self) -> Option<String> {
+        match &self.stage {
+            Stage::Over(why) if !std::mem::replace(&mut self.told, true) => Some(why.clone()),
+            _ => None,
+        }
     }
 
     fn over(&self) -> bool {
@@ -312,6 +329,8 @@ impl Guest {
                     let now = pz_lua_api::player_db::current_time_millis();
                     sky.set(&mut time.borrow_mut(), now, !std::mem::replace(&mut self.sky, true));
                 }
+                ToGuest::Far { name, at } => world.far_away(lua, &name, at),
+                ToGuest::Helicopter { at } => world.helicopter_is(at),
                 ToGuest::Thunders { thunder: t } => {
                     pz_lua_api::bind_climate::thunder(&mut lua.thread, (t.at.0, t.at.1, t.strike, t.lightning, t.rumble));
                 }
@@ -548,6 +567,8 @@ mod tests {
         for bad in ["", "../map.bin", "/etc/passwd", "a/../../b", "C:\\x", "a\\..\\b", "c:x"] {
             assert!(!is_inside(bad), "{bad}");
         }
-        assert_eq!(folder_name("../Mi: mundo.", 7), "Mi mundo (de otro) 00000007");
+        let name = folder_name("../Mi: mundo.", 7);
+        assert_eq!(pz_lua_api::savefile::sanitize_world_name(&name), name);
+        assert!(name.starts_with("Mi") && name.ends_with("00000007") && is_inside(&name), "{name}");
     }
 }

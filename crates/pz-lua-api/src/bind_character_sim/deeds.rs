@@ -561,7 +561,7 @@ fn player(p: &ClassBuilder) {
     for name in ["isSaveFileInUse", "isSeeNonPvpZone", "checkZonesInterception"] {
         p.method(name, |c| Ok(c.push(false)));
     }
-    p.method("getRole", |c| Ok(c.push(Value::Nil)));
+    p.method("getRole", |c| Ok(c.push(crate::shared_world::role::plain())));
     for name in [
         "addSelectedZoneForHighlight", "resetSelectedZonesForHighlight", "setSeeNonPvpZone", "setRole",
         "setOffSetXUI", "setOffSetYUI", "startReceivingBodyDamageUpdates", "stopReceivingBodyDamageUpdates",

@@ -1583,6 +1583,17 @@ impl Core {
         self.pending_requests.extract_if(.., |r| matches!(r, CoreRequest::FullScreenshot(_) | CoreRequest::Screenshot { .. })).collect()
     }
 
+    /// `ResetLua(activeMods, reason)`, when it was asked for.
+    pub fn take_reset_request(&mut self) -> Option<(String, String)> {
+        self.pending_requests
+            .extract_if(.., |r| matches!(r, CoreRequest::ResetLua { .. }))
+            .filter_map(|r| match r {
+                CoreRequest::ResetLua { active_mods, reason } => Some((active_mods, reason)),
+                _ => None,
+            })
+            .last()
+    }
+
     /// Render-context VSync calls, in request order. The other requests
     /// stay queued for their respective consumers.
     pub fn take_vsync_requests(&mut self) -> Vec<bool> {

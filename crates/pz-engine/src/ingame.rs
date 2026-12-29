@@ -896,6 +896,7 @@ impl GameState for IngameState {
             .unwrap_or(false);
         if let Some(w) = cx.world.as_mut() {
             crate::guard::part("lo que dicen los otros", || w.net_before(cx.lua));
+            crate::guard::part("el personaje nuevo", || w.newcomer_comes(cx.lua));
         }
         // With others in it the game does not stop.
         if crate::net::is_shared() || !self.paused && !speed_paused {

@@ -50,7 +50,7 @@ pub(super) fn forget() {
     HERE.with(|h| *h.borrow_mut() = Default::default());
 }
 
-fn in_spanish() -> bool {
+pub(super) fn in_spanish() -> bool {
     let core = pz_lua_api::bind_core::shared_core();
     let language = core.borrow().get_option_language_name();
     ["ES", "AR"].contains(&language.as_str())

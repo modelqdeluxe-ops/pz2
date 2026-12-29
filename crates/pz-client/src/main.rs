@@ -199,6 +199,11 @@ fn main() {
     let _ = std::fs::create_dir_all(&cache_dir);
     use pz_engine::game_window::{DevGame, Launch, Start};
     use pz_engine::net::{self, guest::Guest, Plan};
+    // This copy takes the place of another that had to be loaded again: what
+    // was asked of that one was done, and it left what comes now.
+    if pz_engine::again::comes_back() {
+        (new_game, load_game, host, join) = (None, None, None, None);
+    }
     if host.is_some() && join.is_some() {
         usage_error("--host and --join exclude each other");
     }
@@ -254,7 +259,11 @@ fn main() {
     let in_game = matches!(start, Start::Game(_));
     if let (Some(out), Some(frames)) = (png_out.clone(), headless_frames) {
         let cache = cache_dir.clone();
-        match pz_engine::game_window::render_headless(Launch { game_dir: dir, cache_dir: cache, start }, frames) {
+        let done = pz_engine::game_window::render_headless(Launch { game_dir: dir, cache_dir: cache, start }, frames);
+        if let Some(code) = pz_engine::again::go_on(&cache_dir) {
+            std::process::exit(code);
+        }
+        match done {
             Ok((w, h, px)) => {
                 if let Err(error) = write_png(&out, w, h, &px) {
                     eprintln!("could not write {}: {error}", out.display());
@@ -286,8 +295,11 @@ fn main() {
         }
         return;
     }
-    if let Err(e) = pz_engine::game_window::run(Launch { game_dir: dir, cache_dir, start }, display) {
+    if let Err(e) = pz_engine::game_window::run(Launch { game_dir: dir, cache_dir: cache_dir.clone(), start }, display) {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+    if let Some(code) = pz_engine::again::go_on(&cache_dir) {
+        std::process::exit(code);
     }
 }

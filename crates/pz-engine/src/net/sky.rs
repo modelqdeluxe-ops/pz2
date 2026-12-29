@@ -6,6 +6,21 @@ use pz_core::weather::color::ClimateColorInfo;
 
 use super::wire::{wire_struct, Wire};
 
+thread_local! {
+    static FAR: std::cell::RefCell<Vec<(String, (f32, f32))>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A shot or a cry far away in this world, for the others.
+pub(crate) fn heard_far(name: &str, at: (f32, f32)) {
+    if super::has_others() {
+        FAR.with(|f| f.borrow_mut().push((name.to_string(), at)));
+    }
+}
+
+pub(super) fn take_far() -> Vec<(String, (f32, f32))> {
+    FAR.with(|f| std::mem::take(&mut *f.borrow_mut()))
+}
+
 wire_struct! {
     #[derive(Clone, Debug, PartialEq)]
     pub struct Clock {

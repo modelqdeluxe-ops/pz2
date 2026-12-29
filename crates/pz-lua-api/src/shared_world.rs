@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 pub mod healing;
+pub(crate) mod role;
 
 /// Where, and whether it strikes, lights and rumbles
 /// (`ThunderStorm.triggerThunderEvent`).

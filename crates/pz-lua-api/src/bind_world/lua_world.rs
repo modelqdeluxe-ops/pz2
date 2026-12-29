@@ -44,6 +44,8 @@ pub struct LuaWorldFields {
 
 thread_local! {
     static FIELDS: RefCell<LuaWorldFields> = RefCell::default();
+    /// `setPlayerMouse(null)`: the character just made is to come in.
+    static NEWCOMER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// `IsoWorld.luaDesc`.
     static LUA_DESC: RefCell<Option<Rc<RefCell<LuaSurvivorDesc>>>> = const { RefCell::new(None) };
     /// `IsoWorld.luatraits` (one `ArrayList`, as `getLuaTraits` returns it).
@@ -56,6 +58,11 @@ thread_local! {
     static STREETS: RefCell<HashMap<String, Rc<Vec<Street>>>> = RefCell::default();
     /// `WorldMapStreet.RAILROAD_STRINGS`.
     static RAILROAD: RefCell<Option<Rc<Vec<String>>>> = const { RefCell::new(None) };
+}
+
+/// Whether a new character is to come into the world, once.
+pub fn take_newcomer() -> bool {
+    NEWCOMER.with(|n| n.take())
 }
 
 /// The `IsoWorld` fields Lua set.
@@ -277,6 +284,15 @@ fn ret_zone(
 /// `createRegionFile()`, `setSpawnRegion()` and the `IsoWorld`
 /// / `IsoMetaGrid` methods map loading calls.
 pub fn register(thread: &mut Thread, fs: Rc<RefCell<GameFs>>) {
+    crate::expose::global(thread, "setPlayerMouse", |c| {
+        if matches!(c.arg(0), Value::Nil) {
+            NEWCOMER.with(|n| n.set(true));
+        } else {
+            // A character of the save that nobody plays: only the first is kept.
+            eprintln!("setPlayerMouse: that character is not in this world");
+        }
+        Ok(0)
+    });
     global(thread, "getWorld", |c| Ok(c.push(obj(Key::World))));
     {
         let fs = fs.clone();

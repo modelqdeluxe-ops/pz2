@@ -74,6 +74,7 @@ pub fn register(thread: &mut Thread) {
     });
 
     crate::shared_world::healing::register(thread);
+    crate::shared_world::role::register(thread);
     for noop in [
         "syncItemFields",
         "syncHandWeaponFields",

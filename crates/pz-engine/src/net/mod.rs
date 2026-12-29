@@ -11,6 +11,7 @@ pub mod guest;
 pub mod horde;
 pub mod host;
 mod marks;
+pub mod lobby;
 pub mod messages;
 pub mod people;
 pub mod sky;
@@ -160,7 +161,12 @@ impl crate::iso_world::IsoWorld {
         let Some(mut role) = ROLE.with(|r| r.try_borrow_mut().ok()?.take()) else { return };
         match &mut role {
             Role::Host(h) => h.hear(self, lua),
-            Role::Guest(g) => g.hear(self, lua),
+            Role::Guest(g) => {
+                g.hear(self, lua);
+                if let Some(why) = g.ended() {
+                    lobby::tells_it_is_over(lua, &why);
+                }
+            }
         }
         if role.has_company() {
             talk::turn(lua, role.name());

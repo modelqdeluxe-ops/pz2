@@ -620,7 +620,6 @@ fn register_helpers(thread: &mut Thread) {
         "sendHitVehicle",
         "sendHitZombie",
         "breakpoint",
-        "setPlayerMouse",
         "revertToKeyboardAndMouseFromMainMenu",
         "activateJoypadOnSteamDeck",
     ] {

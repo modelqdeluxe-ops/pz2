@@ -291,6 +291,19 @@ pub(crate) fn shot(chr: &LuaGameCharacterRef, name: &str) -> i64 {
     })
 }
 
+/// `getEmitter().stopAll()` and `unregister()`: it is not heard any more.
+pub fn leaves(chr: &LuaGameCharacterRef) {
+    let voice = VOICES.with(|v| {
+        let mut v = v.borrow_mut();
+        let i = v.iter().position(|v| std::ptr::eq(v.owner.as_ptr(), Rc::as_ptr(chr)))?;
+        Some(v.swap_remove(i))
+    });
+    with_emitter(chr, |e, ctx| e.stop_all(ctx));
+    if let Some(voice) = voice {
+        crate::bind_audio::sound_system().borrow_mut().with_world_emitters(|_, ctx| voice.burst.emitter.borrow_mut().stop_all(ctx));
+    }
+}
+
 /// Where its bursts are heard.
 pub(super) fn burst_emitter(chr: &LuaGameCharacterRef) -> EmitterRef {
     with_voice(chr, |v| v.burst.emitter.clone())

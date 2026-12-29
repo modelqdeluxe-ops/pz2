@@ -58,6 +58,12 @@ fn alive(player: &Player) -> bool {
     !player.borrow().is_dead()
 }
 
+/// All who are in the world, also from other computers.
+fn everybody() -> Vec<Player> {
+    crate::net::people::everyone().into_iter().flatten().collect()
+}
+
+/// Those who listen here.
 fn players() -> Vec<Player> {
     let count = bind_players::num_players().clamp(0, bind_players::MAX_PLAYERS as i32);
     (0..count as usize).filter_map(bind_players::player).collect()
@@ -65,7 +71,7 @@ fn players() -> Vec<Player> {
 
 /// One of the players who are alive.
 fn anybody() -> Option<Player> {
-    let mut living: Vec<Player> = players().into_iter().filter(alive).collect();
+    let mut living: Vec<Player> = everybody().into_iter().filter(alive).collect();
     (!living.is_empty()).then(|| living.swap_remove(next(living.len() as i32) as usize))
 }
 
@@ -165,7 +171,7 @@ impl Helicopter {
     /// What it does now. `None`: it is out of earshot and gone.
     fn think(&mut self, state: i32, from: (f32, f32), seconds: f32) -> Option<i32> {
         if state == LEAVING {
-            let heard = players().iter().any(|p| distance_squared(from, at(p)) < LISTENER_RANGE * LISTENER_RANGE);
+            let heard = everybody().iter().any(|p| distance_squared(from, at(p)) < LISTENER_RANGE * LISTENER_RANGE);
             return heard.then_some(LEAVING);
         }
         let Some(target) = self.target.clone().filter(alive) else { return Some(LEAVING) };
@@ -334,9 +340,39 @@ fn thunder(x: i32, y: i32, rumble: bool) {
 }
 
 impl IsoWorld {
+    /// Where the helicopter is, for the other copies.
+    pub(crate) fn where_the_helicopter_is(&self) -> Option<(f32, f32)> {
+        let h = self.meta_tracker.borrow().helicopter;
+        h.active.then_some((h.x, h.y))
+    }
+
+    /// Of somebody else's world: where its helicopter is, or that it has gone.
+    pub(crate) fn helicopter_is(&mut self, at: Option<(f32, f32)>) {
+        let tracker = Rc::clone(&self.meta_tracker);
+        let mut tracker = tracker.borrow_mut();
+        let Some(at) = at else {
+            self.helicopter.leave(&mut tracker);
+            return;
+        };
+        if !tracker.helicopter.active {
+            let h = &mut tracker.helicopter;
+            (h.active, h.x, h.y) = (true, at.0, at.1);
+        }
+        self.helicopter.goal = at;
+    }
+
+    /// Something far away in the world of who hosts.
+    pub(crate) fn far_away(&mut self, lua: &mut LuaManager, name: &str, at: (f32, f32)) {
+        play_from_afar(lua, name, at);
+    }
+
     /// What the clock and the sky have made heard since the last frame.
     pub(crate) fn play_far_sounds(&mut self, lua: &mut LuaManager) {
         for sound in bind_climate::take_far_sounds() {
+            // The rest of what happens far away is told by who hosts.
+            if crate::net::is_guest() && !matches!(sound, FarSound::Thunder { .. }) {
+                continue;
+            }
             match sound {
                 FarSound::Thunder { x, y, rumble } => thunder(x, y, rumble),
                 FarSound::Helicopter => {
@@ -354,6 +390,7 @@ impl IsoWorld {
                     let from = around(at(&player), 500.0);
                     noise(lua, from, 600);
                     play_from_afar(lua, shot, from);
+                    crate::net::sky::heard_far(shot, from);
                 }
                 FarSound::Ambient => {
                     if pz_lua_api::bind_core::shared_core().borrow().is_tutorial().unwrap_or(false) {
@@ -369,7 +406,9 @@ impl IsoWorld {
                     };
                     let tame = days < 29.0 && square.is_some_and(|at| !in_the_country(at));
                     if let Some(name) = cry(hour, tame, next) {
-                        play_from_afar(lua, name, around(at(&player), 1000.0));
+                        let from = around(at(&player), 1000.0);
+                        play_from_afar(lua, name, from);
+                        crate::net::sky::heard_far(name, from);
                     }
                 }
             }
@@ -385,6 +424,18 @@ impl IsoWorld {
         }
         let from = (now.x, now.y);
         let heli = &mut self.helicopter;
+        if crate::net::is_guest() {
+            // Told ten times a second, and heard as if it never jumped.
+            let near = (sim.multiplier / 8.0).min(1.0);
+            let to = (from.0 + (heli.goal.0 - from.0) * near, from.1 + (heli.goal.1 - from.1) * near);
+            {
+                let h = &mut tracker.borrow_mut().helicopter;
+                (h.x, h.y) = to;
+            }
+            heli.sound(to);
+            overhead(to);
+            return;
+        }
         if heli.target.is_none() && now.state != LEAVING {
             // It was there when the game was saved.
             heli.target = players().into_iter().next();
@@ -414,13 +465,18 @@ impl IsoWorld {
         if loud {
             noise(lua, from, 500);
         }
-        let scripts = pz_lua_api::bind_registry::shared_script_manager();
-        for player in players().iter().filter(|p| alive(p)) {
-            let p = player.borrow();
-            if distance_squared(to, (p.vars.x, p.vars.y)) <= 2500.0 && !p.has_trait(&scripts, "DEAF").unwrap_or(false) {
-                bind_audio::intensity_config().borrow().trigger(Some("HelicopterOverhead"), &p.player.music_intensity_events);
-                break;
-            }
+        overhead(to);
+    }
+}
+
+/// The music notices a helicopter near somebody who plays here.
+fn overhead(at: (f32, f32)) {
+    let scripts = pz_lua_api::bind_registry::shared_script_manager();
+    for player in players().iter().filter(|p| alive(p)) {
+        let p = player.borrow();
+        if distance_squared(at, (p.vars.x, p.vars.y)) <= 2500.0 && !p.has_trait(&scripts, "DEAF").unwrap_or(false) {
+            bind_audio::intensity_config().borrow().trigger(Some("HelicopterOverhead"), &p.player.music_intensity_events);
+            break;
         }
     }
 }

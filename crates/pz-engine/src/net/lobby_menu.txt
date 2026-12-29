@@ -1,0 +1,175 @@
+CuarentenaRed = ISPanel:derive("CuarentenaRed")
+local R = CuarentenaRed
+local LETRA, CHICA = UIFont.Medium, UIFont.Small
+local ALTO = getTextManager():getFontHeight(LETRA) + 6
+local BOTON = getTextManager():getFontHeight(CHICA) + 10
+local M = 14
+
+local function t(es, en) return cuarentenaRed().spanish and es or en end
+
+function R:campo(nombre, texto, valor, oculto)
+    self.fila = self.fila or (M + ALTO + M)
+    local e = ISTextEntryBox:new(valor, M, self.fila + ALTO - 4, self.width - M * 2, ALTO)
+    e.font = LETRA
+    e:initialise()
+    e:instantiate()
+    if oculto then e:setMasked(true) end
+    self:addChild(e)
+    self.textos[#self.textos + 1] = {texto, self.fila}
+    self.fila = self.fila + ALTO * 2 + 4
+    self[nombre] = e
+end
+
+function R:boton(texto, x, ancho, orden)
+    local b = ISButton:new(x, self.fila, ancho, BOTON, texto, self, R.pulsa)
+    b.internal = orden
+    b:initialise()
+    b:instantiate()
+    self:addChild(b)
+    return b
+end
+
+function R:hazlo(que)
+    local d = cuarentenaRed()
+    self.que = que
+    self.textos = {}
+    if que == "UNIRSE" then
+        self.titulo = t("Unirse a la partida de un amigo", "Join a friend's game")
+        self:campo("donde", t("Dirección (la que te dé quien hospeda)", "Address (the one the host gives you)"), d.address)
+    else
+        self.titulo = t("Hospedar: abre tu partida a tus amigos", "Host: open your game to your friends")
+        self:campo("puerto", t("Puerto", "Port"), d.port)
+        self.puerto:setOnlyNumbers(true)
+    end
+    self:campo("clave", t("Contraseña de la partida", "Password of the game"), d.password, true)
+    self:campo("nombre", t("Tu nombre", "Your name"), d.name)
+    self.nota = self.fila
+    self.fila = self.fila + ALTO * 3
+    local ancho = (self.width - M * 3) / 2
+    self.volver = self:boton(t("Volver", "Back"), M, ancho, "VOLVER")
+    self.hacer = self:boton("", M * 2 + ancho, ancho, "HACER")
+    self:setHeight(self.fila + BOTON + M)
+    self:setX((getCore():getScreenWidth() - self.width) / 2)
+    self:setY((getCore():getScreenHeight() - self.height) / 2)
+end
+
+function R.muestra(que)
+    if R.puesto then R.puesto:quita() end
+    local p = R:new(0, 0, math.min(620, getCore():getScreenWidth() - 40), 100)
+    p.backgroundColor = {r = 0, g = 0, b = 0, a = 0.9}
+    p.borderColor = {r = 1, g = 1, b = 1, a = 0.4}
+    p:initialise()
+    p:instantiate()
+    p:hazlo(que)
+    p:addToUIManager()
+    p:setAlwaysOnTop(true)
+    R.puesto = p
+    MainScreen.instance.bottomPanel:setVisible(false)
+    return p
+end
+
+function R:quita()
+    self:setVisible(false)
+    self:removeFromUIManager()
+    R.puesto = nil
+end
+
+function R:pulsa(boton)
+    local d = cuarentenaRed()
+    if boton.internal == "VOLVER" then
+        cuarentenaDejalo()
+        self:quita()
+        MainScreen.instance.bottomPanel:setVisible(true)
+        R.anota()
+        return
+    end
+    getSoundManager():playUISound("UIActivateMainMenuItem")
+    if self.que == "UNIRSE" then
+        cuarentenaUnete(self.donde:getInternalText(), self.clave:getInternalText(), self.nombre:getInternalText())
+    elseif d.hosting then
+        cuarentenaHospeda(false)
+    else
+        cuarentenaHospeda(true, tonumber(self.puerto:getInternalText()) or 0, self.clave:getInternalText(), self.nombre:getInternalText())
+    end
+    R.anota()
+end
+
+function R:lineas()
+    local d = cuarentenaRed()
+    if self.que == "UNIRSE" then
+        if d.joining then
+            if d.joining > 0 then
+                return {string.format(t("Trayendo la partida: %d %%", "Fetching the game: %d %%"), math.floor(d.joining * 100))}
+            end
+            return {t("Llamando a quien hospeda…", "Calling the host…")}
+        end
+        if d.ended then return {d.ended}, true end
+        return {t("Cada uno necesita su propia copia del juego y esta misma versión.", "Everybody needs their own copy of the game and this same version.")}
+    end
+    if d.hosting then
+        return {
+            t("Abierta. Vuelve al menú y abre una partida: tus amigos podrán entrar.", "Open. Go back and open a game: your friends can come in."),
+            t("Dirección para ellos: ", "Address for them: ") .. d.where,
+        }
+    end
+    return {
+        t("La siguiente partida que abras, nueva o guardada, quedará abierta (hasta 4 jugadores).", "The next game you open, new or saved, will be open (up to 4 players)."),
+        t("Si el cortafuegos de Windows pregunta, permite el acceso para que puedan entrar.", "If the Windows firewall asks, allow access so that they can come in."),
+    }
+end
+
+function R:prerender()
+    ISPanel.prerender(self)
+    local d = cuarentenaRed()
+    self:drawTextCentre(self.titulo, self.width / 2, M, 1, 1, 1, 1, LETRA)
+    for _, x in ipairs(self.textos) do
+        self:drawText(x[1], M, x[2], 0.8, 0.8, 0.8, 1, CHICA)
+    end
+    local lineas, mal = self:lineas()
+    for i, l in ipairs(lineas) do
+        local y = self.nota + (i - 1) * (ALTO - 4)
+        if mal then
+            self:drawText(l, M, y, 1, 0.5, 0.4, 1, CHICA)
+        else
+            self:drawText(l, M, y, 0.7, 1, 0.7, 1, CHICA)
+        end
+    end
+    if self.que == "UNIRSE" then
+        self.hacer:setTitle(t("Unirse", "Join"))
+        self.hacer:setEnable(d.joining == nil and self.donde:getInternalText():trim() ~= "")
+    else
+        self.hacer:setTitle(d.hosting and t("Dejar de hospedar", "Stop hosting") or t("Hospedar", "Host"))
+        self.hacer:setEnable(true)
+    end
+end
+
+function R:onResolutionChange(_, _, ancho, alto)
+    self:setX((ancho - self.width) / 2)
+    self:setY((alto - self.height) / 2)
+end
+
+function R.anota()
+    local o = MainScreen.instance and MainScreen.instance.onlineCoopOption
+    if not o then return end
+    local texto = getText("UI_mainscreen_coop")
+    if cuarentenaRed().hosting then texto = texto .. t(" (ABIERTA)", " (OPEN)") end
+    o:setName(texto)
+end
+
+function R.entra(modo, nombre)
+    if R.puesto then R.puesto:quita() end
+    MainScreen.continueLatestSave(modo, nombre)
+end
+
+local function entrada(que)
+    return function()
+        if MainScreen.instance.delay > 0 or MainScreen.instance.checkSavefileModal then return end
+        getSoundManager():playUISound("UIActivateMainMenuItem")
+        R.muestra(que)
+    end
+end
+if MainScreen.instance and MainScreen.instance.onlineOption then
+    MainScreen.instance.onlineOption.onMouseDown = entrada("UNIRSE")
+    MainScreen.instance.onlineCoopOption.onMouseDown = entrada("HOSPEDAR")
+    R.anota()
+end

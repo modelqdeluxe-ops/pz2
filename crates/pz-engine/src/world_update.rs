@@ -1186,6 +1186,9 @@ impl IsoWorld {
     /// `WorldStreamer` thread.
     pub fn process_chunk_pos(&mut self, lua: &mut LuaManager) {
         let mut players = player_positions();
+        if let Some((x, y)) = self.newcomer_at() {
+            players[0] = Some(PlayerPos::moved(x, y, x, y));
+        }
         for (to, other) in players.iter_mut().zip(self.others_positions()) {
             if let Some((x, y)) = other {
                 *to = Some(PlayerPos::moved(x, y, x, y));
@@ -1197,7 +1200,7 @@ impl IsoWorld {
             for (n, p) in players.iter().enumerate().take(s.num_players()) {
                 if let Some(p) = p {
                     if !s.chunk_map(n).ignore {
-                        let ahead = pz_lua_api::bind_players::player(n).map_or((0.0, 0.0), |p| look_ahead(&p));
+                        let ahead = pz_lua_api::bind_players::player(n).filter(|p| !p.borrow().is_dead()).map_or((0.0, 0.0), |p| look_ahead(&p));
                         let to = PlayerPos { x: p.x + ahead.0, y: p.y + ahead.1, ..*p };
                         s.process_chunk_pos(n, to, cell, ctx);
                     }
@@ -2288,7 +2291,6 @@ impl IsoWorld {
     /// `updateThread()`.
     fn update_thread(&mut self, sim: &FrameSim) -> pz_characters::character::state::StateResult<()> {
         // TODO(port): `updateBuildings` (`IsoBuilding.update`),
-        // `AddCoopPlayer`,
         // `IsoPlayer.UpdateRemovedEmitters`.
         let (multiplier, wind_tick_final) = {
             let gt = sim.game_time.borrow();

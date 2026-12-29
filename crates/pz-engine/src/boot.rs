@@ -139,7 +139,9 @@ pub fn load_default_mods(fs: &mut pz_fs::GameFs, mods_enabled: bool) {
         eprintln!("resetDefaultModsForNewRelease: {e:?}");
     }
     if mods_enabled {
-        let ids = pz_lua_api::bind_mods::read_default(fs);
+        // The usual list is read all the same: the menu shows it.
+        let usual = pz_lua_api::bind_mods::read_default(fs);
+        let ids = crate::again::mods_to_load(fs).unwrap_or(usual);
         fs.load_mods(&ids);
     }
     load_mod_pack_files(fs);

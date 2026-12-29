@@ -249,6 +249,9 @@ wire_enum! {
         /// What `who` is heard doing, and what is heard of the world.
         35 Heard { who: u8, heard: Vec<Heard> },
         36 Done { done: Vec<Done> },
+        /// Shots and cries far away, and the helicopter.
+        37 Far { name: String, at: (f32, f32) },
+        38 Helicopter { at: Option<(f32, f32)> },
     }
 }
 
