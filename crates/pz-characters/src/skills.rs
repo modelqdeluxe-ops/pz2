@@ -4,7 +4,8 @@
 //! The perk set is not hard-coded: [`PerkFactory::from_tables`] replays the
 //! `PerkFactory.Perks` static initializer and [`PerkFactory::init`] replays
 //! `PerkFactory.init()`, both as read from the installed jar into
-//! [`BuiltinTables`]. TODO(CustomPerks): mods' `media/perks.txt`.
+//! [`BuiltinTables`]. The skills of mods (`media/perks.txt`) are
+//! [`CustomPerk`]s, added on top by [`PerkFactory::add_custom`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -114,6 +115,52 @@ pub struct PerkFactory {
     pub perks: Vec<(String, PerkRef)>,
     none: Option<PerkRef>,
     max: Option<PerkRef>,
+}
+
+/// A skill a mod brings (`CustomPerks`' `CustomPerk`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomPerk {
+    pub id: String,
+    pub parent: String,
+    pub translation: String,
+    pub passive: bool,
+    pub xp: [i32; 10],
+}
+
+impl CustomPerk {
+    /// `CustomPerks.parse(contents)`: the skills of a `perks.txt`.
+    pub fn read(contents: &str) -> Result<Vec<Self>, String> {
+        use pz_scripts::parser;
+        let block = parser::parse(&parser::strip_comments(contents));
+        let value = |b: &parser::Block, key: &str| b.get_value(key).map(|v| v.get_value().trim().to_string());
+        if value(&block, "VERSION").and_then(|v| v.parse::<i32>().ok()) != Some(1) {
+            return Err("invalid or missing VERSION".into());
+        }
+        let mut out = Vec::new();
+        for b in &block.children {
+            let kind = b.type_.as_deref().unwrap_or_default();
+            if !kind.eq_ignore_ascii_case("perk") {
+                return Err(format!("unknown block type \"{kind}\""));
+            }
+            let Some(id) = b.id.as_deref().map(str::trim).filter(|id| !id.is_empty()) else { continue };
+            let mut xp = [0; 10];
+            for (i, xp) in xp.iter_mut().enumerate() {
+                let given = value(b, &format!("xp{}", i + 1)).and_then(|v| v.parse::<i32>().ok());
+                if let Some(given) = given.filter(|n| *n > 0) {
+                    *xp = given;
+                }
+            }
+            let some = |key: &str| value(b, key).filter(|v| !v.is_empty());
+            out.push(CustomPerk {
+                id: id.to_string(),
+                parent: some("parent").unwrap_or_else(|| NONE_FIELD.into()),
+                translation: some("translation").unwrap_or_else(|| id.to_string()),
+                passive: some("passive").is_some_and(|v| ["true", "1", "1.0"].contains(&v.to_lowercase().as_str())),
+                xp,
+            });
+        }
+        Ok(out)
+    }
 }
 
 fn array_index_error(index: i32) -> ScriptError {
@@ -260,6 +307,30 @@ impl PerkFactory {
         Ok(())
     }
 
+    /// `CustomPerks.init()` and `initLua()`: the skills of the mods, all of
+    /// them made before any is given its parent.
+    pub fn add_custom(&mut self, custom: &[CustomPerk], get_text: &dyn Fn(&str) -> String) -> ScriptResult {
+        let known = |f: &Self, id: &str| {
+            f.perk_by_id.get(id).cloned().filter(|p| {
+                [&f.none, &f.max].into_iter().flatten().all(|other| !Rc::ptr_eq(other, p))
+            })
+        };
+        for c in custom {
+            if known(self, &c.id).is_none() {
+                self.new_perk(&c.id)?.borrow_mut().set_custom();
+            }
+        }
+        for c in custom {
+            let Some(perk) = known(self, &c.id) else { continue };
+            let parent = known(self, &c.parent).or_else(|| self.none.clone());
+            self.add_perk(&perk, &c.translation, parent, c.xp, c.passive, get_text);
+            if self.constant(&c.id).is_none() {
+                self.perks.push((c.id.clone(), perk));
+            }
+        }
+        Ok(())
+    }
+
     /// `initTranslations`: re-translates every listed perk's name.
     pub fn init_translations(&mut self, get_text: &dyn Fn(&str) -> String) {
         self.perk_by_name.clear();
@@ -396,5 +467,26 @@ mod tests {
         // MAX is skipped: the next index follows the last built-in perk.
         assert_eq!(f.max_index(), 4);
         assert_eq!(f.new_perk("Again").unwrap().borrow().index(), 4);
+    }
+
+    #[test]
+    fn a_mod_brings_its_own_skills() {
+        let mut f = PerkFactory::from_tables(&tables()).unwrap();
+        f.init(&tables(), &|k| k.to_string()).unwrap();
+        let before = f.max_index();
+        let read = CustomPerk::read(
+            "VERSION = 1,\n/* a comment */\nperk Juggling\n{\n\tparent = Circus,\n\tpassive = true,\n\txp1 = 10,\n\txp10 = 100,\n}\nperk Circus\n{\n\ttranslation = Big_Top,\n}\n",
+        )
+        .unwrap();
+        assert_eq!(read.len(), 2);
+        f.add_custom(&read, &|k| k.to_string()).unwrap();
+        assert_eq!(f.max_index(), before + 2);
+        let juggling = f.from_string("Juggling").unwrap();
+        let juggling = juggling.borrow();
+        assert!(juggling.is_custom() && juggling.is_passiv());
+        assert_eq!((juggling.name(), juggling.xp_n(1), juggling.xp_n(10)), ("IGUI_perks_Juggling", 15, 150));
+        assert_eq!(juggling.parent.as_ref().unwrap().borrow().id(), "Circus");
+        assert_eq!(f.constant("Circus").unwrap().borrow().name(), "IGUI_perks_Big_Top");
+        assert!(CustomPerk::read("perk Juggling { }").is_err());
     }
 }

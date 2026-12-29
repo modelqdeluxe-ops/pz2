@@ -1083,7 +1083,14 @@ impl AnimState {
     pub fn parse_dir(name: &str, dir: &Path) -> AnimState {
         let mut st = AnimState::new(name);
         let mut files = Vec::new();
-        walk_files(dir, &mut files);
+        let mut known = std::collections::HashSet::new();
+        for dir in xml::everywhere(dir) {
+            let mut here = Vec::new();
+            walk_files(&dir, &mut here);
+            // One that takes the place of another goes where that one was.
+            here.retain(|f| known.insert(f.strip_prefix(&dir).map_or_else(|_| f.clone(), |f| f.to_path_buf()).to_string_lossy().to_lowercase()));
+            files.append(&mut here);
+        }
         for f in files {
             match AnimNode::parse_file(&f) {
                 Ok(n) => st.add_node(n),
@@ -1149,14 +1156,20 @@ impl AnimationSet {
     /// `AnimationSet.Load`: one state per sub-directory of `dir`.
     pub fn load(name: &str, dir: &Path) -> AnimationSet {
         let mut set = AnimationSet { name: name.to_string(), states: FxHashMap::default() };
-        let Ok(rd) = std::fs::read_dir(dir) else { return set };
-        let _files = xml::at_hand(dir);
-        let mut dirs: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        dirs.sort();
-        for d in dirs {
-            let state_name = d.file_name().unwrap().to_string_lossy().into_owned();
-            let st = AnimState::parse_dir(&state_name, &d);
-            set.states.insert(state_name.to_lowercase(), Rc::new(st));
+        // The game's folder, and what the mods have of it.
+        let all = xml::everywhere(dir);
+        let _files: Vec<_> = all.iter().map(|d| xml::at_hand(d)).collect();
+        for d in &all {
+            let Ok(rd) = std::fs::read_dir(d) else { continue };
+            let mut dirs: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            dirs.sort();
+            for d in dirs {
+                let state_name = d.file_name().unwrap().to_string_lossy().into_owned();
+                let key = state_name.to_lowercase();
+                if !set.states.contains_key(&key) {
+                    set.states.insert(key, Rc::new(AnimState::parse_dir(&state_name, &d)));
+                }
+            }
         }
         set
     }

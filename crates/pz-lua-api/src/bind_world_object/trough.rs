@@ -3,6 +3,7 @@
 use super::*;
 use crate::bind_world::{square_coords, try_with_world_read};
 use crate::expose::{bool_arg, expose_class, int_arg, str_arg};
+use crate::item_tooltip::chr::call_or;
 use pz_entity::{ComponentType, RetiredComponents};
 use pz_kahlua::NativeCall;
 use pz_world::objects::{IsoFeedingTrough, ItemContainer, SpriteName};
@@ -457,9 +458,17 @@ fn register_farm(class: &crate::expose::ClassBuilder) {
         Ok(0)
     });
     for name in ["onFoodAdded", "onRemoveFood"] {
-        class.method(name, |c| {
+        class.method(name, move |c| {
             let obj = receiver_object(c)?;
             food_changed(c.thread, &obj)?;
+            // `callToTrough`: those of the yard stop and look at it.
+            if name == "onFoodAdded" {
+                let trough = c.arg(0);
+                for animal in who_eats(&obj)? {
+                    call_or(c.thread, &animal, "stopAllMovementNow", &[], Value::Nil)?;
+                    call_or(c.thread, &animal, "faceThisObject", &[trough.clone()], Value::Nil)?;
+                }
+            }
             Ok(0)
         });
     }

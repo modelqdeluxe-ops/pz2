@@ -177,6 +177,9 @@ const SPRITES: &[Spec] = &[
         &[("collideN", ""), ("FenceTypeHigh", "Metal")],
     ),
     ("wall_w", "wall", &[("collideW", "")]),
+    ("wire_0", "normal", &[("collideN", ""), ("FenceTypeHigh", "Metal"), ("ThumpSound", "ZombieThumpChainlinkFence")]),
+    ("wire_1", "normal", &[("collideN", ""), ("FenceTypeHigh", "Metal"), ("ThumpSound", "ZombieThumpChainlinkFence")]),
+    ("wire_2", "normal", &[]),
     ("sheet_w", "normal", &[("climbSheetW", "")]),
     ("sheet_top_w", "normal", &[("climbSheetTopW", "")]),
     ("solid_block", "normal", &[("solid", "")]),
@@ -293,9 +296,16 @@ struct Engine {
     closing_windows: Vec<ClosingWindow>,
     replace_toggled_square: bool,
     moving: Vec<(i32, i32, i32)>,
+    fences: Option<std::rc::Rc<BentFences>>,
+    crowd: HashMap<(i32, i32, i32), Vec<i32>>,
 }
 
 impl StatesEngine for Engine {
+    fn bent_fences_enabled(&self) -> bool { self.fences.as_ref().is_some_and(|f| f.is_enabled()) }
+    fn bent_fences(&self) -> Option<std::rc::Rc<BentFences>> { self.fences.clone() }
+    fn zombies_on_square(&self, sq: (i32, i32, i32)) -> Vec<i32> {
+        self.crowd.get(&sq).cloned().unwrap_or_default()
+    }
     fn closing_windows(&self) -> &[ClosingWindow] { &self.closing_windows }
     fn rand(&mut self) -> &mut dyn GameRand {
         &mut self.rand
@@ -704,6 +714,51 @@ fn thumping_a_barricade_breaks_planks_then_removes_it() {
         info(&mut w, d, 3).thumpable_for,
         Some(ThumpTarget::Object(d))
     );
+}
+
+/// A crowd that is after somebody pushes at the tall fence in its way until
+/// it gives; too few of them only make noise.
+#[test]
+fn a_crowd_brings_a_tall_fence_down() {
+    let mut w = World::new();
+    let mut fences = BentFences::new(3, 1000.0);
+    let stage = |i: i32, tile: &str| (i, vec![tile.to_string()]);
+    fences.add_fence_tiles(2, &[IsoDirections::N, IsoDirections::S].map(|dir| FenceTileDef {
+        dir: Some(dir),
+        health: -1,
+        collapsed_offset: 0,
+        collapsed_size_x: -1,
+        collapsed_size_y: -1,
+        stages: Some(vec![stage(0, "wire_0"), stage(1, "wire_1"), stage(2, "wire_2")]),
+        ..Default::default()
+    }));
+    w.engine.fences = Some(std::rc::Rc::new(fences));
+    let fence = w.add(12, 12, "wire_0", ObjectKind::Object, false);
+    let mut z = zombie(12.5, 12.5, 1);
+    let tile = |w: &World| {
+        let sq = w.cell.get_grid_square(12, 12, 0).unwrap();
+        let sq = sq.borrow();
+        let last = sq.objects.last().unwrap().borrow().sprite.tile_projection().unwrap();
+        w.m.sprites[last].name.clone()
+    };
+    // One with nobody to follow leaves it alone.
+    assert_eq!(w.adapter().thumpable_for(fence, Some(&Thumper::of(&z))), None);
+    z.vars.target = Some(7);
+    assert_eq!(w.adapter().thumpable_for(fence, Some(&Thumper::of(&z))), Some(fence));
+    z.zombie.thump_target = Some(ThumpTarget::Object(fence));
+    w.engine.chars.insert(3, Thumper::of(&z));
+    w.engine.crowd.insert((12, 12, 0), vec![3, 4]);
+    thump(&mut w, fence, &mut z);
+    assert_eq!(tile(&w).as_deref(), Some("wire_0"));
+    // It can be heard far away, more so than a wall.
+    let heard = &w.engine.sounds[0];
+    assert_eq!((heard.radius, heard.stress_mod), (40, 7.0));
+    // One more and it bends.
+    w.engine.crowd.insert((12, 13, 0), vec![5]);
+    thump(&mut w, fence, &mut z);
+    assert_eq!(tile(&w).as_deref(), Some("wire_1"));
+    assert_eq!(z.zombie.thump_target, None);
+    assert_eq!(w.engine.played.last().map(String::as_str), None);
 }
 
 #[test]

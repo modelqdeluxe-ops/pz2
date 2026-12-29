@@ -394,7 +394,8 @@ impl WorldRender {
         load_tile_packs(fs, tm);
         let depth = TileDepthTextureManager::init(fs, tm);
         let assignments = TileDepthTextureAssignmentManager::init(fs);
-        let geometry = TileGeometryManager::from_media_dirs([game_dir.join("media").as_path()]);
+        let media: Vec<_> = std::iter::once(game_dir.to_path_buf()).chain(fs.mod_roots()).map(|r| r.join("media")).collect();
+        let geometry = TileGeometryManager::from_media_dirs(media.iter().map(|m| m.as_path()));
         let seams = tm
             .shared_texture_flags(fs, "media/depthmaps/SEAMS_01.png", 0)
             .map(|t| pz_iso_render::seam::seam_masks(&t))

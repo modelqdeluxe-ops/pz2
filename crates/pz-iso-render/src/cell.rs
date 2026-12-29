@@ -845,8 +845,6 @@ fn render_door_or_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderO
     if obj.is_wall_se() {
         wall_lighting_w(ctx, sq, obj, draw(WallSide::W));
     } else if sprite.cut_w && sprite.cut_n {
-        // DoWallLightingNW's corner rules (calculateWallAlphaAndCircleStencilCorner)
-        // are not ported; corners are drawn whole.
         wall_lighting_nw(ctx, sq, obj);
     } else if t == TileType::DoorFrW || t == TileType::DoorW || sprite.cut_w {
         wall_lighting_w(ctx, sq, obj, draw(WallSide::W));
@@ -1132,8 +1130,7 @@ fn wall_lighting_nw(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObje
 }
 
 /// `performDrawWall` and `IsoObject.renderWallTile`. A
-/// [`WallDraw::Cutaway`] wall is drawn whole until `DoCutawayShader` is
-/// ported.
+/// [`WallDraw::Cutaway`] wall is drawn whole where there is no cutaway view.
 fn perform_draw_wall(ctx: &mut SpriteCtx<'_>, sq: &RenderSquare, obj: &RenderObject, dir: Dir, shaper: WallShaper, seam_col: [u32; 4], draw: WallDraw) {
     let sprite = obj.sprite.as_deref().expect("sprite");
     let t = sprite.tile_type;

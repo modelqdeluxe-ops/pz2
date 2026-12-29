@@ -176,14 +176,18 @@ impl WorldModels {
             .or_else(|| object_fluid(obj_components, entity_ctx));
         let sm = pz_lua_api::bind_registry::shared_script_manager();
         let params = if let Some(a) = self.assets.as_ref() {
-            try_item_params_with_fluid(
-                &item,
-                fluid.as_ref().map(|f| (f, entity_ctx)),
-                &*sm,
-                &a.res,
-                max_zoom_is_one,
-            )
-            .map_err(|e| format!("world item ModData: {e:?}"))?
+            let params = a.res.if_all_here(|| {
+                try_item_params_with_fluid(
+                    &item,
+                    fluid.as_ref().map(|f| (f, entity_ctx)),
+                    &*sm,
+                    &a.res,
+                    max_zoom_is_one,
+                )
+            });
+            // Its model is still being read.
+            let Some(params) = params else { return Ok(Vec::new()) };
+            params.map_err(|e| format!("world item ModData: {e:?}"))?
         } else {
             None
         };

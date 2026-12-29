@@ -229,11 +229,11 @@ impl<I: 'static> GameCharacter<I> {
     /// The zombie and nightmare wake-ups of `SleepingEvent.update`: panic
     /// and stress, `WorldSoundManager.addSound(player, x, y, z, 6, 1)`,
     /// `setMusicWakeState`, `fastWakeup` and `wakeUp`.
-    fn wake_up_alarm(&mut self, _music: &'static str, chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
+    fn wake_up_alarm(&mut self, music: &'static str, chars: &Characters, ctx: &dyn SimContext) -> ScriptResult {
         self.stats.add(&Self::stat_ref_pub(chars, "PANIC")?, 70.0);
         self.stats.add(&Self::stat_ref_pub(chars, "STRESS")?, 0.5);
         ctx.event(SimEvent::AddSound { radius: 6, volume: 1 });
-        // SoundManager.setMusicWakeState: TODO(sound).
+        ctx.event(SimEvent::MusicWake(music));
         self.sleeping_event_data().fast_wakeup = true;
         self.sleeping_event_wake_up(chars, ctx)
     }
@@ -256,17 +256,12 @@ impl<I: 'static> GameCharacter<I> {
         if self.asleep_time > 16.0 {
             wake = true;
         }
-        if self.is_local_player(ctx) && (ctx.is_client() || ctx.num_players() > 1) && !wake {
-            return Err(ScriptError::new(
-                "IsoPlayer.processWakingUp: waking up on pressedAim or pressedMovement with more than one player is not ported",
-            ));
-        }
         if self.force_wake_up {
             wake = true;
         }
         if self.asleep && wake {
             self.force_wake_up = false;
-            // SoundManager.setMusicWakeState(player, "WakeNormal"): TODO(sound).
+            ctx.event(SimEvent::MusicWake("WakeNormal"));
             self.sleeping_event_wake_up(chars, ctx)?;
             self.force_wake_up_time = -1.0;
             // GameClient.sendPlayer: TODO(network).
@@ -497,6 +492,7 @@ mod tests {
             events(&ctx),
             [
                 format!("{:?}", SimEvent::AddSound { radius: 6, volume: 1 }),
+                format!("{:?}", SimEvent::MusicWake("WakeZombies")),
                 format!("{:?}", SimEvent::SleepingEventWakeUp { fast_wakeup: true }),
             ]
         );

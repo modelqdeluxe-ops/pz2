@@ -23,7 +23,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # Todo dentro del .exe: no pide instalar Visual C++ a nadie.
-  RUSTFLAGS: -C target-feature=+crt-static
+  # x86-64-v2: SSE4.2 y POPCNT, que tiene cualquier procesador que lleve
+  # Windows 11 (el i5-3470 de referencia incluido).
+  RUSTFLAGS: -C target-feature=+crt-static -C target-cpu=x86-64-v2
 
 jobs:
   compilar:

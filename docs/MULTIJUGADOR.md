@@ -82,7 +82,7 @@ Con argumentos: `--host PUERTO --password P --name N` y
 - [x] 9. Coches, animales y zonas (`net/{cars,animals}.rs`).
 - [x] 10. Hablar, quién está, curar a otro, oír a los demás (`net/{talk,wounds,sounds}.rs`).
 - [x] 11. Menús «Anfitrión» y «Multijugador» del propio juego (`net/lobby.rs`), y el router (`pz-network/src/door.rs`).
-- [ ] 12. Guardar a los que se han unido y volver a entrar; personaje nuevo tras morir.
+- [x] 12. Guardar a los que se han unido y volver a entrar; personaje nuevo tras morir (`net/guest.rs`, `world_newcomer.rs`).
 
 ## Lo que hace distinto del original
 

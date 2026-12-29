@@ -188,6 +188,7 @@ pub fn update() {
 /// `ItemSoundManager.Reset`: clear the owning lists, after KillCell.
 pub fn reset() {
     crate::bind_process_items::sizzle::reset();
+    crate::bind_process_items::alarms::reset();
     let old = std::mem::take(&mut *shared_manager().borrow_mut());
     if !old.active.is_empty() || !old.to_stop.is_empty() {
         crate::bind_audio::sound_system().borrow_mut().with_world_emitters(|_, ctx| {

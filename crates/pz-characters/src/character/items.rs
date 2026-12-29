@@ -262,8 +262,8 @@ pub fn hotbar_equipped_weight(sm: &ScriptManager, item: &InventoryItem, ctx: &dy
     (item.get_actual_weight() + contents_weight(item)) * 0.7
 }
 
-/// `Clothing.getDefForPart(part, bite, bullet)`. The patches and the
-/// condition check are `pz-inventory`'s (its defense getters).
+/// `Clothing.getDefForPart(part, bite, bullet)`. The condition check is
+/// `pz-inventory`'s (its defense getters).
 fn def_for_part(sm: &ScriptManager, item: &InventoryItem, part: usize, bite: bool, bullet: bool) -> f32 {
     if visual_hole(item, part) > 0.0 {
         return 0.0;
@@ -283,8 +283,10 @@ fn def_for_part(sm: &ScriptManager, item: &InventoryItem, part: usize, bite: boo
             }
         }
     }
-    // STUB: `getPatchType(part)` (`ClothingData::patches`) is not applied.
-    defense
+    let Some(patch) = item.get_patch_type(part) else { return defense };
+    let sewn = f32::from(if bite || bullet { patch.bite_defense } else { patch.scratch_defense });
+    // Over a hole only the patch is there.
+    if patch.has_hole { sewn } else { defense + sewn }
 }
 
 /// The character's items.
@@ -845,6 +847,30 @@ fn set_visual_hole(item: &mut InventoryItem, part: usize) {
     }
 }
 
+/// `BloodClothingType.calcTotalBloodLevel(clothing)` and
+/// `calcTotalDirtLevel(clothing)`: how stained the garment is on the whole,
+/// in percent. Its name («dirty», «bloody») and washing it go by this.
+pub fn total_stains(sm: &ScriptManager, item: &mut InventoryItem) {
+    if !is_clothing(item) {
+        return;
+    }
+    let parts = covered_parts(sm, item).unwrap_or_default();
+    let (blood, dirt) = match &item.visual {
+        Some(v) if !parts.is_empty() => {
+            let n = parts.len() as f32;
+            (
+                parts.iter().map(|&p| v.get_blood(p) * 100.0).sum::<f32>() / n,
+                parts.iter().map(|&p| v.get_dirt(p) * 100.0).sum::<f32>() / n,
+            )
+        }
+        _ => (0.0, 0.0),
+    };
+    if let ItemKind::Clothing(c) | ItemKind::AlarmClockClothing(c, _) = &mut item.kind {
+        c.blood_level = blood.clamp(0.0, 100.0);
+        c.dirtyness = dirt.clamp(0.0, 100.0);
+    }
+}
+
 /// `InventoryItem.setCondition(c)` (clamped; the sounds are the item's).
 fn set_condition(item: &mut InventoryItem, c: i32) {
     item.condition = c.max(0).min(item.condition_max);
@@ -855,6 +881,7 @@ impl<I: 'static> GameCharacter<I> {
     /// keeps what it did to them.
     fn with_worn_visuals<R>(
         &mut self,
+        sm: &ScriptManager,
         f: impl FnOnce(&mut pz_inventory::visual::HumanVisual, &mut [pz_inventory::visual::ItemVisual]) -> R,
     ) -> Option<R> {
         let mut human = self.human_visual.take()?;
@@ -863,7 +890,9 @@ impl<I: 'static> GameCharacter<I> {
         let r = f(&mut human, &mut visuals);
         if visuals.len() == items.len() {
             for (item, visual) in items.iter().zip(visuals) {
-                item.borrow_mut().visual = Some(visual);
+                let mut item = item.borrow_mut();
+                item.visual = Some(visual);
+                total_stains(sm, &mut item);
             }
         }
         self.human_visual = Some(human);
@@ -910,7 +939,7 @@ impl<I: 'static> GameCharacter<I> {
             }
         }
         let degradation = ctx.clothing_degradation();
-        self.with_worn_visuals(|human, visuals| {
+        self.with_worn_visuals(sm, |human, visuals| {
             for _ in 0..n {
                 let p = part.unwrap_or_else(|| outfit_rng::next_range(0, blood_part::MAX as i32) as usize);
                 blood_visuals::add_blood(sm, p, blood_visuals::degradation_intensity(degradation), human, visuals, all_layers);

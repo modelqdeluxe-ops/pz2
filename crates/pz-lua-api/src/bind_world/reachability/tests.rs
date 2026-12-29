@@ -233,3 +233,21 @@ fn reachability_uses_live_doors_windows_thumpables_and_barricades() {
     );
     fixture.run("check(a:canReachTo(b))");
 }
+
+/// A campfire that goes out takes the square's fire away: what Lua changes of
+/// a square's properties, the square has.
+#[test]
+fn what_lua_changes_of_a_square_the_square_has() {
+    let mut fixture = Fixture::new();
+    fixture.run(
+        r#"
+        local mine = a:getProperties()
+        check(not mine:has('authored'))
+        mine:set('authored', 'yes')
+        check(mine:has('authored') and a:getProperties():has('authored'))
+        check(not b:getProperties():has('authored'))
+        a:getProperties():unset('authored')
+        check(not a:getProperties():has('authored'))
+    "#,
+    );
+}

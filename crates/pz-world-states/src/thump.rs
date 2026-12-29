@@ -478,9 +478,10 @@ impl StatesWorldAdapter<'_> {
                 if o.moved_thumpable {
                     return Some(r);
                 }
-                // BentFences (unbent fences thumped by a hunting zombie) is
-                // not ported: Lua registers no bent fences in vanilla
-                // B42 maps' default `BentFences.isEnabled()` path here.
+                // A tall fence is pushed at by those after somebody.
+                if chr.is_some_and(|c| c.hunting) && !self.low_fence(&o) && self.bends_more(r) {
+                    return Some(r);
+                }
                 if self.breakable(&o) {
                     return chr.is_some_and(|c| c.zombie && c.crawling).then_some(r);
                 }
@@ -1423,8 +1424,76 @@ impl StatesWorldAdapter<'_> {
         }
     }
 
-    /// `IsoObject.Thump` without the bent-fence branch.
+    /// `isHoppable()` of a plain object.
+    fn low_fence(&self, o: &IsoObject) -> bool {
+        let f = &self.sprites.tables.flag;
+        self.env().props(o).is_some_and(|p| p.has(f.HoppableN) || p.has(f.HoppableW))
+    }
+
+    /// `BentFences.isEnabled() && isUnbentObject(obj)`.
+    fn bends_more(&self, r: ObjectRef) -> bool {
+        self.engine.bent_fences_enabled() && self.fence_bend(r).is_some_and(|(_, more)| more)
+    }
+
+    /// `IsoObject.Thump` where a zombie pushes at a fence that bends: as many
+    /// as it takes have to be at it. Whether it was one.
+    fn thump_bendable(&mut self, r: ObjectRef, t: &Thumper, out: &mut TargetOut) -> bool {
+        if !self.fence_bend(r).is_some_and(|(_, more)| more) {
+            return false;
+        }
+        let d = self.bent_thump_data(r);
+        if d.thumpers_to_damage <= 0 {
+            return false;
+        }
+        self.sound(Some(t.id), r, 40, 40, self.thumping_stress(r));
+        if d.total_thumpers >= d.thumpers_to_damage {
+            let mut damage = 0.1 * d.damage_multiplier;
+            if damage < 1.0 {
+                let p = self.runtime.partial_thump_dmg.entry(r).or_insert(0.0);
+                *p += damage;
+                damage = p.trunc();
+                *p -= damage;
+            }
+            *self.runtime.object_damage.entry(r).or_insert(100) -= damage as i32;
+        }
+        self.sound(Some(t.id), r, 20, 20, 15.0);
+        if self.object_damage(r) > 0 {
+            return true;
+        }
+        self.sound(None, r, 10, 20, 15.0);
+        *out = Some(None);
+        match d.direction_to_bend {
+            Some(dir) => {
+                self.bend_fence(r, Some(dir));
+                self.sound(Some(t.id), r, 40, 40, 25.0);
+            }
+            None => {
+                let dir = self.break_dir(r, (t.x, t.y));
+                self.destroy_fence(r, dir);
+            }
+        }
+        true
+    }
+
+    /// `getStressModFromThumping()` of a plain object.
+    fn thumping_stress(&self, r: ObjectRef) -> f32 {
+        let Some((_, o)) = self.find(r) else { return 25.0 };
+        let o = o.borrow();
+        let has = |key: &str| self.env().obj_prop(&o, key).is_some();
+        if !has("FenceTypeHigh") {
+            25.0
+        } else if ["WallNTrans", "WallWTrans", "doorTrans"].iter().any(|k| has(k)) {
+            0.0
+        } else {
+            7.0
+        }
+    }
+
+    /// `IsoObject.Thump` of what does not bend.
     fn thump_plain(&mut self, r: ObjectRef, t: &Thumper, out: &mut TargetOut) {
+        if t.zombie && self.thump_bendable(r, t, out) {
+            return;
+        }
         let Some((_, o_owner)) = self.find(r) else {
             return;
         };

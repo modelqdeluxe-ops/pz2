@@ -219,6 +219,11 @@ impl IsoMetaGrid {
         &self.zone_defs[id.0 as usize]
     }
 
+    /// The zones a chunk is in.
+    pub fn chunk_zones(&self, wx: i32, wy: i32) -> impl Iterator<Item = &Zone> {
+        self.get_chunk_data(wx, wy).into_iter().flat_map(|c| c.zones.iter()).map(|&id| self.zone(id))
+    }
+
     pub fn zone_mut(&mut self, id: ZoneId) -> &mut Zone {
         &mut self.zone_defs[id.0 as usize]
     }

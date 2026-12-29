@@ -184,6 +184,11 @@ fn take_up(queues: &pz_world::process_items::ProcessItemQueues) {
 /// itself (see [`turn`]); those that are done leave it. The lamps and the
 /// like of the players run whether they are on it or not.
 pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<String> {
+    /// Frames that the heat of the containers met serves for.
+    const HEAT_SERVES: u8 = 8;
+    thread_local! {
+        static HEATS: std::cell::RefCell<(u8, std::collections::HashMap<usize, (f32, bool)>)> = std::cell::RefCell::default();
+    }
     let queues = crate::bind_world::look_at_world(|w| w.cell.as_ref().map(|c| c.process_items.clone()));
     let Some(queues) = queues else {
         ADDED.with(|a| a.borrow_mut().clear());
@@ -192,6 +197,13 @@ pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<Str
     take_up(&queues);
     let minute = crate::bind_climate::shared_game_time().borrow().minutes();
     let mut turn = turn::Turn::new(multiplier.max(0.0), MINUTE.with(|m| m.replace(minute)) != minute);
+    alarms::at(turn.hour, turn.minute);
+    // A container does not warm up from one frame to the next.
+    let (served, heat) = HEATS.with(|h| h.take());
+    let fresh = served < HEAT_SERVES && !turn.new_minute;
+    if fresh {
+        turn.heat = heat;
+    }
     let mut errors = Vec::new();
     let size = queues.items.borrow().len();
     let (pass, mut waited) = SHARES.get();
@@ -202,10 +214,12 @@ pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<Str
     for index in 0..size {
         let entry = queues.items.borrow().get(index).cloned().flatten();
         let Some(item) = entry else { continue };
-        let Ok((share, food)) = item.try_borrow().map(|i| (i.id.rem_euclid(SHARE as i32) as usize, i.template.class == pz_inventory::ItemClass::Food)) else {
+        let Ok((share, class)) = item.try_borrow().map(|i| (i.id.rem_euclid(SHARE as i32) as usize, i.template.class)) else {
             continue;
         };
-        if !food && !whole && share != pass % SHARE {
+        use pz_inventory::ItemClass::{AlarmClock, AlarmClockClothing, Food};
+        let food = class == Food;
+        if !matches!(class, Food | AlarmClock | AlarmClockClothing) && !whole && share != pass % SHARE {
             continue;
         }
         if guest && !turn::is_on_somebody(&item) {
@@ -240,9 +254,14 @@ pub fn process_items(thread: &mut pz_kahlua::Thread, multiplier: f32) -> Vec<Str
     if let Err(e) = sizzle::update(&mut turn, thread) {
         errors.push(format!("cooking sounds: {e}"));
     }
+    if let Err(e) = alarms::sound(thread) {
+        errors.push(format!("alarm clocks: {e}"));
+    }
+    HEATS.with(|h| h.replace((if fresh { served + 1 } else { 1 }, turn.heat)));
     errors
 }
 
+pub(crate) mod alarms;
 pub(crate) mod cooking;
 pub(crate) mod eggs;
 pub(crate) mod sizzle;

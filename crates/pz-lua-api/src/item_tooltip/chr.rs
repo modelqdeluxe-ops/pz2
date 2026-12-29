@@ -3,7 +3,7 @@
 //! method the binding lacks answers as a character without that state
 //! would (level 0, no trait, nothing read).
 
-use super::{mod_java_string, mod_value, sv, Cx, LABEL};
+use super::{mod_java_string, mod_value, sv, tr, Cx, Row, LABEL};
 use crate::bind_items::{item_arg_value, item_value, ItemRef};
 use pz_kahlua::{LuaResult, Thread, Value};
 use pz_ui::tooltip::Layout;
@@ -231,10 +231,13 @@ pub fn is_exclusive(t: &mut Thread, worn: &Value, a: &str, b: &str) -> LuaResult
 
 /// `scriptItem.getResearchableRecipes(player).size()` and
 /// `scriptItem.isFavouriteRecipeInput(player)`.
-/// TODO(crafting): `CraftRecipe.canResearch` and the recipes an item is
-/// used in are not ported; neither row shows.
-pub fn recipe_flags(_cx: &mut Cx<'_>, _item: &ItemRef) -> LuaResult<(usize, bool)> {
-    Ok((0, false))
+pub fn recipe_flags(cx: &mut Cx<'_>, item: &ItemRef) -> LuaResult<(usize, bool)> {
+    let v = item_value(item);
+    let who = [cx.player.clone()];
+    let list = call_or(cx.t, &v, "getResearchableRecipes", &who, Value::Nil)?;
+    let researchable = num(&call_or(cx.t, &list, "size", &[], Value::from(0))?) as usize;
+    let favourite = call_or(cx.t, &v, "isFavouriteRecipeInput", &who, Value::Bool(false))?.truthy();
+    Ok((researchable, favourite))
 }
 
 /// `isNoRecipes(player)`: the item's `itemNoRecipes` mod data equals the
@@ -310,14 +313,27 @@ pub fn has_read_map(cx: &mut Cx<'_>, item: &ItemRef) -> LuaResult<bool> {
 }
 
 /// The recorded media rows (title, subtitle, author, watched, heard).
-/// TODO(RecordedMedia): `getMediaData()` (the `RecordedMedia` registry)
-/// is not ported; no rows.
-pub fn recorded_media_rows(
-    _cx: &mut Cx<'_>,
-    _item: &ItemRef,
-    _layout: &mut Layout,
-) -> LuaResult<()> {
-    let _ = LABEL;
+pub fn recorded_media_rows(cx: &mut Cx<'_>, item: &ItemRef, layout: &mut Layout) -> LuaResult<()> {
+    const WHITE: [f32; 4] = [1.0; 4];
+    let v = item_value(item);
+    let data = call_or(cx.t, &v, "getMediaData", &[], Value::Nil)?;
+    let mut of = |name: &str| call_or(cx.t, &data, name, &[], Value::Nil).map(|v| s(&v));
+    let title = of("getTranslatedTitle")?;
+    let subtitle = of("getTranslatedSubTitle")?.filter(|_| title.is_some());
+    let author = of("getTranslatedAuthor")?;
+    let rows = [("Tooltip_media_title", title), ("", subtitle), ("Tooltip_media_author", author)];
+    for (key, value) in rows {
+        let Some(value) = value else { continue };
+        let label = if key.is_empty() { String::new() } else { format!("{}:", tr(key)) };
+        layout.add_item().label(&label, LABEL).value(&value, WHITE);
+    }
+    if is_player(&cx.player) {
+        for (name, key) in [("hasBeenSeen", "ContextMenu_Watched"), ("hasBeenHeard", "ContextMenu_Heard")] {
+            if call_or(cx.t, &v, name, &[cx.player.clone()], Value::Bool(false))?.truthy() {
+                layout.add_item().label(&tr(key), LABEL);
+            }
+        }
+    }
     Ok(())
 }
 

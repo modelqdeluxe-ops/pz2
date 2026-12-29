@@ -759,6 +759,9 @@ impl WorldModels {
                 let here = m.wardrobe.files().fold(true, |here, p| {
                     file(&mut tm, p).is_none_or(|t| tm.has_arrived(&t)) && here
                 });
+                let here = self.assets.as_ref().map_or(here, |a| {
+                    slot.instances.iter().fold(here, |here, i| a.res.is_here(&i.mesh_name, i.is_static) && here)
+                });
                 if !here || !patience.has_time() {
                     continue;
                 }
@@ -779,6 +782,11 @@ impl WorldModels {
             );
         }
         for (slot, jobs) in self.corpses.slots_mut().chain(self.mannequins.slots_mut()) {
+            // Their meshes may still be on the way: the jobs wait for them.
+            let here = |a: &Assets| slot.instances.iter().fold(true, |here, i| a.res.is_here(&i.mesh_name, i.is_static) && here);
+            if jobs.is_some() && !self.assets.as_ref().is_none_or(here) {
+                continue;
+            }
             if let Some(jobs) = jobs.take() {
                 let done = run_jobs(&jobs, &mut file, combiner, &mut tm);
                 for inst in &mut slot.instances {

@@ -134,8 +134,15 @@ impl LuaObject for SpriteObj {
     }
 }
 
-/// An `IsoGridSquare`'s `PropertyContainer`, copied when Lua reads it.
-struct SquareProps(PropertyContainer);
+/// How a change Lua makes reaches the square itself.
+pub(crate) type EditSquare = dyn Fn(&mut dyn FnMut(&mut PropertyContainer)) -> LuaResult<()>;
+
+/// An `IsoGridSquare`'s `PropertyContainer`, copied when Lua reads it. What
+/// Lua changes is changed in the copy and in the square.
+struct SquareProps {
+    copy: RefCell<PropertyContainer>,
+    square: Box<EditSquare>,
+}
 
 impl LuaObject for SquareProps {
     fn class_name(&self) -> &str {
@@ -147,8 +154,27 @@ impl LuaObject for SquareProps {
 }
 
 /// The Lua `PropertyContainer` of a square's `properties`.
-pub(crate) fn square_props_value(props: PropertyContainer) -> Value {
-    Value::Object(Rc::new(SquareProps(props)))
+pub(crate) fn square_props_value(props: PropertyContainer, square: Box<EditSquare>) -> Value {
+    Value::Object(Rc::new(SquareProps { copy: RefCell::new(props), square }))
+}
+
+/// Run `f` on the `PropertyContainer` that receives `set`, `unset` or `Clear`.
+fn edit_props(
+    c: &NativeCall<'_>,
+    f: impl Fn(&pz_world::sprite::SpriteTables, &pz_world::sprite::TilePropertyAliasMap, &mut PropertyContainer),
+) -> LuaResult<()> {
+    if let Value::Object(o) = c.arg(0) {
+        if let Some(square) = o.as_any().downcast_ref::<SquareProps>() {
+            return with_manager(|m| {
+                f(&m.tables, &m.alias, &mut square.copy.borrow_mut());
+                (square.square)(&mut |props| f(&m.tables, &m.alias, props))
+            });
+        }
+    }
+    self_sprite(c, true)?.edit(|tables, alias, s| {
+        f(tables, alias, &mut s.properties);
+        Ok(())
+    })
 }
 
 /// Run `f` on the `PropertyContainer` that receives `has` or `get`.
@@ -158,7 +184,7 @@ fn with_props<R>(
 ) -> LuaResult<R> {
     if let Value::Object(o) = c.arg(0) {
         if let Some(square) = o.as_any().downcast_ref::<SquareProps>() {
-            return with_manager(|m| f(&m.tables, &m.alias, &square.0));
+            return with_manager(|m| f(&m.tables, &m.alias, &square.copy.borrow()));
         }
     }
     let sprite = self_sprite(c, true)?;
@@ -325,45 +351,34 @@ pub fn register(thread: &mut Thread) {
     // `set(IsoFlagType, String)`, `set(IsoPropertyType, String)`: a
     // property name that names an `IsoFlagType` sets the flag.
     p.method("set", |c| {
-        let sprite = self_sprite(c, true)?;
         let key = c.arg(1);
         let value = if c.nargs() > 2 {
             str_arg(c, 2).map(|s| s.to_string())
         } else {
             Some(String::new())
         };
-        sprite.edit(|tables, alias, s| {
-            let props = &mut s.properties;
+        edit_props(c, |tables, alias, props| {
             if let Some(f) = flag_name(&key) {
                 if let Some(flag) = tables.flag_from_string(f) {
                     props.set_flag(flag);
                 }
-                return Ok(());
+            } else if let Some(name) = key_name(c, 1) {
+                props.set(tables, alias, &name, value.as_deref().unwrap_or(""), true);
             }
-            let Some(name) = key_name(c, 1) else {
-                return Ok(());
-            };
-            props.set(tables, alias, &name, value.as_deref().unwrap_or(""), true);
-            Ok(())
         })?;
         Ok(0)
     });
     // `unset(String)` / `unset(IsoFlagType)` / `unset(IsoPropertyType)`.
     p.method("unset", |c| {
-        let sprite = self_sprite(c, true)?;
         let key = c.arg(1);
-        sprite.edit(|tables, alias, s| {
-            let props = &mut s.properties;
+        edit_props(c, |tables, alias, props| {
             if let Some(f) = flag_name(&key) {
                 if let Some(flag) = tables.flag_from_string(f) {
                     props.unset_flag(flag);
                 }
-                return Ok(());
-            }
-            if let Some(name) = key_name(c, 1) {
+            } else if let Some(name) = key_name(c, 1) {
                 props.unset(alias, &name);
             }
-            Ok(())
         })?;
         Ok(0)
     });
@@ -412,10 +427,7 @@ pub fn register(thread: &mut Thread) {
         });
     }
     p.method("Clear", |c| {
-        self_sprite(c, true)?.edit(|_, _, s| {
-            s.properties = PropertyContainer::default();
-            Ok(())
-        })?;
+        edit_props(c, |_, _, props| *props = PropertyContainer::default())?;
         Ok(0)
     });
     // `get(String)` / `get(IsoPropertyType)`.

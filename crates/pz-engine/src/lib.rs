@@ -50,6 +50,7 @@ pub mod world_render_effects;
 pub mod world_surfaces;
 pub mod world_update;
 pub mod world_vehicles;
+mod world_wilds;
 pub mod zone_clipper;
 mod zombie_dress;
 mod object_sounds;

@@ -143,14 +143,24 @@ fn try_update_asleep_player(t: &mut Thread, chr: &LuaGameCharacterRef) -> LuaRes
     drop(chars);
     for e in ctx.events.into_inner() {
         if crate::bind_zombie::character_noise(t, chr, &e)? { continue; }
-        if let SimEvent::SleepingEventWakeUp { fast_wakeup } = e {
-            wake_up_ui(chr, fast_wakeup);
+        match e {
+            SimEvent::SleepingEventWakeUp { fast_wakeup } => wake_up_ui(chr, fast_wakeup),
+            SimEvent::MusicWake(state) => wake_to_music(chr, state),
+            _ => (),
         }
     }
     if r == SleepingUpdate::ZombieIntruders {
         return Err(unsupported("SleepingEvent.update: spawnZombieIntruders"));
     }
     Ok(())
+}
+
+/// `SoundManager.setMusicWakeState(player, state)`, for who plays here.
+pub fn wake_to_music(chr: &LuaGameCharacterRef, state: &str) {
+    let c = chr.borrow();
+    if c.is_player() && !c.player.elsewhere {
+        crate::bind_audio::sound_system().borrow().manager.set_music_wake_state(c.player.player_index, state);
+    }
 }
 
 /// The UI and game part of `SleepingEvent.wakeUp(chr, remote)`

@@ -180,6 +180,8 @@ pub struct IsoWorld {
     pub(crate) newcomer: Option<crate::world_newcomer::Newcomer>,
     pub world_gen_params: pz_lua_api::bind_world_gen_params::WorldGenParamsRef,
     pub world_gen: Option<pz_worldgen::WorldGenHook>,
+    /// The cells whose woods are made; see `world_wilds`.
+    pub(crate) wilds: std::collections::HashSet<(i32, i32)>,
     /// `Basements.getInstance()` after `beforeLoadMetaGrid`, handed to the
     /// world generator (`onNewChunkLoaded`).
     pub basements: Option<pz_worldgen::basements::Basements>,
@@ -435,6 +437,7 @@ impl IsoWorld {
             newcomer: None,
             world_gen_params: pz_lua_api::bind_world_gen_params::shared_world_gen_params(),
             world_gen: None,
+            wilds: Default::default(),
             basements: None,
             sprites: None,
             object_tables: None,
@@ -996,12 +999,12 @@ impl IsoWorld {
             .filter_map(|e| e.borrow().full_name().ok())
             .collect();
         let tables = SpriteTables::from_game_jar(&self.jar())?;
-        // TODO(port): mod tile definitions (`loadModTileDefPropertyStrings`,
-        // `loadModTileDefs`) and `registerFakeJumboTree`.
-        let mut sprites = IsoSpriteManager::load_tile_definitions_from(
+        let of_mods = lua.fs.borrow_mut().mod_tile_definitions();
+        let mut sprites = IsoSpriteManager::load_tile_definitions_and(
             tables,
             &self.game_dir.join("media"),
             &entity_names,
+            &of_mods,
         )?;
         sprites.post_tile_definitions(&pz_world::sprite::EntitySpriteConfig::from_scripts(&sm));
         let sprites = Rc::new(RefCell::new(sprites));
@@ -1163,7 +1166,7 @@ impl IsoWorld {
         self.init_designation_registry()?;
         pz_lua_api::bind_basements::before_on_load_map_zones();
         lua.trigger_event("OnLoadMapZones", &[]);
-        self.before_load_meta_grid();
+        self.before_load_meta_grid(lua);
         pz_lua_api::bind_building_rooms_editor::load();
         self.load_meta_grid_files()?;
         // `Basements.afterLoadMetaGrid()` releases the spawn locations and
@@ -1297,6 +1300,7 @@ impl IsoWorld {
             (wx - chunk_grid_width / 2, wy - chunk_grid_width / 2, chunk_grid_width),
         );
         self.init_ragdolls();
+        self.woods_around(wx, wy, true);
         self.with_stream(|s, cell, ctx| s.stage_initial_world(wx, wy, cell, ctx));
         // `ClimateManager.postCellLoadSetSnow()`.
         let snow = pz_lua_api::bind_climate::post_cell_load_set_snow(&mut lua.thread);
@@ -1803,9 +1807,8 @@ end
     /// placements calculated (seeded by the world-generation seed), their
     /// buildings created and the file written (unless saving is off). Either
     /// way the buildings then go to the lot headers and the meta grid.
-    fn before_load_meta_grid(&mut self) {
-        let mut b =
-            pz_worldgen::basements::Basements::new(Rc::new(pz_fs::GameFs::new(&self.game_dir)));
+    fn before_load_meta_grid(&mut self, lua: &LuaManager) {
+        let mut b = pz_worldgen::basements::Basements::new(Rc::new(lua.fs.borrow().snapshot()));
         b.per_map = pz_lua_api::bind_basements::take_per_map();
         let file = self.file_in_save(pz_worldgen::basements::SAVEFILE_NAME);
         let loaded = match b.load_savefile(&file) {
@@ -1872,10 +1875,7 @@ end
                 return None;
             }
         };
-        // TODO(port): mod lot directories (the world generator reads the
-        // installed game's files).
-        let _ = lua;
-        let fs = Rc::new(pz_fs::GameFs::new(&self.game_dir));
+        let fs = Rc::new(lua.fs.borrow().snapshot());
         let maps: Vec<&str> = game_map.split(';').collect();
         let Some(bounds) = look_at_world(|w| {
             w.meta_grid

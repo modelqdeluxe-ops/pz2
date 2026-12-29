@@ -601,11 +601,19 @@ pub(super) fn register(b: &ClassBuilder) {
         let player = player_index(c, 1, true)?;
         Ok(Value::Num(square_lighting(player, x, y, z).light_level as f64))
     });
-    // `getProperties()`: `properties`, as a copy.
+    // `getProperties()`: `properties`, as a copy that changes the square's
+    // too when it is changed.
     get(b, "getProperties", |c| {
         let (x, y, z) = self_square(c)?;
         let props = with_square(x, y, z, |square| Ok(square.properties.clone()))?;
-        Ok(crate::bind_sprites::square_props_value(props))
+        Ok(crate::bind_sprites::square_props_value(props, Box::new(move |change| {
+            cell(|cell| {
+                let Some(square) = cell.get_grid_square(x, y, z) else { return Ok(()) };
+                let mut square = square.try_borrow_mut().map_err(|_| LuaError::runtime("IsoGridSquare is in use"))?;
+                change(&mut square.properties);
+                Ok(())
+            })
+        })))
     });
     // `getNextNonItemObjectIndex(index)`: the first object at or after
     // `index` that is not an IsoWorldInventoryObject, or -1.

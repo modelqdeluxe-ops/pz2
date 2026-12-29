@@ -165,6 +165,7 @@ impl WorldGenLua {
             }
         }
         self.require("metazones/BiomeMapConfig");
+        self.require("metazones/AnimalsPathConfig");
         for m in maps {
             if let Some(p) = fs.resolve(&format!("media/maps/{m}/WorldGenOverride.lua")) {
                 if p.exists() {

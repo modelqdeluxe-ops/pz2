@@ -948,7 +948,17 @@ fn alarm(b: &ClassBuilder) {
     read(b, "isDigital", |i| Value::from(crate::hud::alarm_clocks::alarm_clock_is_digital(i)));
     write(b, "setHour", |i, c| if let Some(a) = alarm_mut(i) { a.set_hour(int_arg(c, 1)) });
     write(b, "setMinute", |i, c| if let Some(a) = alarm_mut(i) { a.set_minute(int_arg(c, 1)) });
-    write(b, "setAlarmSet", |i, c| if let Some(a) = alarm_mut(i) { a.set_alarm_set(bool_arg(c, 1), minutes()); });
+    b.method("setAlarmSet", |c| {
+        let item = this(c)?;
+        let set = bool_arg(c, 1);
+        if let Some(a) = alarm_mut(&mut item.borrow_mut()) {
+            a.set_alarm_set(set, minutes());
+        }
+        if set {
+            crate::bind_process_items::put_away(&item);
+        }
+        Ok(0)
+    });
     write(b, "stopRinging", |i, _| if let Some(a) = alarm_mut(i) { a.stop_ringing(minutes()); });
     // Packets of a multiplayer game.
     b.method("syncAlarmClock", |_| Ok(0));

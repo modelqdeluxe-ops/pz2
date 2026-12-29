@@ -36,6 +36,7 @@ pub mod roads;
 pub mod simplex;
 pub mod veins;
 pub mod zombie_voronoi;
+pub mod zone_generator;
 pub mod zones;
 
 use std::rc::Rc;
@@ -131,7 +132,8 @@ pub fn load(setup: &WorldGenSetup<'_>) -> Result<WorldGen, String> {
     let biome_map = biome_map::BiomeMap::new(setup.fs.clone(), setup.maps, entries);
     let mut zones = zones::WorldGenZones::new(min_x, min_y, max_x, max_y);
     zones.load_maps(&setup.fs, setup.maps)?;
-    Ok(WorldGen::new(
+    let paths = lua.global_table("animals_path_config").map(|t| zone_generator::load_animals_path(&t));
+    let mut gen = WorldGen::new(
         params,
         simplex,
         biomes,
@@ -143,7 +145,9 @@ pub fn load(setup: &WorldGenSetup<'_>) -> Result<WorldGen, String> {
         road_generators,
         biome_map,
         zones,
-    ))
+    );
+    gen.animals_path = paths.unwrap_or_default();
+    Ok(gen)
 }
 
 /// `Basements.beforeLoadMetaGrid` for a new world (no `map_basements.bin`):

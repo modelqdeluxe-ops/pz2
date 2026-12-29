@@ -309,6 +309,35 @@ struct Files {
 
 thread_local! {
     static FILES: RefCell<Files> = RefCell::new(Files::default());
+    /// The game's folder and those of the mods.
+    static ROOTS: RefCell<Vec<PathBuf>> = RefCell::default();
+}
+
+/// Where the animations are: in the game's folder, and in those of the mods
+/// after it. The file of a later one takes the place of the same one before.
+pub fn set_roots(roots: Vec<PathBuf>) {
+    ROOTS.with(|r| *r.borrow_mut() = roots);
+}
+
+/// `path` in each of the folders there are, first the game's; alone when it
+/// is in none of them.
+pub fn everywhere(path: &Path) -> Vec<PathBuf> {
+    let found = ROOTS.with(|r| {
+        let roots = r.borrow();
+        if roots.len() < 2 {
+            return Vec::new();
+        }
+        let mut whole = PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::ParentDir => drop(whole.pop()),
+                part => whole.push(part),
+            }
+        }
+        let Some(rel) = roots.iter().find_map(|r| whole.strip_prefix(r).ok()) else { return Vec::new() };
+        roots.iter().filter_map(|r| resolve_case_insensitive(&r.join(rel))).filter(|p| p.exists()).collect()
+    });
+    if found.is_empty() { vec![path.to_path_buf()] } else { found }
 }
 
 /// See [`at_hand`].
@@ -366,6 +395,7 @@ pub fn parse_xml_file(path: &Path) -> Result<Element, XmlError> {
 }
 
 fn parse_whole(path: &Path) -> Result<Rc<Element>, XmlError> {
+    let path = &everywhere(path).pop().unwrap_or_else(|| path.to_path_buf());
     if let Some(root) = FILES.with(|f| f.borrow().whole.get(path).cloned()) {
         return Ok(root);
     }

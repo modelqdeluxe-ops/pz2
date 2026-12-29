@@ -141,6 +141,8 @@ pub struct Thumper {
     pub cognition: i32,
     /// `getVehicle()` by id.
     pub vehicle: Option<i16>,
+    /// `getTarget() != null || isRespondingToPlayerSound()` of a zombie.
+    pub hunting: bool,
 }
 
 impl Thumper {
@@ -158,6 +160,7 @@ impl Thumper {
             strength: chr.zombie.strength,
             cognition: chr.zombie.cognition,
             vehicle: chr.path.vehicle,
+            hunting: chr.is_zombie() && (chr.vars.target.is_some() || chr.is_responding_to_player_sound()),
         }
     }
 }

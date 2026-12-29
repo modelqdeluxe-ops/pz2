@@ -87,7 +87,7 @@ pub fn set_on_fire(chr: &LuaGameCharacterRef) {
 }
 mod sleeping;
 pub(crate) use sleeping::update_asleep_player;
-pub use sleeping::wake_up_ui as sleeping_event_wake_up_ui;
+pub use sleeping::{wake_to_music, wake_up_ui as sleeping_event_wake_up_ui};
 mod key_ring;
 pub mod outline;
 pub(crate) mod known_poison;

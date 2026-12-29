@@ -1595,12 +1595,13 @@ impl<I: 'static> GameCharacter<I> {
                     Some(id) => {
                         if intensity > 0.0 {
                             if let Some(i) = self.items.item(id) {
-                                if let Some(v) = i.borrow_mut().visual.as_mut() {
+                                let mut i = i.borrow_mut();
+                                if let Some(v) = i.visual.as_mut() {
                                     let d = v.get_dirt(part);
                                     v.set_dirt(part, d + intensity, MAX);
                                 }
+                                crate::character::items::total_stains(sm, &mut i);
                             }
-                            // TODO(items): calcTotalDirtLevel for clothing.
                         }
                     }
                     None => {
@@ -1625,11 +1626,13 @@ impl<I: 'static> GameCharacter<I> {
                 }
                 if intensity > 0.0 {
                     if let Some(i) = self.items.item(id) {
-                        if let Some(v) = i.borrow_mut().visual.as_mut() {
+                        let mut i = i.borrow_mut();
+                        if let Some(v) = i.visual.as_mut() {
                             let d = v.get_dirt(part);
                             v.set_dirt(part, d + intensity, MAX);
                             current = v.get_dirt(part);
                         }
+                        crate::character::items::total_stains(sm, &mut i);
                     }
                 }
                 if next_bool(ctx, ((current * 100.0) as i32 - 100).abs()) {

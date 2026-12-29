@@ -613,6 +613,66 @@ impl GameFs {
         mods::read_active_mods(&dir.join("default.txt")).unwrap_or_default()
     }
 
+    /// A second look at the same files, with the mods there are now.
+    pub fn snapshot(&self) -> Self {
+        let relative = self.relative_map.lock().map(|m| m.clone()).unwrap_or_default();
+        Self {
+            base: self.base.clone(),
+            base_str: self.base_str.clone(),
+            base_lower_uri: self.base_lower_uri.clone(),
+            media: self.media.clone(),
+            active_file_map: self.active_file_map.clone(),
+            all_absolute_paths: self.all_absolute_paths.clone(),
+            relative_map: Mutex::new(relative),
+            game_version: self.game_version.clone(),
+            texture_compression: self.texture_compression,
+            cache_dir: self.cache_dir.clone(),
+            mod_folders_order: self.mod_folders_order.clone(),
+            steam_item_folders: self.steam_item_folders.clone(),
+            workshop_stage_folders: self.workshop_stage_folders.clone(),
+            mod_folders: self.mod_folders.clone(),
+            mod_id_to_dir: self.mod_id_to_dir.clone(),
+            mod_dir_to_mod: self.mod_dir_to_mod.clone(),
+            mods_by_id: self.mods_by_id.clone(),
+            missing_mods: self.missing_mods.clone(),
+            mods: self.mods.clone(),
+            loaded_packs: self.loaded_packs.clone(),
+        }
+    }
+
+    /// The folders of the loaded mods, in the order they are looked in:
+    /// what a later one has takes the place of what an earlier one does.
+    pub fn mod_roots(&mut self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for id in self.mods.clone() {
+            let Some(dir) = self.available_mod_dir(&id) else { continue };
+            let m = &self.mod_dir_to_mod[&dir];
+            out.extend([&m.common_dir, &m.version_dir].map(PathBuf::from));
+        }
+        out
+    }
+
+    /// `loadModTileDefs`: the tile definitions the loaded mods bring, and
+    /// the number of each. A number is of whoever asks for it first.
+    pub fn mod_tile_definitions(&mut self) -> Vec<(PathBuf, i32)> {
+        let mut out: Vec<(PathBuf, i32)> = Vec::new();
+        for id in self.mods.clone() {
+            let Some(dir) = self.available_mod_dir(&id) else { continue };
+            for def in self.mod_dir_to_mod[&dir].tile_defs.clone() {
+                if out.iter().any(|(_, n)| *n == def.file_number) {
+                    eprintln!("tiledef fileNumber {} used by more than one mod", def.file_number);
+                    continue;
+                }
+                let path = java::lower(&self.relative_file(&format!("media/{}.tiles", def.name)));
+                match self.active_file_map.get(&path) {
+                    Some(file) => out.push((PathBuf::from(file), def.file_number)),
+                    None => eprintln!("tiledef file \"{}\" needed by {id} not found", def.name),
+                }
+            }
+        }
+        out
+    }
+
     /// `loadModPackFiles`: the texture packs the loaded mods declare, as
     /// `(pack name, flags, mod id)` in the order `GameWindow.LoadTexturePack`
     /// should be called. Packs already returned are skipped.

@@ -24,28 +24,53 @@ pub struct MediaIndex {
     nested_clips: std::cell::OnceCell<HashMap<String, String>>,
 }
 
+thread_local! {
+    static LAST: RefCell<(PathBuf, Weak<MediaIndex>)> = RefCell::default();
+    static MODS: RefCell<Vec<PathBuf>> = RefCell::default();
+}
+
 impl MediaIndex {
     /// The index of `game_root`, read once while anyone still has it: the
     /// characters and the vehicles look in the same tens of thousands of
     /// files.
     pub fn shared(game_root: &Path) -> std::io::Result<Rc<MediaIndex>> {
-        thread_local! {
-            static LAST: RefCell<(PathBuf, Weak<MediaIndex>)> = RefCell::default();
-        }
         LAST.with(|last| {
             let mut last = last.borrow_mut();
             if let Some(index) = last.1.upgrade().filter(|_| last.0 == game_root) {
                 return Ok(index);
             }
-            let index = Rc::new(Self::scan(game_root)?);
+            let mut index = Self::scan(game_root)?;
+            MODS.with(|mods| {
+                for root in &*mods.borrow() {
+                    // Not every mod has a `media`.
+                    let _ = index.add(root);
+                }
+            });
+            let index = Rc::new(index);
             *last = (game_root.to_path_buf(), Rc::downgrade(&index));
             Ok(index)
         })
     }
 
+    /// The folders of the mods [`Self::shared`] looks in too: a file of
+    /// theirs takes the place of the one of the game.
+    pub fn set_mods(roots: Vec<PathBuf>) {
+        MODS.with(|mods| {
+            if *mods.borrow() != roots {
+                *mods.borrow_mut() = roots;
+                LAST.with(|last| *last.borrow_mut() = Default::default());
+            }
+        });
+    }
+
     /// Indexes `<game_root>/media` recursively.
     pub fn scan(game_root: &Path) -> std::io::Result<MediaIndex> {
         let mut idx = MediaIndex::default();
+        idx.add(game_root)?;
+        Ok(idx)
+    }
+
+    fn add(&mut self, game_root: &Path) -> std::io::Result<()> {
         let media = game_root.join("media");
         let mut stack = vec![media];
         while let Some(d) = stack.pop() {
@@ -56,11 +81,11 @@ impl MediaIndex {
                     stack.push(p);
                 } else if let Ok(rel) = p.strip_prefix(game_root) {
                     let key = rel.to_string_lossy().replace('\\', "/").to_lowercase();
-                    idx.files.insert(key, p);
+                    self.files.insert(key, p);
                 }
             }
         }
-        Ok(idx)
+        Ok(())
     }
 
     pub fn from_files(files: impl IntoIterator<Item = (String, PathBuf)>) -> MediaIndex {

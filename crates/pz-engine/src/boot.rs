@@ -183,6 +183,29 @@ pub fn mod_script_dirs(fs: &mut pz_fs::GameFs) -> Vec<pz_scripts::ModScriptDirs>
         .collect()
 }
 
+/// `CustomPerks.init()`'s files: the `media/perks.txt` of each loaded mod,
+/// the one of its version folder if it has it. A file that cannot be read
+/// is told about and left out.
+fn mod_skills(fs: &mut pz_fs::GameFs) -> Vec<pz_characters::skills::CustomPerk> {
+    let mut out = Vec::new();
+    for mod_ in mod_script_dirs(fs) {
+        let file = [&mod_.version_dir, &mod_.common_dir]
+            .into_iter()
+            .flatten()
+            .map(|dir| dir.join("media").join("perks.txt"))
+            .find(|f| f.is_file());
+        let Some(file) = file else { continue };
+        let read = std::fs::read(&file)
+            .map_err(|e| e.to_string())
+            .and_then(|b| pz_characters::skills::CustomPerk::read(&String::from_utf8_lossy(&b)));
+        match read {
+            Ok(perks) => out.extend(perks),
+            Err(e) => eprintln!("habilidades de un mod ({}): {e}", file.display()),
+        }
+    }
+    out
+}
+
 /// Load the Core API before reading options or registering Lua methods.
 pub(crate) fn install_game_mode_class(jar: &pz_classfile::Jar, core: &mut pz_core::core::Core)
     -> Result<Option<pz_scripts::native_game_modes::NativeGameModeStaticsRef>, String>
@@ -208,8 +231,8 @@ pub(crate) fn install_game_mode_class(jar: &pz_classfile::Jar, core: &mut pz_cor
 /// (`ClothingDecals`, `BeardStyles`, `HairStyles`, `OutfitManager`,
 /// `VoiceStyles`, with `ModelManager`'s `PopTemplateManager.init`) of
 /// `GameWindow.initShared`, shared with the Lua API; then the `ClothingItem`
-/// assets item visuals read, with the loaded mods' script folders.
-/// TODO: `CustomPerks`.
+/// assets item visuals read, with the loaded mods' script folders and the
+/// skills of theirs (`CustomPerks`).
 pub fn load_scripts(game_dir: &Path, fs: &Rc<RefCell<pz_fs::GameFs>>) -> Result<(), String> {
     load_session_scripts(game_dir, fs, true)
 }
@@ -239,6 +262,10 @@ fn load_session_scripts(game_dir: &Path, fs: &Rc<RefCell<pz_fs::GameFs>>, initia
             .perks
             .init(&tables, &pz_characters::Characters::translate)
             .map_err(|e| format!("PerkFactory.init: {e}"))?;
+        chars
+            .perks
+            .add_custom(&mod_skills(&mut fs.borrow_mut()), &pz_characters::Characters::translate)
+            .map_err(|e| format!("CustomPerks.init: {e}"))?;
         chars.sim = pz_characters::SimStatics::from_tables(&tables)
             .map_err(|e| format!("character statics: {e}"))?;
     }

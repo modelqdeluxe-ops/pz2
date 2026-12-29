@@ -398,6 +398,24 @@ fn worn_clothing_defends_and_weighs() {
     }
     let hand_l = 0;
     assert_eq!(c.items.body_part_clothing_defense(&sm, hand_l, false, false), 100.0);
+    // A patch adds to what the cloth does.
+    {
+        let gloves = c.items.item(10).unwrap();
+        let mut gloves = gloves.borrow_mut();
+        let pz_inventory::ItemKind::Clothing(cloth) = &mut gloves.kind else { panic!("not clothes") };
+        cloth.patches = Some(vec![(1, pz_inventory::item::ClothingPatch {
+            tailor_lvl: 1,
+            fabric_type: 1,
+            scratch_defense: 5,
+            bite_defense: 7,
+            has_hole: false,
+            condition_gain: 0,
+        })]);
+    }
+    assert_eq!(c.items.body_part_clothing_defense(&sm, 1, true, false), 37.0);
+    if let pz_inventory::ItemKind::Clothing(cloth) = &mut c.items.item(10).unwrap().borrow_mut().kind {
+        cloth.patches = None;
+    }
     assert_eq!(c.items.body_part_clothing_defense(&sm, 1, true, false), 30.0);
     assert!(c.items.body_part_is_spiked(&sm, 1) && !c.items.body_part_is_spiked_behind(&sm, 1));
     // A hole removes a layer for that part.

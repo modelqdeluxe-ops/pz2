@@ -177,6 +177,7 @@ impl StatesWorldAdapter<'_> {
             strength: 0,
             cognition: 0,
             vehicle: None,
+            hunting: false,
         }
     }
 

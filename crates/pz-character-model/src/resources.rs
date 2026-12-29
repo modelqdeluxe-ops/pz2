@@ -14,6 +14,7 @@ use pz_model::assets::{
     resolve_model_file, split_mesh_path, texture_path, AssetKind, MediaIndex, ModelFileType,
 };
 use pz_model::loader::{load_mesh, MeshParams};
+use pz_model::Mat4;
 use pz_render::Texture;
 
 use crate::model_tree::TextureSource;
@@ -56,33 +57,68 @@ impl<'a> MediaModelResources<'a> {
         resolve_model_file(self.media, raw, AssetKind::Mesh)
     }
 
-    fn load(&self, mesh_name: &str, is_static: bool) -> Option<LoadedMesh> {
+    /// What it takes to read a mesh, here or on another thread.
+    pub fn mesh_to_read(&self, mesh_name: &str, is_static: bool) -> Option<MeshToRead> {
         let (raw, sub) = split_mesh_path(mesh_name);
         let (path, ty) = resolve_model_file(self.media, raw, AssetKind::Mesh)?;
         // TODO(model-load): legacy `.txt` meshes (pz_model::txt) are not
         // turned into render meshes yet.
         let format = ty.import_format()?;
-        let data = std::fs::read(path).ok()?;
-        let params = MeshParams {
-            is_static,
-            mesh_name: sub.map(str::to_string),
-            ..Default::default()
-        };
-        let scene = load_mesh(&data, format, &params).ok()?;
+        Some(MeshToRead { path, format, is_static, sub: sub.map(str::to_string) })
+    }
+
+    fn load(&self, mesh_name: &str, is_static: bool) -> Option<LoadedMesh> {
+        let read = self.mesh_to_read(mesh_name, is_static)?.read()?;
         let id = self.next_id.get();
         self.next_id.set(id + 1);
-        let mm = scene.into_model_mesh(id)?;
-        let skeleton = mm
-            .skinning
-            .as_ref()
-            .map(|s| Rc::new(Skeleton::from_skinning_data(s)));
-        Some(LoadedMesh {
-            mesh: mm.mesh,
-            transform: mm.transform,
-            skeleton,
-            min_xyz: mm.min_xyz,
-            max_xyz: mm.max_xyz,
+        Some(read.loaded(id))
+    }
+}
+
+/// A mesh still in its file.
+pub struct MeshToRead {
+    path: PathBuf,
+    format: pz_model::import::Format,
+    is_static: bool,
+    sub: Option<String>,
+}
+
+/// A mesh just read, which can still go from one thread to another.
+pub struct MeshRead {
+    mesh: pz_render::model::MeshData,
+    transform: Option<Mat4>,
+    skeleton: Option<Skeleton>,
+    min_xyz: [f32; 3],
+    max_xyz: [f32; 3],
+}
+
+impl MeshToRead {
+    /// `None` for a file that is not there or is no model.
+    pub fn read(self) -> Option<MeshRead> {
+        let data = std::fs::read(self.path).ok()?;
+        let params = MeshParams { is_static: self.is_static, mesh_name: self.sub, ..Default::default() };
+        let read = load_mesh(&data, self.format, &params).ok()?.into_model_mesh(0)?;
+        Some(MeshRead {
+            mesh: Rc::try_unwrap(read.mesh).ok()?,
+            transform: read.transform,
+            skeleton: read.skinning.as_ref().map(Skeleton::from_skinning_data),
+            min_xyz: read.min_xyz,
+            max_xyz: read.max_xyz,
         })
+    }
+}
+
+impl MeshRead {
+    /// `id`: the mesh's own among those that share a GPU.
+    pub fn loaded(mut self, id: u64) -> LoadedMesh {
+        self.mesh.id = id;
+        LoadedMesh {
+            mesh: Rc::new(self.mesh),
+            transform: self.transform,
+            skeleton: self.skeleton.map(Rc::new),
+            min_xyz: self.min_xyz,
+            max_xyz: self.max_xyz,
+        }
     }
 }
 

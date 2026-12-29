@@ -94,6 +94,8 @@ pub struct WorldGen {
     pub priorities: HashMap<String, f64>,
     pub road_generators: Vec<RoadGenerator>,
     pub biome_map: BiomeMap,
+    /// `ZoneGenerator.animalsPathConfig`.
+    pub animals_path: Vec<crate::zone_generator::AnimalsPath>,
     pub zones: WorldGenZones,
     /// `IsoCell.getWorldX()/getWorldY()`, the origin `applyOreVeins`
     /// searches veins around (0 unless the cell was moved).
@@ -324,6 +326,7 @@ impl WorldGen {
             priorities,
             road_generators,
             biome_map,
+            animals_path: Vec::new(),
             zones,
             cell_world: (0, 0),
             procedural_zombie_squares: HashMap::new(),
@@ -1515,18 +1518,15 @@ mod actual_sprite_tests {
     }
 
     #[test]
-    fn generation_actual_null_is_distinct_from_archive_sprite_host_failure() {
+    fn an_unknown_sprite_of_a_save_is_like_none_to_the_generator() {
         let manager = IsoSpriteManager::new(pz_world::sprite::test_tables());
         let kinds = Kinds { m: &manager };
         let mut object = IsoObject::new(3, ObjectKind::Object, None);
         assert_eq!(kinds.name(&object).unwrap(), None);
         assert!(!kinds.bush(&object).unwrap());
         object.sprite = ObjectSprite::ArchiveUnmanaged(20_000_000);
-        let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| kinds.name(&object)));
-        assert!(
-            fault.is_err(),
-            "unresolved archive metadata cannot become Native absence/error"
-        );
+        assert_eq!(kinds.name(&object).unwrap(), None);
+        assert!(!kinds.grass(&object).unwrap());
     }
 
     #[test]

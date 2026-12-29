@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pz_core::debug::{self, JulLevel, StackElement};
 
@@ -257,11 +257,22 @@ impl IsoSpriteManager {
         media_dir: &Path,
         entity_script_names: &[String],
     ) -> Result<IsoSpriteManager, String> {
+        Self::load_tile_definitions_and(tables, media_dir, entity_script_names, &[])
+    }
+
+    /// The same, with the files the mods bring and the number of each.
+    pub fn load_tile_definitions_and(
+        tables: SpriteTables,
+        media_dir: &Path,
+        entity_script_names: &[String],
+        of_mods: &[(PathBuf, i32)],
+    ) -> Result<IsoSpriteManager, String> {
         let tile_dir = tile_definition_dir(media_dir);
         let mut map = PropertyValueMap::default();
-        for (name, number) in TILE_DEFINITION_FILES {
-            let path = tile_dir.join(name);
-            let res = std::fs::File::open(&path).and_then(|f| {
+        let of_the_game: Vec<_> = TILE_DEFINITION_FILES.iter().map(|&(name, number)| (tile_dir.join(name), number)).collect();
+        for (path, number) in of_the_game.iter().chain(of_mods) {
+            let number = *number;
+            let res = std::fs::File::open(path).and_then(|f| {
                 load_property_strings(
                     &mut map,
                     &mut BufReader::new(f),
@@ -284,9 +295,12 @@ impl IsoSpriteManager {
         }
         let mut mgr = IsoSpriteManager::new(tables);
         mgr.generate_alias_map(map, entity_script_names)?;
-        for (name, number) in TILE_DEFINITION_FILES {
-            let path = tile_dir.join(name);
-            let res = std::fs::File::open(&path).and_then(|f| {
+        for (index, (path, number)) in of_the_game.iter().chain(of_mods).enumerate() {
+            if index == of_the_game.len() {
+                mgr.register_fake_jumbo_tree(7);
+            }
+            let number = *number;
+            let res = std::fs::File::open(path).and_then(|f| {
                 mgr.load_tile_definitions(&mut BufReader::new(f), &path.to_string_lossy(), number)
             });
             if let Err(e) = res {
@@ -300,7 +314,9 @@ impl IsoSpriteManager {
                 );
             }
         }
-        mgr.register_fake_jumbo_tree(7);
+        if of_mods.is_empty() {
+            mgr.register_fake_jumbo_tree(7);
+        }
         mgr.add_sprite_named("media/ui/missing-tile.png");
         Ok(mgr)
     }

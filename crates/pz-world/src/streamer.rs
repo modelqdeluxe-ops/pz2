@@ -1127,7 +1127,9 @@ impl ChunkStreamer {
             let i = if self.by_pieces || supplied {
                 // All of them are asked for, the nearest first.
                 if supplied {
-                    self.job_list.iter().rev().for_each(|id| drop(ready(id)));
+                    self.job_list.iter().rev().for_each(|id| {
+                        ready(id);
+                    });
                 }
                 self.job_list.iter().rposition(ready)
             } else {
@@ -1266,7 +1268,7 @@ impl ChunkStreamer {
     /// it fails, `LoadBrandNew`), then `VehiclesDB2.instance.loadChunk`
     /// for either kind of chunk, before `loadInWorldStreamerThread` creates
     /// the missing squares (which here runs at hand-off, so vehicles see
-    /// the same squares). `ZoneGenerator.genForaging` is not ported.
+    /// the same squares). `ZoneGenerator.genForaging` is of the engine.
     fn do_chunk(&mut self, id: ChunkId, ctx: &mut StreamCtx<'_>) {
         let (wx, wy) = (self.records[&id].wx, self.records[&id].wy);
         let path = chunk_path(ctx.save_dir, wx, wy);

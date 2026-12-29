@@ -25,7 +25,7 @@ use pz_character_model::data::{
 use pz_character_model::items::EquippedModels;
 use pz_character_model::model_tree::{CharacterModelInput, ModelSlot, TextureSource};
 use pz_character_model::render::{LoadedMesh, ModelResources};
-use pz_character_model::resources::{MediaModelResources, TextureLoader};
+use pz_character_model::resources::{MediaModelResources, MeshRead, MeshToRead, TextureLoader};
 use pz_character_model::texture_creator::{create_textures, SmartTextureJob, TextureCreatorInput};
 use pz_character_model::ui_model::{ui_model_draws, AvatarAnimation, UiModelCamera};
 use pz_characters::character::state::action::ActionGroups;
@@ -175,12 +175,51 @@ pub(crate) struct AssetResources {
     /// ever look again.)
     spelled_meshes: RefCell<FxHashMap<String, [Option<Option<LoadedMesh>>; 2]>>,
     spelled_textures: RefCell<FxHashMap<String, Option<Texture>>>,
+    /// The meshes on their way, read on a thread of their own.
+    coming: RefCell<Option<Coming>>,
+    /// Whether what is not here is waited for or left for later; and whether
+    /// something was left.
+    patient: std::cell::Cell<bool>,
+    left: std::cell::Cell<bool>,
+}
+
+type MeshKey = (String, bool);
+
+/// The thread that reads meshes: the first of each piece of clothing, hair or
+/// thing takes from the disk what a frame does not have.
+struct Coming {
+    ask: std::sync::mpsc::Sender<(MeshKey, MeshToRead)>,
+    done: std::sync::mpsc::Receiver<(MeshKey, Option<MeshRead>)>,
+    asked: std::collections::HashSet<MeshKey>,
+}
+
+impl Coming {
+    fn new() -> Option<Self> {
+        let (ask, asked) = std::sync::mpsc::channel::<(MeshKey, MeshToRead)>();
+        let (tell, done) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("mallas".into())
+            .spawn(move || {
+                for (key, file) in asked {
+                    let read = std::panic::catch_unwind(|| file.read()).ok().flatten();
+                    if tell.send((key, read)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Coming { ask, done, asked: Default::default() })
+    }
 }
 
 impl ModelResources for AssetResources {
     fn mesh(&self, name: &str, is_static: bool) -> Option<LoadedMesh> {
         if let Some(m) = self.spelled_meshes.borrow().get(name).and_then(|m| m[usize::from(is_static)].as_ref()) {
             return m.clone();
+        }
+        if self.patient.get() && !self.is_here(name, is_static) {
+            self.left.set(true);
+            return None;
         }
         let mesh = self.find_mesh(name, is_static);
         self.spelled_meshes.borrow_mut().entry(name.to_string()).or_default()[usize::from(is_static)] = Some(mesh.clone());
@@ -223,15 +262,57 @@ impl AssetResources {
         if let Some(m) = self.meshes.borrow().get(&key) {
             return m.clone();
         }
-        let loaded = MediaModelResources::new(&self.media, &self.files).mesh(name, is_static);
-        let loaded = loaded.map(|mut m| {
+        let file = MediaModelResources::new(&self.media, &self.files).mesh_to_read(name, is_static);
+        self.keep(key, file.and_then(MeshToRead::read))
+    }
+
+    /// Whether a mesh can be had without waiting. If not, it is on its way.
+    pub(crate) fn is_here(&self, name: &str, is_static: bool) -> bool {
+        let spelled = |s: &Self| s.spelled_meshes.borrow().get(name).is_some_and(|m| m[usize::from(is_static)].is_some());
+        if spelled(self) {
+            return true;
+        }
+        let mut coming = self.coming.borrow_mut();
+        if coming.is_none() {
+            *coming = Coming::new();
+        }
+        // Without the thread it is read when it is asked for.
+        let Some(c) = coming.as_mut() else { return true };
+        while let Ok((key, read)) = c.done.try_recv() {
+            c.asked.remove(&key);
+            if !self.meshes.borrow().contains_key(&key) {
+                self.keep(key, read);
+            }
+        }
+        let key = (name.to_lowercase(), is_static);
+        if self.meshes.borrow().contains_key(&key) {
+            return true;
+        }
+        if c.asked.contains(&key) {
+            return false;
+        }
+        let Some(file) = MediaModelResources::new(&self.media, &self.files).mesh_to_read(name, is_static) else { return true };
+        c.asked.insert(key.clone());
+        c.ask.send((key, file)).is_err()
+    }
+
+    /// Runs `look` leaving for later the meshes that are not here: `None`
+    /// when there was one.
+    pub(crate) fn if_all_here<R>(&self, look: impl FnOnce() -> R) -> Option<R> {
+        self.patient.set(true);
+        self.left.set(false);
+        let result = look();
+        self.patient.set(false);
+        (!self.left.get()).then_some(result)
+    }
+
+    fn keep(&self, key: MeshKey, read: Option<MeshRead>) -> Option<LoadedMesh> {
+        let loaded = read.map(|m| {
             // Engine model assets share one GPU cache with each other.
             // Allocate ids across UI/world owners and world reloads.
             static NEXT_MESH: std::sync::atomic::AtomicU64 =
                 std::sync::atomic::AtomicU64::new(1 << 60);
-            if let Some(mesh) = Rc::get_mut(&mut m.mesh) {
-                mesh.id = NEXT_MESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+            let mut m = m.loaded(NEXT_MESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
             // The clothes are skinned to the body's bones: with one skeleton
             // for all, a character's bones go to the GPU once.
             if let Some(s) = &mut m.skeleton {
@@ -266,6 +347,7 @@ impl UiModels {
         if let Some((motion, rotation)) = pz_anim::animset::load_defaults(&game_dir.join("media/AnimSets/Defaults.xml")) {
             pz_anim::set_scales(motion, rotation);
         }
+        read_clothes_ahead(game_dir);
         UiModels {
             game_dir: game_dir.to_path_buf(),
             fs,
@@ -319,6 +401,9 @@ impl Assets {
         fs: &Rc<RefCell<GameFs>>,
         tm: &Rc<RefCell<TextureManager>>,
     ) -> Option<Self> {
+        let mods = fs.borrow_mut().mod_roots();
+        pz_anim::xml::set_roots(std::iter::once(game_dir.to_path_buf()).chain(mods.iter().cloned()).collect());
+        MediaIndex::set_mods(mods);
         let media = MediaIndex::shared(game_dir).ok()?;
         let files = Files {
             tm: tm.clone(),
@@ -336,6 +421,9 @@ impl Assets {
                 skeletons: RefCell::default(),
                 spelled_meshes: RefCell::default(),
                 spelled_textures: RefCell::default(),
+                coming: RefCell::default(),
+                patient: Default::default(),
+                left: Default::default(),
             },
             pop,
             actions: ActionGroups::from_media(game_dir.join("media")),
@@ -535,6 +623,31 @@ impl Assets {
             })
             .clone()
     }
+}
+
+/// Each piece of clothing has some small files of its own, read when somebody
+/// first wears it: a disk that turns takes a while to find each. Reading them
+/// all aside, once, leaves them where the system finds them at once.
+fn read_clothes_ahead(game_dir: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let media = game_dir.join("media");
+    ONCE.call_once(|| {
+        let read = move || {
+            let mut folders = ["textures/Clothes", "textures/Body", "clothing"].map(|f| media.join(f)).to_vec();
+            while let Some(folder) = folders.pop() {
+                let Ok(files) = std::fs::read_dir(folder) else { continue };
+                for file in files.flatten() {
+                    match file.file_type() {
+                        Ok(kind) if kind.is_dir() => folders.push(file.path()),
+                        Ok(kind) if kind.is_file() => drop(std::fs::read(file.path())),
+                        _ => (),
+                    }
+                }
+            }
+        };
+        // Not being able to is only slower.
+        let _ = std::thread::Builder::new().name("ropa".into()).spawn(read);
+    });
 }
 
 /// `setModelData`: the avatar for `m`'s current visual.
@@ -743,5 +856,41 @@ mod shown_tests {
             shown.take_over();
             assert_eq!(shown.now.as_ref().unwrap().look, look);
         }
+    }
+
+    /// A mesh nobody has read comes on its own thread; whoever cannot wait
+    /// reads it there and then; one that is no model is not asked for again.
+    #[test]
+    fn a_mesh_is_read_aside_and_only_once() {
+        let game = std::env::temp_dir().join(format!("pz-mallas-{}", std::process::id()));
+        std::fs::create_dir_all(game.join("media/models_X/Skinned")).unwrap();
+        for name in ["Hat", "Coat"] {
+            std::fs::write(game.join(format!("media/models_X/Skinned/{name}.X")), "this is no model").unwrap();
+        }
+        let media = Rc::new(MediaIndex::scan(&game).unwrap());
+        let files = Files { tm: Rc::new(RefCell::new(TextureManager::new())), cache: RefCell::default() };
+        let res = AssetResources {
+            media,
+            files,
+            meshes: RefCell::default(),
+            skeletons: RefCell::default(),
+            spelled_meshes: RefCell::default(),
+            spelled_textures: RefCell::default(),
+            coming: RefCell::default(),
+            patient: Default::default(),
+            left: Default::default(),
+        };
+        assert!(res.is_here("Skinned/NoSuchThing", false));
+        assert!(!res.is_here("Skinned/Hat", false));
+        assert!(res.if_all_here(|| res.mesh("skinned/hat", false).is_none()).is_none_or(|none| none));
+        let start = std::time::Instant::now();
+        while !res.is_here("Skinned/Hat", false) {
+            assert!(start.elapsed().as_secs() < 20, "it never came");
+            std::thread::yield_now();
+        }
+        assert_eq!(res.if_all_here(|| res.mesh("Skinned/Hat", false).is_none()), Some(true));
+        assert!(res.mesh("Skinned/Coat", false).is_none());
+        assert!(res.is_here("Skinned/Coat", false));
+        let _ = std::fs::remove_dir_all(game);
     }
 }

@@ -49,7 +49,7 @@ pub(super) struct Turn {
     pub removal: i32,
     /// There are sandbox options to read (not in every test).
     pub ages: bool,
-    heat: HashMap<usize, (f32, bool)>,
+    pub heat: HashMap<usize, (f32, bool)>,
 }
 
 impl Turn {
@@ -80,8 +80,9 @@ impl Turn {
     pub fn update(&mut self, t: &mut Thread, item: &ItemRef) -> LuaResult<Then> {
         let Ok(class) = item.try_borrow().map(|i| i.template.class) else { return Ok(Then::Stays) };
         let then = match class {
-            // They have their own (`hud::alarm_clocks`, the radios).
-            ItemClass::AlarmClock | ItemClass::AlarmClockClothing | ItemClass::Radio => Then::Stays,
+            ItemClass::AlarmClock | ItemClass::AlarmClockClothing => super::alarms::update(t, item)?,
+            // They have their own.
+            ItemClass::Radio => Then::Stays,
             ItemClass::Food => self.food(t, item)?,
             ItemClass::Drainable => {
                 self.drainable(t, item)?;

@@ -201,6 +201,7 @@ impl IsoWorld {
 
     /// `ZoneGenerator.genAnimalsPath`: the cell of the chunk has trails now.
     pub(crate) fn animals_gen_path(&mut self, wx: i32, wy: i32) {
+        self.trails_of(wx, wy);
         let (cx_, cy) = (wx.div_euclid(CHUNKS_PER_CELL), wy.div_euclid(CHUNKS_PER_CELL));
         self.with_herds(&FrameSim::capture(), |pop, cx| pop.alloc_cell_at(cx_, cy, cx));
     }

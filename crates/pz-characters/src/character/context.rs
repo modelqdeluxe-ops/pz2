@@ -396,6 +396,8 @@ pub enum SimEvent {
     /// `SetCurrentGameSpeed(1)` and, after the character woke,
     /// `GameWindow.save(true)`.
     SleepingEventWakeUp { fast_wakeup: bool },
+    /// `SoundManager.setMusicWakeState(player, state)`.
+    MusicWake(&'static str),
     /// The rest of `IsoPlayer.OnDeath()` after `dropHandItems()`, the
     /// engine's: the death music once all players are dead,
     /// `OnPlayerDeath` and leaving the vehicle for a local player,

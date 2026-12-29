@@ -1,14 +1,13 @@
 //! [`HudAlarmClocks`] over the local players' items: the `AlarmClock` /
 //! `AlarmClockClothing` items among `players[i].getWornItems()` and
 //! `getInventory().getItems()`, their state ([`pz_inventory::alarm`]) and
-//! the clock's `stopRinging` / `setAlarmSet`; and
-//! [`update_player_alarm_clocks`], the `update()` the cell runs on the
-//! players' set alarms.
+//! the clock's `stopRinging` / `setAlarmSet`. They ring in
+//! `bind_process_items::alarms`.
 
 use super::host::{with_host, AlarmClockItem, AlarmClockRef, HudAlarmClocks};
 use crate::bind_items::ItemRef;
 use crate::bind_players;
-use pz_inventory::alarm::{alarm, alarm_mut, is_digital, AlarmEffects, AlarmTime};
+use pz_inventory::alarm::{alarm, alarm_mut, is_digital, AlarmTime};
 use pz_inventory::item::ItemKind;
 use pz_inventory::InventoryItem;
 
@@ -122,102 +121,9 @@ impl HudAlarmClocks for PlayerAlarmClocks {
             if let Some(a) = alarm_mut(&mut i.borrow_mut()) {
                 a.set_alarm_set(set, m);
             }
-        }
-    }
-}
-
-/// What [`update_player_alarm_clocks`] did to one clock.
-pub struct AlarmUpdate {
-    /// Local player index (`0..MAX_PLAYERS`) carrying this clock.
-    pub player: usize,
-    pub item: ItemRef,
-    pub effects: AlarmEffects,
-}
-
-impl AlarmUpdate {
-    /// Whether this item is a standalone `AlarmClock` (as opposed to
-    /// `AlarmClockClothing`), which plays `"AlarmClockRingingStop"` when
-    /// it stops ringing.
-    pub fn is_alarm_clock_item(&self) -> bool {
-        matches!(self.item.borrow().kind, ItemKind::AlarmClock(_))
-    }
-
-    /// The clock script's `SoundRadius` (0 when missing).
-    pub fn sound_radius(&self) -> i32 {
-        let full_type = self.item.borrow().get_full_type();
-        let sm = crate::bind_registry::shared_script_manager();
-        pz_scripts::objects::items::find_item(&sm, &full_type)
-            .map_or(0, |it| it.borrow().sound_radius)
-    }
-
-    /// The clock script's `AlarmSound` clip name, if configured.
-    pub fn alarm_sound(&self) -> Option<String> {
-        let full_type = self.item.borrow().get_full_type();
-        let sm = crate::bind_registry::shared_script_manager();
-        pz_scripts::objects::items::find_item(&sm, &full_type)
-            .and_then(|it| it.borrow().alarm_sound.clone())
-    }
-}
-
-/// `AlarmClock.update()` / `AlarmClockClothing.update()` on the set alarm
-/// clocks the local players carry (in their inventory or its bags), at
-/// the shared `GameTime`, with the player's square as the alarm square.
-/// The effects (world sound, item sounds) come back for the world and
-/// sound threads. (Clocks on the ground are the cell's `processItems`;
-/// TODO(world): world items.)
-pub fn update_player_alarm_clocks(world_age_hours: f64) -> Vec<AlarmUpdate> {
-    let tod = crate::bind_climate::shared_game_time().borrow().time_of_day;
-    let (server, client) = {
-        let core = crate::bind_core::shared_core();
-        let c = core.borrow();
-        (c.is_server, c.is_client)
-    };
-    let mut now = AlarmTime::from_time_of_day(tod, world_age_hours);
-    now.server = server;
-    now.client = client;
-    now.multiplayer = server || client;
-    let mut out = Vec::new();
-    for i in 0..bind_players::MAX_PLAYERS {
-        let Some(p) = bind_players::player(i) else {
-            continue;
-        };
-        let mut clocks = Vec::new();
-        collect(&p.borrow().items.inventory_items(), &mut clocks);
-        for it in clocks {
-            let e = {
-                let mut b = it.borrow_mut();
-                match alarm_mut(&mut b) {
-                    Some(a) if a.should_update() => Some(a.update(&now, true)),
-                    _ => None,
-                }
-            };
-            if let Some(effects) = e {
-                out.push(AlarmUpdate {
-                    player: i,
-                    item: it,
-                    effects,
-                });
+            if set {
+                crate::bind_process_items::put_away(&i);
             }
-        }
-    }
-    out
-}
-
-/// The alarm clocks among `items` and in the bags among them.
-fn collect(items: &[ItemRef], out: &mut Vec<ItemRef>) {
-    for i in items {
-        let inner = {
-            let b = i.borrow();
-            if is_alarm_clock(&b) {
-                out.push(i.clone());
-            }
-            match &b.kind {
-                ItemKind::Container(c) => Some(c.container.borrow().items.clone()),
-                _ => None,
-            }
-        };
-        if let Some(inner) = inner {
-            collect(&inner, out);
         }
     }
 }
@@ -288,10 +194,7 @@ mod tests {
         crate::bind_climate::shared_game_time()
             .borrow_mut()
             .time_of_day = 7.5;
-        let u = update_player_alarm_clocks(48.0);
-        assert_eq!(u.len(), 1);
-        assert_eq!(u[0].item.borrow().id, 8);
-        assert!(u[0].effects.started_ringing && u[0].effects.world_sound);
+        alarm_mut(&mut clock8.borrow_mut()).unwrap().ring_since = 48.0;
         assert!(h.inventory_clocks(0)[1].ringing);
         h.stop_ringing(0, AlarmClockRef::Inventory(1));
         assert!(!h.inventory_clocks(0)[1].ringing);
