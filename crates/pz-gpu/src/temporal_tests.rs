@@ -17,6 +17,11 @@ const H: u32 = 256;
 
 fn gpu(upscaler: Option<(f32, Wrong)>) -> Option<Gpu> {
     let mut g = Gpu::new_headless(W, H).map_err(|e| eprintln!("skipping: {e}")).ok()?;
+    // DLSS has no OpenGL, and what is made for it does not build there.
+    if g.device.adapter_info().backend == wgpu::Backend::Gl {
+        eprintln!("skipping: OpenGL");
+        return None;
+    }
     if let Some((ratio, wrong)) = upscaler {
         let plain = Plain::new(&g, ratio, wrong);
         g.temporal = Some(Temporal::new(&g.device, Box::new(plain)));

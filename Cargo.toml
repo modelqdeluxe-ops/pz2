@@ -79,3 +79,7 @@ opt-level = 2
 # Decode world tile sheets during the first rendered frame in development builds.
 [profile.dev.package.pz-render]
 opt-level = 3
+
+# Two fixes for the OpenGL of old graphics: `third_party/wgpu-hal/README.md`.
+[patch.crates-io]
+wgpu-hal = { path = "third_party/wgpu-hal" }

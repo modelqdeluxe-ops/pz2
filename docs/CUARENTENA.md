@@ -238,7 +238,9 @@ Cruzando mapa nuevo, un fotograma con todo (dibujado por el procesador) pasa de 
   por cuerpo a 24 MB en total.
 - **Gráficas antiguas**: sin Vulkan ni DirectX 12, el mundo se dibuja con OpenGL. DLSS no va ahí.
   Con un OpenGL anterior al 4.2 (el de los Intel de 2012, HD 2500 y HD 4000) wgpu reserva mal las texturas comprimidas y el
-  mundo salía negro sin ningún error: las reserva `old_gl.rs`. Para probar ese caso en Linux:
+  mundo salía negro sin ningún error: las reserva `old_gl.rs`. Y si el controlador anuncia sombreadores de cómputo como
+  extensión, wgpu no le daba a cada textura su sitio y todas leían la primera (el mundo con agujeros y nadie a la vista):
+  lo arregla la copia de `third_party/wgpu-hal`. Para probar ese caso en Linux, con el juego o con las pruebas de `pz-gpu`:
 
 ```bash
 export VK_ICD_FILENAMES=/nada.json VK_DRIVER_FILES=/nada.json MESA_GL_VERSION_OVERRIDE=4.0 MESA_GLSL_VERSION_OVERRIDE=400
@@ -538,6 +540,9 @@ golpear y que la rueda no movía la cámara.
 
 Lo que falló en la 19, y qué era:
 
+- **OpenGL 4.0, otra vez** (Intel HD 2500 y 4000): agujeros por todo el mundo y personas invisibles donde el controlador
+  trae sombreadores de cómputo como extensión (`third_party/wgpu-hal`). Las 101 pruebas de dibujo que hay sin DLSS pasan
+  por ese camino en Linux; falta verlo en una Intel de verdad.
 - **El sonido salía roto.** Los sonidos de cuatro y seis canales se leían como si fueran de dos, y la suma de muchos pasaba
   del máximo y se recortaba. Ahora se pliegan bien a dos y un limitador que mira 5 ms por delante la contiene.
 - **Velocidades.** El personaje y los zombis andan, corren y esprintan lo mismo que en el juego original, también los
