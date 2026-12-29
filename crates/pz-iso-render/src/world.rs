@@ -95,6 +95,9 @@ pub struct SpriteInfo {
     pub tile_type: TileType,
     pub flags: SpriteFlags,
     pub is_bush: bool,
+    /// `moveWithWind`'s `windType` (1 to 3); 0 when the wind does not move
+    /// it.
+    pub wind_type: u8,
     pub can_be_removed: bool,
     pub attached_floor: bool,
     pub always_draw: bool,
@@ -141,6 +144,7 @@ impl Default for SpriteInfo {
             tile_type: TileType::default(),
             flags: SpriteFlags::default(),
             is_bush: false,
+            wind_type: 0,
             can_be_removed: false,
             attached_floor: false,
             always_draw: false,

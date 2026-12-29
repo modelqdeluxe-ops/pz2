@@ -265,6 +265,7 @@ fn build(
         },
         flags,
         is_bush: sp.is_bush,
+        wind_type: if sp.move_with_wind { sp.wind_type.clamp(0, 3) as u8 } else { 0 },
         can_be_removed: sp.can_be_removed,
         attached_floor: sp.attached_floor,
         always_draw: sp.always_draw,

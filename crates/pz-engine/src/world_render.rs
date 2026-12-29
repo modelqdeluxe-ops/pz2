@@ -131,6 +131,7 @@ fn seen_through(view: &WorldView<'_>, v: &RenderView, cam: &pz_iso_render::Camer
             .and_then(|sq| sq.borrow().room_def(view.meta).map(room_bounds)),
         near_rooms: v.near_rooms,
         step: v.multiplier / 1.6,
+        wind: None,
     }
 }
 
@@ -162,6 +163,7 @@ pub struct WorldRender {
     pub splashes: crate::world_surfaces::WorldSplashes,
     /// How far the trees in front of each player have faded.
     tree_fades: [std::cell::RefCell<pz_iso_render::trees::TreeFades>; MAX_PLAYERS],
+    tree_wind: pz_iso_render::trees::TreeWind,
     winter: [bool; MAX_PLAYERS],
     puddle_geometry_settings: Option<(i32, bool)>,
     sprites: SpriteCache,
@@ -462,6 +464,7 @@ impl WorldRender {
             surface_checks: Default::default(),
             splashes: crate::world_surfaces::WorldSplashes::new(),
             tree_fades: Default::default(),
+            tree_wind: Default::default(),
             winter: Default::default(),
             puddle_geometry_settings: None,
             surface_textures: GroundTextures(
@@ -1709,10 +1712,19 @@ impl WorldRender {
                 &mut objects,
             );
         }
+        let windy = pz_lua_api::bind_core::shared_core().borrow().get_option_do_wind_sprite_effects();
+        if windy && p == 0 {
+            let time = pz_lua_api::bind_climate::shared_game_time();
+            let blows = time.try_borrow().map(|t| (t.climate.wind_tick_final as f32, t.climate.get_wind_angle_intensity() >= 0.0));
+            if let Ok((wind, right)) = blows {
+                self.tree_wind.update(wind, right, v.multiplier);
+            }
+        }
+        let wind = windy.then(|| self.tree_wind.clone());
         let r = ChunkRenderer::new(cam, &maps, (v.width, v.height))
             .with_cutaways(Some(cv))
             .with_render_infos(&self.infos, p)
-            .with_tree_view(seen_through(view, v, &cam), &self.tree_fades[p])
+            .with_tree_view(pz_iso_render::trees::TreeView { wind, ..seen_through(view, v, &cam) }, &self.tree_fades[p])
             .with_surfaces(Some(surfaces));
         // `WeatherFxMask.initMask()` before the cell; `renderWeatherFX`
         // (`renderFxMask`) draws after it, in the world projection. The

@@ -171,6 +171,92 @@ impl SeenThrough {
     }
 }
 
+/// How many trees move each on its own.
+const SWAYS: usize = 15;
+
+/// One of `ObjectRenderEffects.WIND_EFFECTS_TREES`: how far the wind moves
+/// the two top corners of a tree's picture, on its way from one place to
+/// the next.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sway {
+    now: [[f32; 2]; 2],
+    from: [[f32; 2]; 2],
+    to: [[f32; 2]; 2],
+    time: f32,
+    until: f32,
+    gust: bool,
+}
+
+/// The trees in the wind (`ObjectRenderEffects.updateStatic`), for the
+/// option «doWindSpriteEffects».
+#[derive(Clone, Debug)]
+pub struct TreeWind {
+    sways: [[Sway; SWAYS]; 3],
+    seed: u32,
+}
+
+impl Default for TreeWind {
+    fn default() -> Self {
+        TreeWind { sways: [[Sway::default(); SWAYS]; 3], seed: 0x9E37_79B9 }
+    }
+}
+
+impl TreeWind {
+    /// One frame of `getMultiplier()` with a `wind` of 0 to 1 blowing to
+    /// the right or to the left.
+    pub fn update(&mut self, wind: f32, right: bool, multiplier: f32) {
+        // Only the eye notices these.
+        let seed = &mut self.seed;
+        let mut between = |lo: f32, hi: f32| {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 17;
+            *seed ^= *seed << 5;
+            lo + (hi - lo) * (*seed >> 8) as f32 / (1 << 24) as f32
+        };
+        let side = if right { 1.0 } else { -1.0 };
+        // How much each kind leans, shakes, and from what wind.
+        for (kind, (lean, shake, still)) in self.sways.iter_mut().zip([(0.6, 0.04, 0.08), (0.3, 0.06, 0.15), (0.15, 0.04, 0.3)]) {
+            let wind = ((wind - still) / (1.0 - still)).max(0.0);
+            let calm = (1.0 - wind).clamp(0.0, 1.0);
+            let strength = 0.6 * wind + 0.4 * wind * wind;
+            for s in kind {
+                s.time += multiplier;
+                if s.time < s.until {
+                    // `clerp`: slow at both ends.
+                    let t = (1.0 - (s.time / s.until * std::f32::consts::PI).cos()) / 2.0;
+                    s.now = std::array::from_fn(|i| std::array::from_fn(|j| s.from[i][j] + (s.to[i][j] - s.from[i][j]) * t));
+                    continue;
+                }
+                s.from = s.to;
+                s.time = 0.0;
+                s.until = between(20.0 + 100.0 * calm, 70.0 + 200.0 * calm);
+                if wind <= 0.01 {
+                    s.to = Default::default();
+                    continue;
+                }
+                let x = if s.gust {
+                    s.gust = between(0.0, 1.0) <= between(0.0, 0.75 * wind);
+                    between(-0.1 + 0.6 * wind, 1.0)
+                } else {
+                    s.gust = true;
+                    between(-0.1, 0.2)
+                } * side
+                    * lean
+                    * strength;
+                let mut y = || between(-1.0, 1.0) * (0.01 + shake * strength);
+                s.to = [[x, y()], [x, y()]];
+            }
+        }
+    }
+
+    /// How the corners of the tree at `(x, y)` have moved.
+    fn at(&self, wind_type: u8, x: i32, y: i32) -> Option<[[f32; 2]; 4]> {
+        let kind = self.sways.get(usize::from(wind_type).checked_sub(1)?)?;
+        let [left, right] = kind[(x * 7 + y * 4).rem_euclid(SWAYS as i32) as usize].now;
+        Some([left, right, [0.0; 2], [0.0; 2]])
+    }
+}
+
 /// What a frame's player lets the trees in front of them hide
 /// (`FBORenderCell.isTranslucentTree`, `IsoTree.render`).
 #[derive(Clone, Debug, Default)]
@@ -186,6 +272,8 @@ pub struct TreeView {
     pub near_rooms: bool,
     /// `getThirtyFPSMultiplier()`.
     pub step: f32,
+    /// The wind in the trees, with the option on.
+    pub wind: Option<TreeWind>,
 }
 
 /// Each tree's `fadeAlpha` and `cutawayAlpha`, for the ones that are not as
@@ -227,6 +315,14 @@ impl TreeView {
         }
         out.append(&mut dl.cmds);
         out.push(DrawCmd::PopAttrib);
+    }
+
+    /// `getObjectRenderEffectsToApply()`: what shakes the tree, and the wind
+    /// with it.
+    pub fn sway(&self, wind_type: u8, x: i32, y: i32, own: Option<[[f32; 2]; 4]>) -> Option<[[f32; 2]; 4]> {
+        let Some(wind) = self.wind.as_ref().and_then(|w| w.at(wind_type, x, y)) else { return own };
+        let own = own.unwrap_or_default();
+        Some(std::array::from_fn(|i| std::array::from_fn(|j| wind[i][j] + own[i][j])))
     }
 
     /// `FBORenderCell.isTranslucentTree`, for a tree on `(x, y, z)`.
@@ -538,6 +634,28 @@ mod tests {
         assert_eq!(trunk_and_top("e_redmapleJUMBOXL_1_1"), Some(["e_redmapleJUMBOXL_1_13".into(), "e_redmapleJUMBOXL_1_7".into()]));
         assert_eq!(trunk_and_top("e_redmapleJUMBOXXL_1_5").unwrap()[0], "e_redmapleJUMBOXXL_1_14");
         assert_eq!(trunk_and_top("e_redmapleJUMBO_1_1"), None);
+    }
+
+    #[test]
+    fn trees_lean_with_the_wind_and_stand_still_without_it() {
+        let mut wind = TreeWind::default();
+        let mut most = [0f32; 3];
+        for _ in 0..4000 {
+            wind.update(0.9, true, 0.8);
+            for (m, k) in most.iter_mut().zip(1..) {
+                *m = m.max(wind.at(k, 10, 20).unwrap()[0][0]);
+            }
+        }
+        assert!(most[0] > most[1] && most[1] > most[2] && most[2] > 0.0 && most[0] < 0.6, "{most:?}");
+        assert!(wind.at(0, 1, 1).is_none() && wind.at(4, 1, 1).is_none());
+        for _ in 0..2000 {
+            wind.update(0.05, true, 0.8);
+        }
+        assert_eq!(wind.at(1, 10, 20).unwrap(), [[0.0; 2]; 4]);
+        let shaken = [[1.0; 2]; 4];
+        let view = TreeView::default();
+        assert_eq!(view.sway(1, 0, 0, Some(shaken)), Some(shaken));
+        assert_eq!(TreeView { wind: Some(wind), ..view }.sway(1, 0, 0, Some(shaken)), Some(shaken));
     }
 
     #[test]

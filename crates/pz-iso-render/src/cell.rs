@@ -391,6 +391,7 @@ impl ChunkRenderer<'_> {
             return;
         };
         let name = obj.sprite.as_ref().map_or("", |s| &s.name);
+        let sway = view.sway(obj.sprite.as_ref().map_or(0, |s| s.wind_type), sq.x, sq.y, sway);
         let sees = |dx: i32, dy: i32| match self.cutaways.as_ref() {
             _ if (dx, dy) == (0, 0) => sq.cut.can_see,
             Some(cv) => cv.world.square(sq.x + dx, sq.y + dy, sq.z).is_some_and(|s| s.cut.can_see),

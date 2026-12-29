@@ -546,6 +546,11 @@ Lo que falló en la 19, y qué era:
 - **No se hacía de noche** si no pasaba nada más (una lámpara, una puerta, un trozo de mapa nuevo): la luz del cielo
   cambiaba, pero nadie mandaba recalcular la del suelo. Ahora cada cambio del cielo lo pide, como en el original
   (`pz-world-render/src/lighting.rs`). Anochecer cuesta lo mismo que antes: 4,3 ms de media y 10 el fotograma más largo.
+- Los árboles que tapan al jugador no se veían a través: en un bosque, con el cono de visión, no se veía ni al personaje.
+  Ahora hacen lo del original: se desvanecen en un óvalo alrededor del jugador (y del cursor al apuntar) dejando el
+  contorno de las hojas, y los muy grandes ceden enteros, tronco aparte, junto a una casa, al apuntar o delante del coche.
+  Se mueven al pasar por ellos y, con la opción «doWindSpriteEffects» del menú, con el viento (solo los árboles: los
+  arbustos y la hierba van en la textura del trozo de mapa, y los pegados a una casa se mueven también).
 - **El sonido salía roto.** Los sonidos de cuatro y seis canales se leían como si fueran de dos, y la suma de muchos pasaba
   del máximo y se recortaba. Ahora se pliegan bien a dos y un limitador que mira 5 ms por delante la contiene.
 - **Velocidades.** El personaje y los zombis andan, corren y esprintan lo mismo que en el juego original, también los
@@ -616,6 +621,9 @@ el tamaño correcto. No es bonito, pero se juega entero.
   lo que dura cada fotograma, `PZ_HEADLESS_LUA` un guion que hace de jugador, `PZ_HEADLESS_INPUT` teclas y ratón, y
   `PZ_HEADLESS_TRACE` apunta la posición. `PZ_HEADLESS_UPSCALE` y `PZ_HEADLESS_IMAGES` dibujan como con DLSS y con imágenes
   generadas.
+- `PZ_HEADLESS_PIPELINES=<archivo>` apunta qué piezas de la gráfica usa la partida. Las que no estén en
+  `crates/pz-gpu/src/usual_pipelines.txt` se construyen la primera vez que se ven, y eso es un tirón: se añaden ahí (menos
+  las que acaban en `0`, que son de la ventana).
 - `PZ_HEADLESS_TIMES=60` cuenta desde el fotograma 60 lo que tarda cada parte y lo escribe al final (`frame parts:`). La
   ventana de verdad lo apunta siempre al cerrar: en `registros\ultimo.log` se ve qué le cuesta a cada equipo.
 - Con `Xvfb` y `xdotool` se prueba la ventana de verdad, desde el menú hasta el mundo.

@@ -21,7 +21,7 @@ use crate::state::{PipeKey, Program, TargetKind};
 use crate::vehicle::VehicleKey;
 
 /// The first line of the file: another version starts again.
-const HEADER: &str = concat!("pz-gpu pipelines 1 ", env!("CARGO_PKG_VERSION"));
+const HEADER: &str = concat!("pz-gpu pipelines 2 ", env!("CARGO_PKG_VERSION"));
 /// What a world has: floors, walls, water, puddles, rain, fog, fire, people,
 /// corpses and cars. The kinds that this crate's users draw in their tests,
 /// in a world drawn at any zoom.
@@ -417,7 +417,7 @@ mod tests {
         ];
         // Every program, by its number.
         keys.extend((0..).map_while(|n| Program::get(&mut [n].into_iter())).map(|program| Key::Sprite(PipeKey { program, ..plain })));
-        assert_eq!(keys.len(), 5 + 27);
+        assert_eq!(keys.len(), 5 + 28);
         keys
     }
 

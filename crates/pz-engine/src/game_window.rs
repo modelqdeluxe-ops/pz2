@@ -971,6 +971,10 @@ pub fn render_headless(launch: Launch, frames: u32) -> crate::failure::EngineRes
     let mut app = headless_app(launch)?;
     let (w, h) = app.screen_size();
     let mut gpu = pz_gpu::Gpu::new_headless(w as u32, h as u32).map_err(|e| e.to_string())?;
+    // Which pipelines the run uses, for `usual_pipelines.txt`.
+    if let Some(file) = std::env::var_os("PZ_HEADLESS_PIPELINES") {
+        gpu.remember_pipelines(file.into());
+    }
     // Development harness: `PZ_HEADLESS_UPSCALE=<ratio>` and
     // `PZ_HEADLESS_IMAGES=<n>` draw as with DLSS and generated images.
     let env = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<f32>().ok());
