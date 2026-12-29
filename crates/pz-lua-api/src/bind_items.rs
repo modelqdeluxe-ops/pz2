@@ -1809,6 +1809,27 @@ fn register_weapon(thread: &mut Thread) {
     get!(b, "getMinDamage", |i| f(i.get_min_damage()));
     get!(b, "getMaxDamage", |i| f(i.get_max_damage()));
     get!(b, "isRanged", |i| Value::from(i.is_ranged()));
+    // `getMinSightRange()` is the weapon's own; with who aims, that of the
+    // sight in use and of their skill.
+    for (name, longest) in [("getMinSightRange", false), ("getMaxSightRange", true)] {
+        b.method(name, move |c| {
+            let item = this(c)?;
+            let aimer = crate::bind_character_sim::chr_from_value(&c.arg(1));
+            let Some(aimer) = aimer else {
+                let item = item.borrow();
+                let own = item.weapon_data().map_or(0.0, |w| if longest { w.max_sight_range } else { w.min_sight_range });
+                return Ok(c.push(f64::from(own)));
+            };
+            let sm = shared_script_manager();
+            let stats = pz_characters::character::firearm::FirearmStats::of(&sm, &item.borrow());
+            let chars = crate::bind_characters::shared_characters();
+            let (aimer, chars) = (aimer.borrow(), chars.borrow());
+            let range = stats.map_or(0.0, |w| {
+                if longest { aimer.firearm_max_sight_range(&sm, &chars, &w) } else { aimer.firearm_min_sight_range(&chars, &w) }
+            });
+            Ok(c.push(f64::from(range)))
+        });
+    }
     get!(b, "isAimedFirearm", |i| Value::from(i.is_aimed_firearm()));
     get!(b, "haveChamber", |i| Value::from(i.template.have_chamber));
     get!(b, "getMagazineType", |i| opt_str(

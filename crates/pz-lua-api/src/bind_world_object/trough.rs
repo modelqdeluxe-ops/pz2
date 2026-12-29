@@ -583,10 +583,36 @@ fn check_water_from_rain(obj: &IsoObjectRef) -> LuaResult<()> {
     Ok(())
 }
 
+thread_local! {
+    /// The troughs whose water has changed since they were last updated.
+    static POURED: RefCell<Vec<std::rc::Weak<RefCell<pz_world::IsoObject>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `onFluidContainerUpdate()`: it is looked over in its next update, as who
+/// changes the water may have it in hand.
+pub(crate) fn poured(obj: &IsoObjectRef) {
+    POURED.with(|p| {
+        let mut p = p.borrow_mut();
+        if !p.iter().any(|w| std::ptr::eq(w.as_ptr(), Rc::as_ptr(obj))) {
+            p.push(Rc::downgrade(obj));
+        }
+    });
+}
+
 /// IsoFeedingTrough.update. The installed checkIsoRegion has no further work.
 pub fn update(thread: &mut Thread, obj: &IsoObjectRef) -> LuaResult<()> {
     check_water_from_rain(obj)?;
-    check_container(thread, obj)
+    check_container(thread, obj)?;
+    let changed = POURED.with(|p| {
+        let mut p = p.borrow_mut();
+        let before = p.len();
+        p.retain(|w| w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Rc::as_ptr(obj)));
+        p.len() < before
+    });
+    if changed {
+        overlay(obj, false)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn check_container(thread: &mut Thread, obj: &IsoObjectRef) -> LuaResult<()> {

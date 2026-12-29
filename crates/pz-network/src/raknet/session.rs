@@ -27,6 +27,9 @@ pub const MAX_RTO_MS: u64 = 10_000;
 
 /// Largest split message accepted, as a guard against a peer announcing an
 /// absurd part count.
+const FIRST_WINDOW: f64 = 32.0;
+const MIN_WINDOW: f64 = 8.0;
+const MAX_WINDOW: f64 = 1024.0;
 pub const MAX_SPLIT_PARTS: u32 = 1 << 16;
 
 const U24_MASK: u32 = 0x00ff_ffff;
@@ -70,6 +73,13 @@ pub struct Session {
     ordered_write: [u32; ORDERING_CHANNELS],
     sequenced_write: [u32; ORDERING_CHANNELS],
     outgoing: VecDeque<Frame>,
+    /// What can wait for the rest (`LOW_PRIORITY`): sent as fast as the peer
+    /// acknowledges it.
+    bulk: VecDeque<Frame>,
+    /// Datagrams that may be on their way when more of [`Self::bulk`] goes
+    /// out: it grows as they arrive and halves when some are lost.
+    window: f64,
+    last_loss_ms: u64,
     unacked: BTreeMap<u32, SentDatagram>,
     srtt_ms: Option<f64>,
     rttvar_ms: f64,
@@ -109,6 +119,9 @@ impl Session {
             ordered_write: [0; ORDERING_CHANNELS],
             sequenced_write: [0; ORDERING_CHANNELS],
             outgoing: VecDeque::new(),
+            bulk: VecDeque::new(),
+            window: FIRST_WINDOW,
+            last_loss_ms: 0,
             unacked: BTreeMap::new(),
             srtt_ms: None,
             rttvar_ms: 0.0,
@@ -155,7 +168,20 @@ impl Session {
 
     /// Whether reliable data is still waiting for an acknowledgement.
     pub fn has_unacked(&self) -> bool {
-        !self.unacked.is_empty() || !self.outgoing.is_empty()
+        !self.unacked.is_empty() || !self.outgoing.is_empty() || !self.bulk.is_empty()
+    }
+
+    /// Bytes of [`Self::send_bulk`] still to go out.
+    pub fn bulk_left(&self) -> usize {
+        self.bulk.iter().map(|f| f.payload.len()).sum()
+    }
+
+    /// [`Self::send`] of something long that must not hold up the rest: a
+    /// reliable, ordered message in a channel of its own.
+    pub fn send_bulk(&mut self, payload: &[u8], channel: u8) {
+        let before = self.outgoing.len();
+        self.send(payload, Reliability::ReliableOrdered, channel);
+        self.bulk.extend(self.outgoing.drain(before..));
     }
 
     /// Queues a message (`ReliabilityLayer::Send`). `channel` is used only
@@ -226,11 +252,13 @@ impl Session {
             Datagram::Ack { ranges, .. } => {
                 for n in expand(&ranges) {
                     if let Some(sent) = self.unacked.remove(&n) {
+                        self.window = (self.window + if self.window < 256.0 { 1.0 } else { 0.1 }).min(MAX_WINDOW);
                         self.sample_rtt(now_ms.saturating_sub(sent.sent_ms) as f64);
                     }
                 }
             }
             Datagram::Nak { ranges } => {
+                self.lost(now_ms);
                 for n in expand(&ranges) {
                     if let Some(sent) = self.unacked.remove(&n) {
                         self.stats.resent_frames += sent.reliable.len() as u64;
@@ -397,6 +425,15 @@ impl Session {
         });
     }
 
+    /// Some of what was sent did not arrive: less at a time, once per round
+    /// trip.
+    fn lost(&mut self, now_ms: u64) {
+        if now_ms.saturating_sub(self.last_loss_ms) as f64 >= self.srtt_ms.unwrap_or(100.0) {
+            self.last_loss_ms = now_ms;
+            self.window = (self.window / 2.0).max(MIN_WINDOW);
+        }
+    }
+
     /// Datagrams to put on the wire now: pending ACKs and NAKs, resends of
     /// reliable frames whose timeout passed, then queued frames.
     pub fn poll_transmit(&mut self, now_ms: u64) -> Vec<Vec<u8>> {
@@ -431,6 +468,9 @@ impl Session {
             .filter(|(_, s)| now_ms.saturating_sub(s.sent_ms) >= rto)
             .map(|(&n, _)| n)
             .collect();
+        if !expired.is_empty() {
+            self.lost(now_ms);
+        }
         for n in expired.into_iter().rev() {
             if let Some(sent) = self.unacked.remove(&n) {
                 self.stats.resent_frames += sent.reliable.len() as u64;
@@ -441,7 +481,20 @@ impl Session {
         }
 
         let budget = self.datagram_budget();
-        while !self.outgoing.is_empty() {
+        loop {
+            if self.outgoing.is_empty() && (self.unacked.len() as f64) < self.window {
+                let mut size = 0;
+                while let Some(f) = self.bulk.front() {
+                    size += f.encoded_size();
+                    if size > budget && !self.outgoing.is_empty() {
+                        break;
+                    }
+                    self.outgoing.extend(self.bulk.pop_front());
+                }
+            }
+            if self.outgoing.is_empty() {
+                break;
+            }
             let mut frames = Vec::new();
             let mut used = 0;
             while let Some(f) = self.outgoing.front() {

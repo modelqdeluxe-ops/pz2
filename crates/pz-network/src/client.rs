@@ -177,6 +177,9 @@ impl RakClient {
                     _ if msg.payload.first() == Some(&id::INVALID_PASSWORD) => {
                         return Err(ConnectError::InvalidPassword);
                     }
+                    _ if msg.payload.first() == Some(&id::NO_FREE_INCOMING_CONNECTIONS) => {
+                        return Err(ConnectError::Refused(id::NO_FREE_INCOMING_CONNECTIONS));
+                    }
                     _ => {}
                 }
             }
@@ -373,6 +376,16 @@ impl RakClient {
     /// Pumps the connection for up to `wait`: receives datagrams, answers
     /// pings, flushes ACKs and queued sends, and returns what arrived.
     pub fn poll(&mut self, wait: Duration) -> io::Result<Vec<ClientEvent>> {
+        self.pump(wait, false)
+    }
+
+    /// [`Self::poll`] that takes no message for one of the game's own: all
+    /// come as [`ClientEvent::Other`], and it returns as soon as one does.
+    pub fn poll_raw(&mut self, wait: Duration) -> io::Result<Vec<ClientEvent>> {
+        self.pump(wait, true)
+    }
+
+    fn pump(&mut self, wait: Duration, raw: bool) -> io::Result<Vec<ClientEvent>> {
         let mut events = Vec::new();
         if self.closed {
             return Ok(events);
@@ -393,10 +406,10 @@ impl RakClient {
             if let Some(n) = self.recv(&mut buf, left.min(Duration::from_millis(20)))? {
                 let now = Self::now_ms(self.start);
                 if is_connected(&buf[..n]) && self.session.handle_datagram(&buf[..n], now).is_ok() {
-                    self.drain(&mut events);
+                    self.drain(&mut events, raw);
                 }
             }
-            if self.closed || Instant::now() >= deadline {
+            if self.closed || Instant::now() >= deadline || raw && !events.is_empty() {
                 break;
             }
         }
@@ -410,7 +423,12 @@ impl RakClient {
         Ok(events)
     }
 
-    fn drain(&mut self, events: &mut Vec<ClientEvent>) {
+    /// [`Session::send_bulk`].
+    pub fn send_bulk(&mut self, data: &[u8], channel: u8) {
+        self.session.send_bulk(data, channel);
+    }
+
+    fn drain(&mut self, events: &mut Vec<ClientEvent>, raw: bool) {
         while let Some(msg) = self.session.receive() {
             match ControlMessage::decode(&msg.payload) {
                 Ok(Some(ControlMessage::ConnectedPing { time })) => self.pong(time),
@@ -420,6 +438,7 @@ impl RakClient {
                     events.push(ClientEvent::Disconnected);
                 }
                 Ok(Some(_)) => {}
+                _ if raw => events.push(ClientEvent::Other(msg.payload)),
                 _ => match parse_header(&msg.payload) {
                     Some((ty, body)) => events.push(ClientEvent::Packet(ty, body.to_vec())),
                     None => events.push(ClientEvent::Other(msg.payload)),

@@ -522,6 +522,7 @@ fn register_fields(b: &ClassBuilder) {
     get(b, "isCantEat", |i: &Item| i.cant_eat);
     set(b, "setLuaCreate", |i: &mut Item, v: Option<String>| i.lua_create = v);
     set(b, "setOpeningRecipe", |i: &mut Item, v: Option<String>| i.opening_recipe = v);
+    get(b, "getChamberRoundType", |i: &Item| i.chamber_round_type.clone());
     get(b, "getIconFluidMask", |i: &Item| i.icon_fluid_mask.clone());
     get(b, "getOtherHandRequire", |i: &Item| key_value(ITEM_TAG_CLASS, i.other_hand_require.as_ref()));
     get(b, "getPlaceMultipleSound", |i: &Item| i.place_multiple_sound.clone());

@@ -246,12 +246,7 @@ fn component_fluid_owner(owner: &pz_entity::EntityOwner) -> pz_entity::runtime_l
             matches!(object.kind, pz_world::ObjectKind::FeedingTrough(_))
         };
         if trough {
-            // The native override runs real container/event/linked-world/
-            // overlay/network phases. Do not substitute the inherited no-op.
-            return Err(RuntimeHostError::Unsupported {
-                operation: "IsoFeedingTrough.onFluidContainerUpdate container/overlay phases",
-                kind: Some(pz_entity::ComponentType::FluidContainer),
-            });
+            bind_world_object::trough::poured(&object);
         }
         // The authenticated current JAR declares no other world-object
         // override of GameEntity's exact return-only implementation.

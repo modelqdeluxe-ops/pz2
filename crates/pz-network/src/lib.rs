@@ -17,6 +17,8 @@ pub mod capability;
 pub mod client;
 pub mod crypt;
 pub mod datetime;
+pub mod host;
+pub mod link;
 pub mod packet_types;
 pub mod packets;
 pub mod raknet;
