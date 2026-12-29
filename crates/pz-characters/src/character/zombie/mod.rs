@@ -210,6 +210,16 @@ impl Default for ZombieTurn {
     }
 }
 
+/// What its group asks of a zombie that only stands there
+/// (`ZombieGroupManager`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rally {
+    /// To go near who leads it.
+    To(i32, i32, i32),
+    /// To lead it that way, away from the other groups.
+    Away(f32, f32),
+}
+
 /// `IsoZombie`'s fields (those not in `CharacterVars`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZombieFields {
@@ -319,6 +329,9 @@ pub struct ZombieFields {
     pub sprite_name: String,
     pub vector_to_target: (f32, f32),
     pub allow_repath_delay: f32,
+    /// `group`: which one, and what it is to do for it.
+    pub group: Option<(u32, u32)>,
+    pub rally: Option<Rally>,
     pub keep_it_real: bool,
     pub is_skeleton: bool,
     pub scratch: bool,
@@ -467,6 +480,8 @@ impl Default for ZombieFields {
             sprite_name: "BobZ".to_string(),
             vector_to_target: (0.0, 0.0),
             allow_repath_delay: 0.0,
+            group: None,
+            rally: None,
             keep_it_real: false,
             is_skeleton: false,
             scratch: false,
@@ -1163,6 +1178,46 @@ impl<I: 'static> GameCharacter<I> {
     pub fn zombie_path_to_sound(&mut self, x: i32, y: i32, z: i32, cx: &mut StateCx<'_, I>) {
         cx.world.path_to_sound(self, x, y, z);
         self.path_to_aux(x as f32 + 0.5, y as f32 + 0.5, z as f32, cx);
+    }
+
+    /// What `ZombieGroupManager.update` makes the zombie do.
+    pub(crate) fn go_with_its_group(&mut self, cx: &mut StateCx<'_, I>) {
+        let goal = match self.zombie.rally.take() {
+            Some(Rally::To(x, y, z)) => Some((x, y, z)),
+            Some(Rally::Away(dx, dy)) => self.free_way((dx, dy), 10, cx),
+            None => None,
+        };
+        let Some((x, y, z)) = goal else { return };
+        if self.vars.target.is_some() || self.current_state_id() != Some(ids::ZOMBIE_IDLE) {
+            return;
+        }
+        self.zombie_path_to_location(x, y, z, cx);
+        if self.is_current_state_id(ids::PATH_FIND) || self.is_current_state_id(ids::WALK_TOWARD) {
+            self.zombie.last_heard_sound = (x, y, z);
+            self.zombie.allow_repath_delay = 400.0;
+        }
+    }
+
+    /// `lineClearCollideCount`: how far it gets in a straight line `by` that
+    /// much, in at most `steps` squares.
+    fn free_way(&self, by: (f32, f32), steps: i32, cx: &mut StateCx<'_, I>) -> Option<(i32, i32, i32)> {
+        let from = self.current_square_xyz()?;
+        let to = (fastfloor(self.vars.x + by.0), fastfloor(self.vars.y + by.1));
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let along_x = dx.abs() > dy.abs();
+        let (long, across) = if along_x { (dx, dy) } else { (dy, dx) };
+        let mut at = from;
+        for i in 1..=long.abs().min(steps) {
+            let side = fastfloor(0.5 + across as f32 / long.abs() as f32 * i as f32);
+            let ahead = i * long.signum();
+            let next = if along_x { (from.0 + ahead, from.1 + side, from.2) } else { (from.0 + side, from.1 + ahead, from.2) };
+            let there = |cx: &StateCx<'_, I>, p: (i32, i32, i32)| cx.world.square(p.0, p.1, p.2).is_some();
+            if there(cx, next) && there(cx, at) && cx.world.test_collide_adjacent(self.mover_id_of(), next, at.0 - next.0, at.1 - next.1, 0) {
+                break;
+            }
+            at = next;
+        }
+        (at != from).then_some(at)
     }
 
     fn zombie_repath_blocked(&self) -> bool {

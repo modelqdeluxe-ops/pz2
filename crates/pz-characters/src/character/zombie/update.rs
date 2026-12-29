@@ -576,6 +576,7 @@ impl<I: 'static> GameCharacter<I> {
         self.zombie.time_since_respond_to_sound += ctx.thirty_fps_multiplier();
         self.separate(cx);
         self.update_search_for_corpse(cx);
+        self.go_with_its_group(cx);
         Ok(())
     }
 
@@ -674,6 +675,7 @@ impl<I: 'static> GameCharacter<I> {
             && z.thump_target.is_none()
             && z.eat_body_target.is_none()
             && z.body_to_eat.is_none()
+            && z.rally.is_none()
             && self.current_state_id() == Some(ids::ZOMBIE_IDLE)
             && self.state.machine.sub_state_count() == 0
             && !self.variable_boolean("bPathfind")

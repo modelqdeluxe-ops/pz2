@@ -1704,6 +1704,7 @@ impl IsoWorld {
             self.fire_sim_events(lua, player.then_some(&who), sim);
         }
         if self.sprites.is_some() {
+            self.gather_zombies(sim);
             self.share_out_turns(sim);
             self.look_around(sim.multiplier);
         }
@@ -1987,6 +1988,20 @@ impl IsoWorld {
         self.fire_sim_events(lua, None, sim);
         self.tell_of_zombies(lua, &turns);
         self.zombies_become_corpses(lua, sim, dying)
+    }
+
+    /// `ZombieGroupManager`: those that are after nothing go in groups.
+    fn gather_zombies(&mut self, sim: &FrameSim) {
+        if !pz_lua_api::bind_core::shared_core().borrow().is_zombie_group_sound() {
+            return;
+        }
+        let Some(config) = pz_lua_api::bind_sandbox::with_current(|s| s.zombie_config()) else { return };
+        let survived = local_players().into_iter().flatten().next().map_or(0.0, |p| p.borrow().hours_survived);
+        let IsoWorld { zombies, zombie_groups, .. } = self;
+        pz_lua_api::bind_world::look_at_world(|w| {
+            let rules = crate::zombie_groups::Rules { config, meta: w.meta_grid.as_ref(), age: sim.world_age_hours, survived };
+            zombie_groups.update(zombies, sim, &rules);
+        });
     }
 
     /// `OnZombieCreate` and `OnZombieUpdate`: the game's own Lua listens to

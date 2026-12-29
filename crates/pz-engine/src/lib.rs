@@ -55,6 +55,7 @@ pub mod zone_clipper;
 mod zombie_dress;
 mod object_sounds;
 mod zombie_sounds;
+mod zombie_groups;
 mod zombie_turns;
 
 pub use pz_core::core;
