@@ -416,3 +416,54 @@ fn animator_selects_nodes_fires_events_and_blends_between_states() {
     assert_eq!(player.track_count(), 1);
     assert_eq!(player.tracks()[0].name(), "walkclip");
 }
+
+/// Told only what shows of its tracks ten times a second, a player on
+/// another computer moves as the one that plays.
+#[test]
+fn a_mirror_moves_as_the_one_it_shows() {
+    let clips = [slide("walk", 0, 2.0), slide("wave", 2, 1.0), slide("run", 0, 6.0)];
+    let (mut own, mut other) = (player_with(&clips), player_with(&clips));
+    let start = |p: &mut AnimationPlayer, name: &str, mask: bool, weight: f32| {
+        let params = StartAnimTrackParameters {
+            anim_name: name.into(),
+            is_looped: true,
+            initial_weight: weight,
+            sub_layer_bone_weights: vec![AnimBoneWeight { bone_name: "Tip".into(), weight: 1.0, include_descendants: true }],
+            ..Default::default()
+        };
+        p.play_params(&params, Some(LayerBinding { id: u32::from(mask), depth: i32::from(mask), is_sub_layer: mask })).unwrap()
+    };
+    let walk = start(&mut own, "walk", false, 1.0);
+    start(&mut own, "wave", true, 1.0);
+    own.set_target_and_current_direction(0.0, 1.0);
+    let mut worst: f32 = 0.0;
+    for frame in 0..240 {
+        if frame == 120 {
+            own.remove_track(walk);
+            start(&mut own, "run", false, 1.0);
+        }
+        if frame % 6 == 0 {
+            other.mirror(&own.looks(), own.facing());
+        }
+        own.update(1.0 / 60.0, None);
+        other.update(1.0 / 60.0, None);
+        // Not while one fades into the other, nor as a round ends.
+        let settled = !(118..132).contains(&frame) && own.tracks().iter().all(|t| (0.1..0.9).contains(&t.current_time_value()));
+        if settled {
+            for bone in 0..3 {
+                let (a, b) = (translation(&own, bone), translation(&other, bone));
+                worst = worst.max((a[0] - b[0]).abs());
+            }
+        }
+    }
+    assert!(worst < 0.12, "{worst}");
+    assert_eq!(other.track_count(), 2);
+    assert!(other.is_mirror() && !own.is_mirror());
+    assert!((other.angle() - own.angle()).abs() < 1e-3);
+    // One that stops shows nothing more.
+    other.mirror(&[], own.facing());
+    for _ in 0..20 {
+        other.update(1.0 / 60.0, None);
+    }
+    assert_eq!(other.track_count(), 0);
+}

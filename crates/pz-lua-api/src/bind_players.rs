@@ -20,6 +20,8 @@ pub const MAX_PLAYERS: usize = 4;
 struct IsoPlayerStatics {
     /// `IsoPlayer.players`.
     players: [Option<LuaGameCharacterRef>; MAX_PLAYERS],
+    /// Those who play on other computers, by their place among the players.
+    others: [Option<LuaGameCharacterRef>; MAX_PLAYERS],
     /// `IsoPlayer.numPlayers` (1 from the static initializer).
     num_players: i32,
     /// `IsoPlayer.instance`.
@@ -34,6 +36,7 @@ impl Default for IsoPlayerStatics {
     fn default() -> Self {
         IsoPlayerStatics {
             players: Default::default(),
+            others: Default::default(),
             num_players: 1,
             instance: None,
             assumed_player: 0,
@@ -87,6 +90,17 @@ pub fn set_player(i: usize, chr: Option<LuaGameCharacterRef>) {
 /// `IsoPlayer.players[i]`; `None` for an empty slot or `i >= 4`.
 pub fn player(i: usize) -> Option<LuaGameCharacterRef> {
     STATICS.with(|s| s.borrow().players.get(i).cloned().flatten())
+}
+
+/// The player in place `i` that plays on another computer.
+pub fn other(i: usize) -> Option<LuaGameCharacterRef> {
+    STATICS.with(|s| s.borrow().others.get(i).cloned().flatten())
+}
+
+/// Puts one there, or takes them away.
+pub fn set_other(i: usize, chr: Option<LuaGameCharacterRef>) {
+    let old = STATICS.with(|s| s.borrow_mut().others.get_mut(i).map(|o| std::mem::replace(o, chr)));
+    drop(old);
 }
 
 /// Snapshot the actions while local actors are accessible. The engine adds
@@ -180,6 +194,7 @@ pub fn all_players_asleep() -> bool {
 /// leaving a game.
 pub fn reset() {
     for i in 0..MAX_PLAYERS {
+        set_other(i, None);
         set_player(i, None);
     }
     set_player_instance(None);

@@ -346,6 +346,24 @@ struct Record {
     loaded: bool,
 }
 
+/// A chunk nobody goes to: a map there is loaded whole when its player is
+/// somewhere.
+const NOWHERE: i32 = -1_000_000;
+
+/// Where the chunks come from when the game is kept by somebody else
+/// ([`ChunkStreamer::supply_from`]).
+pub trait ChunkSupply {
+    /// The bytes of chunk `(wx, wy)` as [`save_chunk`] made them; `None`:
+    /// they are asked for, and on their way.
+    fn chunk(&mut self, wx: i32, wy: i32) -> Option<Vec<u8>>;
+    /// Whether [`Self::chunk`] has them; asks for them if not.
+    fn is_here(&mut self, wx: i32, wy: i32) -> bool;
+    /// It is not wanted any more, or it has left the map.
+    fn forget(&mut self, wx: i32, wy: i32);
+    /// Waits a little for more to come; false: none will.
+    fn wait(&mut self) -> bool;
+}
+
 /// `IsoChunkMap`: one player's grid of `chunkGridWidth`² chunks centred
 /// on `(world_x, world_y)`, double-buffered like the original (shifts write
 /// the other buffer, then swap).
@@ -487,6 +505,7 @@ pub struct ChunkStreamer {
     /// The thread that writes the chunks, if the game does not wait for it.
     files: Option<Arc<pz_jobs::files::Files>>,
     /// What is done before it is asked for ([`Self::look_ahead`]).
+    supply: Option<Box<dyn ChunkSupply>>,
     ahead: Option<ahead::LookAhead>,
     events: Vec<StreamEvent>,
 }
@@ -522,6 +541,7 @@ impl ChunkStreamer {
             lots: LotCache::default(),
             files: None,
             ahead: None,
+            supply: None,
             events: Vec::new(),
         }
     }
@@ -532,6 +552,37 @@ impl ChunkStreamer {
     /// what fails is in `files` alone.
     pub fn write_with(&mut self, files: Arc<pz_jobs::files::Files>) {
         self.files = Some(files);
+    }
+
+    /// From now on the chunks come from `supply` and not from the disk, and
+    /// none is written: the game is kept somewhere else.
+    pub fn supply_from(&mut self, supply: Box<dyn ChunkSupply>) {
+        self.supply = Some(supply);
+    }
+
+    /// One map more, for somebody who is not there yet: it takes no chunks
+    /// until [`Self::open_map`].
+    pub fn add_map(&mut self) -> usize {
+        let m = self.maps.len();
+        let mut map = IsoChunkMap::new(m, self.width);
+        map.ignore = true;
+        self.maps.push(map);
+        m
+    }
+
+    /// The map of player `m`, as it is before they are anywhere: the first
+    /// [`Self::process_chunk_pos`] loads it whole.
+    pub fn open_map(&mut self, m: usize) {
+        self.maps[m].ignore = false;
+        self.set_initial_pos(m, NOWHERE, NOWHERE);
+    }
+
+    /// Player `m` has gone, and with them what only they had loaded.
+    pub fn close_map(&mut self, m: usize, cell: &mut IsoCell, ctx: &mut StreamCtx<'_>) {
+        if !self.maps[m].ignore {
+            self.unload(m, cell, ctx);
+            self.maps[m].ignore = true;
+        }
     }
 
     /// From now on, what [`Serve::JobsWithin`] loads is prepared before the
@@ -1064,11 +1115,24 @@ impl ChunkStreamer {
             });
             // Not one whose file is on its way, if there is another: the
             // game would wait for the disk.
-            let ready = |id: &ChunkId| {
+            let mut supply = self.supply.as_mut();
+            let supplied = supply.is_some();
+            let mut ready = |id: &ChunkId| {
                 let r = &records[id];
+                if let Some(s) = supply.as_deref_mut() {
+                    return s.is_here(r.wx, r.wy);
+                }
                 self.ahead.as_ref().is_none_or(|a| !a.is_reading(&chunk_path(ctx.save_dir, r.wx, r.wy)))
             };
-            let i = if self.by_pieces { self.job_list.iter().rposition(ready) } else { self.job_list.len().checked_sub(1) };
+            let i = if self.by_pieces || supplied {
+                // All of them are asked for, the nearest first.
+                if supplied {
+                    self.job_list.iter().rev().for_each(|id| drop(ready(id)));
+                }
+                self.job_list.iter().rposition(ready)
+            } else {
+                self.job_list.len().checked_sub(1)
+            };
             let Some(i) = i else { return false };
             Some(self.job_list.remove(i))
         };
@@ -1090,6 +1154,9 @@ impl ChunkStreamer {
     /// A job back to `chunkStore`.
     fn cancel(&mut self, id: ChunkId) {
         let r = self.records.remove(&id).expect("chunk record");
+        if let Some(s) = self.supply.as_mut() {
+            s.forget(r.wx, r.wy);
+        }
         self.events
             .push(StreamEvent::Cancelled { wx: r.wx, wy: r.wy });
     }
@@ -1122,6 +1189,10 @@ impl ChunkStreamer {
         // Pin before serializing: error/no-save paths and a panicking save
         // hook must not drop the final item owner under the caller's guards.
         self.retired_chunks.push(q.chunk);
+        if let Some(s) = self.supply.as_mut() {
+            s.forget(q.wx, q.wy);
+            return;
+        }
         let chunk = self.retired_chunks.last().expect("queued chunk retired");
         Self::save_chunk_file(&mut self.events, self.files.as_deref(), q.wx, q.wy, chunk, ctx);
     }
@@ -1201,7 +1272,10 @@ impl ChunkStreamer {
         let path = chunk_path(ctx.save_dir, wx, wy);
         let mut source = ChunkSource::BrandNew;
         let mut chunk = None;
-        let unwritten = self.files.as_ref().and_then(|f| f.unwritten(&path));
+        let mut unwritten = self.files.as_ref().and_then(|f| f.unwritten(&path));
+        if let Some(s) = self.supply.as_mut() {
+            unwritten = s.chunk(wx, wy).map(Into::into);
+        }
         if unwritten.is_some() || path.exists() {
             let load = |b: &[u8]| load_chunk(b, wx, wy, &ctx.save_ctx()).map_err(|e| e.0);
             let loaded = match &unwritten {
@@ -1502,7 +1576,15 @@ impl ChunkStreamer {
                 while start.elapsed() < time / 3 && self.build_ahead(ctx) {}
                 self.by_pieces = false;
             }
-            Serve::UntilIdle => while self.thread_loop(players, ctx) {},
+            Serve::UntilIdle => loop {
+                if self.thread_loop(players, ctx) {
+                    continue;
+                }
+                let more = self.is_busy() && self.supply.as_mut().is_some_and(|s| s.wait());
+                if !more {
+                    break;
+                }
+            },
         }
     }
 
@@ -1597,12 +1679,28 @@ impl ChunkStreamer {
         while self.save_worker_update(None, ctx) {}
     }
 
+    /// `chunk` as its file would have it, without the vehicles.
+    pub fn chunk_bytes(chunk: &IsoChunk, ctx: &StreamCtx<'_>) -> Result<Vec<u8>, String> {
+        let save_ctx = SaveCtx {
+            sprites: ctx.sprites,
+            tables: ctx.save_tables,
+            settings: ctx.save_settings,
+            items: ctx.items,
+            hooks: ctx.save_hooks,
+            meta: Some(ctx.meta),
+        };
+        save_chunk(chunk, &save_ctx).map_err(|e| e.0)
+    }
+
     /// `IsoChunkMap.Save()` for every player's map in player order
     /// (`IsoCell.save`): each chunk of the grid, x outer and y inner, is
     /// saved with `IsoChunk.Save(true)` (file and vehicles; it stays loaded
     /// and is not reused). A chunk in two maps is saved twice, like the
     /// original.
     pub fn save_chunk_maps(&mut self, cell: &IsoCell, ctx: &mut StreamCtx<'_>) {
+        if self.supply.is_some() {
+            return;
+        }
         for m in 0..self.maps.len() {
             for x in 0..self.width {
                 for y in 0..self.width {

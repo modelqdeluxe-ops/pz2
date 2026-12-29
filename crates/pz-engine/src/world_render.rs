@@ -108,6 +108,7 @@ pub struct RenderView {
 pub struct WorldRender {
     /// What each player's screen showed of the world the last time.
     pub(crate) shows: [Option<pz_iso_render::models::Frustum>; MAX_PLAYERS],
+    walks: [Option<Walk>; MAX_PLAYERS],
     drawn_door_hits: Vec<pz_pathfind::mover::ObjectRef>,
     depth: TileDepthTextureManager,
     assignments: TileDepthTextureAssignmentManager,
@@ -218,7 +219,7 @@ const MARGIN: i32 = 3 * 64 * pz_render::iso::TILE_SCALE;
 /// The squares that can reach the view and hold what is drawn by itself,
 /// not into the chunk textures. Found in one walk over the chunk levels on
 /// screen, in the original's order: a city has far more squares around it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Things {
     corpses: Vec<pz_world::SquareRef>,
     items: Vec<pz_world::SquareRef>,
@@ -227,8 +228,79 @@ struct Things {
     outlined: Vec<pz_world::SquareRef>,
 }
 
+/// What the last walk found: it serves for a few frames, as what lies about
+/// does not come and go so fast, and the view hardly moves in them.
+struct Walk {
+    from: (Camera, (i32, i32, i32), (u32, u32)),
+    /// Frames it has served.
+    served: u8,
+    found: Things,
+}
+
+/// How many frames a [`Walk`] serves for, and how far the view may go
+/// meanwhile, in pixels of the world: well within [`MARGIN`].
+const WALK_SERVES: u8 = 4;
+const WALK_REACH: i32 = 64 * pz_render::iso::TILE_SCALE;
+
+impl Walk {
+    fn still_good(&self, v: &RenderView, cam: &Camera) -> bool {
+        let (c, map, size) = &self.from;
+        self.served < WALK_SERVES
+            && *map == v.chunk_map
+            && *size == (v.width, v.height)
+            && c.zoom == cam.zoom
+            && (c.off_x - cam.off_x).abs() < WALK_REACH
+            && (c.off_y - cam.off_y).abs() < WALK_REACH
+    }
+
+    /// [`Things::on_screen`], from the last walk while it is good.
+    fn things(kept: &mut Option<Self>, cell: &pz_world::chunk::IsoCell, v: &RenderView, cam: &Camera) -> Things {
+        let mut walk = match kept.take() {
+            Some(w) if w.still_good(v, cam) => w,
+            _ => Walk { from: (*cam, v.chunk_map, (v.width, v.height)), served: 0, found: Things::walk(cell, v, cam) },
+        };
+        walk.served += 1;
+        let found = walk.found.seen(cell, v, cam);
+        *kept = Some(walk);
+        found
+    }
+}
+
+/// Whether `square` has a mannequin.
+fn has_mannequin(square: &pz_world::IsoGridSquare) -> bool {
+    let is_one = |o: &pz_world::object_slot::ObjectSlot| o.try_borrow().is_ok_and(|o| matches!(o.kind, pz_world::objects::ObjectKind::Mannequin(_)));
+    square.objects.iter().any(|o| o.stands_alone() && is_one(o))
+}
+
 impl Things {
+    #[cfg(test)]
     fn on_screen(cell: &pz_world::chunk::IsoCell, v: &RenderView, cam: &Camera) -> Self {
+        Self::walk(cell, v, cam).seen(cell, v, cam)
+    }
+
+    /// Those of a walk that the player sees now, and the highlighted ones,
+    /// which are known without looking for them.
+    fn seen(&self, cell: &pz_world::chunk::IsoCell, v: &RenderView, cam: &Camera) -> Self {
+        let near = |list: &[pz_world::SquareRef]| -> Vec<_> {
+            let on = |s: &&pz_world::SquareRef| s.try_borrow().is_ok_and(|s| square_on_screen(cam, v, s.x, s.y, s.z));
+            list.iter().filter(on).cloned().collect()
+        };
+        let outlined = if pz_lua_api::bind_character_sim::outline::RENDER_CONTAINER_HIGHLIGHT {
+            pz_world::object_slot::outlined_squares(v.player).map_or_else(
+                || self.outlined.clone(),
+                |squares| {
+                    let mut squares: Vec<_> = squares.into_iter().collect();
+                    squares.sort_unstable();
+                    squares.into_iter().filter_map(|(x, y, z)| cell.get_grid_square(x, y, z)).filter(|s| s.try_borrow().is_ok_and(|s| square_on_screen(cam, v, s.x, s.y, s.z))).collect()
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        Things { corpses: near(&self.corpses), items: near(&self.items), mannequins: self.mannequins.clone(), outlined }
+    }
+
+    fn walk(cell: &pz_world::chunk::IsoCell, v: &RenderView, cam: &Camera) -> Self {
         use pz_world::objects::ObjectKind;
         let render_hl = pz_lua_api::bind_character_sim::outline::RENDER_CONTAINER_HIGHLIGHT;
         let mut found = Things::default();
@@ -263,10 +335,8 @@ impl Things {
                 push(mannequin, &mut found.mannequins);
                 push(outlined, &mut found.outlined);
                 let corpse = !square.static_moving.is_empty();
-                if (corpse || item) && square_on_screen(cam, v, square.x, square.y, square.z) {
-                    push(corpse, &mut found.corpses);
-                    push(item, &mut found.items);
-                }
+                push(corpse, &mut found.corpses);
+                push(item, &mut found.items);
             }
         }
         found
@@ -339,6 +409,7 @@ impl WorldRender {
         .collect();
         WorldRender {
             shows: [None; MAX_PLAYERS],
+            walks: Default::default(),
             drawn_door_hits: Vec::new(),
             depth,
             assignments,
@@ -664,6 +735,9 @@ impl WorldRender {
                 }
             }
         }
+        if !events.added.is_empty() || !events.removed.is_empty() {
+            self.walks = Default::default();
+        }
         self.infos.forget_chunks(&events.removed);
         for (wx, wy) in events.removed.drain(..) {
             self.world.remove_chunk(wx, wy);
@@ -863,6 +937,17 @@ impl WorldRender {
     ) {
         // Where one would be put there may be none yet.
         let mut squares = squares.to_vec();
+        // A chunk that is drawn again wants its own as they are now.
+        for c in chunks.iter().filter(|c| c.dirty) {
+            let Some(chunk) = view.cell.chunks.get(&(c.texture.wx, c.texture.wy)) else { continue };
+            let levels = c.texture.min_level.max(chunk.min_level)..=c.texture.top_level.min(chunk.max_level);
+            for square in levels.flat_map(|z| chunk.level_squares(z)).map(|slot| slot.ref_handle()) {
+                let has = square.try_borrow().is_ok_and(|s| has_mannequin(&s));
+                if has && !squares.iter().any(|s| std::rc::Rc::ptr_eq(s, &square)) {
+                    squares.push(square);
+                }
+            }
+        }
         for (x, y, z) in shown.iter().filter(|s| !s.there).map(|s| s.at) {
             let known = squares.iter().any(|s| s.try_borrow().is_ok_and(|s| (s.x, s.y, s.z) == (x, y, z)));
             if !known {
@@ -1204,7 +1289,7 @@ impl WorldRender {
         let mut objects = FrameObjects::default();
         // `DeadBodyAtlas.render()`'s jobs, drawn before the world.
         let mut corpse_jobs = Vec::new();
-        let things = if cam3.is_none() { Things::on_screen(view.cell, v, &cam) } else { Things::default() };
+        let things = if cam3.is_none() { Walk::things(&mut self.walks[p], view.cell, v, &cam) } else { Things::default() };
         if let Some(models) = models.as_deref_mut() {
             let camera = match &cam3 {
                 Some(c3) => pz_iso_render::models::ModelCamera::perspective(
@@ -1346,6 +1431,11 @@ impl WorldRender {
                         objects.players.push(object);
                         self.drawn_players[n] = true;
                     }
+                }
+            }
+            for n in 0..MAX_PLAYERS {
+                if let Some(other) = pz_lua_api::bind_players::other(n).filter(|p| !p.borrow().vars.died_body) {
+                    objects.moving.extend(draw(&other.borrow()));
                 }
             }
             timed("dibujar a los zombis", || {

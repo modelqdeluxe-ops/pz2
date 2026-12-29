@@ -217,6 +217,8 @@ pub struct SharedRig {
     skeleton: Rc<Skeleton>,
     clips: RefCell<HashMap<String, Rc<AnimClip>>>,
     skins: RefCell<FxHashMap<*const Skeleton, Skin>>,
+    /// The names of the clips by [`mirror::clip_mark`], made when asked for.
+    marks: RefCell<HashMap<u32, String>>,
 }
 
 /// How a mesh's bones follow the rig's, matched by name once.
@@ -276,6 +278,7 @@ impl SharedRig {
             skinning,
             clips: RefCell::new(clips),
             skins: RefCell::default(),
+            marks: RefCell::default(),
         })
     }
 
@@ -302,6 +305,17 @@ impl SharedRig {
         let c = Rc::new(AnimClip::from_model(self.skinning.animation_clips.get(name)?));
         self.clips.borrow_mut().insert(name.to_string(), c.clone());
         Some(c)
+    }
+
+    /// The clip whose name has that [`mirror::clip_mark`].
+    fn clip_marked(&self, mark: u32) -> Option<Rc<AnimClip>> {
+        if self.marks.borrow().is_empty() {
+            let clips = self.clips.borrow();
+            let names = self.skinning.animation_clips.keys().chain(clips.keys());
+            *self.marks.borrow_mut() = names.map(|n| (mirror::clip_mark(n), n.clone())).collect();
+        }
+        let name = self.marks.borrow().get(&mark).cloned()?;
+        self.clip(&name)
     }
 }
 
@@ -374,6 +388,8 @@ pub struct AnimationPlayer {
     target_grapple_rotation: Vector2,
     grapple_offset: Vector3f,
     tracks: Vec<AnimationTrack>,
+    /// It shows what somebody else's does.
+    mirror: Option<mirror::Mirror>,
     next_track_id: TrackId,
     /// Listener callbacks queued by the last [`AnimationPlayer::update`],
     /// for the owner (the animator) to dispatch.
@@ -472,6 +488,7 @@ impl AnimationPlayer {
             target_grapple_rotation: Vector2::new(1.0, 0.0),
             grapple_offset: Vector3f::ZERO,
             tracks: Vec::new(),
+            mirror: None,
             next_track_id: 1,
             events: Vec::new(),
             is_aiming: false,
@@ -1486,6 +1503,10 @@ impl AnimationPlayer {
         if self.is_ragdolling() {
             return;
         }
+        if self.mirror.is_some() {
+            self.follow_mirror(dt);
+            return;
+        }
         let step = 0.15 * (dt * 0.8 * self.multiplier_bias * 60.0);
         let step = pzmath::min(step, PI_F);
         self.interpolate_body_angle(step);
@@ -1889,6 +1910,8 @@ impl AnimationPlayer {
         self.skin_transforms(Some(skinned_to)).iter().map(Matrix4f::to_mat4).collect()
     }
 }
+
+pub mod mirror;
 
 #[cfg(test)]
 mod host_abort_tests;

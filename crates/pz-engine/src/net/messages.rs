@@ -1,0 +1,242 @@
+//! What the computers of a game say to each other. The host's world is the
+//! one that counts; the others play in a copy of it.
+
+use super::wire::{wire_enum, wire_struct, Bytes, Wire};
+use pz_anim::player::mirror::{Facing, TrackLook};
+
+/// Both ends must speak the same: it goes up with every change here.
+pub const VERSION: u32 = 1;
+
+/// The most a whole character, a chunk or a file may be, unpacked.
+pub const MOST: usize = 64 << 20;
+
+/// The most of a list of what moves that goes in one datagram.
+pub const DATAGRAM: usize = 1100;
+
+wire_struct! {
+    /// How somebody's body is.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Look {
+        pub facing: Facing,
+        pub tracks: Vec<TrackLook>,
+    }
+}
+
+/// An angle in 16 bits.
+fn put_angle(a: f32, out: &mut Vec<u8>) {
+    let turns = a / std::f32::consts::TAU;
+    (((turns - turns.floor()) * 65536.0) as u32 as u16).put(out);
+}
+
+fn get_angle(from: &mut &[u8]) -> Option<f32> {
+    let a = f32::from(u16::get(from)?) / 65536.0 * std::f32::consts::TAU;
+    Some(if a > std::f32::consts::PI { a - std::f32::consts::TAU } else { a })
+}
+
+impl Wire for Facing {
+    fn put(&self, out: &mut Vec<u8>) {
+        let turned = self.twist != 0.0 || self.shoulders != 0.0;
+        out.push(u8::from(turned) | u8::from(self.aiming) << 1 | u8::from(self.back > 0.0) << 2);
+        put_angle(self.angle, out);
+        if turned {
+            put_angle(self.twist, out);
+            put_angle(self.shoulders, out);
+        }
+        if self.back > 0.0 {
+            out.push((self.back.min(1.0) * 255.0).ceil() as u8);
+        }
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        let flags = u8::get(from)?;
+        let angle = get_angle(from)?;
+        let (twist, shoulders) = if flags & 1 != 0 { (get_angle(from)?, get_angle(from)?) } else { (0.0, 0.0) };
+        let back = if flags & 4 != 0 { f32::from(u8::get(from)?) / 255.0 } else { 0.0 };
+        Some(Facing { angle, twist, shoulders, back, aiming: flags & 2 != 0 })
+    }
+}
+
+impl Wire for TrackLook {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.clip.put(out);
+        ((self.time.clamp(0.0, 65.0) * 1000.0) as u16).put(out);
+        ((self.speed.clamp(-30.0, 30.0) * 1000.0) as i16).put(out);
+        out.push((self.weight.clamp(0.0, 1.0) * 255.0).ceil() as u8);
+        self.depth.put(out);
+        self.priority.put(out);
+        let masked = !self.bones.is_empty();
+        let bits = [self.looping, self.reverse, self.deferred_axis == 1, self.deferred_rotation, masked];
+        out.push(bits.iter().enumerate().map(|(i, b)| u8::from(*b) << i).sum());
+        out.push(self.deferred_bone.unwrap_or(255));
+        if masked {
+            Bytes(self.bones.clone()).put(out);
+        }
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        let clip = u32::get(from)?;
+        let time = f32::from(u16::get(from)?) / 1000.0;
+        let speed = f32::from(i16::get(from)?) / 1000.0;
+        let weight = f32::from(u8::get(from)?) / 255.0;
+        let (depth, priority) = (i8::get(from)?, i8::get(from)?);
+        let bits = u8::get(from)?;
+        let is = |i: u8| bits & (1 << i) != 0;
+        let bone = u8::get(from)?;
+        let bones = if is(4) { Bytes::get(from)?.0 } else { Vec::new() };
+        Some(TrackLook {
+            clip,
+            time,
+            speed,
+            weight,
+            depth,
+            priority,
+            looping: is(0),
+            reverse: is(1),
+            deferred_bone: (bone != 255).then_some(bone),
+            deferred_axis: u8::from(is(2)),
+            deferred_rotation: is(3),
+            bones,
+        })
+    }
+}
+
+wire_struct! {
+    /// Where a player is and what they do.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Here {
+        /// Grows: one that comes late is of no use.
+        pub turn: u32,
+        pub at: (f32, f32, f32),
+        /// Where they look.
+        pub forward: (f32, f32),
+        /// [`doing`].
+        pub doing: u32,
+        pub health: f32,
+        /// The vehicle and the seat.
+        pub seat: Option<(i32, i32)>,
+        pub look: Look,
+    }
+}
+
+/// The bits of [`Here::doing`].
+pub mod doing {
+    pub const AIMING: u32 = 1;
+    pub const SNEAKING: u32 = 1 << 1;
+    pub const RUNNING: u32 = 1 << 2;
+    pub const SPRINTING: u32 = 1 << 3;
+    pub const MOVING: u32 = 1 << 4;
+    pub const ON_FLOOR: u32 = 1 << 5;
+    pub const ASLEEP: u32 = 1 << 6;
+    pub const SITTING: u32 = 1 << 7;
+    pub const DEAD: u32 = 1 << 8;
+    pub const HIDDEN: u32 = 1 << 9;
+    pub const CLIMBING: u32 = 1 << 10;
+    pub const ATTACKING: u32 = 1 << 11;
+}
+
+wire_enum! {
+    /// What who joins says.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum ToHost {
+        /// First of all.
+        0 Hello { version: u32, name: String },
+        /// The files are in place, and the map around that chunk is wanted.
+        1 Enter { wx: i32, wy: i32 },
+        2 Want { wx: i32, wy: i32 },
+        3 Left { wx: i32, wy: i32 },
+        /// The whole character, as a save keeps it.
+        4 Person { data: Bytes },
+        5 Here { here: Here },
+    }
+}
+
+wire_enum! {
+    /// What the host says.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum ToGuest {
+        /// Their place among the players, and the game: its mode, its name
+        /// and which it is of those with the same name; how many bytes of
+        /// [`ToGuest::File`]s come; how many chunks a side the map has.
+        0 Welcome { place: u8, mode: String, world: String, mark: u32, bytes: u32, width: i32 },
+        /// It cannot be: [`why`].
+        1 No { why: u8 },
+        /// A part of the save, packed.
+        2 File { name: String, data: Bytes },
+        3 AllThere {},
+        4 Chunk { wx: i32, wy: i32, data: Bytes },
+        5 Others { list: Vec<(u8, Here)> },
+        6 Person { who: u8, name: String, data: Bytes },
+        7 Gone { who: u8 },
+    }
+}
+
+/// Why somebody cannot come in.
+pub mod why {
+    /// Another version of this program.
+    pub const VERSION: u8 = 1;
+    pub const FULL: u8 = 2;
+    /// The host's game is not ready, or could not be saved.
+    pub const NOT_NOW: u8 = 3;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn here() -> Here {
+        let track = TrackLook {
+            clip: 7,
+            time: 0.5,
+            speed: 1.25,
+            weight: 1.0,
+            depth: 1,
+            priority: -1,
+            looping: true,
+            reverse: false,
+            deferred_bone: Some(1),
+            deferred_axis: 1,
+            deferred_rotation: true,
+            bones: vec![0, 255, 128],
+        };
+        let facing = Facing { angle: 1.0, twist: -0.5, shoulders: -0.25, back: 1.0, aiming: true };
+        let look = Look { facing, tracks: vec![track.clone(), TrackLook { bones: Vec::new(), deferred_bone: None, ..track }] };
+        Here { turn: 9, at: (10.5, 20.25, 1.0), forward: (0.0, 1.0), doing: doing::AIMING, health: 0.5, seat: Some((3, 0)), look }
+    }
+
+    #[test]
+    fn what_is_sent_is_what_arrives() {
+        let m = ToHost::Here { here: here() };
+        let bytes = m.to_bytes();
+        assert!(bytes.len() < 100, "{}", bytes.len());
+        let Some(ToHost::Here { here: got }) = ToHost::from_bytes(&bytes) else { panic!() };
+        let (sent, facing) = (here(), got.look.facing);
+        assert!((facing.angle - 1.0).abs() < 1e-3 && (facing.twist + 0.5).abs() < 1e-3 && (facing.shoulders + 0.25).abs() < 1e-3);
+        assert_eq!((facing.back, facing.aiming), (1.0, true));
+        assert_eq!(got.look.tracks, sent.look.tracks);
+        assert_eq!((got.turn, got.at, got.forward, got.doing, got.health, got.seat), (9, sent.at, sent.forward, 1, 0.5, Some((3, 0))));
+        let data = Bytes::packed(&vec![3; 100_000]);
+        assert!(data.0.len() < 1000);
+        assert_eq!(data.unpacked(MOST).unwrap().len(), 100_000);
+        assert_eq!(data.unpacked(99), None);
+        let m = ToGuest::Person { who: 2, name: "Ñandú".into(), data };
+        assert_eq!(ToGuest::from_bytes(&m.to_bytes()), Some(m));
+    }
+
+    /// Whatever comes, nobody falls.
+    #[test]
+    fn bytes_that_are_no_message_are_none() {
+        let good = ToHost::Here { here: here() }.to_bytes();
+        for n in 0..good.len() {
+            assert_eq!(ToHost::from_bytes(&good[..n]), None, "{n}");
+        }
+        let mut x = 12345u32;
+        for n in 0..5000usize {
+            let bytes: Vec<u8> = (0..n % 60)
+                .map(|_| {
+                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (x >> 24) as u8
+                })
+                .collect();
+            let _ = (ToHost::from_bytes(&bytes), ToGuest::from_bytes(&bytes));
+        }
+        assert_eq!(ToGuest::from_bytes(&[5, 255, 255, 255, 255, 255]), None);
+    }
+}

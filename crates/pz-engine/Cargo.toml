@@ -9,6 +9,8 @@ license.workspace = true
 dlss = ["pz-gpu/dlss"]
 
 [dependencies]
+pz-network.workspace = true
+miniz_oxide.workspace = true
 rustc-hash.workspace = true
 pz-core.workspace = true
 pz-kahlua.workspace = true

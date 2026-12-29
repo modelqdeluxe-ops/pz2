@@ -1,0 +1,339 @@
+//! Who joins: it gets the world from the host and plays in a copy of it.
+
+use std::collections::{HashMap, HashSet};
+use std::net::ToSocketAddrs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use pz_lua_api::LuaManager;
+use pz_network::link::{Seat, SeatEvent, Way};
+
+use super::messages::{why, ToGuest, ToHost, MOST, VERSION};
+use super::wire::{Bytes, Wire};
+use super::{BEAT, PORT};
+use crate::iso_world::IsoWorld;
+
+/// How long the map waits for a chunk that does not come.
+const PATIENCE: Duration = Duration::from_secs(40);
+
+/// How joining goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stage {
+    Connecting,
+    /// The world comes: bytes so far and all of them.
+    Fetching(u32, u32),
+    /// The save is in the disk, under `Saves/<mode>/<name>`.
+    Ready { mode: String, name: String },
+    Playing,
+    /// It is over, and why.
+    Over(String),
+}
+
+pub struct Guest {
+    seat: Seat,
+    name: String,
+    saves: PathBuf,
+    stage: Stage,
+    /// Our place among the players of the game.
+    place: usize,
+    /// Chunks a side of the host's map.
+    width: i32,
+    folder: PathBuf,
+    asked: HashSet<(i32, i32)>,
+    chunks: HashMap<(i32, i32), Vec<u8>>,
+    /// When the last thing we waited for came.
+    fed: Instant,
+    /// What came while the world was loading.
+    later: Vec<ToGuest>,
+    turns: [u32; 4],
+    turn: u32,
+    beat: Instant,
+    looked: Instant,
+    /// How our own character was when it was last sent.
+    own: Option<u64>,
+}
+
+/// A name that is a good folder.
+fn folder_name(world: &str, mark: u32) -> String {
+    let good = |c: char| c.is_alphanumeric() || " -_.".contains(c);
+    let clean: String = world.chars().filter(|c| good(*c)).take(40).collect();
+    format!("{} (de otro) {mark:08x}", clean.trim_matches([' ', '.']))
+}
+
+/// Whether `name` is a file inside the save and nowhere else.
+fn is_inside(name: &str) -> bool {
+    use std::path::Component;
+    let path = Path::new(name);
+    !name.is_empty() && !name.contains([':', '\\']) && path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+impl Guest {
+    /// Starts to join the game at `address`, with a port or without.
+    /// `saves` is the folder `Saves` of this computer.
+    pub fn join(address: &str, password: &str, name: String, saves: PathBuf) -> Result<Self, String> {
+        let address = address.trim();
+        let with_port = if address.contains(':') { address.to_string() } else { format!("{address}:{PORT}") };
+        let host = with_port
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut all| all.find(|a| a.is_ipv4()))
+            .ok_or_else(|| format!("«{address}» no es una dirección que se encuentre."))?;
+        let seat = Seat::take(host, password.as_bytes()).map_err(|e| format!("No se pudo abrir la conexión: {e}"))?;
+        let now = Instant::now();
+        Ok(Self {
+            seat,
+            name,
+            saves,
+            stage: Stage::Connecting,
+            place: 0,
+            width: 0,
+            folder: PathBuf::new(),
+            asked: HashSet::new(),
+            chunks: HashMap::new(),
+            fed: now,
+            later: Vec::new(),
+            turns: [0; 4],
+            turn: 0,
+            beat: now,
+            looked: now,
+            own: None,
+        })
+    }
+
+    pub fn stage(&self) -> &Stage {
+        &self.stage
+    }
+
+    /// How many chunks a side the host has around us.
+    pub fn width(&self) -> i32 {
+        self.width
+    }
+
+    /// Waits until the game is in this computer: its mode and its name.
+    pub fn fetch(&mut self) -> Result<(String, String), String> {
+        loop {
+            self.pump();
+            match &self.stage {
+                Stage::Over(why) => return Err(why.clone()),
+                Stage::Ready { mode, name } => return Ok((mode.clone(), name.clone())),
+                _ if self.fed.elapsed() > PATIENCE => return Err("Quien hospeda no contesta.".into()),
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    }
+
+    fn say(&self, way: Way, what: &ToHost) {
+        self.seat.send(way, what.to_bytes());
+    }
+
+    /// Hears what has come while there is no world yet, or it is loading.
+    pub fn pump(&mut self) {
+        for news in self.seat.news() {
+            match news {
+                SeatEvent::Joined => self.say(Way::Sure, &ToHost::Hello { version: VERSION, name: self.name.clone() }),
+                SeatEvent::Failed(e) => self.stage = Stage::Over(failure(&e)),
+                SeatEvent::Left(said) => {
+                    let how = if said { "Quien hospeda ha cerrado la partida." } else { "Se ha perdido la conexión con quien hospeda." };
+                    self.stage = Stage::Over(how.into());
+                }
+                SeatEvent::Message(data) => match ToGuest::from_bytes(&data) {
+                    Some(m) => self.take(m),
+                    None => eprintln!("Un mensaje de quien hospeda no se entiende ({} bytes)", data.len()),
+                },
+            }
+        }
+    }
+
+    fn take(&mut self, what: ToGuest) {
+        self.fed = Instant::now();
+        match what {
+            ToGuest::Welcome { place, mode, world, mark, bytes, width } => {
+                if !is_inside(&mode) || mode.contains('/') {
+                    self.stage = Stage::Over("La partida no se entiende.".into());
+                    return;
+                }
+                self.place = usize::from(place).clamp(1, 3);
+                self.width = width;
+                self.folder = self.saves.join(&mode).join(folder_name(&world, mark));
+                self.stage = Stage::Fetching(0, bytes);
+            }
+            ToGuest::No { why } => self.stage = Stage::Over(refusal(why).into()),
+            ToGuest::File { name, data } => {
+                let Stage::Fetching(got, _) = &mut self.stage else { return };
+                *got += data.0.len() as u32;
+                if let Err(e) = self.keep(&name, &data) {
+                    self.stage = Stage::Over(format!("No se pudo guardar «{name}»: {e}"));
+                }
+            }
+            ToGuest::AllThere {} => {
+                if matches!(self.stage, Stage::Fetching(..)) {
+                    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+                    let mode = part(self.folder.parent().and_then(Path::file_name));
+                    self.stage = Stage::Ready { mode, name: part(self.folder.file_name()) };
+                }
+            }
+            ToGuest::Chunk { wx, wy, data } => {
+                if self.asked.contains(&(wx, wy)) {
+                    let bytes = data.unpacked(MOST).unwrap_or_default();
+                    self.chunks.insert((wx, wy), bytes);
+                }
+            }
+            other => self.later.push(other),
+        }
+    }
+
+    fn keep(&self, name: &str, data: &Bytes) -> Result<(), String> {
+        if !is_inside(name) {
+            return Err("no es un archivo de la partida".into());
+        }
+        let bytes = data.unpacked(MOST).ok_or("no se entiende")?;
+        let path = self.folder.join(name);
+        let folder = path.parent().ok_or("no tiene carpeta")?;
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())
+    }
+
+    /// The map begins around chunk `(wx, wy)`.
+    pub fn enter(&mut self, wx: i32, wy: i32) {
+        self.fed = Instant::now();
+        self.say(Way::Sure, &ToHost::Enter { wx, wy });
+        self.stage = Stage::Playing;
+    }
+
+    fn over(&self) -> bool {
+        matches!(self.stage, Stage::Over(_))
+    }
+
+    pub(super) fn hear(&mut self, world: &mut IsoWorld, _lua: &mut LuaManager) {
+        self.pump();
+        for what in std::mem::take(&mut self.later) {
+            match what {
+                ToGuest::Person { who, name, data } => {
+                    let Some(bytes) = data.unpacked(MOST) else { continue };
+                    if let Err(e) = world.put_other(self.seat_of(who), &name, &bytes) {
+                        eprintln!("El personaje de {name} no se puede poner: {e}");
+                    }
+                }
+                ToGuest::Others { list } => {
+                    for (who, here) in list {
+                        let Some(turn) = self.turns.get_mut(usize::from(who)) else { continue };
+                        if here.turn > *turn {
+                            *turn = here.turn;
+                            world.other_is(self.seat_of(who), here);
+                        }
+                    }
+                }
+                ToGuest::Gone { who } => {
+                    if let Some(turn) = self.turns.get_mut(usize::from(who)) {
+                        *turn = 0;
+                    }
+                    world.other_leaves(self.seat_of(who));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Where the player `who` of the game is here, where the first is us.
+    fn seat_of(&self, who: u8) -> usize {
+        match usize::from(who) {
+            0 => self.place,
+            w if w == self.place => 0,
+            w => w.min(3),
+        }
+    }
+
+    pub(super) fn tell(&mut self, world: &mut IsoWorld) {
+        if self.over() {
+            return;
+        }
+        if self.own.is_none() || self.looked.elapsed() >= super::people::LOOK_AGAIN {
+            self.looked = Instant::now();
+            if let Some((mark, data)) = world.own_person(self.own) {
+                if let Some(data) = data {
+                    self.say(Way::Long, &ToHost::Person { data: Bytes::packed(&data) });
+                }
+                self.own = Some(mark);
+            }
+        }
+        if self.beat.elapsed() < BEAT {
+            return;
+        }
+        self.beat = Instant::now();
+        self.turn += 1;
+        if let Some(here) = world.own_here(self.turn) {
+            self.say(Way::Now, &ToHost::Here { here });
+        }
+    }
+}
+
+fn failure(e: &pz_network::client::ConnectError) -> String {
+    use pz_network::client::ConnectError as E;
+    match e {
+        E::InvalidPassword => "La contraseña no es esa.".into(),
+        E::Refused(_) => "La partida está llena.".into(),
+        E::NoResponse => "Nadie contesta en esa dirección. ¿Está abierta la partida y el puerto?".into(),
+        other => format!("No se pudo entrar: {other}"),
+    }
+}
+
+fn refusal(why: u8) -> &'static str {
+    match why {
+        why::VERSION => "Quien hospeda tiene otra versión de Cuarentena.",
+        why::FULL => "La partida está llena.",
+        _ => "Ahora no se puede entrar. Prueba otra vez en un momento.",
+    }
+}
+
+/// The map of a game somebody else hosts.
+pub(crate) struct FromTheHost;
+
+impl pz_world::streamer::ChunkSupply for FromTheHost {
+    fn chunk(&mut self, wx: i32, wy: i32) -> Option<Vec<u8>> {
+        super::with_guest(|g| g.chunks.remove(&(wx, wy))).flatten()
+    }
+
+    fn is_here(&mut self, wx: i32, wy: i32) -> bool {
+        super::with_guest(|g| {
+            if g.asked.insert((wx, wy)) {
+                g.say(Way::Sure, &ToHost::Want { wx, wy });
+            }
+            g.chunks.contains_key(&(wx, wy))
+        })
+        .unwrap_or(false)
+    }
+
+    fn forget(&mut self, wx: i32, wy: i32) {
+        super::with_guest(|g| {
+            g.chunks.remove(&(wx, wy));
+            if g.asked.remove(&(wx, wy)) {
+                g.say(Way::Sure, &ToHost::Left { wx, wy });
+            }
+        });
+    }
+
+    fn wait(&mut self) -> bool {
+        std::thread::sleep(Duration::from_millis(3));
+        super::with_guest(|g| {
+            g.pump();
+            !g.over() && g.fed.elapsed() < PATIENCE
+        })
+        .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_files_of_the_save_are_written() {
+        for good in ["map_sand.bin", "radio/data.txt"] {
+            assert!(is_inside(good), "{good}");
+        }
+        for bad in ["", "../map.bin", "/etc/passwd", "a/../../b", "C:\\x", "a\\..\\b", "c:x"] {
+            assert!(!is_inside(bad), "{bad}");
+        }
+        assert_eq!(folder_name("../Mi: mundo.", 7), "Mi mundo (de otro) 00000007");
+    }
+}

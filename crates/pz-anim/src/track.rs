@@ -523,6 +523,16 @@ impl AnimationTrack {
         }
     }
 
+    /// The mask of a track that plays on another computer: of each bone, 255
+    /// for all of it; none for every bone, whole.
+    pub fn set_weights_by_bone(&mut self, weights: &[u8]) {
+        self.bone_weights = (!weights.is_empty()).then(|| weights.iter().map(|w| f32::from(*w) / 255.0).collect());
+    }
+
+    pub fn deferred_axis(&self) -> BoneAxis {
+        self.deferred_bone_axis
+    }
+
     pub fn has_bone_mask(&self) -> bool {
         self.bone_weights.is_some()
     }

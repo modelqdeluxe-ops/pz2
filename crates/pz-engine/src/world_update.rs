@@ -1185,7 +1185,12 @@ impl IsoWorld {
     /// (`IsoWorld.doChunkMapUpdate`), then this frame's share of the
     /// `WorldStreamer` thread.
     pub fn process_chunk_pos(&mut self, lua: &mut LuaManager) {
-        let players = player_positions();
+        let mut players = player_positions();
+        for (to, other) in players.iter_mut().zip(self.others_positions()) {
+            if let Some((x, y)) = other {
+                *to = Some(PlayerPos::moved(x, y, x, y));
+            }
+        }
         let time = self.streamer_time;
         self.with_stream(|s, cell, ctx| {
             let start = std::time::Instant::now();
@@ -1302,7 +1307,10 @@ impl IsoWorld {
             w.keep_apart(sim);
             Ok(())
         })?;
-        self.step("mover a los personajes", |w| w.postupdate_characters(lua, sim))?;
+        self.step("mover a los personajes", |w| {
+            w.move_others(sim.multiplier / 48.0);
+            w.postupdate_characters(lua, sim)
+        })?;
         self.step("mover a los animales", |w| w.postupdate_animals(lua, sim))?;
         // `IsoGameCharacter.postUpdateAnimating` follows movement and
         // action-context updates, before the rest of UpdateStuff.
@@ -1353,9 +1361,10 @@ impl IsoWorld {
     /// What `IsoCell.update` does before its characters: the map around the
     /// living players, the items and the objects.
     fn update_cell_things(&mut self, lua: &mut LuaManager, sim: &FrameSim, alive: &[usize]) {
+        let others = self.others_positions();
         self.with_stream(|s, cell, ctx| {
-            for &n in alive {
-                if n < s.num_players() {
+            for n in 0..s.num_players() {
+                if alive.contains(&n) || others[n].is_some() {
                     s.chunk_map_update(n, cell, ctx);
                 }
             }
@@ -1365,6 +1374,9 @@ impl IsoWorld {
         }
         self.fill_new_chunks_in_time(lua);
         crate::guard::part("las historias", || {
+            if crate::net::is_guest() {
+                return;
+            }
             pz_lua_api::stories::tell(&mut lua.thread, Some(std::time::Duration::from_micros(500)));
             pz_lua_api::rooms_seen::update(&mut lua.thread);
         });
@@ -3525,6 +3537,7 @@ impl IsoWorld {
             }
         }
         self.join_carried(&mut models, dt);
+        self.animate_others(&mut models, dt, days, &mut ids, &mut errors);
         let mut host_error = None;
         // A zombie's attack events reach its target player: the players are
         // lent to the list and each zombie is out of it for its events.
@@ -4344,6 +4357,7 @@ impl IsoWorld {
 
     /// `IsoChunk.removeFromWorld` for a chunk that left the cell.
     fn chunk_removed(&mut self, wx: i32, wy: i32) {
+        self.complete.remove(&(wx, wy));
         // The stream reports this after the chunk has detached. Retire the
         // matching manager references outside the world borrow.
         let retired = with_world(|w| {

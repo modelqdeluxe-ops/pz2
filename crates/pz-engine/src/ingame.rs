@@ -701,6 +701,7 @@ impl GameState for IngameState {
         // TODO(port): `PoolCaps.onLoadingFinished()`,
         // `FBORenderOcclusion.getInstance().init()`,
         // the display focus listeners.
+        crate::net::game_begins();
         // `IngameState.enter` clears fade-before-UI and starts the fade-in
         // whether or not the player is asleep.
         pz_ui::with_ui(|m| {
@@ -712,6 +713,7 @@ impl GameState for IngameState {
     fn exit(&mut self, cx: &mut StateCx<'_>) {
         // TODO(port): the display focus listeners, Steam rich presence,
         // `UIManager.useUiFbo`, the FPS graph, `UIManager.updateBeforeFadeOut`.
+        crate::net::close();
         set_music_state("MainMenu");
         crate::world_pick::uninstall();
         // TODO(port): the `ScreenFader` fade to black, rendering the world
@@ -891,6 +893,9 @@ impl GameState for IngameState {
                     .map(|sc| sc.is_paused())
             })
             .unwrap_or(false);
+        if let Some(w) = cx.world.as_mut() {
+            crate::guard::part("lo que dicen los otros", || w.net_before(cx.lua));
+        }
         if !self.paused && !speed_paused {
             if let Some(w) = cx.world.as_mut() {
                 // `chunkMap[n].ProcessChunkPos(player)`
@@ -929,6 +934,9 @@ impl GameState for IngameState {
             });
             self.number_ticks += 1;
             pz_lua_api::bind_misc::set_ingame_tick(self.number_ticks);
+        }
+        if let Some(w) = cx.world.as_mut() {
+            crate::guard::part("lo que hay que decir a los otros", || w.net_after());
         }
         // `GameWindow.save` that Lua (`save`) or `SleepingEvent.wakeUp`
         // asked for during this update.

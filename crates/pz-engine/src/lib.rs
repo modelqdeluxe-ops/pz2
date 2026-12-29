@@ -23,6 +23,7 @@ pub mod guard;
 pub mod ingame;
 pub mod iso_world;
 pub mod main_screen;
+pub mod net;
 mod reticle;
 pub mod save_thumbnail;
 mod screenshot;

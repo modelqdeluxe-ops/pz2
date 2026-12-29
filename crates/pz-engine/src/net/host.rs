@@ -1,0 +1,259 @@
+//! Who hosts: it lets the others in, gives them the world and tells each
+//! what the rest do.
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use pz_lua_api::LuaManager;
+use pz_network::host::{HostEvent, PeerId};
+use pz_network::link::{Table, Way};
+
+use super::messages::{why, Here, ToGuest, ToHost, MOST, VERSION};
+use super::wire::{Bytes, Wire};
+use super::{BEAT, ROOM};
+use crate::iso_world::IsoWorld;
+
+/// The files of a save that are not for the others: each has their own, or
+/// the host alone needs them.
+const NOT_THEIRS: [&str; 7] = ["players.db", "vehicles.db", "thumb.png", "map_visited.bin", "WorldDictionaryReadable.lua", "reanimated.bin", "statistics.bin"];
+/// Nor these folders: the map goes chunk by chunk and the zombies are run
+/// here.
+const NOT_THEIR_FOLDERS: [&str; 4] = ["map", "zpop", "apop", "chunkdata"];
+
+/// Chunks sent in a frame at most, and bytes on their way before more go.
+const CHUNKS: usize = 4;
+const ON_THE_WAY: usize = 256 << 10;
+
+struct Visitor {
+    peer: PeerId,
+    name: String,
+    /// Their place among the players, 1 to 3, once they have said hello.
+    place: Option<usize>,
+    /// The chunks they asked for and have not been sent.
+    wanted: VecDeque<(i32, i32)>,
+    has: rustc_hash::FxHashSet<(i32, i32)>,
+    /// Their character, as it last came; the others get it too.
+    person: Option<Bytes>,
+    turn: u32,
+}
+
+pub struct Host {
+    table: Table,
+    name: String,
+    visitors: Vec<Visitor>,
+    turn: u32,
+    beat: Instant,
+    /// The host's own character, as it was last sent.
+    own: Option<(u64, Bytes)>,
+    looked: Instant,
+}
+
+impl Host {
+    pub fn open(port: u16, password: &str, name: String) -> std::io::Result<Self> {
+        let table = Table::open(port, password.as_bytes(), ROOM)?;
+        let now = Instant::now();
+        Ok(Self { table, name, visitors: Vec::new(), turn: 0, beat: now, own: None, looked: now })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.table.port()
+    }
+
+    pub fn has_company(&self) -> bool {
+        self.visitors.iter().any(|v| v.place.is_some())
+    }
+
+    fn say(&self, to: PeerId, way: Way, what: &ToGuest) {
+        self.table.send(to, way, what.to_bytes());
+    }
+
+    /// To all who are in the game but `except`.
+    fn say_all(&self, except: Option<PeerId>, way: Way, what: &ToGuest) {
+        let bytes = what.to_bytes();
+        for v in self.visitors.iter().filter(|v| v.person.is_some() && Some(v.peer) != except) {
+            self.table.send(v.peer, way, bytes.clone());
+        }
+    }
+
+    pub(super) fn hear(&mut self, world: &mut IsoWorld, lua: &mut LuaManager) {
+        for news in self.table.news() {
+            match news {
+                HostEvent::Joined(peer, _) => self.visitors.push(Visitor {
+                    peer,
+                    name: String::new(),
+                    place: None,
+                    wanted: VecDeque::new(),
+                    has: Default::default(),
+                    person: None,
+                    turn: 0,
+                }),
+                HostEvent::Left(peer, _) => self.goes(peer, world),
+                HostEvent::Message(peer, data) => match ToHost::from_bytes(&data) {
+                    Some(m) => self.answer(peer, m, world, lua),
+                    None => eprintln!("Un mensaje de {peer} no se entiende ({} bytes)", data.len()),
+                },
+            }
+        }
+    }
+
+    fn goes(&mut self, peer: PeerId, world: &mut IsoWorld) {
+        let Some(i) = self.visitors.iter().position(|v| v.peer == peer) else { return };
+        let v = self.visitors.remove(i);
+        let Some(place) = v.place else { return };
+        println!("{} ha salido de la partida", v.name);
+        world.other_leaves(place);
+        self.say_all(None, Way::Sure, &ToGuest::Gone { who: place as u8 });
+    }
+
+    fn answer(&mut self, peer: PeerId, what: ToHost, world: &mut IsoWorld, lua: &mut LuaManager) {
+        let Some(i) = self.visitors.iter().position(|v| v.peer == peer) else { return };
+        match what {
+            ToHost::Hello { version, name } => {
+                if self.visitors[i].place.is_some() {
+                    return;
+                }
+                if let Err(why) = self.welcome(i, version, name, world, lua) {
+                    self.say(peer, Way::Sure, &ToGuest::No { why });
+                    self.visitors[i].place = None;
+                }
+            }
+            ToHost::Enter { wx, wy } => {
+                if let Some(place) = self.visitors[i].place {
+                    world.other_enters(place, (wx, wy));
+                }
+            }
+            ToHost::Want { wx, wy } => {
+                let v = &mut self.visitors[i];
+                if v.place.is_some() && !v.wanted.contains(&(wx, wy)) {
+                    v.wanted.push_back((wx, wy));
+                }
+            }
+            ToHost::Left { wx, wy } => {
+                let v = &mut self.visitors[i];
+                v.has.remove(&(wx, wy));
+                v.wanted.retain(|c| *c != (wx, wy));
+            }
+            ToHost::Person { data } => self.person(i, data, world),
+            ToHost::Here { here } => {
+                let v = &mut self.visitors[i];
+                if let (Some(place), true) = (v.place, here.turn > v.turn) {
+                    v.turn = here.turn;
+                    world.other_is(place, here);
+                }
+            }
+        }
+    }
+
+    /// Lets visitor `i` in: their place and the save as it is now.
+    fn welcome(&mut self, i: usize, version: u32, name: String, world: &mut IsoWorld, lua: &mut LuaManager) -> Result<(), u8> {
+        if version != VERSION {
+            return Err(why::VERSION);
+        }
+        let place = (1..=ROOM).find(|p| !self.visitors.iter().any(|v| v.place == Some(*p))).ok_or(why::FULL)?;
+        let files = world.files_for_a_visitor(lua, &NOT_THEIRS, &NOT_THEIR_FOLDERS).map_err(|e| {
+            eprintln!("No se pudo guardar la partida para {name}: {e}");
+            why::NOT_NOW
+        })?;
+        let v = &mut self.visitors[i];
+        println!("{name} entra en la partida");
+        (v.name, v.place) = (name, Some(place));
+        let peer = v.peer;
+        let files: Vec<(String, Bytes)> = files.into_iter().map(|(n, b)| (n, Bytes::packed(&b))).collect();
+        let bytes = files.iter().map(|f| f.1 .0.len() as u32).sum();
+        let (mode, game, mark) = world.which_game();
+        let width = world.streamer.as_ref().map_or(0, |s| s.width);
+        self.say(peer, Way::Sure, &ToGuest::Welcome { place: place as u8, mode, world: game, mark, bytes, width });
+        for (name, data) in files {
+            self.say(peer, Way::Long, &ToGuest::File { name, data });
+        }
+        self.say(peer, Way::Long, &ToGuest::AllThere {});
+        Ok(())
+    }
+
+    /// Visitor `i`'s character, new or as it is now.
+    fn person(&mut self, i: usize, data: Bytes, world: &mut IsoWorld) {
+        let v = &mut self.visitors[i];
+        let Some(place) = v.place else { return };
+        let Some(bytes) = data.unpacked(MOST) else { return };
+        if let Err(e) = world.put_other(place, &v.name, &bytes) {
+            eprintln!("El personaje de {} no se puede poner: {e}", v.name);
+            return;
+        }
+        let new = v.person.replace(data.clone()).is_none();
+        let (peer, name) = (v.peer, v.name.clone());
+        self.say_all(Some(peer), Way::Long, &ToGuest::Person { who: place as u8, name, data });
+        if new {
+            // And those who were here.
+            if let Some((_, own)) = &self.own {
+                self.say(peer, Way::Long, &ToGuest::Person { who: 0, name: self.name.clone(), data: own.clone() });
+            }
+            for o in self.visitors.iter().filter(|o| o.peer != peer) {
+                if let (Some(place), Some(data)) = (o.place, &o.person) {
+                    self.say(peer, Way::Long, &ToGuest::Person { who: place as u8, name: o.name.clone(), data: data.clone() });
+                }
+            }
+        }
+    }
+
+    pub(super) fn tell(&mut self, world: &mut IsoWorld) {
+        if !self.has_company() {
+            return;
+        }
+        self.send_chunks(world);
+        // The host's own character when something about it has changed.
+        if self.own.is_none() || self.looked.elapsed() >= super::people::LOOK_AGAIN {
+            self.looked = Instant::now();
+            let last = self.own.as_ref().map(|o| o.0);
+            if let Some((mark, data)) = world.own_person(last) {
+                if let Some(data) = data.map(|b| Bytes::packed(&b)) {
+                    self.say_all(None, Way::Long, &ToGuest::Person { who: 0, name: self.name.clone(), data: data.clone() });
+                    self.own = Some((mark, data));
+                }
+            }
+        }
+        if self.beat.elapsed() < BEAT {
+            return;
+        }
+        self.beat = Instant::now();
+        self.turn += 1;
+        let mut all: Vec<(u8, Here)> = Vec::new();
+        all.extend(world.own_here(self.turn).map(|h| (0, h)));
+        for v in self.visitors.iter().filter(|v| v.person.is_some()) {
+            let Some(place) = v.place else { continue };
+            all.extend(world.last_here(place).map(|h| (place as u8, Here { turn: self.turn, ..h })));
+        }
+        for v in self.visitors.iter().filter(|v| v.person.is_some()) {
+            let others = all.iter().filter(|(who, _)| Some(usize::from(*who)) != v.place);
+            for one in others {
+                self.say(v.peer, Way::Now, &ToGuest::Others { list: vec![one.clone()] });
+            }
+        }
+    }
+
+    /// The chunks that are ready of those they asked for.
+    fn send_chunks(&mut self, world: &mut IsoWorld) {
+        let mut left = CHUNKS;
+        for i in 0..self.visitors.len() {
+            let peer = self.visitors[i].peer;
+            if self.table.waiting(peer) > ON_THE_WAY {
+                continue;
+            }
+            while left > 0 {
+                let v = &mut self.visitors[i];
+                let Some(at) = v.wanted.iter().position(|c| world.chunk_is_ready(*c)) else { break };
+                let Some((wx, wy)) = v.wanted.remove(at) else { break };
+                left -= 1;
+                match world.chunk_for_a_visitor((wx, wy)) {
+                    Ok(bytes) => {
+                        v.has.insert((wx, wy));
+                        self.say(peer, Way::Long, &ToGuest::Chunk { wx, wy, data: Bytes::packed(&bytes) });
+                    }
+                    Err(e) => {
+                        eprintln!("El trozo {wx},{wy} no se puede mandar: {e}");
+                        self.say(peer, Way::Long, &ToGuest::Chunk { wx, wy, data: Bytes::default() });
+                    }
+                }
+            }
+        }
+    }
+}

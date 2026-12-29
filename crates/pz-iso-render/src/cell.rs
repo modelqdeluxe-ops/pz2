@@ -339,8 +339,14 @@ impl ChunkRenderer<'_> {
         found.squares.sort_by_key(|(s, _)| (s.y, s.x));
         let mut trees = self.trees.borrow_mut();
         let (vw, vh) = (self.view_size.0 as f32 * self.cam.zoom, self.view_size.1 as f32 * self.cam.zoom);
+        let mut begun = None;
         for (sq, of) in &found.squares {
-            begin_translucent(&mut ctx);
+            // What only draws has left the state as it was.
+            let same = begun.is_some_and(|at: usize| ctx.out[at..].iter().all(|c| matches!(c, DrawCmd::Sprite(_) | DrawCmd::WorldSprite(..) | DrawCmd::BlendFuncSeparate(..))));
+            if !same {
+                begin_translucent(&mut ctx);
+            }
+            begun = Some(ctx.out.len());
             for layer in [Layer::Translucent, Layer::TranslucentSE] {
                 for &(i, _) in found.objects[of.clone()].iter().filter(|(_, l)| *l == layer) {
                     let obj = &sq.objects[i];

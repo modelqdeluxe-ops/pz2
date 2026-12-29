@@ -35,6 +35,10 @@ pub use vision::PlayerRenderInputs;
 /// the player loop uses).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerControl {
+    /// Plays on another computer: here it only shows what its copy says.
+    pub elsewhere: bool,
+    /// What they are called there.
+    pub name_elsewhere: String,
     /// ParameterCharacterMovementSpeed from the most recent footstep.
     pub sound_movement_speed: u8,
     /// ParameterEquippedBaggageContainer, refreshed during the local player update.
@@ -206,6 +210,8 @@ pub struct PlayerControl {
 impl Default for PlayerControl {
     fn default() -> Self {
         PlayerControl {
+            elsewhere: false,
+            name_elsewhere: String::new(),
             sound_movement_speed: 3,
             sound_baggage_container: 0,
             step_rest: 0.0,

@@ -15,6 +15,9 @@
 //! With `--headless-frames N` (and optionally `--png`) the frames run
 //! without a window.
 //!
+//! `--host PORT` opens the game to others, who enter with
+//! `--join ADDRESS[:PORT]`; both take `--password P` and `--name N`.
+//!
 //! `--frame-gen N` shows N images for each frame of the world drawn (the
 //! ones between are generated), `--world-scale PERCENT` draws the world
 //! small and enlarges it, `--dlss QUALITY` does so with NVIDIA's DLSS where
@@ -82,6 +85,8 @@ fn main() {
     let mut spawn = None;
     let mut seed = String::new();
     let mut display = pz_engine::game_window::Display::default();
+    let (mut host, mut join) = (None, None);
+    let (mut password, mut name) = (String::new(), "Superviviente".to_string());
     while let Some(a) = args.next() {
         match a.as_str() {
             "--new-game" => new_game = Some(option_value(&mut args, &a)),
@@ -157,10 +162,18 @@ fn main() {
                 };
             }
             "--fullscreen" => display.fullscreen = true,
+            "--host" => {
+                let port = option_value(&mut args, &a);
+                host = Some(port.parse::<u16>().unwrap_or_else(|_| usage_error("--host takes a port")));
+            }
+            "--join" => join = Some(option_value(&mut args, &a)),
+            "--password" => password = args.next().unwrap_or_default(),
+            "--name" => name = option_value(&mut args, &a),
             "--help" | "-h" => {
                 println!(
                     "pz-client [--game-dir DIR] [--cache-dir DIR] [--headless-frames N] [--png OUT] \
                      [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss off|native|quality|balanced|performance|ultra] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps N] [--view all|cone] \
+                     [--host PORT | --join ADDRESS[:PORT]] [--password P] [--name N] \
                      [--new-game NAME [--game-mode MODE] [--map MAP] [--spawn X,Y,Z] [--seed S] | --load-game MODE/NAME]"
                 );
                 return;
@@ -185,7 +198,35 @@ fn main() {
     });
     let _ = std::fs::create_dir_all(&cache_dir);
     use pz_engine::game_window::{DevGame, Launch, Start};
+    use pz_engine::net::{self, guest::Guest, Plan};
+    if host.is_some() && join.is_some() {
+        usage_error("--host and --join exclude each other");
+    }
+    // Without a window there is no menu to join from.
+    let mut joined = None;
+    match (host, join) {
+        (Some(port), _) => net::set_plan(Some(Plan::Host { port, password, name })),
+        (None, Some(address)) if headless_frames.is_some() => {
+            let game = Guest::join(&address, &password, name, cache_dir.join("Saves")).and_then(|mut guest| {
+                let game = guest.fetch()?;
+                net::set_guest(guest);
+                Ok(game)
+            });
+            joined = Some(game.unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1)
+            }));
+        }
+        (None, Some(address)) => net::set_plan(Some(Plan::Join { address, password, name })),
+        (None, None) => {}
+    }
     let start = match (new_game, load_game) {
+        _ if joined.is_some() => {
+            let (game_mode, world) = joined.unwrap_or_default();
+            let known = cache_dir.join("Saves").join(&game_mode).join(&world).join("players.db").is_file();
+            let new_game = (!known).then_some(pz_engine::iso_world::NewGameSetup { spawn, seed });
+            Start::Game(DevGame { game_mode, world, new_game, map })
+        }
         (Some(_), Some(_)) => {
             eprintln!("--new-game and --load-game exclude each other");
             std::process::exit(2);

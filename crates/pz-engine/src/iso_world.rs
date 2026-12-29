@@ -211,6 +211,10 @@ pub struct IsoWorld {
     pub(crate) files: Option<std::sync::Arc<pz_jobs::files::Files>>,
     /// The chunks whose furniture waits for its loot.
     pub(crate) unfilled: std::collections::VecDeque<crate::world_activation::Unfilled>,
+    /// Those that are as they will be, loot and all.
+    pub(crate) complete: rustc_hash::FxHashSet<(i32, i32)>,
+    /// Who plays on other computers.
+    pub(crate) others: crate::net::people::Others,
     /// When the world's other files were last saved with the chunks.
     pub(crate) hot_saved: HotSaved,
     /// A failed native activation stops subsequent handoffs and retains the
@@ -438,6 +442,8 @@ impl IsoWorld {
             streamer_time: crate::world_update::STREAMER_TIME_PER_FRAME,
             files: None,
             unfilled: Default::default(),
+            complete: Default::default(),
+            others: Default::default(),
             hot_saved: HotSaved::default(),
             failed_chunk_activation: None,
             meta_world: MetaWorld::default(),
@@ -1003,7 +1009,9 @@ impl IsoWorld {
         // `IsoRegions.init()`.
         let chunk_grid_width = {
             let c = core_rc.borrow();
-            calc_chunk_width(c.get_screen_width(), c.get_screen_height())
+            let own = calc_chunk_width(c.get_screen_width(), c.get_screen_height());
+            // No more than what the host has around us.
+            crate::net::with_guest(|g| g.width()).map_or(own, |hosts| own.min(hosts))
         };
         self.regions = Some(Rc::new(RefCell::new(IsoRegions::init_world(
             &self.save_dir,
@@ -1224,6 +1232,10 @@ impl IsoWorld {
             .set_deferred_world_activation(true);
         if let (Some(streamer), Some(files)) = (&mut self.streamer, &self.files) {
             streamer.write_with(files.clone());
+        }
+        crate::net::with_guest(|g| g.enter(self.world_x, self.world_y));
+        if let (Some(streamer), true) = (&mut self.streamer, crate::net::is_guest()) {
+            streamer.supply_from(Box::new(crate::net::guest::FromTheHost));
         }
         // The dedicated tests load everything where it is asked for.
         if let (Some(streamer), true) = (&mut self.streamer, self.streamer_time.is_some()) {
@@ -1734,6 +1746,10 @@ end
         last_stand: bool,
         no_save: bool,
     ) {
+        if crate::net::is_guest() {
+            // The zombies are the host's.
+            return;
+        }
         let s = sb.borrow();
         let mut gs = pz_world_popman::world::save_game_state(&self.save_dir);
         gs.game_mode = game_mode.to_string();
@@ -2070,7 +2086,7 @@ end
     /// character with a `new SurvivorDesc()` and `initWornItems("Human")`.
     /// TODO(port): the rest of the constructor (sprite parts, the state
     /// machine and action context, the speak colour's draws).
-    fn new_iso_player(
+    pub(crate) fn new_iso_player(
         &mut self,
         sm: &pz_scripts::ScriptManager,
         chars: &mut pz_characters::Characters,

@@ -101,7 +101,7 @@ impl IsoWorld {
         if self.unfilled.is_empty() {
             return;
         }
-        let players: Vec<(i32, i32)> = crate::world_update::local_players()
+        let players: Vec<(i32, i32)> = crate::net::people::everyone()
             .into_iter()
             .flatten()
             .map(|p| {
@@ -140,6 +140,11 @@ impl IsoWorld {
             let Some(z) = levels.map(|(min, max)| (min + next.done / (w * w), max)).filter(|(z, max)| z <= max).map(|l| l.0) else {
                 self.unfilled.pop_front();
                 if levels.is_some() {
+                    self.complete.insert((wx, wy));
+                    if crate::net::is_guest() {
+                        // It came with everything in it.
+                        continue;
+                    }
                     let rules = pz_lua_api::loot_respawn::LootRespawn::current();
                     pz_lua_api::loot_respawn::check_chunk(&mut lua.thread, (wx, wy), &rules);
                     pz_lua_api::new_chunk::arrives(&mut lua.thread, (wx, wy), new);
