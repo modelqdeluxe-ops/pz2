@@ -749,8 +749,8 @@ De cero a dentro de una partida nueva, aquí, con 4 hilos de un Xeon a 2,1 GHz y
 
 | | Antes | Primera vez | Con la carga rápida hecha |
 |---|---|---|---|
-| Sin mods | 9,1 s | 6,0 s | 4,2 s |
-| Con los 63 mods | 34,4 s | 10,4 s | 6,9 s |
+| Sin mods | 9,1 s | 6,4 s | 3,7 s |
+| Con los 63 mods | 34,4 s | 9,2 s | 6,8 s |
 
 Preparar la carga rápida con los 63 mods tarda 10 s. Imitando un Windows con antivirus, donde abrir cada archivo cuesta 4 ms
 y cada pregunta 0,1: 7,1 s sin mods (antes, de 16 a 19) y 12,0 s con los 63; con los 63 y sin carga rápida, 45 s. Jugando, los
@@ -771,6 +771,19 @@ Cómo se consigue:
 
 Para medirlo: `PZ_HEADLESS_TRACE=1` pone los pasos, y `PZ_HEADLESS_EVENTS=15` dice qué función de Lua, del juego o de un mod,
 tarda más de esos milisegundos en un aviso.
+
+### Jugar con muchos mods
+
+- **Una lista del juego no se copia para mirar un dato** (`JavaList::with_peek` en `pz-lua-api/src/bind_java_util.rs`): los
+  objetos de un inventario, los zombis (`zombies_at_hand::whole_list`), la ropa de un zombi y lo que se ve en un cuerpo.
+- **Un zombi se encuentra por su número** (`zombies_at_hand::by_id`) sin recorrer la horda, y lo puesto, dentro de la mochila
+  (`CharacterItems::item`), sin recorrerla.
+- **Los modelos de un coche se leen en otros hilos** (`MediaVehicleModels::ready`): se ve cuando están, como en el original, y
+  el juego no se para. Antes cada coche nuevo eran 0,2 s de tirón. Al abrir un mundo sí se les espera.
+- **Lo que un mod cambia en el aspecto de alguien se ve** (`zombie_clothes::changed`): la nieve, las heridas, el vello. Antes
+  cambiaba una copia.
+
+Lo que cuestan los 63 juntos está en [CONTINUAR-V22.md](CONTINUAR-V22.md).
 
 ## El launcher
 

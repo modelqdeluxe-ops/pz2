@@ -16,8 +16,8 @@ Todo está escrito y en la rama `rendimiento`. Falta publicarlo.
 
 ## 2. La carga
 
-De cero a dentro de una partida nueva, aquí (4 hilos de un Xeon a 2,1 GHz): 4,2 s sin mods y 6,9 s con los 63, con la carga
-rápida hecha; 6,0 y 10,4 s sin ella. Imitando un Windows con antivirus: 7,1 y 12,0 s con ella.
+De cero a dentro de una partida nueva, aquí (4 hilos de un Xeon a 2,1 GHz): 3,7 s sin mods y 6,8 s con los 63, con la carga
+rápida hecha; 6,4 y 9,2 s sin ella. Imitando un Windows con antivirus: 7,1 y 12,0 s con ella.
 Cómo se hace, en [CUARENTENA.md](CUARENTENA.md), «La carga».
 Los 3 minutos que tardaba en el PC del dueño **no se han podido reproducir**: hace falta su `registros\ultimo.log`.
 
@@ -34,7 +34,21 @@ Los 3 minutos que tardaba en el PC del dueño **no se han podido reproducir**: h
   coche suyo, los usa, pulsa sus teclas y guarda. El registro tiene que decir `loading <id>`: si no, el mod no se cargó y la
   prueba no vale.
 
-RESULTADO_MODS
+**Resultado:** uno por uno, 62 de los 63 pasan sin un error. El otro, «Hardwood's Swat Pack», avisa de que llama a
+`Hardwood_OnCreateMaglight`, una función que su autor no incluyó: lo demás de ese mod va. Los 63 a la vez pasan la prueba
+entera sin fallos: sus 3.404 objetos creados, puestos y mirados, sus 58 coches montados y abiertos, sus teclas, y guardar. Lo
+que queda en el registro (`Missing ThumpSound`, `ContextMenu_InsertBulletsInMagazine`) lo dicen los datos del juego o del mod.
+
+**Lo que cuestan**, los 63 juntos, en milisegundos de juego por fotograma y con 4 hilos de un Xeon a 2,1 GHz:
+
+| | Sin mods | Con los 63 | Con los 63, antes de arreglarlo |
+|---|---|---|---|
+| 300 objetos encima | 2,5 | 10 | 340 |
+| 4.750 zombis | 7 | 17,5 | 65 |
+
+Un mod mira la mochila o la horda enteras en cada fotograma: en el original esas listas son del propio objeto y no cuestan, y
+aquí se copiaban. Ahora `JavaList::with_peek` contesta sin copiarlas. **Si un mod nuevo va lento, se busca ahí primero:** una
+lista «viva» (`JavaList::live`) sin `with_peek` que se pide mucho.
 
 ## 4. La horda, 19 contra 21
 
