@@ -886,6 +886,15 @@ impl LuaObject for BodyModel {
 /// `hasActiveModel` and `getModelInstance`: whoever is somewhere in the
 /// world has a body to show there.
 fn body_model(b: &ClassBuilder) {
+    // Zombies and animals fade where nobody looks.
+    for name in ["getAlpha", "getTargetAlpha"] {
+        b.method(name, |c| {
+            let player = if c.nargs() > 1 { int_arg(c, 1).max(0) as usize } else { 0 };
+            let chr = chr_of(c)?;
+            let o = chr.borrow();
+            Ok(c.push(if o.is_player() { 1.0 } else { f64::from(o.turn.alpha.get(player).copied().unwrap_or(0.0)) }))
+        });
+    }
     b.method("hasActiveModel", |c| {
         let v = chr_of(c)?.borrow().path.current_square.is_some();
         Ok(c.push(v))

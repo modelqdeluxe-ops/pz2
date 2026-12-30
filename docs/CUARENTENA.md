@@ -322,6 +322,9 @@ El menú original crea sus opciones como siempre y aquí solo se colocan: las qu
 enseñan las que no hacen nada en este motor. Si algo falla, queda el menú original y el registro dice por qué.
 `PZ_HEADLESS_MENU=<archivo>` lo lee de fuera, para probar cambios sin compilar.
 
+Lo que se nota el perfil «PC modesto», con 5.000 zombis y 4 hilos: el procesador pasa de 7,5 a 6,3 ms por fotograma frente a
+«Equilibrado». Lo que ahorra la tarjeta gráfica no se ha podido medir aquí.
+
 ## Generación de fotogramas
 
 `--frame-gen N` (1 a 4) enseña N imágenes por cada una dibujada; `auto`, dos si la tarjeta es dedicada y ninguna de más si
@@ -661,6 +664,23 @@ lo que trae el último mod ocupa el sitio de lo que traen el juego y los anterio
 `actiongroups`: el original tampoco lo hace, lee los de una sola carpeta. De cada mod se leen además sus opciones de partida
 (`sandbox-options.txt`, en `pz-sandbox/src/custom.rs`) y sus etiquetas, rasgos, profesiones y partes del cuerpo
 (`registries.lua`, en `pz-lua-api/src/mod_registries.rs`).
+
+- **Los coches del Workshop** traen su propio programa de dibujo para la tarjeta. No se usa: `VehicleShader::of_mod`
+  (`pz-render/src/model.rs`) mira qué hace y elige uno de los nuestros, que pone óxido, golpes, sangre, faros y reflejos.
+  Cada pieza se mueve con los huesos de su malla, y un movimiento solo toca los huesos que dice el guion del modelo: sin
+  eso las puertas salían abiertas y los cristales fuera del coche.
+- **Un modelo con sus movimientos dentro** (`animationsMesh` con `keepMeshAnimations`, los perros y gatos) usa esos y no los
+  de la carpeta de animaciones (`MeshAnims`, en `pz-engine/src/ui_models.rs`).
+- **La nieve sobre la ropa y los coches** («Immersive Snow») también trae programas suyos, y también la ponen los nuestros
+  (`snow`, en el mismo archivo).
+- **Los activados antes de la primera partida se conservan.** El original vacía `mods/default.txt` la primera vez que se abre
+  en una carpeta de partidas nueva, y lo apunta en `mods/reset-mods-42_00.txt`. El launcher deja ya puesto ese archivo.
+- **Lo que un mod hace mal no estropea la partida:** un objeto sin dibujo cae al suelo con un interrogante, y con más de 127
+  prendas puestas la partida se guarda igual (el original perdía el guardado). Si llama a algo del original que aquí no está,
+  el registro lo dice una vez, con su nombre: `Lua ha llamado a …, que aun no esta hecho`.
+
+**Lo que cuelga del cuerpo** (el rifle a la espalda, el martillo al cinturón, las alforjas de un animal) se dibuja en el
+sitio que dice el modelo de ese cuerpo, también en el retrato y en los cadáveres.
 
 **Compilación.** El motor se compila para `x86-64-v2` (SSE4.2 y POPCNT), que Windows 11 ya exige y el i5-3470 tiene.
 

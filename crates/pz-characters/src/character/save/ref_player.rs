@@ -406,11 +406,11 @@ impl<I: ItemIdentity + 'static> GameCharacter<I> {
     }
     pub(super) fn save_worn_refs(&self, w: &mut Writer) -> CharacterPersistenceResult<()> {
         let worn = self.items.worn_items.as_ref().ok_or_else(crate::npe)?;
-        if worn.size() > 127 {
-            return Err(ScriptError::new("java.lang.RuntimeException: too many worn items").into());
-        }
-        w.i8(worn.size() as i8);
-        for entry in worn.items() {
+        // The file has room for 127: the original does not save the game with
+        // more, which some mods make possible. Here the rest stays in the bag.
+        let count = worn.size().min(127);
+        w.i8(count as i8);
+        for entry in &worn.items()[..count] {
             let location = entry.location.as_ref().ok_or_else(crate::npe)?;
             w.string(&location.location.id());
             w.i16(self.persistence_saved_index(Some(entry.item), true)?);
