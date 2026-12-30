@@ -290,7 +290,8 @@ mod tests {
         let (good, bad) = (dir.join("good.lua"), dir.join("bad.lua"));
         std::fs::write(&good, "return 1 + 2").unwrap();
         std::fs::write(&bad, "return (").unwrap();
-        let of = |f: &Path| compiled(&f.to_string_lossy()).unwrap().map(|(p, _)| format!("{p:?}")).map_err(|e| e.to_string());
+        // With `/`, as the game always asks.
+        let of = |f: &Path| compiled(&f.to_string_lossy().replace('\\', "/")).unwrap().map(|(p, _)| format!("{p:?}")).map_err(|e| e.to_string());
         let alone = (of(&good), of(&bad));
         begin([good.clone(), bad.clone()]);
         assert_eq!((of(&good), of(&bad)), alone);
