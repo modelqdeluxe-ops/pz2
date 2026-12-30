@@ -16,8 +16,8 @@ Todo está escrito y en la rama `rendimiento`. Falta publicarlo.
 
 ## 2. La carga
 
-De cero a dentro de una partida nueva, aquí (4 hilos de un Xeon a 2,1 GHz): 3,8 s sin mods y 6,6 s con los 63, con la carga
-rápida hecha; 5,7 y 9,9 s sin ella. RESULTADO_LENTA
+De cero a dentro de una partida nueva, aquí (4 hilos de un Xeon a 2,1 GHz): 4,2 s sin mods y 6,9 s con los 63, con la carga
+rápida hecha; 6,0 y 10,4 s sin ella. Imitando un Windows con antivirus: 7,1 y 12,0 s con ella.
 Cómo se hace, en [CUARENTENA.md](CUARENTENA.md), «La carga».
 Los 3 minutos que tardaba en el PC del dueño **no se han podido reproducir**: hace falta su `registros\ultimo.log`.
 

@@ -168,3 +168,28 @@ fn the_list_of_a_real_copy() {
     }
     println!("{} files, {} paths, {:x}, {took:?}", all.len(), paths.len(), h.finish());
 }
+
+/// The listing says what the disk does, however the folder is written: with
+/// a bar at the end nothing was found, and the game was left without texts.
+#[test]
+fn a_listing_answers_like_the_disk() {
+    let dir = std::env::temp_dir().join(format!("pz-fs-listing-{}", std::process::id()));
+    let en = dir.join("media/lua/shared/Translate/EN");
+    std::fs::create_dir_all(en.join("more")).unwrap();
+    std::fs::write(en.join("UI.json"), "{}").unwrap();
+    let mut list = super::Listing::default();
+    super::search_folders(&dir.join("media"), &mut list);
+    let sorted = |mut found: Vec<(PathBuf, bool)>| {
+        found.sort();
+        found
+    };
+    let there = sorted(super::entries(&en));
+    assert_eq!(there, [(en.join("UI.json"), false), (en.join("more"), true)]);
+    let written = en.to_string_lossy().into_owned();
+    for folder in [written.clone(), format!("{written}/"), written.replace("/lua/", "//lua/")] {
+        assert_eq!(sorted(list.entries(Path::new(&folder))), there, "{folder}");
+    }
+    assert!(list.entries(&en.join("less")).is_empty());
+    assert!(list.is_file(&en.join("UI.json")) && !list.is_file(&en.join("more")) && !list.is_file(&en.join("IGUI.json")));
+    let _ = std::fs::remove_dir_all(dir);
+}

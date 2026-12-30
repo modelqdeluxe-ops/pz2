@@ -749,10 +749,13 @@ De cero a dentro de una partida nueva, aquí, con 4 hilos de un Xeon a 2,1 GHz y
 
 | | Antes | Primera vez | Con la carga rápida hecha |
 |---|---|---|---|
-| Sin mods | 9,1 s | 5,7 s | 3,8 s |
-| Con los 63 mods | 34,4 s | 9,9 s | 6,6 s |
+| Sin mods | 9,1 s | 6,0 s | 4,2 s |
+| Con los 63 mods | 34,4 s | 10,4 s | 6,9 s |
 
-Preparar la carga rápida con los 63 mods tarda 10 s. Cómo se consigue:
+Preparar la carga rápida con los 63 mods tarda 10 s. Imitando un Windows con antivirus, donde abrir cada archivo cuesta 4 ms
+y cada pregunta 0,1: 7,1 s sin mods (antes, de 16 a 19) y 12,0 s con los 63; con los 63 y sin carga rápida, 45 s. Jugando, los
+63 a la vez añaden unos 2 ms de procesador por fotograma, y lo que cueste dibujar las ventanas que tengan abiertas.
+Cómo se consigue:
 
 - **Lo que se saca de cada archivo se guarda** de una vez para otra en `arranque/juntos.*`, al lado de las partidas
   (`pz-jobs/src/kept.rs`: `made`/`keep_made`, con el tamaño y la fecha del original): el Lua ya compilado

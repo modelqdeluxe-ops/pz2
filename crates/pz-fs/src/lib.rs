@@ -809,30 +809,50 @@ struct Listing {
     media: OnceLock<Files>,
     /// What [`GameFs::new`] makes of it.
     known: OnceLock<Vec<(String, String)>>,
-    /// Each folder as it is written; and what each has, by [`path_key`].
+    /// Each folder as it is written.
     dirs: Vec<String>,
-    tree: OnceLock<HashMap<String, Vec<(PathBuf, bool)>>>,
+    tree: OnceLock<Tree>,
 }
 
-/// A path as [`Listing::tree`] compares it.
+/// What each folder has, and every file, by [`path_key`].
+#[derive(Default)]
+struct Tree {
+    folders: HashMap<String, Vec<(PathBuf, bool)>>,
+    files: HashSet<String>,
+}
+
+/// A path as [`Tree`] compares it: as the system does, whether or not it
+/// ends in a bar.
 fn path_key(path: &Path) -> String {
+    let path: PathBuf = path.components().collect();
     let path = path.to_string_lossy();
     if cfg!(windows) { java::lower(&path).replace('\\', "/") } else { path.into_owned() }
 }
 
 impl Listing {
-    fn tree(&self) -> &HashMap<String, Vec<(PathBuf, bool)>> {
+    fn tree(&self) -> &Tree {
         self.tree.get_or_init(|| {
-            let mut tree: HashMap<String, Vec<(PathBuf, bool)>> = self.dirs.iter().map(|d| (path_key(Path::new(d)), Vec::new())).collect();
+            let mut tree = Tree { folders: self.dirs.iter().map(|d| (path_key(Path::new(d)), Vec::new())).collect(), files: HashSet::new() };
             let files = self.files.iter().filter(|(_, folder)| !folder).map(|(file, _)| (file, false));
             for (path, folder) in files.chain(self.dirs.iter().map(|d| (d, true))) {
                 let path = PathBuf::from(path);
-                if let Some(of) = path.parent().and_then(|parent| tree.get_mut(&path_key(parent))) {
+                if !folder {
+                    tree.files.insert(path_key(&path));
+                }
+                if let Some(of) = path.parent().and_then(|parent| tree.folders.get_mut(&path_key(parent))) {
                     of.push((path, folder));
                 }
             }
             tree
         })
+    }
+
+    fn entries(&self, folder: &Path) -> Vec<(PathBuf, bool)> {
+        self.tree().folders.get(&path_key(folder)).cloned().unwrap_or_default()
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        self.tree().files.contains(&path_key(path))
     }
 }
 
@@ -850,7 +870,7 @@ fn listing_with(path: &Path) -> Option<Arc<Listing>> {
 /// game's `media` and of the mods it is known without asking the disk.
 pub fn entries(folder: &Path) -> Vec<(PathBuf, bool)> {
     if let Some(list) = listing_with(folder) {
-        return list.tree().get(&path_key(folder)).cloned().unwrap_or_default();
+        return list.entries(folder);
     }
     let is_folder = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| if t.is_symlink() { e.path().is_dir() } else { t.is_dir() });
     std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| (e.path(), is_folder(&e))).collect()
@@ -858,9 +878,7 @@ pub fn entries(folder: &Path) -> Vec<(PathBuf, bool)> {
 
 /// Whether there is a file at `path`, asking the disk as [`entries`] does.
 pub fn is_file(path: &Path) -> bool {
-    let (Some(list), Some(folder)) = (listing_with(path), path.parent()) else { return path.is_file() };
-    let key = path_key(path);
-    list.tree().get(&path_key(folder)).is_some_and(|of| of.iter().any(|(file, folder)| !folder && path_key(file) == key))
+    listing_with(path).map_or_else(|| path.is_file(), |list| list.is_file(path))
 }
 
 /// Files by their path in lower case, from the folder that has the `media`.
