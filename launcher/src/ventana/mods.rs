@@ -62,8 +62,13 @@ impl Mods {
         &self.activos.mods
     }
 
+    /// Los que hay, por artículo del Workshop.
+    pub fn instalados(&self) -> &BTreeMap<u64, Vec<Mod>> {
+        &self.hay
+    }
+
     /// Cómo se llama un mod, para el jugador.
-    fn nombre<'a>(&'a self, id: &'a str) -> &'a str {
+    pub fn nombre<'a>(&'a self, id: &'a str) -> &'a str {
         self.hay.values().flatten().find(|m| m.id == id && !m.nombre.is_empty()).map_or(id, |m| &m.nombre)
     }
 

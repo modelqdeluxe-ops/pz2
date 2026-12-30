@@ -60,6 +60,7 @@ pub const RENDER_CONTAINER_HIGHLIGHT: bool = true;
 pub(super) fn register(b: &ClassBuilder) {
     // setOutlineHighlight(boolean) / (int playerIndex, boolean).
     b.method("setOutlineHighlight", |c| {
+        crate::events::frame_by_frame();
         if c.nargs() >= 3 {
             let player = shift_index(c, 1);
             let on = bool_arg(c, 2);

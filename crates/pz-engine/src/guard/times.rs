@@ -14,8 +14,103 @@ struct Spent {
 
 /// A frame that takes this long is seen: the log says what it was.
 const LONG: f64 = 200.0;
+
+/// [`LONG`], or what `PZ_HEADLESS_LONG` says.
+fn long() -> f64 {
+    static ASKED: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var("PZ_HEADLESS_LONG").ok().and_then(|v| v.parse().ok()).unwrap_or(LONG))
+}
 /// How many of them are told.
 const TOLD: u32 = 200;
+/// The pace is told every this many seconds.
+const EACH: f64 = 30.0;
+/// A frame jerks when it takes this many times what the last ones did, and
+/// at least [`FELT`] ms more.
+const JERK: f64 = 1.8;
+const FELT: f64 = 3.0;
+
+/// How even the frames have been since it was last told.
+#[derive(Default)]
+struct Pace {
+    /// Seconds since [`start`] when it was last told.
+    told: f64,
+    /// When the last frame ended, likewise.
+    ended: f64,
+    /// What each frame took, in ms, and what of it the processor did.
+    frames: Vec<f32>,
+    busy: Vec<f32>,
+    /// What a frame takes these days, and each part of it.
+    usual: f64,
+    parts: Vec<(&'static str, f64)>,
+    /// How many frames jerked and what each part took over its usual.
+    jerks: u32,
+    blame: Vec<(&'static str, f64)>,
+}
+
+impl Pace {
+    /// A frame that ended at `at`, whose parts took `now`: the rest of it
+    /// went by waiting for the graphics card or for the screen.
+    fn frame(&mut self, at: f64, now: &mut Vec<(&'static str, f64)>) {
+        let busy: f64 = now.iter().map(|p| p.1).sum();
+        let total = busy.max((at - self.ended) * 1000.0);
+        self.ended = at;
+        now.push(("esperar a la grafica o a la pantalla", total - busy));
+        self.frames.push(total as f32);
+        self.busy.push(busy as f32);
+        let jerks = self.usual > 0.0 && total > self.usual * JERK && total > self.usual + FELT;
+        self.jerks += u32::from(jerks);
+        for (name, ms) in now.iter() {
+            let usual = match self.parts.iter_mut().find(|p| p.0 == *name) {
+                Some(p) => &mut p.1,
+                None => {
+                    self.parts.push((name, 0.0));
+                    &mut self.parts.last_mut().unwrap().1
+                }
+            };
+            if jerks && ms - *usual > 0.5 {
+                match self.blame.iter_mut().find(|p| p.0 == *name) {
+                    Some(p) => p.1 += ms - *usual,
+                    None => self.blame.push((name, ms - *usual)),
+                }
+            }
+            // A jerk is not what a frame usually takes.
+            *usual += (ms - *usual) * if jerks { 0.01 } else { 0.05 };
+        }
+        self.usual += (total - self.usual) * if jerks { 0.01 } else { 0.05 };
+    }
+
+    /// Half of the frames took less than the first number, all but one of a
+    /// hundred less than the second, and the longest the third.
+    fn spread(all: &mut Vec<f32>) -> Option<[f32; 3]> {
+        all.sort_by(f32::total_cmp);
+        let n = all.len();
+        let told = (n > 0).then(|| [all[n / 2], all[(n * 99 / 100).min(n - 1)], all[n - 1]]);
+        all.clear();
+        told
+    }
+
+    /// The line for the log, and starts again.
+    fn tell(&mut self, at: f64) -> Option<String> {
+        let count = self.frames.len();
+        let [half, most, longest] = Self::spread(&mut self.frames)?;
+        let [busy, busiest, _] = Self::spread(&mut self.busy)?;
+        self.blame.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let whole: f64 = self.blame.iter().map(|b| b.1).sum::<f64>().max(1e-9);
+        let list: Vec<String> = self.blame.iter().take(5).map(|(name, ms)| format!("{name} {:.0} %", ms * 100.0 / whole)).collect();
+        let line = format!(
+            "ritmo: {count} fotogramas en {:.0} s, {half:.1} ms cada uno, uno de cada cien {most:.1}, el peor {longest:.0}; el procesador {busy:.1} y {busiest:.1}; {} tirones{}{}",
+            at - self.told,
+            self.jerks,
+            if list.is_empty() { "" } else { ": " },
+            list.join(", "),
+        );
+        self.told = at;
+        self.jerks = 0;
+        self.blame.clear();
+        Some(line)
+    }
+}
+
 /// Frames that show as a jerk at 30 and at 20 pictures a second.
 const JERKS: [f64; 2] = [33.4, 50.0];
 
@@ -28,12 +123,14 @@ thread_local! {
     static JERKY: Cell<([u32; 2], f64)> = const { Cell::new(([0; 2], 0.0)) };
     static BEGUN: Cell<Option<Instant>> = const { Cell::new(None) };
     static SPENT: RefCell<(u32, Vec<Spent>)> = const { RefCell::new((0, Vec::new())) };
+    static PACE: RefCell<Pace> = RefCell::default();
     /// How many of each thing there were, over all the frames.
     static COUNTED: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Starts counting, from nothing.
 pub fn start() {
+    pz_kahlua::profile::begin();
     ON.set(true);
     INSIDE.set(0.0);
     LONG_ONES.set(0);
@@ -41,6 +138,12 @@ pub fn start() {
     BEGUN.set(Some(Instant::now()));
     SPENT.with(|s| *s.borrow_mut() = (0, Vec::new()));
     COUNTED.with(|c| c.borrow_mut().clear());
+    PACE.with(|p| *p.borrow_mut() = Pace::default());
+}
+
+/// Whether anybody counts.
+pub fn counting() -> bool {
+    ON.get()
 }
 
 /// This frame had `n` of the things called `name`.
@@ -67,13 +170,21 @@ pub fn end_of_frame() {
         let (mut jerky, worst) = JERKY.get();
         jerky.iter_mut().zip(JERKS).for_each(|(n, at)| *n += u32::from(total > at));
         JERKY.set((jerky, worst.max(total)));
+        let mut now: Vec<(&'static str, f64)> = parts.iter().map(|p| (p.name, p.now)).collect();
+        let at = BEGUN.get().map_or(0.0, |b| b.elapsed().as_secs_f64());
+        if let Some(pace) = PACE.with(|p| {
+            let p = &mut *p.borrow_mut();
+            p.frame(at, &mut now);
+            (at - p.told >= EACH).then(|| p.tell(at)).flatten()
+        }) {
+            println!("{pace}");
+        }
         let mut line = None;
-        if total >= LONG && LONG_ONES.get() < TOLD {
+        if total >= long() && LONG_ONES.get() < TOLD {
             LONG_ONES.set(LONG_ONES.get() + 1);
-            let mut dear: Vec<(&str, f64)> = parts.iter().filter(|p| p.now >= 10.0).map(|p| (p.name, p.now)).collect();
+            let mut dear: Vec<(&str, f64)> = parts.iter().filter(|p| p.now >= (long() / 20.0).min(10.0)).map(|p| (p.name, p.now)).collect();
             dear.sort_by(|a, b| b.1.total_cmp(&a.1));
             let list: Vec<String> = dear.iter().map(|(name, ms)| format!("{name} {ms:.0}")).collect();
-            let at = BEGUN.get().map_or(0.0, |b| b.elapsed().as_secs_f64());
             line = Some(format!("a frame took {total:.0} ms, {at:.1} s into the game: {}", list.join(", ")));
         }
         parts.iter_mut().for_each(|p| p.now = 0.0);
@@ -149,6 +260,20 @@ pub fn summary() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pace_blames_what_makes_the_jerks() {
+        let mut p = Pace::default();
+        let mut at = 0.0;
+        for n in 0..1000 {
+            let map = if n % 100 == 99 { 12.0 } else { 0.1 };
+            at += (6.0 + map) / 1000.0;
+            p.frame(at, &mut vec![("el mapa", map), ("los menus", 2.0)]);
+        }
+        let told = p.tell(at).unwrap();
+        assert!(told.starts_with("ritmo: 1000 fotogramas en 6 s, 6.1 ms cada uno, uno de cada cien 18.0, el peor 18; el procesador 2.1 y 14.0; 10 tirones: el mapa 100 %"), "{told}");
+        assert_eq!(p.tell(at), None);
+    }
 
     #[test]
     fn a_part_does_not_count_what_is_inside_it() {

@@ -299,18 +299,30 @@ fn what_it_is(b: &ClassBuilder, p: &ClassBuilder) {
 // ---- where it is --------------------------------------------------------------
 
 fn place(b: &ClassBuilder) {
-    set!(b, "setX", float_arg, |o, v| o.set_x(v));
-    set!(b, "setY", float_arg, |o, v| o.set_y(v));
+    set!(b, "setX", float_arg, |o, v| {
+        crate::events::frame_by_frame();
+        o.set_x(v)
+    });
+    set!(b, "setY", float_arg, |o, v| {
+        crate::events::frame_by_frame();
+        o.set_y(v)
+    });
     set!(b, "setZ", float_arg, |o, v| o.set_z(v));
     get!(b, "getLastX", |o| o.vars.last_x);
     get!(b, "getLastY", |o| o.vars.last_y);
     get!(b, "getLastZ", |o| o.vars.last_z);
-    set!(b, "setLastX", float_arg, |o, v| o.vars.last_x = v);
+    set!(b, "setLastX", float_arg, |o, v| {
+        crate::events::frame_by_frame();
+        o.vars.last_x = v
+    });
     set!(b, "setLastY", float_arg, |o, v| o.vars.last_y = v);
     set!(b, "setLastZ", float_arg, |o, v| o.vars.last_z = v);
     get!(b, "getNextX", |o| o.vars.next_x);
     get!(b, "getNextY", |o| o.vars.next_y);
-    set!(b, "setNextX", float_arg, |o, v| o.vars.next_x = v);
+    set!(b, "setNextX", float_arg, |o, v| {
+        crate::events::frame_by_frame();
+        o.vars.next_x = v
+    });
     set!(b, "setNextY", float_arg, |o, v| o.vars.next_y = v);
     get!(b, "getXi", |o| o.vars.x.floor() as i32);
     get!(b, "getYi", |o| o.vars.y.floor() as i32);
@@ -473,6 +485,7 @@ fn facing(b: &ClassBuilder, p: &ClassBuilder) {
     get!(b, "getForwardDirectionY", |o| o.vars.forward_y);
     for name in ["setForwardDirection", "setTargetAndCurrentDirection"] {
         b.method(name, |c| {
+            crate::events::frame_by_frame();
             let (x, y) = vector_arg(c, 1)?;
             chr_of(c)?.borrow_mut().set_forward_direction(x, y);
             Ok(0)
@@ -1175,10 +1188,18 @@ fn plain_fields(b: &ClassBuilder) {
     field!(b, "getLevelUpMultiplier", "setLevelUpMultiplier", float_arg, level_up_multiplier);
     field!(b, "getCorpseSicknessRate", "setCorpseSicknessRate", float_arg, corpse_sickness_rate);
     field!(b, "getPatience", "setPatience", int_arg, patience);
-    field!(b, "getSlowFactor", "setSlowFactor", float_arg, player.slow_factor);
+    get!(b, "getSlowFactor", |o| o.player.slow_factor);
+    set!(b, "setSlowFactor", float_arg, |o, v| {
+        crate::events::frame_by_frame();
+        o.player.slow_factor = v
+    });
     field!(b, "getSlowTimer", "setSlowTimer", float_arg, player.slow_timer);
     field!(b, "getSpeedMod", "setSpeedMod", float_arg, vars.speed_mod);
-    field!(b, "getMoveDelta", "setMoveDelta", float_arg, vars.move_delta);
+    get!(b, "getMoveDelta", |o| o.vars.move_delta);
+    set!(b, "setMoveDelta", float_arg, |o, v| {
+        crate::events::frame_by_frame();
+        o.vars.move_delta = v
+    });
     field!(b, "getMomentumScalar", "setMomentumScalar", float_arg, vars.momentum_scalar);
     field!(b, "getBeenSprintingFor", "setBeenSprintingFor", float_arg, vars.been_sprinting_for);
     field!(b, "getMeleeDelay", "setMeleeDelay", float_arg, vars.melee_delay);

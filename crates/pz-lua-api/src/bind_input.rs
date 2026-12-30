@@ -257,6 +257,7 @@ fn mouse_is_button_down(b: i32) -> bool {
 }
 
 fn mouse_was_button_down(b: i32) -> bool {
+    crate::events::frame_by_frame();
     MS.with(|m| {
         let m = m.borrow();
         m.down.as_ref().and_then(|_| usize::try_from(b).ok().and_then(|i| m.prev.get(i).copied())).unwrap_or(false)
@@ -264,10 +265,12 @@ fn mouse_was_button_down(b: i32) -> bool {
 }
 
 fn mouse_is_button_pressed(b: i32) -> bool {
+    crate::events::frame_by_frame();
     MS.with(|m| m.borrow().down.is_some()) && mouse_is_button_down(b) && !mouse_was_button_down(b)
 }
 
 fn mouse_is_button_released(b: i32) -> bool {
+    crate::events::frame_by_frame();
     MS.with(|m| m.borrow().down.is_some()) && !mouse_is_button_down(b) && mouse_was_button_down(b)
 }
 
@@ -662,10 +665,12 @@ fn register_game_keyboard(t: &mut Thread) {
     });
     b.static_fn("wasKeyDown", |c| {
         let k = key_arg(c, 0);
+        crate::events::frame_by_frame();
         Ok(c.push(was_down_any(k)))
     });
     b.static_fn("isKeyPressed", |c| {
         let k = key_arg(c, 0);
+        crate::events::frame_by_frame();
         Ok(c.push(pressed_any(k)))
     });
     b.static_fn("isKeyDownRaw", |c| {
@@ -738,7 +743,10 @@ fn register_mouse(t: &mut Thread, consts: &[(String, i32)]) {
         let z = shared_core().borrow().get_zoom(0);
         Ok(c.push(f64::from((MS.with(|m| m.borrow().y) as f32 * z) as i32)))
     });
-    b.static_fn("getWheelState", |c| Ok(c.push(f64::from(MS.with(|m| m.borrow().wheel_delta)))));
+    b.static_fn("getWheelState", |c| {
+        crate::events::frame_by_frame();
+        Ok(c.push(f64::from(MS.with(|m| m.borrow().wheel_delta))))
+    });
     b.static_fn("getButtonCount", |c| Ok(c.push(MOUSE_BUTTONS as f64)));
     b.static_fn("isButtonKey", |c| Ok(c.push(int_arg(c, 0) >= BTN_OFFSET)));
     b.static_fn("isButtonDown", |c| Ok(c.push(mouse_is_button_down(int_arg(c, 0)))));
@@ -807,10 +815,12 @@ fn register_globals(t: &mut Thread) {
     });
     global(t, "wasKeyDown", |c| {
         let k = key_arg(c, 0);
+        crate::events::frame_by_frame();
         Ok(c.push(was_down_any(k)))
     });
     global(t, "isKeyPressed", |c| {
         let k = key_arg(c, 0);
+        crate::events::frame_by_frame();
         Ok(c.push(pressed_any(k)))
     });
     global(t, "isShiftKeyDown", |c| Ok(c.push(is_key_down(42) || is_key_down(54))));

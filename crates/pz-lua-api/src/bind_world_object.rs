@@ -394,6 +394,15 @@ pub(crate) fn register_classes(thread: &mut Thread) {
             });
         Ok(c.push(xyz.map_or(Value::Nil, |(x, y, z)| crate::bind_world::square_value(x, y, z))))
     });
+    // getChunk(): that of its square.
+    object.method("getChunk", |c| {
+        let object = receiver_object(c)?;
+        let at = object.try_borrow().map_err(|_| borrowed("IsoObject body"))?.square_slot().map(|sq| {
+            let sq = sq.borrow();
+            (sq.x.div_euclid(8), sq.y.div_euclid(8))
+        });
+        Ok(c.push(at.map_or(Value::Nil, |(x, y)| crate::bind_world::chunk_value(x, y))))
+    });
     register_door(thread);
     // getModData(): table, made on first use.
     object.method("getModData", |c| {
@@ -708,6 +717,19 @@ pub(crate) fn adopt_square(this: &Value, object: &IsoObjectRef, square: &Value) 
     Ok(())
 }
 
+/// [`adopt_square`] of an object that Lua may not have seen yet: a wall or
+/// a floor, that holds nothing, needs no value for it.
+pub(crate) fn adopt(object: &IsoObjectRef, (x, y, z): (i32, i32, i32)) -> LuaResult<()> {
+    {
+        let body = object.try_borrow().map_err(|_| borrowed("IsoObject body"))?;
+        let holds = body.runtime_containers.is_some() || body.container.is_some() || !body.secondary_containers.is_empty();
+        if !holds && !matches!(body.kind, ObjectKind::Mannequin(_)) {
+            return Ok(());
+        }
+    }
+    adopt_square(&object_value(object)?, object, &crate::bind_world::square_value(x, y, z))
+}
+
 /// `isPropaneBBQ()`: an IsoBarbecue whose sprite has `propaneTank`.
 fn is_propane_bbq(object: &IsoObjectRef) -> LuaResult<bool> {
     let body = object.try_borrow().map_err(|_| borrowed("IsoObject body"))?;
@@ -772,15 +794,15 @@ fn register_special_tooltip(object: &crate::expose::ClassBuilder) {
 
 pub fn object_value(object: &IsoObjectRef) -> LuaResult<Value> {
     let class = class_of(object)?;
-    let userdata = USERDATA
-        .try_with(|cache| -> LuaResult<Rc<LuaWorldObject>> {
+    let (userdata, known) = USERDATA
+        .try_with(|cache| -> LuaResult<(Rc<LuaWorldObject>, bool)> {
             let mut cache = cache
                 .try_borrow_mut()
                 .map_err(|_| borrowed("world userdata cache"))?;
             let key = Rc::as_ptr(object) as usize;
             if let Some(value) = cache.get(key).and_then(|v| v.0.upgrade()) {
                 if Rc::ptr_eq(&value.object, object) {
-                    return Ok(value);
+                    return Ok((value, true));
                 }
             }
             let value = Rc::new(LuaWorldObject {
@@ -789,9 +811,14 @@ pub fn object_value(object: &IsoObjectRef) -> LuaResult<Value> {
                 read_from: Cell::new(None),
             });
             cache.insert(key, WorldUserdata(Rc::downgrade(&value)));
-            Ok(value)
+            Ok((value, false))
         })
         .map_err(|_| unsupported("world userdata cache unavailable"))??;
+    // A mod that goes over a whole house asks for the same things again and
+    // again: what was looked at a moment ago is not looked at again.
+    if known && crate::component_gc::object_walked(object) {
+        return Ok(Value::Object(userdata));
+    }
     // Register typed userdata before erasure; cache hits retry registration.
     crate::component_gc::register_world_userdata(&userdata)
         .map_err(|error| unsupported(error.to_string()))?;

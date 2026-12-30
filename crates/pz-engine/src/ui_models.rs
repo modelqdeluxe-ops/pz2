@@ -23,7 +23,7 @@ use pz_character_model::data::{
     ClothingItem, HumanModel, Population, ResolvedItemVisual,
 };
 use pz_character_model::items::{AttachedModel, EquippedModels, HeldItem};
-use pz_character_model::model_tree::{human_body_script, CharacterModelInput, ModelSlot, TextureSource};
+use pz_character_model::model_tree::{human_body_script, CharacterModelInput, ModelInstance, ModelSlot, TextureSource};
 use pz_character_model::render::{LoadedMesh, ModelResources};
 use pz_character_model::resources::{MediaModelResources, MeshRead, MeshToRead, TextureLoader};
 use pz_character_model::texture_creator::{create_textures, SmartTextureJob, TextureCreatorInput};
@@ -48,6 +48,96 @@ const DT100: f32 = 100.0 / 60.0;
 struct Files {
     tm: Rc<RefCell<TextureManager>>,
     cache: RefCell<HashMap<PathBuf, Option<Texture>>>,
+    /// The ones on their way, read on threads of their own.
+    coming: RefCell<Option<Pictures>>,
+}
+
+/// The pixels of a file, `None` for one that is not there or is no picture.
+fn read_picture(path: &Path) -> Option<ImageData> {
+    let file = pz_jobs::kept::read(path).ok()?;
+    ImageData::from_png(std::io::Cursor::new(file), false).ok()
+}
+
+/// The threads that read pictures: unpacking those of the things of a street
+/// one after the other stopped the game for half a second.
+struct Pictures {
+    ask: std::sync::mpsc::Sender<PathBuf>,
+    done: std::sync::mpsc::Receiver<(PathBuf, Option<ImageData>)>,
+    asked: std::collections::HashSet<PathBuf>,
+}
+
+impl Pictures {
+    const THREADS: usize = 2;
+
+    fn new() -> Option<Self> {
+        let (ask, asked) = std::sync::mpsc::channel::<PathBuf>();
+        let (tell, done) = std::sync::mpsc::channel();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(asked));
+        for _ in 0..Self::THREADS {
+            let (asked, tell) = (asked.clone(), tell.clone());
+            std::thread::Builder::new()
+                .name("texturas".into())
+                .spawn(move || loop {
+                    let next = asked.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let Ok(path) = next else { break };
+                    let read = std::panic::catch_unwind(|| read_picture(&path)).ok().flatten();
+                    if tell.send((path, read)).is_err() {
+                        break;
+                    }
+                })
+                .ok()?;
+        }
+        Some(Pictures { ask, done, asked: Default::default() })
+    }
+}
+
+impl Files {
+    /// How many pictures at most become textures in one frame: each has to
+    /// go to the card as well.
+    const EACH_FRAME: usize = 4;
+
+    fn keep(&self, path: PathBuf, read: Option<ImageData>) -> Option<Texture> {
+        let t = read.map(|img| {
+            let (w, h) = (img.width, img.height);
+            self.tm.borrow_mut().texture_from_pixels(&path.to_string_lossy(), w, h, img.data.pixels, 0)
+        });
+        self.cache.borrow_mut().insert(path, t.clone());
+        t
+    }
+
+    /// Whether a file can be had without waiting. If not, it is on its way.
+    fn is_here(&self, path: &Path) -> bool {
+        if self.cache.borrow().contains_key(path) {
+            return true;
+        }
+        let mut coming = self.coming.borrow_mut();
+        if coming.is_none() {
+            *coming = Pictures::new();
+        }
+        // Without the threads it is read when it is asked for.
+        let Some(c) = coming.as_mut() else { return true };
+        if c.asked.contains(path) {
+            return false;
+        }
+        c.asked.insert(path.to_path_buf());
+        c.ask.send(path.to_path_buf()).is_err()
+    }
+
+    /// Once a frame: those that have been read.
+    fn take_in(&self) {
+        for _ in 0..Self::EACH_FRAME {
+            let read = match self.coming.borrow_mut().as_mut() {
+                Some(c) => c.done.try_recv().ok().inspect(|(path, _)| {
+                    c.asked.remove(path);
+                }),
+                None => None,
+            };
+            let Some((path, read)) = read else { break };
+            if !self.cache.borrow().contains_key(&path) {
+                self.keep(path, read);
+            }
+        }
+    }
 }
 
 impl TextureLoader for Files {
@@ -55,20 +145,7 @@ impl TextureLoader for Files {
         if let Some(t) = self.cache.borrow().get(path) {
             return t.clone();
         }
-        let t = pz_jobs::kept::read(path)
-            .ok()
-            .and_then(|f| ImageData::from_png(std::io::Cursor::new(f), false).ok())
-            .map(|img| {
-                let (w, h) = (img.width, img.height);
-                let name = path.to_string_lossy();
-                self.tm
-                    .borrow_mut()
-                    .texture_from_pixels(&name, w, h, img.data.pixels, 0)
-            });
-        self.cache
-            .borrow_mut()
-            .insert(path.to_path_buf(), t.clone());
-        t
+        self.keep(path.to_path_buf(), read_picture(path))
     }
     fn smart(&self, _job: usize) -> Option<Texture> {
         None
@@ -130,6 +207,10 @@ fn look_of(m: &AnimatedModel) -> Option<String> {
         look += &format!(" {at:?}={}", item.borrow().id);
     }
     Some(look)
+}
+
+fn rig_name(mesh: &str, set: &str) -> PathBuf {
+    format!("{}|{}", mesh.to_lowercase(), set.to_lowercase()).into()
 }
 
 /// Every clip the animator can start from this set, including blend-field
@@ -280,6 +361,10 @@ impl ModelResources for AssetResources {
         if let Some(t) = self.spelled_textures.borrow().get(name) {
             return t.clone();
         }
+        if self.patient.get() && !self.is_texture_here(name) {
+            self.left.set(true);
+            return None;
+        }
         let t = MediaModelResources::new(&self.media, &self.files).texture(&TextureSource::File(name.to_string()));
         self.spelled_textures.borrow_mut().insert(name.to_string(), t.clone());
         t
@@ -294,6 +379,28 @@ impl AssetResources {
         }
         let file = MediaModelResources::new(&self.media, &self.files).mesh_to_read(name, is_static);
         self.keep(key, file.and_then(MeshToRead::read))
+    }
+
+    /// Whether a texture file can be had without waiting. If not, it is on
+    /// its way.
+    fn is_texture_here(&self, name: &str) -> bool {
+        self.spelled_textures.borrow().contains_key(name)
+            || MediaModelResources::new(&self.media, &self.files).texture_file(name).is_none_or(|path| self.files.is_here(&path))
+    }
+
+    /// Whether a piece of a model can be drawn without waiting for the disk.
+    /// If not, what it needs is on its way.
+    pub(crate) fn is_piece_here(&self, piece: &ModelInstance) -> bool {
+        let texture = match &piece.tex {
+            TextureSource::File(name) => self.is_texture_here(name),
+            _ => true,
+        };
+        self.is_here(&piece.mesh_name, piece.is_static) && texture
+    }
+
+    /// Once a frame: what the threads have read.
+    pub(crate) fn take_in(&self) {
+        self.files.take_in();
     }
 
     /// Whether a mesh can be had without waiting. If not, it is on its way.
@@ -326,7 +433,7 @@ impl AssetResources {
         c.ask.send((key, file)).is_err()
     }
 
-    /// Runs `look` leaving for later the meshes that are not here: `None`
+    /// Runs `look` leaving for later the meshes and textures that are not here: `None`
     /// when there was one.
     pub(crate) fn if_all_here<R>(&self, look: impl FnOnce() -> R) -> Option<R> {
         self.patient.set(true);
@@ -429,7 +536,65 @@ fn sets_dir(game_dir: &Path) -> PathBuf {
     game_dir.join("media").join("AnimSets")
 }
 
+/// A skeleton with its movements, read before anybody asks: those of an
+/// animal took a twentieth of a second when the first one came.
+struct RigParts {
+    body: SkinningData,
+    files: Vec<(PathBuf, pz_model::import::Format)>,
+    clips: Vec<(PathBuf, Vec<pz_anim::clip::AnimClip>)>,
+}
+
+static RIGS: pz_jobs::ahead::Ahead<Option<RigParts>> = pz_jobs::ahead::Ahead::new();
+
+/// The mesh with the bones, and none of the clips inside it that `anims` does
+/// not want.
+fn bones_of(media: &MediaIndex, mesh: &str, anims: Option<&MeshAnims>) -> Option<SkinningData> {
+    let (path, ty) = resolve_model_file(media, mesh, AssetKind::Mesh)?;
+    let scene = load_mesh(&pz_jobs::kept::read(&path).ok()?, ty.import_format()?, &MeshParams::default()).ok()?;
+    let mut body = scene.skeleton?;
+    if anims.is_some_and(|anims| !anims.own) {
+        body.animation_clips.clear();
+    }
+    Some(body)
+}
+
+/// The files with the clips that `set` names, as `find` finds them.
+fn files_of(set: &AnimationSet, find: impl Fn(&str) -> Option<(PathBuf, ModelFileType)>) -> Vec<(PathBuf, pz_model::import::Format)> {
+    let found = animation_clip_names(set).into_iter().filter_map(find);
+    found.filter_map(|(path, ty)| Some((path, ty.import_format()?))).collect()
+}
+
+fn clip_files(media: &MediaIndex, anims: Option<&MeshAnims>, set: &AnimationSet) -> Vec<(PathBuf, pz_model::import::Format)> {
+    files_of(set, |name| match anims {
+        Some(anims) => anims.dirs.iter().find_map(|d| resolve_clip(media, d, name)),
+        None => resolve_clip(media, &set.name, name).or_else(|| resolve_model_file(media, name, AssetKind::Animation)),
+    })
+}
+
 impl Assets {
+    /// Other threads begin to read what [`Self::skeleton_for_mesh`] is going
+    /// to be asked for.
+    pub(crate) fn begin_rigs(&self, wanted: Vec<(String, Option<MeshAnims>, String)>, fs: &Rc<RefCell<GameFs>>) {
+        let roots: Vec<_> = std::iter::once(self.game_dir.clone()).chain(fs.borrow_mut().mod_roots()).collect();
+        let media = std::sync::Arc::new(std::sync::Mutex::new((*self.media).clone()));
+        for (mesh, anims, set) in wanted {
+            let dir = sets_dir(&self.game_dir).join(&set);
+            if !self.sets.contains_key(&set.to_lowercase()) {
+                AnimationSet::begin(&set, &dir, roots.clone());
+            }
+            let (media, roots) = (media.clone(), roots.clone());
+            RIGS.begin(rig_name(&mesh, &set), move || {
+                pz_anim::xml::set_roots(roots);
+                let set = AnimationSet::read(&set, &dir);
+                let index = || media.lock().unwrap_or_else(|e| e.into_inner());
+                let body = bones_of(&index(), &mesh, anims.as_ref())?;
+                let files = clip_files(&index(), anims.as_ref(), &set);
+                let clips = pz_anim::library::read(&body, &files);
+                Some(RigParts { body, files, clips })
+            });
+        }
+    }
+
     pub(crate) fn load(
         game_dir: &Path,
         fs: &Rc<RefCell<GameFs>>,
@@ -442,6 +607,7 @@ impl Assets {
         let files = Files {
             tm: tm.clone(),
             cache: RefCell::default(),
+            coming: RefCell::default(),
         };
         let mut pop = Population::default();
         pop.init(&mut fs.borrow_mut());
@@ -532,9 +698,8 @@ impl Assets {
             // Falling dead is the zombies' animation.
             &["Bob", "Kate", "Zombie"][..]
         };
-        let rig = self.rig(scene.skeleton?, set, |media, name| {
-            folders.iter().find_map(|f| resolve_clip(media, f, name))
-        });
+        let files = files_of(set, |name| folders.iter().find_map(|f| resolve_clip(&self.media, f, name)));
+        let rig = self.rig(scene.skeleton?, set, files);
         self.skeletons.insert(key, rig.clone());
         Some(rig)
     }
@@ -544,13 +709,8 @@ impl Assets {
         &mut self,
         body: SkinningData,
         set: &AnimationSet,
-        find: impl Fn(&MediaIndex, &str) -> Option<(PathBuf, ModelFileType)>,
+        files: Vec<(PathBuf, pz_model::import::Format)>,
     ) -> Rc<SharedRig> {
-        let files: Vec<_> = animation_clip_names(set)
-            .into_iter()
-            .filter_map(|name| find(&self.media, name))
-            .filter_map(|(path, ty)| Some((path, ty.import_format()?)))
-            .collect();
         let since = std::time::Instant::now();
         let before = self.clips.size().0;
         let rig = self.clips.rig(body, &files);
@@ -612,25 +772,16 @@ impl Assets {
         if let Some(s) = self.mesh_skeletons.get(&key) {
             return Some(s.clone());
         }
-        let (path, ty) = resolve_model_file(&self.media, mesh, AssetKind::Mesh)?;
-        let scene = load_mesh(
-            &pz_jobs::kept::read(&path).ok()?,
-            ty.import_format()?,
-            &MeshParams::default(),
-        )
-        .ok()?;
-        let mut body = scene.skeleton?;
-        let rig = match anims {
-            Some(anims) => {
-                // The clips that come inside the mesh, only if it says so.
-                if !anims.own {
-                    body.animation_clips.clear();
-                }
-                self.rig(body, set, |media, name| anims.dirs.iter().find_map(|d| resolve_clip(media, d, name)))
+        let rig = match RIGS.take(&rig_name(mesh, &set.name)).flatten() {
+            Some(RigParts { body, files, clips }) => {
+                self.clips.take_in(&body, clips);
+                self.clips.rig(body, &files)
             }
-            None => self.rig(body, set, |media, name| {
-                resolve_clip(media, &set.name, name).or_else(|| resolve_model_file(media, name, AssetKind::Animation))
-            }),
+            None => {
+                let body = bones_of(&self.media, mesh, anims)?;
+                let files = clip_files(&self.media, anims, set);
+                self.rig(body, set, files)
+            }
         };
         self.mesh_skeletons.insert(key, rig.clone());
         Some(rig)
@@ -941,7 +1092,7 @@ mod shown_tests {
             std::fs::write(game.join(format!("media/models_X/Skinned/{name}.X")), "this is no model").unwrap();
         }
         let media = Rc::new(MediaIndex::scan(&game).unwrap());
-        let files = Files { tm: Rc::new(RefCell::new(TextureManager::new())), cache: RefCell::default() };
+        let files = Files { tm: Rc::new(RefCell::new(TextureManager::new())), cache: RefCell::default(), coming: RefCell::default() };
         let res = AssetResources {
             media,
             files,

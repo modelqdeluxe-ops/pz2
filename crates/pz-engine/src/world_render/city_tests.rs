@@ -381,7 +381,7 @@ impl City {
             s.process_all_load_grid_square(cell, ctx);
             s.chunk_map_update(0, cell, ctx);
         });
-        world.activate_streamed_chunks(&mut city.horde.lua).unwrap();
+        world.activate_streamed_chunks(&mut city.horde.lua, None).unwrap();
         world.hand_off_events();
         city
     }

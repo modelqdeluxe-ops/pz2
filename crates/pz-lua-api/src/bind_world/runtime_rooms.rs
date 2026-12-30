@@ -48,6 +48,17 @@ pub(super) fn room_arg(c: &NativeCall<'_>) -> LuaResult<RoomIdx> {
     }
 }
 
+/// Where every square of the room `this` is.
+pub(crate) fn room_squares(c: &NativeCall<'_>) -> LuaResult<Vec<(i32, i32, i32)>> {
+    let room = room_arg(c)?;
+    grid(|g| {
+        let def = &g.room_defs[room.0 as usize];
+        let of = |r: &pz_world::defs::RoomRect| (r.x, r.y, r.w, r.h);
+        let rects = def.rects.iter().map(of);
+        Ok(rects.flat_map(|(x, y, w, h)| (y..y + h).flat_map(move |y| (x..x + w).map(move |x| (x, y, def.level)))).collect())
+    })
+}
+
 pub(super) fn building_arg(c: &NativeCall<'_>) -> LuaResult<BuildingIdx> {
     match key_of(&c.arg(0))? {
         Key::IsoBuilding(building) => Ok(building),
@@ -66,17 +77,7 @@ pub(super) fn register(thread: &mut Thread) {
 
     // The loaded squares of the room.
     get(&room, "getSquares", |c| {
-        let room = room_arg(c)?;
-        let (level, rects) = grid(|g| {
-            let def = &g.room_defs[room.0 as usize];
-            Ok((def.level, def.rects.clone()))
-        })?;
-        let mut squares = Vec::new();
-        for r in rects {
-            for y in r.y..r.y + r.h {
-                squares.extend((r.x..r.x + r.w).map(|x| square_value(x, y, level)).filter(|v| !v.is_nil()));
-            }
-        }
+        let squares = room_squares(c)?.into_iter().map(|(x, y, z)| square_value(x, y, z)).filter(|v| !v.is_nil()).collect();
         Ok(crate::bind_java_util::list_value(squares))
     });
 

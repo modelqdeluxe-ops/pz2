@@ -76,6 +76,16 @@ impl VehicleSkinTextures {
         }
     }
 
+    /// The files that [`Self::load`] asks for.
+    pub fn files(skin: &Skin) -> Vec<String> {
+        let mut files = Vec::new();
+        Self::load(skin, &mut |path, _| {
+            files.push(path.to_string());
+            None
+        });
+        files
+    }
+
     /// The vehicle's current skin (`getSkinIndex()` when in range, else
     /// `script.getTextures()`), defaults filled in.
     pub fn skin_of(v: &BaseVehicle) -> Option<Skin> {

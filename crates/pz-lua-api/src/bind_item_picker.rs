@@ -388,7 +388,6 @@ pub fn load_gridsquare(t: &mut Thread, x: i32, y: i32, z: i32) -> LuaResult<()> 
         sq.objects.iter().map(|slot| slot.ref_handle()).collect::<Vec<_>>()
     };
     let sprites = crate::bind_sprites::manager()?;
-    let square_value = crate::bind_world::square_value(x, y, z);
     // `square.getRoom().getName()` for the overlay choice.
     let room = crate::bind_world::look_at_world(|w| {
         let meta = w.meta_grid.as_ref()?;
@@ -415,8 +414,7 @@ pub fn load_gridsquare(t: &mut Thread, x: i32, y: i32, z: i32) -> LuaResult<()> 
         let Some(name) = name else {
             continue;
         };
-        let value = crate::bind_world_object::object_value(object)?;
-        crate::bind_world_object::adopt_square(&value, object, &square_value)?;
+        crate::bind_world_object::adopt(object, (x, y, z))?;
         let main = object
             .try_borrow()
             .map_err(|_| LuaError::runtime("LoadGridsquare: IsoObject is in use"))?
@@ -642,7 +640,7 @@ fn roll_procedural(
             let z = tg.coords.map_or(0, |c| c.2);
             for x in r.x..r.x2 {
                 for y in r.y..r.y2 {
-                    if square_sprites(t, x, y, z)?.iter().any(|s| items.contains(s)) {
+                    if has_sprite(x, y, z, |s| items.iter().any(|i| i == s))? {
                         forced.clear();
                         forced.put(&p.name, -1);
                     }
@@ -650,7 +648,7 @@ fn roll_procedural(
             }
         } else if let Some(tiles) = &p.force_for_tiles {
             if let Some((x, y, z)) = tg.coords {
-                if square_sprites(t, x, y, z)?.iter().any(|s| tiles.contains(s)) {
+                if has_sprite(x, y, z, |s| tiles.iter().any(|i| i == s))? {
                     forced.clear();
                     forced.put(&p.name, -1);
                 }
@@ -716,20 +714,24 @@ fn roll_procedural(
     Ok(())
 }
 
-/// The sprite names of the objects on the square at `(x, y, z)`.
-fn square_sprites(t: &mut Thread, x: i32, y: i32, z: i32) -> LuaResult<Vec<String>> {
-    let sq = crate::bind_world::square_value(x, y, z);
-    let objects = call(t, &sq, "getObjects", &[])?;
-    let n = pz_kahlua::exec::raw_tonumber(&call(t, &objects, "size", &[])?).unwrap_or(0.0) as i32;
-    let mut out = Vec::new();
-    for i in 0..n {
-        let o = call(t, &objects, "get", &[Value::Num(i as f64)])?;
-        let s = call(t, &o, "getSprite", &[])?;
-        if let Some(name) = string(&call(t, &s, "getName", &[])?) {
-            out.push(name);
+/// Whether an object on the square at `(x, y, z)` has a sprite with a name
+/// that `wanted` takes. (Asked of every square of the room, for every
+/// container in it.)
+fn has_sprite(x: i32, y: i32, z: i32, wanted: impl Fn(&str) -> bool) -> LuaResult<bool> {
+    let in_use = |what: &str| LuaError::runtime(format!("ItemPickerJava: {what} is in use"));
+    let Some(square) = crate::bind_world::look_at_world(|w| w.cell.as_ref()?.get_grid_square(x, y, z)) else { return Ok(false) };
+    let square = square.try_borrow().map_err(|_| in_use("IsoGridSquare"))?;
+    let sprites = crate::bind_sprites::manager()?;
+    let sprites = sprites.try_borrow().map_err(|_| in_use("the sprite manager"))?;
+    for slot in square.objects.iter() {
+        let object = slot.ref_handle();
+        let object = object.try_borrow().map_err(|_| in_use("IsoObject"))?;
+        let sprite = object.sprite.try_read(&sprites).map_err(|e| LuaError::runtime(format!("ItemPickerJava: sprite: {e:?}")))?;
+        if sprite.is_some_and(|sprite| sprite.name.as_deref().is_some_and(&wanted)) {
+            return Ok(true);
         }
     }
-    Ok(out)
+    Ok(false)
 }
 
 /// `IsoWorld.instance.metaGrid.getZonesAt(x, y, 0)`: each zone's type and

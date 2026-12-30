@@ -19,6 +19,7 @@ mod precarga;
 #[cfg(test)]
 mod pruebas;
 mod rutas;
+mod servidor;
 mod steam;
 mod tarjeta;
 mod ventana;
@@ -68,6 +69,7 @@ const ARCHIVOS: &[(&str, &[u8])] = recursos![
     "iconos/papelera.svg",
     "iconos/partidas.svg",
     "iconos/rayo.svg",
+    "iconos/servidor.svg",
     "iconos/recargar.svg",
     "iconos/reescalado.svg",
 ];

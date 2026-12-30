@@ -1495,7 +1495,7 @@ fn register_meta_chunk(thread: &mut Thread) {
         let v = int_arg(c, 1) as i8 as u8;
         let (cx, cy, i) = chunk_slot(x, y);
         grid(|g| {
-            if let Some(m) = g.meta_chunk_mut(cx, cy, i) {
+            if let Some(mut m) = g.meta_chunk_mut(cx, cy, i) {
                 m.set_zombie_intensity(v);
             }
             Ok(())
@@ -1530,7 +1530,7 @@ fn register_meta_chunk(thread: &mut Thread) {
         let r = RoomIdx(room_arg(c, 1)? as u32);
         let (cx, cy, i) = chunk_slot(x, y);
         grid(|g| {
-            if let Some(m) = g.meta_chunk_mut(cx, cy, i) {
+            if let Some(mut m) = g.meta_chunk_mut(cx, cy, i) {
                 m.add_room(r);
             }
             Ok(())
@@ -1541,7 +1541,7 @@ fn register_meta_chunk(thread: &mut Thread) {
         let r = RoomIdx(room_arg(c, 1)? as u32);
         let (cx, cy, i) = chunk_slot(x, y);
         grid(|g| {
-            if let Some(m) = g.meta_chunk_mut(cx, cy, i) {
+            if let Some(mut m) = g.meta_chunk_mut(cx, cy, i) {
                 m.remove_room(r);
             }
             Ok(())
@@ -1551,10 +1551,8 @@ fn register_meta_chunk(thread: &mut Thread) {
         let (x, y) = self_meta_chunk(c)?;
         let (cx, cy, i) = chunk_slot(x, y);
         grid(|g| {
-            if let Some(m) = g.meta_chunk_mut(cx, cy, i) {
-                while let Some(&r) = m.rooms().last() {
-                    m.remove_room(r);
-                }
+            if let Some(mut m) = g.meta_chunk_mut(cx, cy, i) {
+                m.clear_rooms();
             }
             Ok(())
         })

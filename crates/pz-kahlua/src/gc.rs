@@ -1,7 +1,7 @@
 //! Conservative collection through Lua tables, closures, upvalues and reviewed
 //! explicit native/host/userdata ownership.
 //!
-//! Each participating allocation is weakly registered. At a host safe point,
+//! Each participating allocation is registered while it lives. At a host safe point,
 //! the collector counts owning table key/value/metatable slots, closure
 //! environments and shared upvalue slots, closed upvalue values, and the
 //! physical slots of explicitly traceable native captures, host payloads and
@@ -35,27 +35,19 @@ use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
 
 mod host;
+mod listed;
 mod userdata;
 mod weak_table;
 pub use host::{
     register_existing, traceable, RegistrationError, TraceDescriptor, TracePayload, TraceVisitor,
 };
+pub use listed::{TableCell, UpValueCell};
+pub(crate) use listed::{list, Listed, Place};
 pub use userdata::{register_userdata, TraceDeferred, UserdataDescriptor};
 pub use weak_table::{WeakRecord, WeakTable};
 
-struct NativeRecord {
-    native: Weak<NativeFunction>,
-    // Only new_traced_capture can create this record. The runtime Fn wrapper
-    // owns exactly one Rc to this backing allocation; this ID owns nothing.
-    capture: Option<NodeId>,
-}
-
 #[derive(Default)]
 struct Collector {
-    tables: Vec<Weak<RefCell<Table>>>,
-    closures: Vec<Weak<LuaClosure>>,
-    upvalues: Vec<Weak<RefCell<UpValue>>>,
-    natives: Vec<NativeRecord>,
     hosts: WeakTable<Box<dyn host::HostWeak>>,
     userdata: WeakTable<Box<dyn userdata::UserdataWeak>>,
     active: bool,
@@ -156,70 +148,13 @@ impl Drop for CollectionDeferral {
     }
 }
 
-fn prepare_registration<T>(registry: &mut Vec<T>, live: impl FnMut(&T) -> bool) {
-    // Bound dead allocation headers without requiring a collection. If
-    // pruning removes less than half the entries, grow for amortized scans.
-    if registry.len() == registry.capacity() {
-        let capacity = registry.capacity();
-        registry.retain(live);
-        if registry.len() > capacity / 2 {
-            registry.reserve(capacity);
-        }
-    }
-}
-
-fn register<T>(registry: &mut Vec<Weak<T>>, node: Weak<T>) {
-    prepare_registration(registry, |node| node.strong_count() != 0);
-    registry.push(node);
-}
-
-pub(crate) fn register_table(table: Weak<RefCell<Table>>) {
-    // A host TLS destructor can allocate after this registry was destroyed.
-    // Such allocations stay untracked; no further pass can run on that thread.
-    let _ = COLLECTOR.try_with(|collector| register(&mut collector.borrow_mut().tables, table));
-}
-
-pub(crate) fn register_closure(closure: Weak<LuaClosure>) {
-    let _ = COLLECTOR.try_with(|collector| register(&mut collector.borrow_mut().closures, closure));
-}
-
-pub(crate) fn register_upvalue(upvalue: Weak<RefCell<UpValue>>) {
-    let _ = COLLECTOR.try_with(|collector| register(&mut collector.borrow_mut().upvalues, upvalue));
-}
-
-pub(crate) fn register_native(native: Weak<NativeFunction>) {
-    register_native_record(NativeRecord {
-        native,
-        capture: None,
-    });
-}
-
-pub(crate) fn register_traced_native<T: TracePayload>(
-    native: Weak<NativeFunction>,
-    capture: Weak<RefCell<T>>,
-) {
-    register_native_record(NativeRecord {
-        native,
-        capture: Some(host::owner_id::<T>(capture.as_ptr())),
-    });
-}
-
-fn register_native_record(record: NativeRecord) {
-    let _ = COLLECTOR.try_with(|collector| {
-        let mut collector = collector.borrow_mut();
-        prepare_registration(&mut collector.natives, |record| {
-            record.native.strong_count() != 0
-        });
-        collector.natives.push(record);
-    });
+/// A native whose only capture is `capture`.
+pub(crate) fn list_traced_native<T: TracePayload>(native: Rc<NativeFunction>, capture: Weak<RefCell<T>>) -> Rc<NativeFunction> {
+    list(native, Some(host::owner_id::<T>(capture.as_ptr())))
 }
 
 impl Collector {
     fn prune(&mut self) {
-        self.tables.retain(|node| node.strong_count() != 0);
-        self.closures.retain(|node| node.strong_count() != 0);
-        self.upvalues.retain(|node| node.strong_count() != 0);
-        self.natives.retain(|node| node.native.strong_count() != 0);
         self.hosts.prune();
         self.userdata.prune();
     }
@@ -318,7 +253,7 @@ mod deferral_tests;
 mod native_list_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum NodeId {
+pub(crate) enum NodeId {
     Table(usize),
     Closure(usize),
     Upvalue(usize),
@@ -328,7 +263,7 @@ enum NodeId {
 }
 
 enum Node {
-    Table(Rc<RefCell<Table>>),
+    Table(Rc<TableCell>),
     Closure(Rc<LuaClosure>),
     Upvalue(UpValueRef),
     Native(Rc<NativeFunction>, Option<NodeId>),
@@ -379,32 +314,13 @@ fn collect_registered_nodes() -> Result<CollectionStats, ()> {
     let nodes: Vec<_> = COLLECTOR.with(|collector| {
         let mut collector = collector.borrow_mut();
         collector.prune();
-        let mut nodes: Vec<_> = collector
-            .tables
-            .iter()
-            .filter_map(Weak::upgrade)
-            .map(Node::Table)
-            .collect();
-        nodes.extend(
-            collector
-                .closures
-                .iter()
-                .filter_map(Weak::upgrade)
-                .map(Node::Closure),
-        );
-        nodes.extend(
-            collector
-                .upvalues
-                .iter()
-                .filter_map(Weak::upgrade)
-                .map(Node::Upvalue),
-        );
-        nodes.extend(collector.natives.iter().filter_map(|record| {
-            record
-                .native
-                .upgrade()
-                .map(|native| Node::Native(native, record.capture))
-        }));
+        let mut nodes = Vec::new();
+        TableCell::with_list(|l| nodes.extend(l.owners().map(|(node, _)| Node::Table(node))));
+        LuaClosure::with_list(|l| nodes.extend(l.owners().map(|(node, _)| Node::Closure(node))));
+        UpValueCell::with_list(|l| nodes.extend(l.owners().map(|(node, _)| Node::Upvalue(node))));
+        // A capture is only told of by `new_traced_capture`: the callable
+        // owns exactly one Rc to it, and this ID owns nothing.
+        NativeFunction::with_list(|l| nodes.extend(l.owners().map(|(node, capture)| Node::Native(node, capture))));
         nodes.extend(
             collector
                 .hosts
@@ -583,7 +499,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
-    fn self_cycle() -> Weak<RefCell<Table>> {
+    fn self_cycle() -> Weak<crate::gc::TableCell> {
         let table = TableRef::new();
         table.set_str("self", table.clone());
         Rc::downgrade(&table.0)
@@ -607,7 +523,7 @@ mod tests {
         assert!(default.upgrade().is_none());
         assert!(new.upgrade().is_none());
         assert_eq!(collected().tables_cleared, 0);
-        COLLECTOR.with(|collector| assert!(collector.borrow().tables.is_empty()));
+        assert_eq!(TableCell::with_list(|l| l.len()), Some(0));
     }
 
     #[test]
@@ -617,41 +533,25 @@ mod tests {
         for _ in 0..10_000 {
             drop(TableRef::new());
         }
-        COLLECTOR.with(|collector| assert!(collector.borrow().tables.len() <= 4));
+        assert_eq!(TableCell::with_list(|l| (l.len(), l.places())), Some((1, 2)));
         assert_eq!(rooted.get_str("kept").as_num(), Some(19.0));
     }
 
     #[test]
-    fn mostly_live_registry_reserves_headroom_for_temporary_allocations() {
+    fn a_place_goes_to_the_next_one_and_the_living_keep_theirs() {
         let mut roots: Vec<_> = (0..1024).map(|_| TableRef::new()).collect();
-        let old_capacity = COLLECTOR.with(|collector| collector.borrow().tables.capacity());
-        while roots.len() < old_capacity {
-            roots.push(TableRef::new());
-        }
         roots[0].set_str("kept", 41);
-        // Fill the registry with N-1 live entries and one expired temporary.
-        // Repeatedly pruning only that one entry used to scan N records for
-        // every subsequent allocation.
-        drop(roots.pop().unwrap());
-        drop(TableRef::new());
-        let new_capacity = COLLECTOR.with(|collector| {
-            let collector = collector.borrow();
-            assert!(collector.tables.capacity() >= old_capacity + roots.len());
-            assert_eq!(collector.tables.len(), old_capacity);
-            collector.tables.capacity()
+        roots.retain({
+            let mut n = 0;
+            move |_| { n += 1; n % 2 == 1 }
         });
-        let temporary_count = (new_capacity - old_capacity) / 2;
-        for _ in 0..temporary_count {
-            drop(TableRef::new());
-        }
-        COLLECTOR.with(|collector| {
-            let collector = collector.borrow();
-            assert_eq!(collector.tables.capacity(), new_capacity);
-            assert_eq!(collector.tables.len(), old_capacity + temporary_count);
-        });
+        roots.extend((0..600).map(|_| TableRef::new()));
+        assert_eq!(TableCell::with_list(|l| (l.len(), l.places())), Some((1112, 1112)));
         collected();
         assert_eq!(roots[0].get_str("kept").as_num(), Some(41.0));
-        assert_eq!(roots.len(), old_capacity - 1);
+        assert!(roots.iter().all(|t| Rc::strong_count(&t.0) == 1));
+        drop(roots);
+        assert_eq!(TableCell::with_list(|l| (l.len(), l.places())), Some((0, 1112)));
     }
 
     struct TeardownAllocation(Arc<AtomicBool>);
@@ -701,9 +601,13 @@ mod tests {
         let observed = succeeded.clone();
         std::thread::spawn(move || {
             // TLS destructors run in reverse initialization order. This owner
-            // allocates after COLLECTOR has already been destroyed.
+            // allocates after COLLECTOR and the lists have been destroyed.
             EARLY_TLS.with(|slot| *slot.borrow_mut() = Some(TeardownAllocation(observed)));
+            request_collection();
             drop(TableRef::new());
+            drop(UpValue::closed(Value::Nil));
+            drop(LuaClosure::new(Rc::new(crate::vm::Prototype::default()), TableRef::new()));
+            drop(NativeFunction::new("nothing", |_| Ok(0)));
         })
         .join()
         .unwrap();
@@ -804,7 +708,7 @@ mod tests {
 
     struct ReentrantDrop {
         dropped: Rc<Cell<bool>>,
-        table: Weak<RefCell<Table>>,
+        table: Weak<crate::gc::TableCell>,
     }
 
     impl LuaObject for ReentrantDrop {

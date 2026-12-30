@@ -106,9 +106,7 @@ fn production_backend_factory_uses_live_install_mod_and_current_mapping() {
         "factory retained the live map, not a snapshot"
     );
     assert_eq!(mix_sample(&mut backend, &studio, overridden), 0.75);
-    fs.borrow_mut()
-        .active_file_map
-        .remove("media/sound/live.wav");
+    std::sync::Arc::make_mut(&mut fs.borrow_mut().active_file_map).remove("media/sound/live.wav");
     assert_eq!(
         backend.load_sound("media/sound/live.wav", false),
         0,
@@ -119,9 +117,7 @@ fn production_backend_factory_uses_live_install_mod_and_current_mapping() {
         0,
         "no filesystem or cwd fallback"
     );
-    fs.borrow_mut()
-        .active_file_map
-        .insert("media/sound/live.wav".into(), first_resolved);
+    std::sync::Arc::make_mut(&mut fs.borrow_mut().active_file_map).insert("media/sound/live.wav".into(), first_resolved);
     assert_eq!(
         backend.load_sound("media/sound/live.wav", true),
         first,

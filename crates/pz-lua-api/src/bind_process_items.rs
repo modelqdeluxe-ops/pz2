@@ -116,10 +116,13 @@ pub fn remove_container_items(container: &pz_inventory::shared::ContainerRef) ->
     Ok(())
 }
 
-/// The items `IsoChunk.removeFromWorld` takes off the list with a part of
-/// the map: those in its furniture, in its corpses and on its floor. They
-/// are made again when that part is read again.
-pub fn remove_chunk_items(wx: i32, wy: i32) {
+/// The items `IsoChunk.removeFromWorld` takes off the list with some parts of
+/// the map: those in their furniture, in their corpses and on their floor.
+/// They are made again when those parts are read again.
+pub fn remove_items_of(chunks: &[(i32, i32)]) {
+    if chunks.is_empty() {
+        return;
+    }
     let size = pz_world::chunk::CHUNK_WIDTH;
     let queues = crate::bind_world::look_at_world(|w| w.cell.as_ref().map(|c| c.process_items.clone()));
     let Some(queues) = queues else { return };
@@ -133,7 +136,7 @@ pub fn remove_chunk_items(wx: i32, wy: i32) {
                 Some(c) => crate::bind_world::square_coords(&crate::bind_item_container::source_grid(&c)),
                 None => crate::bind_world_object::world_item_square(item),
             };
-            square.is_some_and(|(x, y, _)| x.div_euclid(size) == wx && y.div_euclid(size) == wy)
+            square.is_some_and(|(x, y, _)| chunks.contains(&(x.div_euclid(size), y.div_euclid(size))))
         })
         .collect();
     if !gone.is_empty() {

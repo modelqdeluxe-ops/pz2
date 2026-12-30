@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
 
 use pz_kahlua::{LuaResult, Thread};
 
@@ -17,6 +18,8 @@ struct Waiting {
     /// new.
     arrived: HashMap<(i32, i32), bool>,
     buildings: VecDeque<usize>,
+    /// The one whose story is half told.
+    begun: Option<(usize, rooms::Usual)>,
 }
 
 thread_local! {
@@ -73,20 +76,32 @@ fn chunks_of(def: &pz_world::defs::BuildingDef) -> impl Iterator<Item = (i32, i3
     def.overlapped_chunks.iter().flat_map(|all| all.chunks_exact(2).map(|c| (i32::from(c[0]), i32::from(c[1]))))
 }
 
-/// Tells the story of the next building that waits for its own. `false` when
-/// there is none.
-pub(super) fn next(t: &mut Thread) -> bool {
-    let Some(id) = WAITING.with(|w| w.borrow_mut().buildings.pop_front()) else { return false };
-    if let Err(e) = told(t, id) {
-        eprintln!("The story of the building {id}: {e}");
+/// Tells the story of the next building that waits for its own, or as much of
+/// it as there is time for. `false` when there is none.
+pub(super) fn next(t: &mut Thread, until: Option<Instant>) -> bool {
+    let begun = WAITING.with(|w| w.borrow_mut().begun.take());
+    let next = begun.or_else(|| {
+        let id = WAITING.with(|w| w.borrow_mut().buildings.pop_front())?;
+        let usual = told(t, id).unwrap_or_else(|e| {
+            eprintln!("The story of the building {id}: {e}");
+            None
+        });
+        Some((id, usual?))
+    });
+    let Some((id, mut usual)) = next else { return WAITING.with(|w| !w.borrow().buildings.is_empty()) };
+    match usual.go_on(&mut Stage::new(t), until) {
+        Ok(true) => {}
+        Ok(false) => WAITING.with(|w| w.borrow_mut().begun = Some((id, usual))),
+        Err(e) => eprintln!("The story of the building {id}: {e}"),
     }
     true
 }
 
-fn told(t: &mut Thread, id: usize) -> LuaResult<()> {
-    let Some(house) = House::of(id) else { return Ok(()) };
+/// `None` when it is told; the usual one is still to be.
+fn told(t: &mut Thread, id: usize) -> LuaResult<Option<rooms::Usual>> {
+    let Some(house) = House::of(id) else { return Ok(None) };
     if house.rooms.iter().any(|r| r.explored) {
-        return Ok(());
+        return Ok(None);
     }
     let new = look_at_world(|w| {
         let def = &w.meta_grid.as_ref()?.building_defs[id];
@@ -97,35 +112,35 @@ fn told(t: &mut Thread, id: usize) -> LuaResult<()> {
     });
     house.def(|d| d.seen = true);
     if new != Some(true) || house.rooms.len() > MANY_ROOMS {
-        return Ok(());
+        return Ok(None);
     }
     let s = &mut Stage::new(t);
     buildings::of_their_own(s, &house)?;
     if s.is_a_start(&house) || crate::bind_core::shared_core().borrow().tutorial {
-        return Ok(());
+        return Ok(None);
     }
     // `Kate and Baldspot`, where they lived.
     if (house.x, house.y) == (10744, 9409) && percent(31) {
-        return buildings::kate_and_baldspot(s, &house);
+        return buildings::kate_and_baldspot(s, &house).map(|()| None);
     }
     if let Some(story) = super::asked().and_then(|name| buildings::STORIES.iter().find(|b| b.name == name)) {
         if (story.fits)(s, &house) {
             super::note(story.name, house.middle());
             (story.tell)(s, &house)?;
         }
-        return Ok(());
+        return Ok(None);
     }
     let option = crate::bind_sandbox::current_int("SurvivorHouseChance").unwrap_or(3);
-    let Some(chance) = chance(option) else { return Ok(()) };
+    let Some(chance) = chance(option) else { return Ok(None) };
     if roll(100) > chance {
-        return if rooms::fits(s, &house) { rooms::usual(s, &house) } else { Ok(()) };
+        return if rooms::fits(s, &house) { rooms::Usual::begin(s, house).map(Some) } else { Ok(None) };
     }
-    let Some(story) = pick_one(&house) else { return Ok(()) };
+    let Some(story) = pick_one(&house) else { return Ok(None) };
     if (story.fits)(s, &house) {
         super::note(story.name, house.middle());
         (story.tell)(s, &house)?;
     }
-    Ok(())
+    Ok(None)
 }
 
 /// How many of a hundred have a story that is not the usual one.

@@ -355,7 +355,7 @@ impl PlayerStore {
         self.commit_one(|c| c.update("localPlayers", id, &v).map(|_| ()))
     }
 
-    fn select(&mut self, id: i32) -> Result<Option<(Table, Row)>> {
+    fn select(&mut self, id: i32) -> Result<Option<(std::sync::Arc<Table>, Row)>> {
         let Some(c) = self.conn.as_mut() else {
             return Ok(None);
         };

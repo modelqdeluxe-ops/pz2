@@ -29,6 +29,7 @@ pub mod los;
 pub mod map_files;
 pub mod map_groups;
 pub mod mannequin;
+mod meta_chunks;
 pub mod meta_grid;
 pub mod meta_save;
 pub mod meta_zones;
@@ -70,8 +71,9 @@ pub use iso_lot::IsoLot;
 pub use java::{FactoryRand, GameRand};
 pub use los::TestResults;
 pub use map_files::{LotHeader, MapFiles, MapInfo};
+pub use meta_chunks::{IsoMetaChunk, IsoMetaChunkMut};
 pub use meta_grid::{
-    CreateParams, IsoMetaCell, IsoMetaChunk, IsoMetaGrid, WorldGenBounds, ZombieVoronoi,
+    CreateParams, IsoMetaCell, IsoMetaGrid, WorldGenBounds, ZombieVoronoi,
 };
 pub use object_ids::{ImportantArea, ImportantAreaManager, ObjectIDManager, ObjectIDType};
 pub use object_slot::{IsoObjectRef, ObjectSlot};

@@ -166,14 +166,17 @@ fn places(t: &mut Thread) {
     });
     let room = &expose_class(t, "zombie.iso.areas.IsoRoom", None);
     room.method("getLightSwitches", |c| {
-        let this = c.arg(0);
-        let squares = call_or(c.thread, &this, "getSquares", &[], Value::Nil)?;
+        let squares = crate::bind_world::runtime_rooms::room_squares(c)?;
         let mut out = Vec::new();
-        for square in elements(&squares) {
-            let objects = call_or(c.thread, &square, "getObjects", &[], Value::Nil)?;
-            out.extend(elements(&objects).into_iter().filter(|o| {
-                matches!(o, Value::Object(o) if o.class_name() == crate::bind_world_object::appliances::ISO_LIGHT_SWITCH)
-            }));
+        for at in squares {
+            let switches: Vec<_> = crate::bind_world::with_cell_square(at.0, at.1, at.2, |square| {
+                let all = square.objects.iter();
+                all.filter(|o| o.try_borrow().is_ok_and(|o| o.kind.native_class_name() == crate::bind_world_object::appliances::ISO_LIGHT_SWITCH)).map(|o| o.ref_handle()).collect()
+            })
+            .unwrap_or_default();
+            for switch in &switches {
+                out.push(crate::bind_world::square_queries::square_object_value(switch, at)?);
+            }
         }
         Ok(c.push(list_value(out)))
     });

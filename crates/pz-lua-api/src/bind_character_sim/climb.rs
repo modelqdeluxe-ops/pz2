@@ -279,6 +279,7 @@ pub(super) fn register_squares(t: &mut pz_kahlua::Thread) {
 pub(super) fn register(b: &ClassBuilder) {
     use pz_characters::character::states::window::WindowAction;
     b.method("faceThisObject", |c| {
+        crate::events::frame_by_frame();
         face_this_object(c)?;
         Ok(0)
     });

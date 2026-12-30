@@ -813,7 +813,7 @@ fn register_base(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     void(&b, "resetLoadedScriptBodies", |_, h| h.base_mut(|b| b.reset_loaded_script_bodies()));
     void(&b, "addLoadedScriptBody", |c, h| {
         let (m, body) = (opt_str(c, 1), opt_str(c, 2).unwrap_or_else(|| "null".into()));
-        h.base_mut(|b| b.add_loaded_script_body(m.as_deref(), &body))
+        h.base_mut(|b| b.add_loaded_script_body(m.as_deref(), body.as_str()))
     });
     void(&b, "calculateScriptVersion", |_, h| h.base_mut(|b| b.calculate_script_version())?.map_err(java_error));
     void(&b, "LoadCommonBlock", |c, h| {

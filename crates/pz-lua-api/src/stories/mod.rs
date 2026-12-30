@@ -77,10 +77,16 @@ pub(crate) fn map_read() {
     stash::look_again();
 }
 
-/// Tells those that wait, one after another, until `time` is over.
-pub fn tell(t: &mut Thread, time: Option<Duration>) {
-    let start = Instant::now();
-    while (stash::next(t) || choose::next(t) || roads::next(t) || zones::next(t)) && time.is_none_or(|time| start.elapsed() < time) {}
+/// Tells those that wait, one after another, until `time` is over. Whether
+/// there may be more.
+pub fn tell(t: &mut Thread, time: Option<Duration>) -> bool {
+    let until = time.map(|time| Instant::now() + time);
+    while stash::next(t) || choose::next(t, until) || roads::next(t) || zones::next(t) {
+        if until.is_some_and(|until| Instant::now() >= until) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Another world.

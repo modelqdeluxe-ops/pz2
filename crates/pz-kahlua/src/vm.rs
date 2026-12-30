@@ -40,6 +40,8 @@ impl Prototype {
 }
 
 pub struct LuaClosure {
+    /// The first: it is no longer in the list when the rest ends.
+    pub(crate) place: crate::gc::Place<LuaClosure>,
     pub prototype: Rc<Prototype>,
     pub env: RefCell<TableRef>,
     pub upvalues: Vec<UpValueRef>,
@@ -52,9 +54,8 @@ impl LuaClosure {
     }
 
     pub(crate) fn with_upvalues(prototype: Rc<Prototype>, env: TableRef, upvalues: Vec<UpValueRef>) -> Rc<Self> {
-        let closure = Rc::new(LuaClosure { prototype, env: RefCell::new(env), upvalues, debug_name: RefCell::new(None) });
-        crate::gc::register_closure(Rc::downgrade(&closure));
-        closure
+        let closure = Rc::new(LuaClosure { place: crate::gc::Place::nowhere(), prototype, env: RefCell::new(env), upvalues, debug_name: RefCell::new(None) });
+        crate::gc::list(closure, None)
     }
     /// `LuaClosure.toString`.
     pub fn describe(&self) -> String {
@@ -66,7 +67,7 @@ impl LuaClosure {
     }
 }
 
-pub type UpValueRef = Rc<RefCell<UpValue>>;
+pub type UpValueRef = Rc<crate::gc::UpValueCell>;
 
 pub enum UpValue {
     /// Still on a coroutine stack at this absolute index.
@@ -76,8 +77,6 @@ pub enum UpValue {
 
 impl UpValue {
     /// A shared closed slot participating in conservative cycle collection.
-    /// Raw `Rc<RefCell<UpValue>>` construction remains supported, but its
-    /// outgoing references are opaque roots rather than traced slots.
     pub fn closed(value: Value) -> UpValueRef {
         Self::allocate(Self::Closed(value))
     }
@@ -87,9 +86,7 @@ impl UpValue {
     }
 
     fn allocate(value: Self) -> UpValueRef {
-        let upvalue = Rc::new(RefCell::new(value));
-        crate::gc::register_upvalue(Rc::downgrade(&upvalue));
-        upvalue
+        crate::gc::list(crate::gc::UpValueCell::unlisted(value), None)
     }
 }
 
@@ -226,15 +223,15 @@ pub type LuaResult<T> = Result<T, LuaError>;
 pub type NativeFn = dyn Fn(&mut NativeCall<'_>) -> LuaResult<usize>;
 
 pub struct NativeFunction {
+    /// The first: it is no longer in the list when the rest ends.
+    pub(crate) place: crate::gc::Place<NativeFunction>,
     pub name: Rc<str>,
     pub f: Box<NativeFn>,
 }
 
 impl NativeFunction {
     pub fn new(name: &str, f: impl Fn(&mut NativeCall<'_>) -> LuaResult<usize> + 'static) -> Rc<Self> {
-        let native = Rc::new(NativeFunction { name: Rc::from(name), f: Box::new(f) });
-        crate::gc::register_native(Rc::downgrade(&native));
-        native
+        crate::gc::list(Rc::new(NativeFunction { place: crate::gc::Place::nowhere(), name: Rc::from(name), f: Box::new(f) }), None)
     }
 
     /// A reviewed explicit capture, held strongly by the runtime callable.
@@ -249,11 +246,11 @@ impl NativeFunction {
         let capture = crate::gc::traceable(capture);
         let weak_capture = Rc::downgrade(&capture);
         let native = Rc::new(NativeFunction {
+            place: crate::gc::Place::nowhere(),
             name: Rc::from(name),
             f: Box::new(move |call| invoke(&capture, call)),
         });
-        crate::gc::register_traced_native(Rc::downgrade(&native), weak_capture);
-        native
+        crate::gc::list_traced_native(native, weak_capture)
     }
 }
 

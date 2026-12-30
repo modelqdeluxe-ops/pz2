@@ -248,14 +248,7 @@ impl IsoMetaGrid {
     fn clear_zones_for_load(&mut self) {
         self.zones.clear();
         for cell in self.grid.iter_mut().flatten() {
-            for slot in cell.chunk_map.iter_mut() {
-                if let Some(chunk) = slot {
-                    chunk.clear_zones();
-                    if chunk.rooms().is_empty() {
-                        *slot = None;
-                    }
-                }
-            }
+            cell.chunk_map.clear_zones();
         }
     }
 

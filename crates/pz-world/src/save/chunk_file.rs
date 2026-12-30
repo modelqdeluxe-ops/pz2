@@ -672,100 +672,140 @@ fn save_square_tail(
 
 /// `IsoChunk.Save(bb, crc, bHotSave)`: the whole file.
 pub fn save_chunk(ch: &IsoChunk, ctx: &SaveCtx<'_>) -> SaveResult<Vec<u8>> {
-    let mut w = Writer::new();
-    let s = &ch.saved;
-    w.i8(0);
-    w.i32(WORLD_VERSION);
-    w.i32(0);
-    w.i64(-1);
-    w.bool(s.blending_done_full);
-    write_flags(&mut w, &s.blending_modified);
-    w.bool(s.blending_done_partial);
-    if s.blending_modified != [true; 4] && s.blending_done_partial {
-        for &d in &s.blending_depth {
-            w.i8(d);
+    let mut writing = ChunkWriter::new(ch);
+    while !writing.write(ch, ctx, ChunkWriter::COLUMNS)? {}
+    writing.finish(ch)
+}
+
+/// [`save_chunk`] in pieces: a chunk that has left the map does not change
+/// any more, and nobody waits for its file.
+pub struct ChunkWriter {
+    w: Writer,
+    pos_levels: usize,
+    /// How many of the [`Self::COLUMNS`] are written.
+    done: usize,
+    min: i32,
+    max: i32,
+}
+
+impl ChunkWriter {
+    /// The columns of squares of a chunk.
+    pub const COLUMNS: usize = 64;
+
+    /// The next `n` columns; whether that was all of them.
+    pub fn write(&mut self, ch: &IsoChunk, ctx: &SaveCtx<'_>, n: usize) -> SaveResult<bool> {
+        let to = (self.done + n).min(Self::COLUMNS);
+        while self.done < to {
+            self.column(ch, ctx, (self.done / 8) as i32, (self.done % 8) as i32)?;
+            self.done += 1;
         }
+        Ok(self.done == Self::COLUMNS)
     }
-    w.bool(s.attachments_done_full);
-    write_flags(&mut w, &s.attachments_state);
-    match &s.attachments_partial {
-        None => w.i16(0),
-        Some(v) => {
-            w.i16(v.len() as i16);
-            for &(x, y, z) in v {
-                w.i32(x);
-                w.i32(y);
-                w.i32(z);
+
+    /// With what goes before the squares.
+    pub fn new(ch: &IsoChunk) -> Self {
+        let mut w = Writer::new();
+        let s = &ch.saved;
+        w.i8(0);
+        w.i32(WORLD_VERSION);
+        w.i32(0);
+        w.i64(-1);
+        w.bool(s.blending_done_full);
+        write_flags(&mut w, &s.blending_modified);
+        w.bool(s.blending_done_partial);
+        if s.blending_modified != [true; 4] && s.blending_done_partial {
+            for &d in &s.blending_depth {
+                w.i8(d);
             }
         }
-    }
-    let count = s.floor_blood_splats.len().min(1000);
-    let start = s.floor_blood_splats.len() - count;
-    let pos_levels = w.pos();
-    w.i32(ch.max_level);
-    w.i32(ch.min_level);
-    w.i32(count as i32);
-    for sp in &s.floor_blood_splats[start..] {
-        save_splat(&mut w, sp);
-    }
-    let (mut min1, mut max1) = (i32::MAX, i32::MIN);
-    for x in 0..8 {
-        for y in 0..8 {
-            let flag_pos = w.pos();
-            w.i64(0);
-            let mut flags = 0i64;
-            for z in ch.min_level..=ch.max_level {
-                let Some(gs_owner) = ch.get_grid_square(x, y, z) else {
-                    continue;
-                };
-                let should_save = {
-                    let square = gs_owner.try_borrow().map_err(|_| {
-                        super::io::SaveError("actual chunk save square: BorrowedSquare".into())
-                    })?;
-                    should_save(&square)
-                };
-                if !should_save {
-                    continue;
+        w.bool(s.attachments_done_full);
+        write_flags(&mut w, &s.attachments_state);
+        match &s.attachments_partial {
+            None => w.i16(0),
+            Some(v) => {
+                w.i16(v.len() as i16);
+                for &(x, y, z) in v {
+                    w.i32(x);
+                    w.i32(y);
+                    w.i32(z);
                 }
-                flags |= 1i64 << (z + 32);
-                min1 = min1.min(z);
-                max1 = max1.max(z);
-                save_square_ref(&mut w, ctx, &gs_owner)?;
-            }
-            w.patch_i64(flag_pos, flags);
-        }
-    }
-    if min1 <= max1 {
-        w.patch_i32(pos_levels, max1);
-        w.patch_i32(pos_levels + 4, min1);
-    }
-    match &ch.erosion {
-        Some(e) => e.save(&mut w),
-        None => w.i8(0),
-    }
-    match &s.generators {
-        None => w.i16(0),
-        Some(g) => {
-            w.i16(g.len() as i16);
-            for &(x, y, z) in g {
-                w.i32(x);
-                w.i32(y);
-                w.i8(z);
             }
         }
+        let count = s.floor_blood_splats.len().min(1000);
+        let start = s.floor_blood_splats.len() - count;
+        let pos_levels = w.pos();
+        w.i32(ch.max_level);
+        w.i32(ch.min_level);
+        w.i32(count as i32);
+        for sp in &s.floor_blood_splats[start..] {
+            save_splat(&mut w, sp);
+        }
+        ChunkWriter { w, pos_levels, done: 0, min: i32::MAX, max: i32::MIN }
     }
-    w.i16(0);
-    w.i32(s.loot_respawn_hour);
-    let rooms = s.spawned_rooms.len().min(i16::MAX as usize);
-    w.i16(rooms as i16);
-    for &id in &s.spawned_rooms {
-        w.i64(id);
+
+    fn column(&mut self, ch: &IsoChunk, ctx: &SaveCtx<'_>, x: i32, y: i32) -> SaveResult<()> {
+        let w = &mut self.w;
+        let flag_pos = w.pos();
+        w.i64(0);
+        let mut flags = 0i64;
+        for z in ch.min_level..=ch.max_level {
+            let Some(gs_owner) = ch.get_grid_square(x, y, z) else {
+                continue;
+            };
+            let should_save = {
+                let square = gs_owner.try_borrow().map_err(|_| {
+                    super::io::SaveError("actual chunk save square: BorrowedSquare".into())
+                })?;
+                should_save(&square)
+            };
+            if !should_save {
+                continue;
+            }
+            flags |= 1i64 << (z + 32);
+            self.min = self.min.min(z);
+            self.max = self.max.max(z);
+            save_square_ref(w, ctx, &gs_owner)?;
+        }
+        w.patch_i64(flag_pos, flags);
+        Ok(())
     }
-    let len = w.pos();
-    let crc = crc32(&w.buf[17..len]);
-    w.patch_i32(5, len as i32);
-    w.patch_i64(9, crc as i64);
-    Ok(w.buf)
+
+    /// What goes after the squares: the bytes of the file.
+    pub fn finish(self, ch: &IsoChunk) -> SaveResult<Vec<u8>> {
+        let ChunkWriter { mut w, pos_levels, min: min1, max: max1, .. } = self;
+        let s = &ch.saved;
+        if min1 <= max1 {
+            w.patch_i32(pos_levels, max1);
+            w.patch_i32(pos_levels + 4, min1);
+        }
+        match &ch.erosion {
+            Some(e) => e.save(&mut w),
+            None => w.i8(0),
+        }
+        match &s.generators {
+            None => w.i16(0),
+            Some(g) => {
+                w.i16(g.len() as i16);
+                for &(x, y, z) in g {
+                    w.i32(x);
+                    w.i32(y);
+                    w.i8(z);
+                }
+            }
+        }
+        w.i16(0);
+        w.i32(s.loot_respawn_hour);
+        let rooms = s.spawned_rooms.len().min(i16::MAX as usize);
+        w.i16(rooms as i16);
+        for &id in &s.spawned_rooms {
+            w.i64(id);
+        }
+        let len = w.pos();
+        let crc = crc32(&w.buf[17..len]);
+        w.patch_i32(5, len as i32);
+        w.patch_i64(9, crc as i64);
+        Ok(w.buf)
+    }
 }
 
 fn save_erosion_square(w: &mut Writer, e: Option<&ErosionSquareData>) {

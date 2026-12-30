@@ -3,6 +3,7 @@
 //! `onTick`), `render` is `renderInternal` (`renderframe` per player, then
 //! `renderframetext` and `renderframeui`).
 
+use crate::effort::{share, spent, Work};
 use crate::iso_world::IsoWorld;
 use crate::game_state::{state, GameState, StateAction, StateCx, StateRef};
 use crate::iso_world::{opt_bool, opt_f64, opt_int, sandbox};
@@ -43,38 +44,12 @@ pub struct IngameState {
     right_click_pan: [(f32, f32); MAX_PLAYERS],
     /// When each pan last moved: it eases by time, not by frames drawn.
     pan_updated_at: [Option<std::time::Instant>; MAX_PLAYERS],
-    ui: KeptUi,
-}
-
-/// The interface as it was last drawn. It has a rate of its own (the option
-/// `uiRenderFPS`): the frames in between show it again, without asking every
-/// window how it is.
-#[derive(Default)]
-struct KeptUi {
-    cmds: Vec<pz_render::DrawCmd>,
-    /// When it was drawn and when the last frame was, in milliseconds.
-    drawn_at: i64,
-    frame_at: i64,
-    size: (i32, i32),
+    /// When `OnSleepingTick` was last told, in ms.
+    slept_at: i64,
 }
 
 /// How often the interface is drawn while the processor does not keep up.
 const BUSY_UI_FPS: i32 = 30;
-
-impl KeptUi {
-    /// A new frame at `now`, on a window of `size`. Whether the interface is
-    /// to be drawn, and whether the next frame may show it again.
-    fn frame(&mut self, now: i64, fps: i32, size: (i32, i32), pressed: bool) -> (bool, bool) {
-        let nearly = 900 / i64::from(fps.max(1));
-        let often = (0..nearly).contains(&(now - self.frame_at));
-        self.frame_at = now;
-        let kept = often && !pressed && !self.cmds.is_empty() && self.size == size && (0..nearly).contains(&(now - self.drawn_at));
-        if !kept {
-            (self.drawn_at, self.size) = (now, size);
-        }
-        (!kept, often)
-    }
-}
 
 /// `SoundManager.instance.setMusicState(name)`.
 fn set_music_state(name: &str) {
@@ -583,25 +558,11 @@ impl IngameState {
         let fps = if crate::effort::short_of_time() > 0.5 { fps.min(BUSY_UI_FPS) } else { fps };
         // While something is dragged or pressed it follows the mouse.
         let pressed = pz_input::with_input(|i| i.buttons_down.iter().any(|b| *b));
-        let (due, often) = self.ui.frame(pz_ui::manager::now_ms(), fps, size, pressed);
-        if !due {
-            out.cmds.extend(self.ui.cmds.iter().cloned());
-            return;
-        }
-        let from = out.cmds.len();
-        self.draw_ui(cx, out);
-        self.ui.cmds.clear();
-        if often {
-            self.ui.cmds.extend(out.cmds[from..].iter().cloned());
-        }
-    }
-
-    fn draw_ui(&mut self, cx: &mut StateCx<'_>, out: &mut DrawList) {
-        // Clear previous UI frame's area highlights before the new UI pass queues them.
-        pz_lua_api::bind_area_highlights::clear();
-        crate::gore::clear();
+        let pace = pz_ui::turns::Pace { fps, size, pressed };
+        IsoWorld::with_zombies_at_hand(cx.world.as_mut(), || {
+            pz_ui::UIManager::render_in_turns(&mut cx.lua.thread, &pace, &pz_lua_api::bind_area_highlights::Queue, out)
+        });
         // TODO(port): `SkyBox.draw`.
-        IsoWorld::with_zombies_at_hand(cx.world.as_mut(), || pz_ui::UIManager::render(&mut cx.lua.thread));
         let all_asleep = {
             let mut any = false;
             let mut all = true;
@@ -616,7 +577,9 @@ impl IngameState {
             }
             any && all
         };
-        if all_asleep {
+        let clock = pz_ui::manager::now_ms();
+        if all_asleep && !(0..900 / i64::from(fps.max(1))).contains(&(clock - self.slept_at)) {
+            self.slept_at = clock;
             let player_index = pz_lua_api::bind_players::player_index();
             let time_of_day = pz_lua_api::bind_climate::shared_game_time()
                 .borrow()
@@ -664,7 +627,7 @@ impl GameState for IngameState {
                     s.chunk_map_update(0, cell, ctx);
                 });
             }
-            if let Err(error) = w.activate_streamed_chunks(cx.lua) {
+            if let Err(error) = w.activate_streamed_chunks(cx.lua, None) {
                 w.errors.push(error);
             }
             w.fill_new_chunks(cx.lua, None);
@@ -706,8 +669,13 @@ impl GameState for IngameState {
             }
         }
         IsoWorld::with_zombies_at_hand(cx.world.as_mut(), || {
-            cx.lua.trigger_event("OnGameStart", &[]);
-            cx.lua.trigger_event("OnLoad", &[]);
+            // A server has nobody playing in it: those are of who plays.
+            if pz_lua_api::shared_world::is_dedicated() {
+                cx.lua.trigger_event("OnServerStarted", &[]);
+            } else {
+                cx.lua.trigger_event("OnGameStart", &[]);
+                cx.lua.trigger_event("OnLoad", &[]);
+            }
         });
         // TODO(port): `PoolCaps.onLoadingFinished()`,
         // `FBORenderOcclusion.getInstance().init()`,
@@ -915,6 +883,9 @@ impl GameState for IngameState {
                 // (`IsoWorld.doChunkMapUpdate`).
                 crate::guard::part("cargar el mapa", || w.process_chunk_pos(cx.lua));
                 let sim = FrameSim::capture();
+                // While everybody sleeps each frame is a long time.
+                let asleep = pz_core::game_time::GameTimeContext::all_players_asleep(&pz_lua_api::bind_climate::LuaClimateContext::new());
+                cx.lua.events.new_frame(f64::from(sim.realworld_seconds) * 1000.0, asleep);
                 pz_lua_api::bind_character_sim::install_sim_context(std::rc::Rc::new(
                     FrameSim::capture(),
                 ));
@@ -936,6 +907,12 @@ impl GameState for IngameState {
                     w.call_back_lent();
                 }
             }
+            crate::guard::part("los mods cada minuto", || {
+                let events = cx.lua.events.clone();
+                let start = std::time::Instant::now();
+                let more = events.call_later(&mut cx.lua.thread, share(Work::Mods, std::time::Duration::from_millis(1)));
+                spent(Work::Mods, start.elapsed(), more);
+            });
             crate::guard::part("OnTick", || {
                 IsoWorld::with_zombies_at_hand(cx.world.as_mut(), || self.on_tick(cx.lua));
             });

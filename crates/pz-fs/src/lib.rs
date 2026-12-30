@@ -34,8 +34,9 @@ pub struct GameFs {
     /// `workdir`: `<base>/media`, canonical.
     media: String,
     /// `activeFileMap`: lower-cased relative path -> absolute path.
-    pub active_file_map: HashMap<String, String>,
-    all_absolute_paths: HashSet<String>,
+    /// (A copy of the file system shares it until one of them changes.)
+    pub active_file_map: Arc<HashMap<String, String>>,
+    all_absolute_paths: Arc<HashSet<String>>,
     /// `relativeMap`: memoised `getRelativeFile` results.
     relative_map: Mutex<HashMap<String, String>>,
     /// `Core.getGameVersion()`. The engine sets it from the installed
@@ -126,8 +127,8 @@ impl GameFs {
             base_str,
             base_lower_uri,
             media,
-            active_file_map: HashMap::new(),
-            all_absolute_paths: HashSet::new(),
+            active_file_map: Arc::default(),
+            all_absolute_paths: Arc::default(),
             relative_map: Mutex::new(HashMap::new()),
             game_version: GameVersion::min_required(),
             texture_compression: true,
@@ -147,12 +148,13 @@ impl GameFs {
             bases: Mutex::default(),
         };
         fs.folders = listing(&fs.media);
-        fs.active_file_map.reserve(fs.folders.files.len());
-        fs.all_absolute_paths.reserve(fs.folders.files.len());
-        for (rel, abs) in fs.folders.known.get_or_init(|| fs.own_files()) {
-            fs.active_file_map.insert(rel.clone(), abs.clone());
-            fs.all_absolute_paths.insert(abs.clone());
-        }
+        let folders = fs.folders.clone();
+        let (map, paths) = folders.known.get_or_init(|| {
+            let files = fs.own_files();
+            let paths = files.iter().map(|(_, abs)| abs.clone()).collect::<HashSet<_>>();
+            (files.into_iter().collect::<HashMap<_, _>>().into(), paths.into())
+        });
+        (fs.active_file_map, fs.all_absolute_paths) = (map.clone(), paths.clone());
         fs.media_key = folder_key(&fs.media);
         fs
     }
@@ -665,6 +667,9 @@ impl GameFs {
             let m = self.mod_for_dir(&dir);
             (m.common_dir.clone(), m.version_dir.clone())
         };
+        let mut map = std::mem::take(&mut self.active_file_map);
+        let mut paths = std::mem::take(&mut self.all_absolute_paths);
+        let (own_map, own_paths) = (Arc::make_mut(&mut map), Arc::make_mut(&mut paths));
         for root in [common, version] {
             // `new File(dir.toLowerCase()).toURI()`.
             let root_uri = jfile::uri_path(&jfile::absolute(&java::lower(&root), &self.base_str));
@@ -672,13 +677,14 @@ impl GameFs {
             for (entry, is_dir) in &list.files {
                 let abs = jfile::absolute(entry, &self.base_str);
                 let rel = java::lower(&self.relative_of(&root_uri, entry, &abs, || *is_dir));
-                if self.active_file_map.contains_key(&rel) && !rel.ends_with("mod.info") && !rel.ends_with("poster.png") {
+                if own_map.contains_key(&rel) && !rel.ends_with("mod.info") && !rel.ends_with("poster.png") {
                     eprintln!("mod \"{id}\" overrides {rel}");
                 }
-                self.active_file_map.insert(rel, abs.clone());
-                self.all_absolute_paths.insert(abs);
+                own_map.insert(rel, abs.clone());
+                own_paths.insert(abs);
             }
         }
+        (self.active_file_map, self.all_absolute_paths) = (map, paths);
     }
 
     /// `readDefaultModsTxt`: `mods/default.txt`, after folding in (and
@@ -796,6 +802,9 @@ fn default_cache_dir() -> PathBuf {
     PathBuf::from(home).join("Zomboid-rs")
 }
 
+/// What [`GameFs`] keeps of the game's own files.
+type Known = (Arc<HashMap<String, String>>, Arc<HashSet<String>>);
+
 /// What there is under a folder: asking the disk again for each file is what
 /// most of a start went in, above all on Windows, where the antivirus looks
 /// at every question.
@@ -808,7 +817,7 @@ struct Listing {
     /// [`media_files`].
     media: OnceLock<Files>,
     /// What [`GameFs::new`] makes of it.
-    known: OnceLock<Vec<(String, String)>>,
+    known: OnceLock<Known>,
     /// Each folder as it is written.
     dirs: Vec<String>,
     tree: OnceLock<Tree>,

@@ -27,14 +27,14 @@ impl Apartado {
 }
 
 /// Qué es un ajuste y para qué sirve.
-fn que_es(titulo: &'static str, ayuda: impl Into<SharedString>) -> Div {
+pub(super) fn que_es(titulo: impl Into<SharedString>, ayuda: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w(px(200.))
         .gap(px(4.))
-        .child(texto(15.5, FontWeight::SEMIBOLD, TINTA).child(titulo))
+        .child(texto(15.5, FontWeight::SEMIBOLD, TINTA).child(titulo.into()))
         .child(texto(13.5, FontWeight::NORMAL, TENUE).line_height(px(20.)).child(ayuda.into()))
 }
 
@@ -60,12 +60,12 @@ fn que_es_a_prueba(titulo: &'static str, ayuda: impl Into<SharedString>) -> Div 
 }
 
 /// Un ajuste con su mando a la derecha.
-fn fila(titulo: &'static str, ayuda: impl Into<SharedString>, mando: impl IntoElement) -> Div {
+pub(super) fn fila(titulo: &'static str, ayuda: impl Into<SharedString>, mando: impl IntoElement) -> Div {
     div().flex().items_center().justify_between().gap(px(28.)).py(px(18.)).border_t_1().border_color(raya()).child(que_es(titulo, ayuda)).child(mando)
 }
 
 /// Un ajuste con varias opciones, que van debajo.
-fn fila_de_opciones(titulo: &'static str, ayuda: impl Into<SharedString>, mando: Div) -> Div {
+pub(super) fn fila_de_opciones(titulo: &'static str, ayuda: impl Into<SharedString>, mando: Div) -> Div {
     con_opciones(que_es(titulo, ayuda).min_w_0(), mando)
 }
 

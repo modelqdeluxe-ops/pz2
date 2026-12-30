@@ -76,7 +76,7 @@ use crate::meta_grid::IsoMetaGrid;
 use crate::objects::{ObjectLoadHooks, ObjectLoadSettings, ObjectTables};
 use crate::save::chunk_file::{
     chunk_path, finish_chunk_erosion, finish_chunk_load, load_chunk, prepare_chunk_load,
-    save_chunk, ChunkActivationCursor, ChunkActivationError, ChunkLoadHook,
+    save_chunk, ChunkActivationCursor, ChunkActivationError, ChunkLoadHook, ChunkWriter,
 };
 use crate::save::items::ItemRegistry;
 use crate::save::vehicles_db;
@@ -450,6 +450,8 @@ struct QueuedSave {
     wx: i32,
     wy: i32,
     chunk: IsoChunk,
+    /// What is already written of its file.
+    writing: Option<ChunkWriter>,
 }
 
 /// The chunk maps of all local players, the `WorldStreamer` queues and the
@@ -479,6 +481,10 @@ pub struct ChunkStreamer {
     deferred_world_activation: bool,
     pending_world_activation: VecDeque<ChunkActivationCursor>,
     deferred_activation_in_flight: bool,
+    /// The chunk of the activation in flight, and which one it is: the host
+    /// may take several frames over it, and the chunk can leave meanwhile.
+    activating: Option<(i32, i32)>,
+    activation_serial: u64,
     /// A grant from processAll (MAX) or one map-update's original cap. The
     /// guard-free engine coordinator resumes this grant, not a fresh batch.
     deferred_handoff_budget: Option<usize>,
@@ -530,6 +536,8 @@ impl ChunkStreamer {
             deferred_world_activation: false,
             pending_world_activation: VecDeque::new(),
             deferred_activation_in_flight: false,
+            activating: None,
+            activation_serial: 0,
             deferred_handoff_budget: None,
             save_queue: VecDeque::new(),
             vehicle_queue: VecDeque::new(),
@@ -608,6 +616,34 @@ impl ChunkStreamer {
         self.pending_world_activation.len()
     }
 
+    /// The activation in flight, if there is one. A cursor kept from another
+    /// frame is good while this says the same as then: if not, its chunk has
+    /// left the map and the cursor has nothing to go on with.
+    pub fn activation_in_flight(&self) -> Option<u64> {
+        self.activating.map(|_| self.activation_serial)
+    }
+
+    /// The chunks the players' maps still lack: of those asked for, how many
+    /// rows, the first one apart.
+    pub fn rows_behind(&self) -> f32 {
+        let waiting = self.job_list.len() + self.job_queue.len() + self.waiting_to_activate();
+        (waiting as f32 / self.width.max(1) as f32 - 1.0).max(0.0)
+    }
+
+    /// Served chunks that wait to be handed off.
+    pub fn waiting_to_activate(&self) -> usize {
+        self.load_grid_square.len() + self.initial_load_grid_square.len()
+    }
+
+    /// A chunk leaves the map: if it was being activated, no more of it.
+    fn forget_activation(&mut self, wx: i32, wy: i32) {
+        if self.activating == Some((wx, wy)) {
+            self.pending_world_activation.retain(|c| (c.wx, c.wy) != (wx, wy));
+            self.activating = None;
+            self.deferred_activation_in_flight = false;
+        }
+    }
+
     /// Publish completion only after the engine has activated every reached
     /// object and run each square's erosion/observers. The cursor remains
     /// owned by the engine on errors, so no retained receiver drops here.
@@ -628,6 +664,7 @@ impl ChunkStreamer {
         self.publish_hand_off(cursor.wx, cursor.wy, ctx);
         cursor.mark_published();
         self.deferred_activation_in_flight = false;
+        self.activating = None;
         Ok(())
     }
 
@@ -854,6 +891,7 @@ impl ChunkStreamer {
                 }
             }
         }
+        self.forget_activation(r.wx, r.wy);
         self.events
             .push(StreamEvent::Unloaded { wx: r.wx, wy: r.wy });
         if let Some(chunk) = cell.chunks.remove(&(r.wx, r.wy)) {
@@ -872,6 +910,7 @@ impl ChunkStreamer {
                 wx: r.wx,
                 wy: r.wy,
                 chunk,
+                writing: None,
             });
         }
     }
@@ -1172,7 +1211,23 @@ impl ChunkStreamer {
                     .position(|q| q.wx == wx && q.wy == wy)
             })
             .unwrap_or(0);
-        let q = self.save_queue.remove(i).unwrap();
+        let mut q = self.save_queue.remove(i).unwrap();
+        // Of one that nobody asks for, some columns: more of them the more
+        // chunks wait.
+        let asked = about == Some((q.wx, q.wy));
+        if self.by_pieces && !asked && !ctx.no_save && self.supply.is_none() {
+            let columns = 8 * (1 + self.save_queue.len() / self.width.max(1) as usize);
+            let writing = q.writing.get_or_insert_with(|| ChunkWriter::new(&q.chunk));
+            match writing.write(&q.chunk, &Self::save_ctx(ctx), columns) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.save_queue.insert(i, q);
+                    return true;
+                }
+                // It is found again, and told, when it is written for good.
+                Err(_) => q.writing = None,
+            }
+        }
         self.write_queued_save(q, ctx);
         // `HotsaveAncilliarySystems` (single player): the engine runs the
         // main-thread part when it sees the event.
@@ -1192,7 +1247,7 @@ impl ChunkStreamer {
             return;
         }
         let chunk = self.retired_chunks.last().expect("queued chunk retired");
-        Self::save_chunk_file(&mut self.events, self.files.as_deref(), q.wx, q.wy, chunk, ctx);
+        Self::save_chunk_file(&mut self.events, self.files.as_deref(), (q.wx, q.wy), chunk, q.writing, ctx);
     }
 
     /// `IsoChunk.Save(bPreventChunkReuse)` (not a hot save): the chunk's
@@ -1201,9 +1256,9 @@ impl ChunkStreamer {
     fn save_chunk_file(
         events: &mut Vec<StreamEvent>,
         files: Option<&pz_jobs::files::Files>,
-        wx: i32,
-        wy: i32,
+        (wx, wy): (i32, i32),
         chunk: &IsoChunk,
+        writing: Option<ChunkWriter>,
         ctx: &mut StreamCtx<'_>,
     ) {
         if ctx.no_save {
@@ -1222,7 +1277,11 @@ impl ChunkStreamer {
             hooks: ctx.save_hooks,
             meta: Some(ctx.meta),
         };
-        let bytes = save_chunk(chunk, &save_ctx).map_err(|e| e.0);
+        let mut writing = writing.unwrap_or_else(|| ChunkWriter::new(chunk));
+        let bytes = writing
+            .write(chunk, &save_ctx, ChunkWriter::COLUMNS)
+            .and_then(|_| writing.finish(chunk))
+            .map_err(|e| e.0);
         if bytes.is_ok() {
             if let Some(conn) = ctx.vehicles_db.as_deref_mut() {
                 let default_saver = vehicles_db::LoadedVehicleSaver {
@@ -1475,6 +1534,8 @@ impl ChunkStreamer {
             if let Some(cursor) = prepare_chunk_load(cell, wx, wy, ctx.meta, ctx.sprites) {
                 self.pending_world_activation.push_back(cursor);
                 self.deferred_activation_in_flight = true;
+                self.activating = Some((wx, wy));
+                self.activation_serial += 1;
             }
         } else {
             finish_chunk_load(
@@ -1680,15 +1741,18 @@ impl ChunkStreamer {
 
     /// `chunk` as its file would have it, without the vehicles.
     pub fn chunk_bytes(chunk: &IsoChunk, ctx: &StreamCtx<'_>) -> Result<Vec<u8>, String> {
-        let save_ctx = SaveCtx {
+        save_chunk(chunk, &Self::save_ctx(ctx)).map_err(|e| e.0)
+    }
+
+    fn save_ctx<'a>(ctx: &'a StreamCtx<'_>) -> SaveCtx<'a> {
+        SaveCtx {
             sprites: ctx.sprites,
             tables: ctx.save_tables,
             settings: ctx.save_settings,
             items: ctx.items,
             hooks: ctx.save_hooks,
             meta: Some(ctx.meta),
-        };
-        save_chunk(chunk, &save_ctx).map_err(|e| e.0)
+        }
     }
 
     /// `IsoChunkMap.Save()` for every player's map in player order
@@ -1708,7 +1772,7 @@ impl ChunkStreamer {
                     };
                     let (wx, wy) = (self.records[&id].wx, self.records[&id].wy);
                     if let Some(chunk) = cell.chunks.get(&(wx, wy)) {
-                        Self::save_chunk_file(&mut self.events, self.files.as_deref(), wx, wy, chunk, ctx);
+                        Self::save_chunk_file(&mut self.events, self.files.as_deref(), (wx, wy), chunk, None, ctx);
                     }
                 }
             }
@@ -1745,6 +1809,7 @@ impl ChunkStreamer {
                     continue;
                 }
                 let r = self.records.remove(&id).expect("chunk record");
+                self.forget_activation(r.wx, r.wy);
                 self.events
                     .push(StreamEvent::Removed { wx: r.wx, wy: r.wy });
                 if let Some(chunk) = cell.chunks.remove(&(r.wx, r.wy)) {

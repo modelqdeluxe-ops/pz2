@@ -68,7 +68,7 @@ const fn pace(wait: f32, longest: (f32, f32), group: usize) -> Pace {
 const PACES: [Pace; 14] = [
     pace(0.0, (0.0, 0.0), IN_SIGHT),
     // In sight, or close.
-    pace(0.0, (1.0 / 20.0, 3.0), IN_SIGHT),
+    pace(0.0, (1.0 / 30.0, 3.0), IN_SIGHT),
     pace(SEEN_FAR, (1.0 / 12.0, 4.0), IN_SIGHT),
     // Around the player, where they are not looking.
     pace(0.0, (1.0 / 12.0, 4.0), BEHIND),
@@ -205,6 +205,8 @@ pub struct HordeTime {
     pub allowed: Option<f32>,
     /// What a turn costs lately, in milliseconds.
     turn: f32,
+    /// What a frame takes lately, waits and all, in milliseconds.
+    frame: f32,
     /// This frame's: what the turns have taken and how many there are.
     spent: f32,
     turns: u32,
@@ -243,6 +245,9 @@ struct Told {
 
 /// A quarter of a frame at 60 a second.
 const ALLOWED: f32 = 4.0;
+const SHARE: f32 = ALLOWED * 60.0 / 1000.0;
+/// Of the time allowed, what the shortest frames leave.
+const LEAST: f32 = 0.25;
 /// However dear they are, this many turns a frame.
 const AT_LEAST: f32 = 60.0;
 
@@ -293,7 +298,7 @@ impl Reach {
 
 impl Default for HordeTime {
     fn default() -> Self {
-        HordeTime { allowed: None, turn: 0.01, spent: 0.0, turns: 0, stretch: Stretch::default(), told: Vec::new(), places: Vec::new(), fresh: false, turns_now: Vec::new(), counts: [0; PACES.len()], reach: Reach::ALL }
+        HordeTime { allowed: None, turn: 0.01, frame: 1000.0 / 60.0, spent: 0.0, turns: 0, stretch: Stretch::default(), told: Vec::new(), places: Vec::new(), fresh: false, turns_now: Vec::new(), counts: [0; PACES.len()], reach: Reach::ALL }
     }
 }
 
@@ -365,10 +370,18 @@ impl HordeTime {
         ids
     }
 
+    /// The last frame took `seconds` of the clock.
+    fn frame_took(&mut self, seconds: f32) {
+        let ms = (seconds * 1000.0).clamp(1.0, 50.0);
+        self.frame += (ms - self.frame) * 0.05;
+    }
+
     /// The turns that fit in a frame.
     fn room(&self) -> Option<f32> {
         let less = 1.0 - 0.5 * crate::effort::short_of_time();
-        self.allowed.map(|ms| (ms * less / self.turn).max(AT_LEAST))
+        // Short frames (a fast screen) give the horde a quarter of what they
+        // take, not of what one at 60 a second would.
+        self.allowed.map(|ms| (ms.min((self.frame * SHARE).max(ms * LEAST)) * less / self.turn).max(AT_LEAST))
     }
 }
 
@@ -462,6 +475,7 @@ impl IsoWorld {
         // How long each waits depends on how many of each kind there are:
         // those of the last frame, so that once through the horde is enough.
         // Stopped, nobody takes more than an instant.
+        self.horde.frame_took(sim.realworld_seconds);
         let stretch = match self.horde.room() {
             Some(most) if step > 0.0 => self.horde.stretch.towards(Stretch::to_fit(&self.horde.counts, step, most)),
             _ => Stretch::default(),
@@ -663,6 +677,17 @@ mod tests {
             assert!(longest <= p.longest.0.max(p.longest.1 * step) + 1e-6, "{k}: {longest}");
             assert!(longest > p.wait, "{k}: {longest}");
         }
+    }
+
+    /// A fast screen leaves less time to each frame, and to its horde.
+    #[test]
+    fn short_frames_give_the_horde_less() {
+        let room = |fps: f32| {
+            let mut time = HordeTime { allowed: Some(4.0), turn: 0.01, ..Default::default() };
+            (0..300).for_each(|_| time.frame_took(1.0 / fps));
+            time.room().unwrap().round() as i32
+        };
+        assert_eq!([20.0, 60.0, 120.0, 240.0, 500.0].map(room), [400, 400, 200, 100, 100]);
     }
 
     /// Twenty thousand in a game that begins at 5 frames a second: they end

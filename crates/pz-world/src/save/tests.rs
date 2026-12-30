@@ -295,6 +295,10 @@ fn chunk_round_trip() {
     let c = ctx(&m, &t, &s, &AllItems);
     let ch = sample_chunk(&m, &t);
     let bytes = save_chunk(&ch, &c).unwrap();
+    // Written little by little it is the same file.
+    let mut writing = chunk_file::ChunkWriter::new(&ch);
+    while !writing.write(&ch, &c, 5).unwrap() {}
+    assert_eq!(writing.finish(&ch).unwrap(), bytes);
     assert!(chunk_file::validate_header(&bytes));
     let loaded = load_chunk(&bytes, 10, 20, &c).unwrap();
     assert!(loaded.crc_ok);

@@ -44,6 +44,8 @@ pub enum Inicio {
     Cargar(String),
     /// El menú, abierto ya en ese modo ([`crate::partidas::MODOS`]).
     Modo(&'static str),
+    /// Dentro de un servidor de este equipo.
+    Servidor { puerto: u16, contrasena: String },
 }
 
 impl Ajustes {
@@ -81,6 +83,12 @@ pub fn argumentos(juego: &Path, datos: &Path, inicio: &Inicio) -> Vec<OsString> 
         Inicio::Menu => {}
         Inicio::Cargar(clave) => a.extend(["--load-game".into(), clave.into()]),
         Inicio::Modo(modo) => a.extend(["--choose-mode".into(), modo.into()]),
+        Inicio::Servidor { puerto, contrasena } => {
+            a.extend(["--join".into(), format!("127.0.0.1:{puerto}").into()]);
+            if !contrasena.is_empty() {
+                a.extend(["--password".into(), contrasena.into()]);
+            }
+        }
     }
     a
 }

@@ -5,7 +5,7 @@ use std::any::Any;
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-fn unreachable_table() -> Weak<RefCell<Table>> {
+fn unreachable_table() -> Weak<crate::gc::TableCell> {
     let table = TableRef::new();
     table.set_str("self", table.clone());
     Rc::downgrade(&table.0)

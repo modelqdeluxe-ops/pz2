@@ -50,6 +50,7 @@ fn ui_now() -> (i64, i64) {
 
 pub(super) fn register(b: &ClassBuilder) {
     b.method("setOutlineHighlight", |c| {
+        crate::events::frame_by_frame();
         if c.nargs() >= 3 {
             let player = shift_index(c, 1);
             let on = bool_arg(c, 2);

@@ -122,7 +122,7 @@ fn retained_host_owner_and_raw_unregistered_owner_have_conservative_lifetimes() 
 }
 
 struct BorrowProbe {
-    dead: Weak<RefCell<Table>>,
+    dead: Weak<crate::gc::TableCell>,
     checked: Rc<Cell<bool>>,
 }
 
@@ -176,32 +176,7 @@ fn native_and_host_weak_headers_are_bounded_without_collection_requests() {
     }
     COLLECTOR.with(|collector| {
         let collector = collector.borrow();
-        assert!(collector.natives.len() <= 4);
+        assert_eq!(NativeFunction::with_list(|l| (l.len(), l.places())), Some((0, 1)));
         assert!(collector.hosts.len() <= 4);
     });
-}
-
-#[test]
-fn the_native_registry_reserves_headroom_when_most_entries_are_live() {
-    let mut roots: Vec<_> = (0..1024).map(|_| empty_native()).collect();
-    loop {
-        let full = COLLECTOR.with(|collector| {
-            let collector = collector.borrow();
-            collector.natives.len() == collector.natives.capacity()
-        });
-        if full {
-            break;
-        }
-        roots.push(empty_native());
-    }
-    let native_capacity = COLLECTOR.with(|collector| collector.borrow().natives.capacity());
-    drop(roots.pop());
-    drop(empty_native());
-    COLLECTOR.with(|collector| {
-        let collector = collector.borrow();
-        assert!(collector.natives.capacity() >= native_capacity + roots.len());
-        assert!(collector.hosts.len() <= roots.len() + 2);
-    });
-    collect();
-    assert!(roots.iter().all(|native| Rc::strong_count(native) == 1));
 }

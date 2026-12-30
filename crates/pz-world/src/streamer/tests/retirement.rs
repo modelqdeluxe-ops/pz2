@@ -80,6 +80,7 @@ fn archive_queued_save_success_error_and_no_save_keep_payload_until_retirement_d
         let drops = Rc::new(Cell::new(0));
         let (chunk, weak) = archive_bag_chunk(10, 10, drops.clone());
         s.save_queue.push_back(QueuedSave {
+            writing: None,
             wx: 10,
             wy: 10,
             chunk,
@@ -126,6 +127,7 @@ fn archive_user_retained_item_keeps_exact_owner_after_chunk_retirement() {
     let (chunk, weak) = archive_bag_chunk(10, 10, drops.clone());
     let held = weak.upgrade().unwrap();
     s.save_queue.push_back(QueuedSave {
+        writing: None,
         wx: 10,
         wy: 10,
         chunk,

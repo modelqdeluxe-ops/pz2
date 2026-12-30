@@ -293,8 +293,18 @@ impl MediaVehicleModels<'_> {
             return job.is_done();
         }
         let script = self.scripts.get::<ModelScript>(ScriptType::Model, &name);
-        let Some(mesh) = script.and_then(|ms| self.mesh_of(&ms.borrow())) else { return true };
-        reading.insert(name, pz_jobs::background(move || mesh.read()));
+        let Some(script) = script else { return true };
+        let script = script.borrow();
+        let Some(mesh) = self.mesh_of(&script) else { return true };
+        let picture = script.texture_name().and_then(|t| self.media.get(&texture_path(t)).map(PathBuf::from));
+        reading.insert(
+            name,
+            pz_jobs::background(move || {
+                // So that the disk has it at hand when it is asked for.
+                picture.map(|picture| pz_jobs::kept::read(&picture));
+                mesh.read()
+            }),
+        );
         false
     }
 

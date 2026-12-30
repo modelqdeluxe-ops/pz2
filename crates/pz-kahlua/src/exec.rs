@@ -401,6 +401,9 @@ impl Thread {
         if self.frames.len() >= MAX_CALL_FRAMES {
             return Err(LuaError::runtime("Stack overflow"));
         }
+        if crate::profile::is_due() {
+            crate::profile::sample(&self.frames, false);
+        }
         self.frames.push(CallFrame {
             closure: None,
             native: Some(f.clone()),
@@ -438,6 +441,9 @@ impl Thread {
                 Err(LuaError::runtime(format!("Majestic Z: fallo del motor en {}: {why}", f.name)))
             }
         };
+        if crate::profile::is_due() {
+            crate::profile::sample(&self.frames[..depth.min(self.frames.len())], true);
+        }
         let n = match r {
             Ok(n) => n,
             Err(e) => {
@@ -466,6 +472,9 @@ impl Thread {
     ) -> LuaResult<()> {
         if self.frames.len() >= MAX_CALL_FRAMES {
             return Err(LuaError::runtime("Stack overflow"));
+        }
+        if crate::profile::is_due() {
+            crate::profile::sample(&self.frames, false);
         }
         let p = &c.prototype;
         let (max, is_vararg, num_params) = (p.max_stack_size as usize, p.is_vararg, p.num_params as usize);

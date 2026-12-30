@@ -214,6 +214,7 @@ impl WorldModels {
                     .map(|(k, v)| (k.to_lowercase(), v.clone()))
                     .collect();
                 self.animal_defs_loaded = true;
+                self.read_animals_ahead();
             }
         }
     }
@@ -757,6 +758,7 @@ impl WorldModels {
         release_textures(&mut self.retired_textures, combiner);
         let fs = self.fs.borrow();
         if let Some(a) = self.assets.as_ref() {
+            a.res.take_in();
             if let Err(e) = self.corpses.create_textures(a, &fs) {
                 eprintln!("ERROR: DeadBodyAtlas: {e}");
             }
@@ -794,7 +796,7 @@ impl WorldModels {
                     file(&mut tm, p).is_none_or(|t| tm.has_arrived(&t)) && here
                 });
                 let here = self.assets.as_ref().map_or(here, |a| {
-                    slot.instances.iter().fold(here, |here, i| a.res.is_here(&i.mesh_name, i.is_static) && here)
+                    slot.instances.iter().fold(here, |here, i| a.res.is_piece_here(i) && here)
                 });
                 if !here || !patience.has_time() {
                     continue;
@@ -817,7 +819,7 @@ impl WorldModels {
         }
         for (slot, jobs) in self.corpses.slots_mut().chain(self.mannequins.slots_mut()) {
             // Their meshes may still be on the way: the jobs wait for them.
-            let here = |a: &Assets| slot.instances.iter().fold(true, |here, i| a.res.is_here(&i.mesh_name, i.is_static) && here);
+            let here = |a: &Assets| slot.instances.iter().fold(true, |here, i| a.res.is_piece_here(i) && here);
             if jobs.is_some() && !self.assets.as_ref().is_none_or(here) {
                 continue;
             }
@@ -949,6 +951,18 @@ impl WorldModels {
                     m.lights = Default::default();
                 }
             }
+        }
+        if crate::guard::times::counting() {
+            use crate::guard::times::count;
+            let all = drawn.draws.iter().filter_map(|d| if let pz_render::DrawCmd::Models(all) = d { Some(&**all) } else { None }).flatten();
+            let (mut pieces, mut corners, mut triangles) = (0, 0, 0);
+            for m in all {
+                (pieces, corners, triangles) = (pieces + 1, corners + m.mesh.vertices.len() / m.mesh.kind.stride(), triangles + m.mesh.indices.len() / 3);
+            }
+            count("dibujados", 1);
+            count("piezas", pieces);
+            count("vertices", corners);
+            count("triangulos", triangles);
         }
         Some(drawn)
     }

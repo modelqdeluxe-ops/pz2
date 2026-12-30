@@ -316,6 +316,7 @@ pub fn run(launch: Launch, display: Display) -> crate::failure::EngineResult<()>
     if let Some(summary) = app.stats.summary() {
         println!("frame rate: {summary}");
     }
+    pz_kahlua::profile::end();
     if let Some(parts) = crate::guard::times::summary() {
         println!("frame parts: {parts}");
     }
@@ -1240,6 +1241,7 @@ fn run_frames(app: &mut App, frames: u32) -> bool {
             trace_frame(app, frame);
         }
     }
+    pz_kahlua::profile::end();
     if let Some(parts) = crate::guard::times::summary() {
         eprintln!("frame parts: {parts}");
         if let Some(memory) = app.gpu.as_ref().and_then(|gpu| gpu.memory()) {

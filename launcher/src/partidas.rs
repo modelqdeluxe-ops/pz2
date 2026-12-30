@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// Una manera de jugar de las del juego.
+#[derive(Clone, Copy)]
 pub struct Modo {
     /// Cómo la llaman el juego y el motor.
     pub clave: &'static str,

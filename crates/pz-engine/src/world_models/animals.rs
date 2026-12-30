@@ -11,7 +11,7 @@ use pz_lua_api::bind_character_sim::LuaGameCharacter;
 use pz_scripts::objects::models::ModelScript;
 use pz_scripts::{ScriptManager, ScriptType};
 
-use crate::ui_models::MeshAnims;
+use crate::ui_models::{Assets, MeshAnims};
 
 use super::{retire, CharacterModel, EquippedTextures, WorldModels};
 
@@ -112,6 +112,27 @@ fn hang(slot: &mut ModelSlot, hung: &[(String, ItemRef)], sm: &ScriptManager) ->
 }
 
 impl WorldModels {
+    /// The skeletons of every kind of animal, by threads that do not stop the
+    /// game: the first cow of the road did.
+    pub(super) fn read_animals_ahead(&mut self) {
+        if self.assets.is_none() {
+            self.assets = Assets::load(&self.game_dir, &self.fs, &self.tm);
+        }
+        let Some(assets) = &self.assets else { return };
+        let sm = pz_lua_api::bind_registry::shared_script_manager();
+        let mut wanted: Vec<_> = self
+            .animal_defs
+            .iter()
+            .filter_map(|(kind, def)| {
+                let body = BodyModel::of(text(def.body_model_str.as_deref())?, &sm).ok()?;
+                Some((body.skeleton_mesh, body.anims, anim_set_name(def, kind).to_string()))
+            })
+            .collect();
+        wanted.sort_by(|a, b| (&a.0, &a.2).cmp(&(&b.0, &b.2)));
+        wanted.dedup_by(|a, b| (&a.0, &a.2) == (&b.0, &b.2));
+        assets.begin_rigs(wanted, &self.fs);
+    }
+
     /// The animal's model, made when it changes: it grows into another
     /// type, loses its wool, or the butcher takes something from it.
     pub(super) fn prepare_animal(&mut self, chr: &LuaGameCharacter) -> Result<(), String> {

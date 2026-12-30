@@ -119,6 +119,8 @@ pub struct UIElement {
     /// The Java subclass's part (see [`crate::ext`]); fixed at construction
     /// and outside `state`, so hooks run with no borrow held.
     ext: Option<Box<dyn UIElementExt>>,
+    /// Of a root element: its turns to be drawn and updated.
+    pub(crate) kept: RefCell<crate::turns::Kept>,
 }
 
 const UIELEMENT_SUPERS: &[&str] = &[];
@@ -177,6 +179,7 @@ impl UIElement {
             me: me.clone(),
             state: RefCell::new(UIElementState { table, ..Default::default() }),
             ext,
+            kept: RefCell::default(),
         })
     }
 
@@ -485,6 +488,12 @@ impl UIElement {
     }
     pub fn is_enabled(&self) -> bool {
         self.st().enabled
+    }
+    /// What cannot wait for its turn to be seen: it opens, closes or changes
+    /// size.
+    pub(crate) fn shape(&self) -> crate::turns::Shape {
+        let s = self.st();
+        (s.enabled && s.visible, s.width.into(), s.height.into())
     }
     pub fn set_enabled(&self, b: bool) {
         self.st_mut().enabled = b;

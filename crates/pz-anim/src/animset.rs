@@ -1177,6 +1177,11 @@ impl AnimationSet {
         AHEAD.take(dir).map(|Moved(set)| set).filter(|set| set.name == name).unwrap_or_else(|| Self::read_all(name, dir))
     }
 
+    /// [`Self::load`], leaving for others what [`Self::begin`] has read.
+    pub fn read(name: &str, dir: &Path) -> AnimationSet {
+        Self::read_all(name, dir)
+    }
+
     fn read_all(name: &str, dir: &Path) -> AnimationSet {
         let mut set = AnimationSet { name: name.to_string(), states: FxHashMap::default() };
         // The game's folder, and what the mods have of it.

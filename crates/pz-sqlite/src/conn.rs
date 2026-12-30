@@ -23,7 +23,9 @@ use crate::pager::{JournalMode, Pager};
 use crate::record::{apply_affinity, decode_record, encode_record, integer_affinity};
 use crate::schema::{parse_create_table, Literal};
 use crate::{Error, Result, Row, SchemaEntry, Table, Value};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 /// An index kept in step with its table.
 #[derive(Clone, Debug)]
@@ -33,14 +35,44 @@ struct IndexDef {
     cols: Vec<usize>,
 }
 
+#[derive(Clone)]
 struct Target {
     table: Table,
     indexes: Vec<IndexDef>,
 }
 
+/// The rows of a table by the whole numbers in some of its columns
+/// ([`Connection::rows_with`]). In memory: the file does not know of it.
+struct Groups {
+    root: u32,
+    cols: Vec<usize>,
+    rows: HashMap<Vec<i64>, BTreeSet<i64>>,
+}
+
+impl Groups {
+    /// The group of a row, if `=` with a whole number can find it.
+    fn key(&self, value: impl Fn(usize) -> Value) -> Option<Vec<i64>> {
+        self.cols.iter().map(|&c| whole(&value(c))).collect()
+    }
+}
+
+/// The whole number a value is equal to.
+fn whole(v: &Value) -> Option<i64> {
+    match v {
+        Value::Integer(i) => Some(*i),
+        Value::Real(r) if r.fract() == 0.0 && r.abs() < 9e15 => Some(*r as i64),
+        _ => None,
+    }
+}
+
 pub struct Connection {
     pager: Pager,
     autocommit: bool,
+    /// The schema, read: the tables asked for and those written. Nobody
+    /// else writes the file while it is open.
+    tables: HashMap<String, Arc<Table>>,
+    targets: HashMap<String, Arc<Target>>,
+    groups: Vec<Groups>,
 }
 
 /// SQLite's table of AUTOINCREMENT high-water marks.
@@ -84,6 +116,9 @@ impl Connection {
         let mut c = Connection {
             pager,
             autocommit: true,
+            tables: HashMap::new(),
+            targets: HashMap::new(),
+            groups: Vec::new(),
         };
         if c.pager.npages > 0 {
             // Fail early on files this crate cannot write.
@@ -111,7 +146,11 @@ impl Connection {
 
     /// Commits pending changes (`Connection.commit`).
     pub fn commit(&mut self) -> Result<()> {
-        self.pager.commit()
+        let done = self.pager.commit();
+        if done.is_err() {
+            self.forget();
+        }
+        done
     }
 
     /// From now on a thread writes the commits, and they do not wait for the
@@ -130,6 +169,14 @@ impl Connection {
     /// Discards pending changes (`Connection.rollback`).
     pub fn rollback(&mut self) {
         self.pager.rollback();
+        self.forget();
+    }
+
+    /// What is known of the file is read again.
+    fn forget(&mut self) {
+        self.tables.clear();
+        self.targets.clear();
+        self.groups.clear();
     }
 
     /// Whether uncommitted changes are pending.
@@ -143,12 +190,13 @@ impl Connection {
         match f(self) {
             Ok(v) => {
                 if self.autocommit {
-                    self.pager.commit()?;
+                    self.commit()?;
                 }
                 Ok(v)
             }
             Err(e) => {
                 self.pager.restore(sp);
+                self.forget();
                 Err(e)
             }
         }
@@ -198,9 +246,14 @@ impl Connection {
     }
 
     /// Looks up a rowid table by name (ASCII case-insensitive).
-    pub fn table(&mut self, name: &str) -> Result<Table> {
+    pub fn table(&mut self, name: &str) -> Result<Arc<Table>> {
+        if let Some(t) = self.tables.get(name) {
+            return Ok(t.clone());
+        }
         let rows = self.schema_rows()?;
-        Self::table_from(&rows, name)
+        let table = Arc::new(Self::table_from(&rows, name)?);
+        self.tables.insert(name.to_string(), table.clone());
+        Ok(table)
     }
 
     fn table_from(rows: &[(i64, SchemaEntry)], name: &str) -> Result<Table> {
@@ -225,7 +278,16 @@ impl Connection {
     }
 
     /// A table about to be written, with its indexes.
-    fn target(&mut self, name: &str) -> Result<Target> {
+    fn target(&mut self, name: &str) -> Result<Arc<Target>> {
+        if let Some(t) = self.targets.get(name) {
+            return Ok(t.clone());
+        }
+        let target = Arc::new(self.read_target(name)?);
+        self.targets.insert(name.to_string(), target.clone());
+        Ok(target)
+    }
+
+    fn read_target(&mut self, name: &str) -> Result<Target> {
         let rows = self.schema_rows()?;
         let table = Self::table_from(&rows, name)?;
         if table.def.autoindex {
@@ -289,6 +351,28 @@ impl Connection {
         raw.into_iter()
             .map(|(id, p)| self.decode_row(id, &p))
             .collect()
+    }
+
+    /// The rows whose column `cols[i]` is `values[i]`, for every one, in rowid
+    /// order. The first call reads the whole table; the next ones, only what
+    /// they give.
+    pub fn rows_with(&mut self, table: &Table, cols: &[usize], values: &[i64]) -> Result<Vec<Row>> {
+        let known = self.groups.iter().position(|g| g.root == table.root && g.cols == cols);
+        let i = match known {
+            Some(i) => i,
+            None => {
+                let mut groups = Groups { root: table.root, cols: cols.to_vec(), rows: HashMap::new() };
+                for row in self.rows(table)? {
+                    if let Some(key) = groups.key(|c| row.get(table, c)) {
+                        groups.rows.entry(key).or_default().insert(row.rowid);
+                    }
+                }
+                self.groups.push(groups);
+                self.groups.len() - 1
+            }
+        };
+        let ids: Vec<i64> = self.groups[i].rows.get(values).into_iter().flatten().copied().collect();
+        ids.into_iter().filter_map(|id| self.row(table, id).transpose()).collect()
     }
 
     /// Rows of `table` in rowid order as a statement steps through them:
@@ -397,6 +481,11 @@ impl Connection {
                 return Err(Error::Corrupt("duplicate index entry".into()));
             }
         }
+        for g in self.groups.iter_mut().filter(|g| g.root == tg.table.root) {
+            if let Some(key) = g.key(|c| if tg.table.is_rowid_alias(c) { Value::Integer(rowid) } else { vals[c].clone() }) {
+                g.rows.entry(key).or_default().insert(rowid);
+            }
+        }
         Ok(())
     }
 
@@ -414,6 +503,15 @@ impl Connection {
         let bt = BTree::new(Kind::Table, &self.pager);
         if !bt.table_delete(&mut self.pager, tg.table.root, rowid)? {
             return Err(Error::Corrupt("row vanished".into()));
+        }
+        for g in self.groups.iter_mut().filter(|g| g.root == tg.table.root) {
+            let Some(key) = g.key(|c| if tg.table.is_rowid_alias(c) { Value::Integer(rowid) } else { vals[c].clone() }) else { continue };
+            if let Some(rows) = g.rows.get_mut(&key) {
+                rows.remove(&rowid);
+                if rows.is_empty() {
+                    g.rows.remove(&key);
+                }
+            }
         }
         Ok(())
     }
@@ -617,7 +715,10 @@ impl Connection {
             };
             return Ok(());
         }
-        self.stmt(|c| c.run_ddl(d))
+        self.forget();
+        let result = self.stmt(|c| c.run_ddl(d));
+        self.forget();
+        result
     }
 
     fn run_ddl(&mut self, d: Ddl) -> Result<()> {
@@ -697,7 +798,7 @@ impl Connection {
                 if unique {
                     return Err(Error::Unsupported("UNIQUE index".into()));
                 }
-                let mut tg = self.target(&table)?;
+                let mut tg = self.read_target(&table)?;
                 let cols = columns
                     .iter()
                     .map(|c| tg.table.column(c))

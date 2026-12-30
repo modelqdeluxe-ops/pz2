@@ -360,6 +360,7 @@ pub(super) fn register(b: &ClassBuilder) {
     vmethod!(b, "isEngineSounding", |v, c| Value::Bool(v.engine_state() != EngineState::Idle));
     // `addImpulse(impulse, from)`: a push, at a place of the vehicle.
     vset!(b, "addImpulse", |v, c| {
+        crate::events::frame_by_frame();
         let of = |i: usize| match c.arg(i) {
             Value::Object(o) => o.as_any().downcast_ref::<Vector3f>().map(|v| v.get()),
             _ => None,

@@ -86,7 +86,7 @@ impl UserdataDescriptor<Object> for ConflictingTrace {
 
 struct Fixture {
     object: Rc<Object>,
-    table: Weak<RefCell<Table>>,
+    table: Weak<crate::gc::TableCell>,
     backing: Weak<RefCell<Backing>>,
     object_drops: Rc<Cell<usize>>,
     backing_drops: Rc<Cell<usize>>,
@@ -130,7 +130,7 @@ fn collect() {
     assert!(matches!(collect_tables(), CollectionResult::Collected(_)));
 }
 
-fn assert_live(object: &Object, table: &Weak<RefCell<Table>>) {
+fn assert_live(object: &Object, table: &Weak<crate::gc::TableCell>) {
     assert_eq!(object.first.borrow().stamp, 311);
     assert!(Rc::ptr_eq(&object.first, &object.second));
     assert_eq!(object.first.borrow().values.len(), 1);
@@ -408,15 +408,15 @@ macro_rules! reserve_vm_shape {
         }
     };
 }
-reserve_vm_shape!(RefCell<Table>);
-reserve_vm_shape!(RefCell<UpValue>);
+reserve_vm_shape!(crate::gc::TableCell);
+reserve_vm_shape!(crate::gc::UpValueCell);
 reserve_vm_shape!(LuaClosure);
 reserve_vm_shape!(NativeFunction);
 
 #[test]
 fn standard_and_manual_vm_shapes_are_reserved_before_type_erasure() {
     let table = TableRef::new();
-    let raw_table = Rc::new(RefCell::new(Table::default()));
+    let raw_table = crate::gc::TableCell::unlisted(Table::default());
     for table in [&table.0, &raw_table] {
         assert_eq!(
             register_userdata::<_, ReservedTrace>(table),
@@ -424,7 +424,7 @@ fn standard_and_manual_vm_shapes_are_reserved_before_type_erasure() {
         );
     }
     let upvalue = UpValue::closed(Value::Nil);
-    let raw_upvalue = Rc::new(RefCell::new(UpValue::Closed(Value::Nil)));
+    let raw_upvalue = crate::gc::UpValueCell::unlisted(UpValue::Closed(Value::Nil));
     for upvalue in [&upvalue, &raw_upvalue] {
         assert_eq!(
             register_userdata::<_, ReservedTrace>(upvalue),
@@ -432,7 +432,7 @@ fn standard_and_manual_vm_shapes_are_reserved_before_type_erasure() {
         );
     }
     let closure = LuaClosure::new(Rc::new(Prototype::default()), table.clone());
-    let raw_closure = Rc::new(LuaClosure {
+    let raw_closure = Rc::new(LuaClosure { place: crate::gc::Place::nowhere(),
         prototype: Rc::new(Prototype::default()),
         env: RefCell::new(table),
         upvalues: vec![],
@@ -445,7 +445,7 @@ fn standard_and_manual_vm_shapes_are_reserved_before_type_erasure() {
         );
     }
     let native = NativeFunction::new("reserved", |_| Ok(0));
-    let raw_native = Rc::new(NativeFunction {
+    let raw_native = Rc::new(NativeFunction { place: crate::gc::Place::nowhere(),
         name: Rc::from("raw"),
         f: Box::new(|_| Ok(0)),
     });

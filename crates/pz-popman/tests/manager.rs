@@ -217,11 +217,6 @@ type City = (Vec<(std::time::Duration, std::time::Duration)>, usize, u64, usize)
 /// The zombies of a big city nobody sees yet, on their way somewhere: a
 /// noise in the middle, and a player who arrives where some of them are.
 fn city(count: u32, thread: bool, creation_time: Option<std::time::Duration>) -> City {
-    city_dressed(count, thread, creation_time, std::time::Duration::ZERO)
-}
-
-/// [`city`], where each new zombie also takes `dressing`.
-fn city_dressed(count: u32, thread: bool, creation_time: Option<std::time::Duration>, dressing: std::time::Duration) -> City {
     // Its own folder: the tests run at the same time.
     static CITIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("popman_city_{}", CITIES.fetch_add(1, Relaxed)));
@@ -272,7 +267,6 @@ fn city_dressed(count: u32, thread: bool, creation_time: Option<std::time::Durat
         m.library.run_in_thread();
     }
     m.creation_time = creation_time;
-    m.dressed(1, dressing);
     for i in 0..100 {
         clock.fetch_add(100, Relaxed);
         // Said while the thread is at the pass before.
@@ -340,11 +334,7 @@ fn zombies_become_real_little_by_little() {
     let (_, real, _, most) = city(3_000, false, None);
     let (_, real2, _, few) = city(3_000, false, Some(Duration::ZERO));
     assert_eq!(real2, real);
-    assert!(few < most, "{few} at once, {most} without a limit");
-    // Dressing one takes all the time there is, then.
-    let hour = Duration::from_secs(3600);
-    let (_, real3, _, dressing) = city_dressed(3_000, false, Some(hour), hour);
-    assert_eq!((real3, dressing), (real, few));
-    let (_, _, _, no_dressing) = city(3_000, false, Some(hour));
-    assert_eq!(no_dressing, most);
+    assert_eq!(few, 1, "{most} without a limit");
+    let (_, _, _, with_time) = city(3_000, false, Some(Duration::from_secs(3600)));
+    assert_eq!(with_time, most);
 }

@@ -69,8 +69,12 @@ struct Loaded {
     upload: Option<Upload>,
 }
 
+/// How many waits have been told.
+static TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// An image being loaded, or loaded and not uploaded yet.
 pub(crate) struct Page {
+    name: String,
     job: RefCell<Option<Job<Loaded>>>,
     /// Somebody waits for it.
     hurry: Arc<AtomicBool>,
@@ -89,6 +93,7 @@ impl Page {
     pub fn load(name: String, input: impl Read + Send + 'static, finish: Finish) -> Page {
         let hurry = Arc::new(AtomicBool::new(false));
         let hurry2 = hurry.clone();
+        let of = name.clone();
         let job = pz_jobs::background(move || {
             let mut image = match ImageData::from_png(input, finish.mask) {
                 Ok(image) => image,
@@ -105,13 +110,19 @@ impl Page {
             let upload = if finish.compress { Upload::compress(levels, &hurry2) } else { Upload::plain(levels) };
             Loaded { mask, upload }
         });
-        Page { job: RefCell::new(Some(job)), hurry, mask: OnceCell::new(), upload: RefCell::default() }
+        Page { name: of, job: RefCell::new(Some(job)), hurry, mask: OnceCell::new(), upload: RefCell::default() }
     }
 
     fn wait(&self) {
         if let Some(job) = self.job.borrow_mut().take() {
             self.hurry.store(true, Ordering::Relaxed);
+            let since = std::time::Instant::now();
             let loaded = job.wait().unwrap_or_default();
+            // It is felt: whoever wants it could have asked for it before.
+            let took = since.elapsed().as_millis();
+            if took >= 15 && TOLD.fetch_add(1, Ordering::Relaxed) < 200 {
+                println!("waited {took} ms for the picture {}", self.name);
+            }
             if let Some(mask) = loaded.mask {
                 let _ = self.mask.set(mask);
             }

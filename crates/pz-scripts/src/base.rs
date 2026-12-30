@@ -36,7 +36,7 @@ pub type ScriptResult<T = ()> = Result<T, ScriptError>;
 /// State common to every script object (`BaseScriptObject`'s fields).
 #[derive(Debug)]
 pub struct BaseScriptObject {
-    loaded_script_bodies: Vec<Option<String>>,
+    loaded_script_bodies: Vec<Option<Rc<str>>>,
     script_object_type: ScriptType,
     module: Weak<ScriptModule>,
     script_object_name: Option<String>,
@@ -124,13 +124,13 @@ impl BaseScriptObject {
         self.loaded_script_bodies.clear();
     }
 
-    pub fn add_loaded_script_body(&mut self, mod_id: Option<&str>, body: &str) {
-        self.loaded_script_bodies.push(mod_id.map(str::to_string));
-        self.loaded_script_bodies.push(Some(body.to_string()));
+    pub fn add_loaded_script_body(&mut self, mod_id: Option<&str>, body: impl Into<Rc<str>>) {
+        self.loaded_script_bodies.push(mod_id.map(Rc::from));
+        self.loaded_script_bodies.push(Some(body.into()));
     }
 
     /// `getLoadedScriptBodies`: alternating mod id / body entries.
-    pub fn loaded_script_bodies(&self) -> &[Option<String>] {
+    pub fn loaded_script_bodies(&self) -> &[Option<Rc<str>>] {
         &self.loaded_script_bodies
     }
 

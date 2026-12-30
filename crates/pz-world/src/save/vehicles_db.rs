@@ -175,10 +175,9 @@ pub fn chunk_rows(
     let t = conn.table("vehicles")?;
     let (cx, cy) = (t.column("wx")?, t.column("wy")?);
     let mut rows = Vec::new();
-    for r in conn.rows(&t)? {
-        if !int_eq(&r.get(&t, cx), wx) || !int_eq(&r.get(&t, cy), wy) {
-            continue;
-        }
+    // Those of a long game are thousands, and this is asked for every chunk
+    // that comes: not all of them are looked at.
+    for r in conn.rows_with(&t, &[cx, cy], &[i64::from(wx), i64::from(wy)])? {
         let (row, has_data) = chunk_row(&t, &r, wx, wy)?;
         if !has_data {
             return Ok((rows, false));

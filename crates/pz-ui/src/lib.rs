@@ -26,6 +26,7 @@ pub mod sprite;
 pub mod text;
 pub mod texture;
 pub mod tooltip;
+pub mod turns;
 
 pub use element::UIElement;
 pub use ext::UIElementExt;

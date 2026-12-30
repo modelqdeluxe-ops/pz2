@@ -516,9 +516,9 @@ fn no_save_drops_unloaded_chunks() {
 #[test]
 fn comparator_ties_and_direction() {
     let p = PlayerPos::moved(0.0, 0.0, 3.0, 4.0);
-    let t = ChunkStreamer::comparator_targets(&[Some(p)]);
-    assert_eq!(t[0], (9.0, 12.0));
-    assert_eq!(t[1], (-1.0, -1.0));
+    // Only of those who are there.
+    let t = ChunkStreamer::comparator_targets(&[Some(p), None]);
+    assert_eq!(t, [(9.0, 12.0)]);
     use std::cmp::Ordering::*;
     assert_eq!(compare_chunks(&t, (0, 0), (1, 1)), Less);
     assert_eq!(compare_chunks(&t, (1, 1), (0, 0)), Greater);

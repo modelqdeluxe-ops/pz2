@@ -19,6 +19,7 @@
 
 use crate::element::UIElement;
 use crate::sprite::SpriteRenderer;
+use crate::turns::{Beside, Kept, Pace, Rounds, Waiting, CALM_FPS, DEAR, NEARLY};
 use crate::text::TextRenderer;
 use pz_kahlua::{LuaResult, Thread, Value};
 use pz_render::Blend;
@@ -302,6 +303,8 @@ pub struct UIManager {
     pub right_down_object: Option<Value>,
     /// Fixed clock for tests (`System.currentTimeMillis`).
     pub time_override_ms: Option<i64>,
+    /// Whose turn it is to be drawn and updated.
+    pub rounds: Rounds,
 }
 
 impl Default for UIManager {
@@ -368,6 +371,7 @@ impl Default for UIManager {
             picked: None,
             right_down_object: None,
             time_override_ms: None,
+            rounds: Rounds::default(),
         }
     }
 }
@@ -390,6 +394,17 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Milliseconds for the turns: with their fractions, and always forward.
+fn turn_ms() -> f64 {
+    thread_local! {
+        static BEGUN: std::time::Instant = std::time::Instant::now();
+    }
+    match with_ui(|m| m.time_override_ms) {
+        Some(t) => t as f64,
+        None => BEGUN.with(|b| b.elapsed().as_secs_f64() * 1000.0),
+    }
 }
 
 fn remove_ptr(v: &mut Vec<Rc<UIElement>>, el: &Rc<UIElement>) {
@@ -879,13 +894,41 @@ impl UIManager {
         consumed
     }
 
-    /// `updateUIElements()`: by index, re-reading the live list.
+    /// `updateUIElements()`. The original ticks them all on the same frame,
+    /// every 100 ms; here each one has its own ([`crate::turns`]).
     fn update_ui_elements(t: &mut Thread) {
-        let mut i = 0;
-        while let Some(ui) = with_ui(|m| m.ui.get(i).cloned()) {
+        const EVERY: f64 = 100.0;
+        let now = turn_ms();
+        let (uis, mut share, frame, interval) = with_ui(|m| {
+            let frame = m.rounds.updated_at.map_or(EVERY, |at| now - at);
+            m.rounds.updated_at = Some(now);
+            (m.ui.clone(), m.rounds.updating, frame, m.ui_update_interval_ms)
+        });
+        let waiting: Vec<Waiting> = uis
+            .iter()
+            .map(|ui| {
+                let turn = ui.kept.borrow().update;
+                Waiting { turn, every: EVERY, now: turn.at.is_none() }
+            })
+            .collect();
+        let mut go = Vec::new();
+        share.share(now, frame.max(0.0), &waiting, &mut go);
+        with_ui(|m| m.rounds.updating = share);
+        for (ui, tick) in uis.iter().zip(go) {
+            let since = ui.kept.borrow().update.at.map_or(EVERY, |at| now - at);
+            with_ui(|m| {
+                m.do_tick = tick;
+                if tick {
+                    m.ui_update_interval_ms = (since as i64).clamp(0, 1000);
+                }
+            });
+            let began = std::time::Instant::now();
             ui.update(t);
-            i += 1;
+            if tick {
+                ui.kept.borrow_mut().update.went(now, began.elapsed().as_secs_f64() * 1000.0);
+            }
         }
+        with_ui(|m| m.ui_update_interval_ms = interval);
     }
 
     // ---- render ----
@@ -941,6 +984,132 @@ impl UIManager {
             }
         });
         Self::trigger(t, "OnPostUIDraw", &[]);
+    }
+
+    /// [`Self::render`] for the game: each root element is drawn at `pace`,
+    /// but not all on the same frame; in between it is shown as it was. The
+    /// result goes into `out`.
+    pub fn render_in_turns(t: &mut Thread, pace: &Pace, beside: &dyn Beside, out: &mut pz_render::DrawList) {
+        /// One of those that draw, in the order of [`UIManager::render`].
+        enum Part {
+            Event(&'static str, Rc<RefCell<Kept>>),
+            Element(Rc<UIElement>),
+        }
+        fn with_kept<R>(part: &Part, f: impl FnOnce(&mut Kept) -> R) -> R {
+            match part {
+                Part::Event(_, kept) => f(&mut kept.borrow_mut()),
+                Part::Element(el) => f(&mut el.kept.borrow_mut()),
+            }
+        }
+        let shape = |part: &Part| match part {
+            Part::Event(..) => (true, 0.0, 0.0),
+            Part::Element(el) => el.shape(),
+        };
+
+        let now = turn_ms();
+        let clock = now_ms();
+        let Some((uis, tip, before, after, mut share, frame, resized, mouse)) = with_ui(|m| {
+            if m.suspend {
+                return None;
+            }
+            let r = &mut m.rounds;
+            let frame = r.drawn_at.map_or(f64::INFINITY, |at| if at <= now { now - at } else { f64::INFINITY });
+            r.drawn_at = Some(now);
+            let resized = std::mem::replace(&mut r.size, pace.size) != pace.size;
+            let (before, after, share) = (r.before.clone(), r.after.clone(), r.drawing);
+            Some((m.ui.clone(), m.tool_tip.clone(), before, after, share, frame, resized, (m.mouse.x, m.mouse.y)))
+        }) else {
+            return;
+        };
+        let mut parts = vec![Part::Event("OnPreUIDraw", before)];
+        let steal = with_ui(|m| m.steal_control);
+        parts.extend(
+            uis.into_iter()
+                .filter(|el| (el.is_ignore_loss_control() || !steal) && !el.is_follow_game_world() && el.is_default_draw())
+                .map(Part::Element),
+        );
+        let elements = parts.len();
+        parts.extend(tip.map(Part::Element));
+        parts.push(Part::Event("OnPostUIDraw", after));
+
+        // The one the mouse is over.
+        let over = parts[..elements].iter().rposition(|p| matches!(p, Part::Element(el) if el.is_point_over(mouse.0 as f64, mouse.1 as f64)));
+        let every = 1000.0 / f64::from(pace.fps.max(1));
+        let waiting: Vec<Waiting> = parts
+            .iter()
+            .enumerate()
+            .map(|(i, part)| {
+                let held = match part {
+                    Part::Element(el) => over == Some(i) || el.is_capture(),
+                    Part::Event(..) => true,
+                };
+                let seen = shape(part);
+                with_kept(part, |k| Waiting {
+                    turn: k.draw,
+                    every: if !held && k.draw.cost > DEAR { every.max(1000.0 / CALM_FPS) } else { every },
+                    now: resized || k.shape != Some(seen) || (pace.pressed && held),
+                })
+            })
+            .collect();
+        let mut go = Vec::new();
+        share.share(now, frame, &waiting, &mut go);
+
+        with_ui(|m| {
+            m.rounds.drawing = share;
+            m.ui_render_time_ms = clock;
+            if m.fade_before_ui {
+                m.render_fade_overlay();
+            }
+            m.last_alpha = m.fade_alpha;
+            m.rendering = true;
+        });
+        beside.clear();
+        let mut list = pz_render::DrawList::default();
+        for ((part, goes), waited) in parts.iter().zip(go).zip(&waiting) {
+            if !goes {
+                with_kept(part, |k| out.cmds.extend(k.cmds.iter().cloned()));
+                continue;
+            }
+            let since = waited.turn.at.map_or(1000, |at| (now - at) as i64);
+            with_ui(|m| {
+                m.ui_render_interval_ms = since.clamp(0, 1000);
+                m.sprite.clear();
+                m.sprite.reset_stencil();
+                m.sprite.set_blend(Blend::Alpha);
+            });
+            let began = std::time::Instant::now();
+            match part {
+                Part::Event(name, _) => Self::trigger(t, name, &[]),
+                Part::Element(el) => el.render(t),
+            }
+            // It will be shown again before its next turn, or it will not.
+            let again = waited.every * NEARLY > frame;
+            let into = if again { &mut list } else { &mut *out };
+            with_ui(|m| {
+                m.sprite.lower_into(into);
+                m.sprite.clear();
+            });
+            let seen = shape(part);
+            with_kept(part, |k| {
+                k.draw.went(now, began.elapsed().as_secs_f64() * 1000.0);
+                k.cmds.clear();
+                k.beside = beside.take();
+                k.shape = again.then_some(seen);
+                if again {
+                    k.cmds.append(&mut list.cmds);
+                    out.cmds.extend(k.cmds.iter().cloned());
+                }
+            });
+        }
+        for part in &parts {
+            with_kept(part, |k| k.beside.iter().for_each(|b| beside.put(b)));
+        }
+        with_ui(|m| {
+            m.rendering = false;
+            if !m.fade_before_ui {
+                m.render_fade_overlay();
+            }
+        });
     }
 
     /// `IngameState.renderframetext(nPlayer)`'s world-following UI pass:

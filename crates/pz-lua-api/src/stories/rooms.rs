@@ -14,62 +14,87 @@ pub(super) fn fits(s: &Stage<'_>, house: &House) -> bool {
     has("bedroom") && has("bathroom") && (has("kitchen") || has("livingroom")) && !s.is_a_stash(house) && !house.all_explored() && !s.is_taken(house)
 }
 
-/// Any house (`RBBasic.randomizeBuilding`).
-pub(super) fn usual(s: &mut Stage<'_>, house: &House) -> LuaResult<()> {
-    let lived_in = crate::bind_sandbox::current_int("SurvivorHouseChance") != Some(1);
-    pets(s, house)?;
-    let mut hiding_place = one_in(100);
-    let mut fire_irons = false;
-    let mut laid = false;
-    let kids: Vec<usize> = house
-        .rooms
-        .iter()
-        .filter(|r| r.name == "kidsbedroom" || r.name == "bedroom" && s.for_kids(house, r))
-        .map(|r| r.id)
-        .collect();
-    let mut rooms = std::collections::HashMap::new();
-    for room in &house.rooms {
-        rooms.extend(room.squares().map(|at| (at, room)));
+/// Any house (`RBBasic.randomizeBuilding`), a square after another: a large
+/// one takes more than what a frame can give.
+pub(super) struct Usual {
+    house: House,
+    squares: std::vec::IntoIter<At>,
+    /// The room of each square, by its place among those of the house.
+    rooms: std::collections::HashMap<At, usize>,
+    kids: Vec<usize>,
+    lived_in: bool,
+    hiding_place: bool,
+    fire_irons: bool,
+    laid: bool,
+}
+
+impl Usual {
+    pub fn begin(s: &mut Stage<'_>, house: House) -> LuaResult<Self> {
+        let lived_in = crate::bind_sandbox::current_int("SurvivorHouseChance") != Some(1);
+        pets(s, &house)?;
+        let hiding_place = one_in(100);
+        let kids = house
+            .rooms
+            .iter()
+            .filter(|r| r.name == "kidsbedroom" || r.name == "bedroom" && s.for_kids(&house, r))
+            .map(|r| r.id)
+            .collect();
+        let rooms = house.rooms.iter().enumerate().flat_map(|(i, room)| room.squares().map(move |at| (at, i))).collect();
+        let squares = house.squares().into_iter();
+        Ok(Self { squares, rooms, kids, lived_in, hiding_place, fire_irons: false, laid: false, house })
     }
-    for at in house.squares() {
-        let here = things(at)?;
-        if hiding_place {
-            if let Some(cover) = here.first().and_then(|floor| under_the_boards(&floor.sprite)) {
-                s.build_box(at, &cover, "plankstash")?;
-                hiding_place = false;
+
+    /// Goes on until it is told or the time comes. Whether it is told.
+    pub fn go_on(&mut self, s: &mut Stage<'_>, until: Option<std::time::Instant>) -> LuaResult<bool> {
+        while let Some(at) = self.squares.next() {
+            self.square(s, at)?;
+            if until.is_some_and(|until| std::time::Instant::now() >= until) {
+                return Ok(false);
             }
         }
-        if !fire_irons && here.iter().any(|o| o.holds("fireplace")) {
+        if percent(25) || super::asked().is_some() {
+            dead::any(s, &self.house)?;
+            self.house.all_seen();
+            self.house.no_alarm();
+        }
+        Ok(true)
+    }
+
+    fn square(&mut self, s: &mut Stage<'_>, at: At) -> LuaResult<()> {
+        let here = things(at)?;
+        let room = self.rooms.get(&at).map(|&i| &self.house.rooms[i]);
+        if self.hiding_place {
+            if let Some(cover) = here.first().and_then(|floor| under_the_boards(&floor.sprite)) {
+                s.build_box(at, &cover, "plankstash")?;
+                self.hiding_place = false;
+            }
+        }
+        if !self.fire_irons && here.iter().any(|o| o.holds("fireplace")) {
             for iron in ["Base.Tongs", "Base.Bellows", "Base.FireplacePoker"] {
                 if one_in(4) {
                     s.drop(at, iron)?;
-                    fire_irons = true;
+                    self.fire_irons = true;
                 }
             }
         }
         for thing in &here {
-            openings(s, house, thing)?;
-            if !lived_in {
+            openings(s, &self.house, thing)?;
+            if !self.lived_in {
                 continue;
             }
             if thing.holds("stove") && percent(15) {
                 forgotten_in_the_oven(s, thing)?;
             }
-            if !laid && thing.table && thing.holds.is_none() && s.reachable(at)? && one_in(10) {
-                laid = tables::lay(s, thing, rooms.get(&at).map(|r| r.name.as_str()))?;
+            if !self.laid && thing.table && thing.holds.is_none() && s.reachable(at)? && one_in(10) {
+                self.laid = tables::lay(s, thing, room.map(|r| r.name.as_str()))?;
             }
         }
-        if let Some(room) = rooms.get(&at).filter(|_| lived_in) {
-            let name = if kids.contains(&room.id) { "kidsbedroom" } else { room.name.as_str() };
+        if let Some(room) = room.filter(|_| self.lived_in) {
+            let name = if self.kids.contains(&room.id) { "kidsbedroom" } else { room.name.as_str() };
             clutter_in(s, at, name)?;
         }
+        Ok(())
     }
-    if percent(25) || super::asked().is_some() {
-        dead::any(s, house)?;
-        house.all_seen();
-        house.no_alarm();
-    }
-    Ok(())
 }
 
 /// The bowl of a cat or a dog and something of theirs.

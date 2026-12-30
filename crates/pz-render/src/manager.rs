@@ -114,6 +114,8 @@ pub struct TextureManager {
     data_by_path: HashMap<String, u32>,
     /// `TextureAssetManager`'s table: asset path -> texture.
     assets: HashMap<String, Texture>,
+    /// Files that other threads read before their texture is asked for.
+    ahead: HashMap<String, pz_jobs::Job<std::io::Result<Vec<u8>>>>,
     /// `s_sharedTextureTable`.
     shared: HashMap<String, Texture>,
     /// `nullTextures`: names known not to exist.
@@ -147,6 +149,7 @@ impl TextureManager {
             destroyed: Vec::new(),
             data_by_path: HashMap::new(),
             assets: HashMap::new(),
+            ahead: HashMap::new(),
             shared: HashMap::new(),
             null_textures: HashSet::new(),
             bucket: HashMap::new(),
@@ -627,6 +630,20 @@ impl TextureManager {
         t
     }
 
+    /// Whether the loose image file `path` can be asked for without waiting
+    /// for the disk. If not, another thread begins to read it.
+    pub fn is_read(&mut self, fs: &GameFs, path: &str) -> bool {
+        if self.assets.contains_key(path) || self.data_by_path.contains_key(path) {
+            return true;
+        }
+        if let Some(job) = self.ahead.get(path) {
+            return job.is_done();
+        }
+        let Some(file) = fs.resolve(path).map(|p| p.to_path_buf()) else { return true };
+        self.ahead.insert(path.to_string(), pz_jobs::background(move || pz_jobs::kept::read(&file)));
+        false
+    }
+
     /// `TextureAssetManager.load(path)` for a loose image file.
     fn load_file(&mut self, fs: &GameFs, path: &str, flags: i32) -> Texture {
         if let Some(t) = self.assets.get(path) {
@@ -635,8 +652,15 @@ impl TextureManager {
         let id = match self.data_by_path.get(path) {
             Some(&id) => id,
             None => {
-                let file = fs.resolve(path).map(|p| p.to_path_buf());
-                let open = || pz_jobs::kept::read(file.as_ref().ok_or(std::io::ErrorKind::NotFound)?).map(|b| BufReader::new(std::io::Cursor::new(b)));
+                let read = match self.ahead.remove(path).and_then(|job| job.wait()) {
+                    Some(read) => read,
+                    None => fs.resolve(path).ok_or_else(|| std::io::ErrorKind::NotFound.into()).and_then(|file| pz_jobs::kept::read(file.as_ref())),
+                };
+                let read = read.map(std::sync::Arc::<[u8]>::from);
+                let open = || match &read {
+                    Ok(data) => Ok(BufReader::new(std::io::Cursor::new(data.clone()))),
+                    Err(e) => Err(std::io::Error::new(e.kind(), e.to_string())),
+                };
                 self.load_page(path, open, false, flags)
             }
         };

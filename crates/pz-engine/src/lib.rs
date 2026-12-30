@@ -28,6 +28,7 @@ pub mod ingame;
 pub mod iso_world;
 pub mod main_screen;
 pub mod net;
+mod new_bodies;
 mod reticle;
 pub mod save_thumbnail;
 pub mod served;

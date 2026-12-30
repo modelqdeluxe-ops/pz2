@@ -116,7 +116,7 @@ fn cambiar(yo: &Path, nuevo: &[u8]) -> Result<(), String> {
     if std::fs::read(yo).is_ok_and(|b| b == nuevo) {
         return Ok(());
     }
-    let (aparte, viejo) = (yo.with_extension("nuevo"), yo.with_extension("viejo"));
+    let aparte = yo.with_extension("nuevo");
     let error = |e: std::io::Error| format!("No se pudo actualizar: {e}");
     std::fs::write(&aparte, nuevo).map_err(error)?;
     #[cfg(unix)]
@@ -124,7 +124,7 @@ fn cambiar(yo: &Path, nuevo: &[u8]) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&aparte, std::fs::Permissions::from_mode(0o755)).map_err(error)?;
     }
-    let _ = std::fs::remove_file(&viejo);
+    let viejo = sitio_del_viejo(yo);
     if yo.exists() {
         std::fs::rename(yo, &viejo).map_err(error)?;
     }
@@ -134,14 +134,20 @@ fn cambiar(yo: &Path, nuevo: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Uno que aún esté en marcha, como el motor de un servidor encendido, no se puede quitar: el de ahora va con otro nombre.
+fn sitio_del_viejo(yo: &Path) -> PathBuf {
+    let libre = |v: &PathBuf| std::fs::remove_file(v).is_ok() || !v.exists();
+    VIEJOS.iter().map(|v| yo.with_extension(v)).find(libre).unwrap_or_else(|| yo.with_extension(VIEJOS[0]))
+}
+
+const VIEJOS: [&str; 4] = ["viejo", "viejo2", "viejo3", "viejo4"];
+
 /// Al abrir: fuera lo que dejó la última actualización, y los motores que los launchers hasta la
 /// compilación 19 sacaban de dentro de sí a `motor/<huella>/`.
 pub fn limpiar() {
-    if let Ok(yo) = std::env::current_exe() {
-        let _ = std::fs::remove_file(yo.with_extension("viejo"));
-    }
-    for n in [motor::NOMBRE, motor::NOMBRE_DLSS] {
-        let _ = std::fs::remove_file(motor::carpeta().join(n).with_extension("viejo"));
+    let motores = [motor::NOMBRE, motor::NOMBRE_DLSS].map(|n| motor::carpeta().join(n));
+    for de in std::env::current_exe().into_iter().chain(motores) {
+        VIEJOS.iter().for_each(|v| drop(std::fs::remove_file(de.with_extension(v))));
     }
     limpiar_motores(&crate::rutas::launcher().join("motor"));
 }

@@ -91,7 +91,7 @@ fn failed_activation_preserves_cursor_pins_and_blocks_later_handoffs() {
     // Release construction pins; only canonical membership remains before
     // the real host coordinator selects and retains its current receiver.
     world.with_stream(|_, _, _| ()).unwrap();
-    let error = world.activate_streamed_chunks(&mut lua).unwrap_err();
+    let error = world.activate_streamed_chunks(&mut lua, None).unwrap_err();
     assert!(error.contains("sprites, regions and native door tables"));
     let (cursor, retained_error) = world.failed_chunk_activation.as_ref().unwrap();
     assert_eq!((cursor.wx, cursor.wy), (wx, wy));
@@ -133,7 +133,7 @@ fn failed_activation_preserves_cursor_pins_and_blocks_later_handoffs() {
         object_weak.upgrade().is_some(),
         "failed cursor lost its receiver's object"
     );
-    assert_eq!(world.activate_streamed_chunks(&mut lua).unwrap_err(), error);
+    assert_eq!(world.activate_streamed_chunks(&mut lua, None).unwrap_err(), error);
     assert!(world.streamer.as_mut().unwrap().take_events().is_empty());
 
     // Explicit abort retires the failure owner outside WORLD/sprite guards.

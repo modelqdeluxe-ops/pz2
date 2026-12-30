@@ -250,13 +250,11 @@ impl Table {
 }
 
 #[derive(Clone)]
-pub struct TableRef(pub(crate) Rc<RefCell<Table>>);
+pub struct TableRef(pub(crate) Rc<crate::gc::TableCell>);
 
 impl Default for TableRef {
     fn default() -> Self {
-        let table = Rc::new(RefCell::new(Table::default()));
-        crate::gc::register_table(Rc::downgrade(&table));
-        Self(table)
+        Self(crate::gc::list(crate::gc::TableCell::unlisted(Table::default()), None))
     }
 }
 

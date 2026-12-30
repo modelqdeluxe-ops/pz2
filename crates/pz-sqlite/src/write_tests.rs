@@ -846,3 +846,48 @@ fn a_refused_commit_is_tried_again() {
         assert!(crate::pager::read_file(&path) == crate::pager::read_file(&one));
     }
 }
+
+/// The rows of a place, asked for directly, are those that going through the
+/// whole table finds, whatever happens to it.
+#[test]
+fn rows_of_a_place() {
+    let (_dir, path) = tmp("place");
+    let mut c = Connection::open(&path).unwrap();
+    c.execute(VEHICLES).unwrap();
+    c.set_autocommit(false).unwrap();
+    let mut seed = 7;
+    let place = |seed: &mut u64| Value::Integer((rng(seed) % 5) as i64 - 2);
+    let check = |c: &mut Connection| {
+        let t = c.table("vehicles").unwrap();
+        let (x, y) = (t.column("wx").unwrap(), t.column("wy").unwrap());
+        for wx in -2..3 {
+            for wy in -2..3 {
+                let mut all = c.rows(&t).unwrap();
+                all.retain(|r| r.get(&t, x) == Value::Integer(wx) && r.get(&t, y) == Value::Integer(wy));
+                assert_eq!(c.rows_with(&t, &[x, y], &[wx, wy]).unwrap(), all);
+            }
+        }
+    };
+    for step in 0..400 {
+        let id = (rng(&mut seed) % 60) as i64 + 1;
+        let at = [("wx", place(&mut seed)), ("wy", place(&mut seed)), ("data", Value::Blob(blob(&mut seed, 300)))];
+        match rng(&mut seed) % 8 {
+            0..=3 => drop(c.insert("vehicles", &at).unwrap()),
+            4 | 5 => drop(c.update("vehicles", id, &at).unwrap()),
+            6 => drop(c.delete("vehicles", id).unwrap()),
+            // One that has no place, one that fails and one that is undone.
+            _ => {
+                c.commit().unwrap();
+                c.insert("vehicles", &[("wx", Value::Null)]).unwrap();
+                assert!(c.insert("vehicles", &[("nothing", Value::Null)]).is_err());
+                c.delete("vehicles", id).unwrap();
+                c.rollback();
+            }
+        }
+        if step % 20 == 0 {
+            check(&mut c);
+        }
+    }
+    c.execute("ALTER TABLE vehicles ADD COLUMN more INTEGER DEFAULT 0;").unwrap();
+    check(&mut c);
+}

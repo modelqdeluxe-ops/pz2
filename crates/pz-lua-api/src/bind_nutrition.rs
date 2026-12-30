@@ -156,6 +156,7 @@ fn register_character_members(thread: &mut Thread, sm: &Rc<ScriptManager>, _char
     let b = expose_class(thread, ISO_GAME_CHARACTER_CLASS, None);
     let s = sm.clone();
     b.method("setMetabolicTarget", move |c| {
+        crate::events::frame_by_frame();
         let chr = chr_of(c)?;
         let target = match c.arg(1) {
             Value::Object(_) => match enum_arg(c, 1, METABOLICS_CLASS)? {
@@ -479,6 +480,7 @@ fn register_thermoregulator(thread: &mut Thread, sm: &Rc<ScriptManager>, chars: 
     });
     let s = sm.clone();
     b.method("setMetabolicTarget", move |c| {
+        crate::events::frame_by_frame();
         let target = match c.arg(1) {
             Value::Object(_) => {
                 let (_, name) = enum_arg(c, 1, METABOLICS_CLASS)?.ok_or_else(npe)?;

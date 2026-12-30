@@ -29,6 +29,7 @@ impl LuaObject for LuaAreaHighlights {
 
 /// Pushes an area highlight queued for `player` (`None` = all players).
 pub fn push_highlight(player: Option<i32>, area: AreaHighlight) {
+    crate::events::frame_by_frame();
     HIGHLIGHTS.with(|h| h.borrow_mut().push((player, area)));
 }
 
@@ -40,6 +41,25 @@ pub fn snapshot() -> Vec<(Option<i32>, AreaHighlight)> {
 /// Clears all queued area highlights (called after the UI frame and on world exit).
 pub fn clear() {
     HIGHLIGHTS.with(|h| h.borrow_mut().clear());
+}
+
+/// The queue as the interface sees it: each window's areas last until it is
+/// drawn again.
+pub struct Queue;
+
+impl pz_ui::turns::Beside for Queue {
+    fn clear(&self) {
+        clear();
+    }
+    fn take(&self) -> Option<Rc<dyn std::any::Any>> {
+        let taken = HIGHLIGHTS.with(|h| std::mem::take(&mut *h.borrow_mut()));
+        (!taken.is_empty()).then(|| Rc::new(taken) as Rc<dyn std::any::Any>)
+    }
+    fn put(&self, taken: &Rc<dyn std::any::Any>) {
+        if let Some(taken) = taken.downcast_ref::<Vec<(Option<i32>, AreaHighlight)>>() {
+            HIGHLIGHTS.with(|h| h.borrow_mut().extend(taken.iter().cloned()));
+        }
+    }
 }
 
 fn read_area(c: &pz_kahlua::NativeCall<'_>, base: usize) -> AreaHighlight {

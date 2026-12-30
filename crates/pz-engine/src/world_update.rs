@@ -10,6 +10,7 @@
 //! The cell is `pz_lua_api::bind_world`'s; nothing here calls into Lua
 //! while it is borrowed.
 
+use crate::effort::{share, spent, Work};
 use crate::iso_world::{IsoWorld, StandardRand};
 use crate::sim::FrameSim;
 use crate::world_models::WorldModels;
@@ -1173,9 +1174,15 @@ impl IsoWorld {
         for p in players.iter().flatten() {
             self.woods_around((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32, false);
         }
-        let time = self.streamer_time;
+        let start = std::time::Instant::now();
+        // A row of chunks is spread over the frames until the next one. If
+        // there are more it takes more of the frame: in a car the map must
+        // not be left behind.
+        let behind = self.streamer.as_ref().map_or(0.0, |s| s.rows_behind());
+        crate::effort::new_frame(behind);
+        let time = self.streamer_time.map(|time| share(Work::Map, time.mul_f32((1.0 + behind).min(3.0))));
+        self.map_until = time.map(|time| start + time);
         self.with_stream(|s, cell, ctx| {
-            let start = std::time::Instant::now();
             for (n, p) in players.iter().enumerate().take(s.num_players()) {
                 if let Some(p) = p {
                     if !s.chunk_map(n).ignore {
@@ -1187,21 +1194,25 @@ impl IsoWorld {
             }
             // Taking a row out of the map is part of the frame's share.
             let serve = match time {
-                Some(time) => Serve::JobsWithin(STREAMER_JOBS_PER_FRAME, time.saturating_sub(start.elapsed())),
+                // The rest is for putting on the map what has been served.
+                Some(time) => Serve::JobsWithin(STREAMER_JOBS_PER_FRAME, time.mul_f32(0.6).saturating_sub(start.elapsed())),
                 None => Serve::Jobs(STREAMER_JOBS_PER_FRAME),
             };
             s.serve(&players, serve, ctx);
         });
-        if let Err(error) = self.activate_streamed_chunks(lua) {
+        if let Err(error) = self.activate_streamed_chunks(lua, self.map_until) {
             self.log_update_error(error);
         }
         self.hand_off_events();
+        // It has another turn later on, so it is not counted as served.
+        spent(Work::Map, start.elapsed(), time.is_some_and(|time| start.elapsed() >= time));
     }
 
     /// `IsoWorld.update()`: `updateInternal`, then `DesignationZone.update`
     /// (TODO(port): `DesignationZone`).
     pub fn update(&mut self, lua: &mut LuaManager, sim: &FrameSim) -> pz_characters::character::state::StateResult<()> {
         self.frame_no += 1;
+        crate::effort::frame_took(sim.realworld_seconds);
         // `ImprovedFog.update` and `CorpseFlies.update` (client/SP only).
         if let Ok(mut render) = self.render.try_borrow_mut() {
             if let Some(r) = render.as_mut() {
@@ -1355,15 +1366,22 @@ impl IsoWorld {
                 }
             }
         });
-        if let Err(error) = self.activate_streamed_chunks(lua) {
+        // The clock of this frame's share has run while the rest of the game
+        // went on: what is left is counted anew.
+        let start = std::time::Instant::now();
+        self.map_until = self.map_until.map(|_| start + share(Work::Map, std::time::Duration::from_micros(1500)));
+        if let Err(error) = self.activate_streamed_chunks(lua, self.map_until) {
             self.log_update_error(error);
         }
+        spent(Work::Map, start.elapsed(), self.map_until.is_some_and(|until| std::time::Instant::now() >= until));
         self.fill_new_chunks_in_time(lua);
         crate::guard::part("las historias", || {
             if crate::net::is_guest() {
                 return;
             }
-            pz_lua_api::stories::tell(&mut lua.thread, Some(std::time::Duration::from_micros(500)));
+            let start = std::time::Instant::now();
+            let more = pz_lua_api::stories::tell(&mut lua.thread, Some(share(Work::Stories, std::time::Duration::from_millis(1))));
+            spent(Work::Stories, start.elapsed(), more);
             pz_lua_api::rooms_seen::update(&mut lua.thread);
         });
         for bit in pz_lua_api::stories::take_bits() {
@@ -3447,6 +3465,7 @@ impl IsoWorld {
         self.models
             .get_or_insert_with(|| WorldModels::new(game_dir, fs.clone(), pz_lua_api::bind_render::textures()))
             .read_ahead(female);
+        self.models.iter_mut().for_each(|m| m.ensure_animal_definitions(lua.thread.globals()));
     }
 
     /// `ModelManager.update`: advance the live models after simulation,
@@ -3489,19 +3508,29 @@ impl IsoWorld {
         let mut host_error = None;
         // A zombie's attack events reach its target player: the players are
         // lent to the list and each zombie is out of it for its events.
-        let turns = self.horde.turns_of(&self.zombies);
+        let mut turns = self.horde.turns_of(&self.zombies);
         let everyone = self.horde.ids_of(&self.zombies);
         let players: Vec<LuaGameCharacterRef> = crate::net::people::everyone().into_iter().flatten().collect();
         let lent = self.lend_players(&players);
         let mut dying = Vec::new();
-        // The new ones, and what they cost: the population makes fewer at a
-        // time the more it is.
+        // The new ones: those who have to wait for their body have no turn.
         let mut new = rustc_hash::FxHashSet::default();
         let (mut new_time, mut new_models) = (std::time::Duration::ZERO, 0);
-        for i in models.without_model(&everyone, ids.len()) {
-            let Some(chr) = self.zombies.get_mut(i).filter(|c| !c.is_player()) else { continue };
+        let where_players_are: Vec<(f32, f32)> = players.iter().map(|p| p.borrow()).map(|p| (p.vars.x, p.vars.y)).collect();
+        let mut without: Vec<(f32, usize)> = models
+            .without_model(&everyone, ids.len())
+            .into_iter()
+            .filter_map(|i| {
+                let chr = self.zombies.get(i).filter(|c| !c.is_player())?;
+                let far = |&(x, y): &(f32, f32)| (chr.vars.x - x).hypot(chr.vars.y - y);
+                Some((where_players_are.iter().map(far).fold(f32::INFINITY, f32::min), i))
+            })
+            .collect();
+        let now = self.new_bodies.now(&mut without);
+        for &(_, i) in &without[..now] {
             // `ModelManager.Add`: the zombie dresses before its body model
             // is built.
+            let chr = &mut self.zombies[i];
             new.insert(chr.id);
             let started = std::time::Instant::now();
             let dressed = crate::zombie_dress::dress_zombie(&lua.thread, chr);
@@ -3509,6 +3538,10 @@ impl IsoWorld {
             if let Err(e) = dressed {
                 errors.push(format!("ModelManager.dressInRandomOutfit: {e}"));
             }
+        }
+        if now < without.len() {
+            let wait: rustc_hash::FxHashSet<i32> = without[now..].iter().map(|&(_, i)| everyone[i]).collect();
+            turns.retain(|t| !wait.contains(&t.0));
         }
         ids.extend(everyone);
         // One view of the world for the whole horde: it finds a character by
@@ -3598,9 +3631,7 @@ impl IsoWorld {
         });
         sim.set_share(1.0);
         let mut models = shared_models.into_inner();
-        if let Some(p) = self.population.as_mut() {
-            p.manager.dressed(new_models, new_time);
-        }
+        self.new_bodies.took(new_models, new_time, new_models < without.len());
         match ran {
             Some(Ok(())) => {}
             Some(Err(error)) => host_error = Some(error),
@@ -3764,7 +3795,15 @@ impl IsoWorld {
                     sound.source_is_zombie, sound.stress_zombies, hearing);
             }
         }
-        let r = self.with_population(sim, true, &mut |pop, host, frame| pop.update(host, frame));
+        let r = self.with_population(sim, true, &mut |pop, host, frame| {
+            let most = pop.manager.creation_time;
+            pop.manager.creation_time = most.map(|most| share(Work::Zombies, most));
+            let done = pop.update(host, frame);
+            pop.manager.creation_time = most;
+            let (time, more) = pop.manager.created_in();
+            spent(Work::Zombies, time, more);
+            done
+        });
         if let Some(Err(e)) = r {
             self.log_exception(e.clone());
             return Err(e);
@@ -4169,6 +4208,7 @@ impl IsoWorld {
         let Some(events) = self.streamer.as_mut().map(|s| s.take_events()) else {
             return;
         };
+        let mut gone = Vec::new();
         for e in events {
             if !matches!(e, StreamEvent::Unloaded { .. } | StreamEvent::Removed { .. }) {
                 self.zombie_places.forget();
@@ -4190,7 +4230,8 @@ impl IsoWorld {
                     if !self.zombie_places.is_noted() {
                         self.zombie_places.note(&self.zombies);
                     }
-                    self.chunk_removed(wx, wy)
+                    self.chunk_removed(wx, wy);
+                    gone.push((wx, wy));
                 }
                 StreamEvent::SaveFailed { wx, wy, error } => {
                     self.log_update_error(format!("IsoChunk.Save {wx},{wy}: {error}"));
@@ -4201,6 +4242,7 @@ impl IsoWorld {
             }
         }
         self.zombie_places.forget();
+        pz_lua_api::bind_process_items::remove_items_of(&gone);
         let due = |last: Option<std::time::Instant>, every| last.is_none_or(|at| at.elapsed() >= every);
         if self.hot_saved.wanted && due(self.hot_saved.at, HOT_SAVE_EVERY) {
             let now = Some(std::time::Instant::now());
@@ -4393,7 +4435,6 @@ impl IsoWorld {
         // dropping the chunk's objects.
         self.unregister_radio_chunk(wx, wy);
         drop(retired);
-        pz_lua_api::bind_process_items::remove_chunk_items(wx, wy);
         if let Some(h) = self.pathfind.as_mut() {
             h.service_mut().remove_chunk_from_world(wx, wy);
         }
@@ -5241,10 +5282,14 @@ impl IsoWorld {
 
     /// `map_sand.bin`'s bytes (`SandboxOptions.save`).
     fn sandbox_save_bytes(&self, lua: &mut LuaManager) -> Vec<u8> {
-        let world_version = pz_classfile::Jar::open(self.game_dir.join("projectzomboid.jar"))
-            .ok()
-            .and_then(|j| pz_sandbox::save_bin::world_version(&j).ok())
-            .unwrap_or(crate::iso_world::WORLD_VERSION);
+        // Read once: opening the game's archive on every save was a hitch.
+        static VERSION: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+        let world_version = *VERSION.get_or_init(|| {
+            pz_classfile::Jar::open(self.game_dir.join("projectzomboid.jar"))
+                .ok()
+                .and_then(|j| pz_sandbox::save_bin::world_version(&j).ok())
+                .unwrap_or(crate::iso_world::WORLD_VERSION)
+        });
         crate::iso_world::sandbox(lua)
             .map(|sb| sb.borrow().save_bin(world_version, &self.preset))
             .unwrap_or_default()

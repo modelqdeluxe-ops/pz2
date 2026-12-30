@@ -301,3 +301,26 @@ fn installed_game_loose_pngs() {
     }
     eprintln!("decoded {ok}; rejected {rejected:?}");
 }
+
+/// Read by another thread first, a loose picture is the same one.
+#[test]
+fn a_loose_picture_can_be_read_ahead() {
+    let game = unique_temp_dir("pz-render-ahead");
+    std::fs::create_dir_all(game.join("media/textures")).unwrap();
+    let png = encode(4, 4, ::png::ColorType::Rgba, ::png::BitDepth::Eight, &[90; 64], |_| {});
+    std::fs::write(game.join("media/textures/Door.png"), png).unwrap();
+    let fs = pz_fs::GameFs::new(&game);
+    let mut tm = TextureManager::new();
+    let path = "media/textures/Door.png";
+    while !tm.is_read(&fs, path) {
+        std::thread::yield_now();
+    }
+    let ahead = tm.shared_texture(&fs, path).unwrap();
+    assert_eq!((ahead.width, ahead.height), (4, 4));
+    let upload = tm.data_mut(ahead.id.unwrap()).unwrap().take_upload().unwrap();
+    assert_eq!((upload.width, upload.height), (4, 4));
+    // One that is there, and one that is nowhere: nothing to wait for.
+    assert!(tm.is_read(&fs, path) && tm.is_read(&fs, "media/textures/Nowhere.png"));
+    assert!(tm.shared_texture(&fs, "media/textures/Nowhere.png").is_none());
+    let _ = std::fs::remove_dir_all(&game);
+}

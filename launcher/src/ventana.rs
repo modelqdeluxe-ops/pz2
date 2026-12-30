@@ -1,9 +1,11 @@
-//! La ventana: inicio, partidas, mods, ajustes y consola.
+//! La ventana: inicio, partidas, servidores, mods, ajustes y consola.
 mod ajustes;
+mod campo;
 mod inicio;
 mod jugar;
 mod marco;
 mod mods;
+mod servidor;
 mod solicitar;
 
 use crate::ajustes::{elegir_perfil, recomendado, Ajustes, Inicio};
@@ -28,6 +30,7 @@ const LINEAS_MAX: usize = 2000;
 enum Pagina {
     Inicio,
     Partidas,
+    Servidor,
     Mods,
     Ajustes,
     Consola,
@@ -35,9 +38,10 @@ enum Pagina {
 
 impl Pagina {
     /// Con su icono.
-    const TODAS: [(Self, &'static str, &'static str); 5] = [
+    const TODAS: [(Self, &'static str, &'static str); 6] = [
         (Self::Inicio, "Inicio", "casa"),
         (Self::Partidas, "Partidas", "partidas"),
+        (Self::Servidor, "Servidor", "servidor"),
         (Self::Mods, "Mods", "mods"),
         (Self::Ajustes, "Ajustes", "ajustes"),
         (Self::Consola, "Consola", "consola"),
@@ -98,6 +102,7 @@ pub struct Launcher {
     mods: mods::Mods,
     /// El cuadro para pedir un mod, si está abierto.
     solicitud: Option<solicitar::Solicitud>,
+    servidores: servidor::Servidores,
     raiz: FocusHandle,
 }
 
@@ -127,6 +132,7 @@ impl Launcher {
             por_borrar: None,
             mods: mods::Mods::default(),
             solicitud: None,
+            servidores: servidor::Servidores::default(),
             raiz: cx.focus_handle(),
         };
         majestic::open(&rutas::datos());
@@ -136,7 +142,11 @@ impl Launcher {
         yo.mods.releer();
         yo.mirar_precarga();
         yo.mirar_tarjeta();
+        std::thread::spawn(crate::servidor::poner_al_dia);
         window.focus(&yo.raiz, cx);
+        if yo.pagina == Pagina::Servidor {
+            yo.abrir_servidores();
+        }
         // Para las capturas de las pruebas.
         if std::env::var_os("CUARENTENA_SOLICITAR").is_some() {
             yo.abrir_solicitud(window, cx);
@@ -228,6 +238,9 @@ impl Launcher {
 
     fn ir_a(&mut self, pagina: Pagina, cx: &mut Context<Self>) {
         let de_mods = self.pagina == Pagina::Mods;
+        if self.pagina == Pagina::Servidor && pagina != Pagina::Servidor {
+            self.dejar_servidores();
+        }
         self.pagina = pagina;
         self.por_borrar = None;
         match pagina {
@@ -236,6 +249,7 @@ impl Launcher {
                 self.mods.releer();
             }
             Pagina::Mods => self.mods.abrir(),
+            Pagina::Servidor => self.abrir_servidores(),
             Pagina::Consola => self.consola_scroll.scroll_to_bottom(),
             Pagina::Inicio | Pagina::Ajustes => {}
         }
@@ -307,6 +321,9 @@ impl Launcher {
             let _ = a.send(motor::preparar().and_then(|m| motor::arrancar(&m, &juego, &inicio)));
         });
         self.estado = Juego::Preparando(listo);
+        if self.pagina == Pagina::Servidor {
+            self.dejar_servidores();
+        }
         self.pagina = Pagina::Inicio;
         cx.notify();
     }
@@ -418,6 +435,7 @@ impl Launcher {
             Actualizacion::Nada | Actualizacion::Hay(_) => {}
         }
         algo |= self.atender_mods();
+        algo |= self.atender_servidores();
         algo |= self.atender_precarga();
         if algo {
             if self.pagina == Pagina::Consola {
@@ -571,6 +589,7 @@ impl Render for Launcher {
         let pagina = match self.pagina {
             Pagina::Inicio => self.pagina_inicio(window, cx),
             Pagina::Partidas => self.pagina_partidas(window, cx),
+            Pagina::Servidor => self.pagina_servidor(window, cx),
             Pagina::Mods => self.pagina_mods(cx),
             Pagina::Ajustes => self.pagina_ajustes(cx),
             Pagina::Consola => self.pagina_consola(cx),

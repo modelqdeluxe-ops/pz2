@@ -19,7 +19,7 @@ const MAX_IMPORT_DEPTH: usize = 64;
 
 struct LoadData {
     name: String,
-    script_bodies: Vec<String>,
+    script_bodies: Vec<Rc<str>>,
     script: ScriptRef,
     reloaded: bool,
     added_on_reload: bool,
@@ -249,6 +249,8 @@ impl ScriptBucket {
             }
         }
         let mod_id = sm.current_load_file_mod();
+        // The script and what is read of it later keep the same text.
+        let body: Rc<str> = token.into();
         let existing = self.inner.borrow().load_data.get(&name).map(|d| d.script.clone());
         if let Some(script) = existing {
             if mode == ScriptLoadMode::Init {
@@ -256,16 +258,16 @@ impl ScriptBucket {
                 let mut i = self.inner.borrow_mut();
                 let data = i.load_data.get_mut(&name).unwrap();
                 data.reloaded = false;
-                data.script_bodies.push(token.to_string());
+                data.script_bodies.push(body.clone());
                 drop(i);
-                script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), token);
+                script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), body.clone());
                 sm.println(self.script_type, &format!(": Add ScriptBody: '{name}' {}", script.borrow().base().debug_string()));
             } else if mode == ScriptLoadMode::Reload && self.inner.borrow().reload {
                 if self.script_type.has_flag(Flag::NewInstanceOnReload) {
                     let script = self.new_script(module, sm, &name, token);
                     let mut data = LoadData::new(script.clone());
-                    data.script_bodies.push(token.to_string());
-                    script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), token);
+                    data.script_bodies.push(body.clone());
+                    script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), body.clone());
                     data.reloaded = true;
                     data.added_on_reload = false;
                     let key = data.name.clone();
@@ -285,16 +287,16 @@ impl ScriptBucket {
                     let mut i = self.inner.borrow_mut();
                     let d = i.load_data.get_mut(&name).unwrap();
                     d.reloaded = true;
-                    d.script_bodies.push(token.to_string());
+                    d.script_bodies.push(body.clone());
                 }
-                script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), token);
+                script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), body.clone());
                 sm.println(self.script_type, &format!(": Reload ScriptBody: '{name}' {}", script.borrow().base().debug_string()));
             }
         } else if mode == ScriptLoadMode::Init || self.script_type.has_flag(Flag::AllowNewScriptDiscoveryOnReload) {
             let script = self.new_script(module, sm, &name, token);
             let mut data = LoadData::new(script.clone());
-            data.script_bodies.push(token.to_string());
-            script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), token);
+            data.script_bodies.push(body.clone());
+            script.borrow_mut().base_mut().add_loaded_script_body(mod_id.as_deref(), body.clone());
             data.reloaded = mode == ScriptLoadMode::Reload;
             data.added_on_reload = mode == ScriptLoadMode::Reload;
             let key = data.name.clone();

@@ -38,8 +38,8 @@ pub fn register_userdata<T: LuaObject, D: UserdataDescriptor<T>>(
     let target = TypeId::of::<T>();
     // These exact allocation shapes belong to existing VM node protocols.
     // Reserving manually constructed instances too prevents later overlap.
-    if target == TypeId::of::<RefCell<crate::table::Table>>()
-        || target == TypeId::of::<RefCell<crate::vm::UpValue>>()
+    if target == TypeId::of::<super::TableCell>()
+        || target == TypeId::of::<super::UpValueCell>()
         || target == TypeId::of::<crate::vm::LuaClosure>()
         || target == TypeId::of::<crate::vm::NativeFunction>()
     {

@@ -1282,6 +1282,10 @@ pub fn register_world_userdata(
 pub fn observe_item(item: &ItemRef) {
     let _ = register_item(item);
 }
+/// Whether the object and all it hangs from were looked at a moment ago.
+pub(crate) fn object_walked(object: &IsoObjectRef) -> bool {
+    walked("object", object)
+}
 /// Only looked at: once is enough.
 fn see_item(item: &ItemRef) {
     if !walked("item", item) {

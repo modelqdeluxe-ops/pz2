@@ -233,6 +233,39 @@ Cruzando mapa nuevo, un fotograma con todo (dibujado por el procesador) pasa de 
   coches leídas desde su guion. Cuando una clase tiene dos clases de objeto, el segundo registro va con `method_unless`.
 - Los charcos en calidad baja leían los píxeles de una textura que ya solo estaba en la tarjeta.
 
+### Fotogramas parejos (versión 22)
+
+El dueño notaba tirones al correr y conducir por la ciudad, y con los 63 mods. La media era buena: fallaba el reparto, porque
+muchas cosas caían en el mismo fotograma. Ahora cada una tiene su turno:
+
+- **La interfaz** (`pz-ui/src/turns.rs`, `UIManager::render_in_turns`): cada ventana se dibuja a su ritmo y en un fotograma
+  suyo; entre medias se enseña como estaba. La que se arrastra, se abre o se cierra no espera. Una ventana cara y sin el ratón
+  encima baja a 30 veces por segundo. Los `update` de Lua (10 por segundo) también van repartidos.
+- **Los mods** (`pz-lua-api/src/events/paced.rs`): lo que un mod deja en `OnTick` u `OnPlayerUpdate` se llama 60 veces por
+  segundo como mucho, que es como lo probó su autor, y no 240; el reloj que ve (`getMultiplier`, `getTimeDelta`) incluye todo el
+  tiempo desde su última llamada. Lo de cada minuto de juego se reparte entre los fotogramas siguientes. **Va en todos los
+  fotogramas** lo que lo necesita: quien mira si una tecla se acaba de pulsar, mueve o gira a alguien, resalta algo o dibuja. Eso
+  se descubre solo, por las funciones que llama (`events::frame_by_frame`): si una función nueva del motor vale para un solo
+  fotograma, tiene que llamarla. El código del propio juego no cambia de ritmo.
+- **El mapa nuevo** (`world_activation.rs`): poner un trozo de mapa se puede dejar a medias y seguir en el fotograma siguiente,
+  salvo que esté a menos de tres trozos de un jugador.
+- **Las texturas de los objetos del suelo** (`ui_models.rs`) se leen en dos hilos aparte. Leerlas al vuelo paraba el juego hasta
+  medio segundo al entrar en una calle.
+- **La horda** (`zombie_turns.rs`, `effort.rs`): lo que se le da depende de lo que dura el fotograma.
+- **Los zombis que llegan** (`new_bodies.rs`): vestir a cada uno y hacer su cuerpo es lo caro. Se hacen unos pocos por
+  fotograma, los más cercanos primero; los que esperan no se mueven hasta tenerlo.
+- **Las historias de las casas** (`stories/rooms.rs`): el desorden de una casa se pone casilla a casilla y se para cuando se
+  acaba su tiempo. Una casa grande entera costaba más de 20 ms.
+- **El mapa que se va** (`bind_process_items.rs::remove_items_of`): lo que había en los trozos que se quitan se busca una sola
+  vez para todos.
+- **Los mods que recorren casas** (`bind_world_object.rs::object_value`): lo que se le acaba de dar a un mod no se vuelve a
+  apuntar para la limpieza de memoria. `getLightSwitches` mira las casillas sin pasar por Lua.
+- **La memoria de Lua** (`pz-kahlua/src/gc/listed.rs`): la lista de lo que hay vivo ya no se repasa entera cada cierto tiempo.
+
+Para buscar tirones: el registro del juego dice cada 30 segundos cómo ha ido (`ritmo: …`), con lo que tardó de más en los
+fotogramas malos. Sin ventana, `PZ_HEADLESS_LONG=20` cuenta cada fotograma de más de 20 ms y `PZ_LUA_PROFILE=<archivo>` apunta
+en qué línea de qué mod se va el tiempo.
+
 ### Equipos con poca memoria
 
 - **Texturas**: van comprimidas (DXT5, como en el juego original): 5,3 MB por hoja en vez de 21,3. Se preparan en otros

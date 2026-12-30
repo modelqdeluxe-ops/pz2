@@ -410,9 +410,8 @@ pub struct ZombiePopulationManager<H> {
     /// How much of each `updateMain` may go on making them real. `None`
     /// makes them all at once, as the original.
     pub creation_time: Option<Duration>,
-    /// The last zombies that got their models, and the seconds that took
-    /// ([`Self::dressed`]).
-    dressed: (f64, f64),
+    /// How long the last ones took.
+    created_in: Duration,
     /// `noise(...)` lines (only while `debug_logging_enabled`).
     pub log: Vec<String>,
 }
@@ -451,7 +450,7 @@ impl<H: Copy + Eq> ZombiePopulationManager<H> {
             thread_save_requested: false,
             incoming: VecDeque::new(),
             creation_time: None,
-            dressed: (0.0, 0.0),
+            created_in: Duration::ZERO,
             log: Vec::new(),
         }
     }
@@ -762,15 +761,14 @@ impl<H: Copy + Eq> ZombiePopulationManager<H> {
     }
 
     /// Makes the zombies handed over real: all of them, or those that fit
-    /// in `time`, dressing them included, and then more of them the more are
-    /// waiting. A street full of them that comes into the map would stop the
-    /// game otherwise.
+    /// in `time`, and at least one. The more are
+    /// waiting the more time they get, up to three times that. A street full
+    /// of them that comes into the map would stop the game otherwise.
     pub fn create_incoming<P: PopulationHost<Zombie = H>>(&mut self, host: &mut P, time: Option<Duration>) -> Result<(), String> {
         let start = Instant::now();
-        let least = self.incoming.len() / 16;
+        let time = time.map(|t| t.as_secs_f64() * (1.0 + self.incoming.len() as f64 / 50.0).min(3.0));
+        self.created_in = Duration::ZERO;
         let mut created = 0;
-        let (dressed, seconds) = self.dressed;
-        let each = if dressed > 0.0 { seconds / dressed } else { 0.0 };
         while let Some((r, path)) = self.incoming.pop_front() {
             let dir = IsoDirections::ALL.get(r.dir as usize).copied().unwrap_or(IsoDirections::N);
             let state = ZombieStateFlags::from_int(r.state);
@@ -784,23 +782,22 @@ impl<H: Copy + Eq> ZombiePopulationManager<H> {
                 return result;
             }
             created += 1;
-            if created > least && time.is_some_and(|t| start.elapsed().as_secs_f64() + each * created as f64 >= t.as_secs_f64()) {
+            // Another one like these would not fit.
+            let each = start.elapsed().as_secs_f64() / f64::from(created);
+            if time.is_some_and(|t| each * f64::from(created + 1) > t) {
                 break;
             }
+        }
+        if created > 0 {
+            self.created_in = start.elapsed();
         }
         Ok(())
     }
 
-    /// `count` new zombies got their models, and `time` went to that and to
-    /// dressing new ones: what [`Self::create_incoming`] will count each one
-    /// as. It depends on the game's clothes and on the machine.
-    pub fn dressed(&mut self, count: usize, time: Duration) {
-        self.dressed.0 += count as f64;
-        self.dressed.1 += time.as_secs_f64();
-        // An average of the last ones.
-        while self.dressed.0 > 200.0 {
-            self.dressed = (self.dressed.0 / 2.0, self.dressed.1 / 2.0);
-        }
+    /// How long the zombies made real in the last update took, and whether
+    /// there are more waiting.
+    pub fn created_in(&self) -> (Duration, bool) {
+        (self.created_in, !self.incoming.is_empty())
     }
 
     /// Whether it is time to tell the library where the real zombies are.

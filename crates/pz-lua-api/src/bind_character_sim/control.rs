@@ -165,11 +165,13 @@ pub(super) fn register(b: &ClassBuilder) {
         Ok(c.push(v))
     });
     b.method("faceLocation", |c| {
+        crate::events::frame_by_frame();
         let (x, y) = (float_arg(c, 1), float_arg(c, 2));
         let v = face_location_f(&chr_of(c)?, x + 0.5, y + 0.5);
         Ok(c.push(v))
     });
     b.method("faceLocationF", |c| {
+        crate::events::frame_by_frame();
         let (x, y) = (float_arg(c, 1), float_arg(c, 2));
         let v = face_location_f(&chr_of(c)?, x, y);
         Ok(c.push(v))
@@ -178,6 +180,7 @@ pub(super) fn register(b: &ClassBuilder) {
     // `setForwardIsoDirection`, which also turns the forward vector.
     for name in ["faceDirection", "setDir", "setForwardIsoDirection"] {
         b.method(name, |c| {
+            crate::events::frame_by_frame();
             let dir = direction_arg(c, 1)?;
             chr_of(c)?.borrow_mut().set_forward_iso_direction(dir);
             Ok(0)

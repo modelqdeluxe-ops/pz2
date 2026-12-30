@@ -209,6 +209,10 @@ pub struct IsoWorld {
     pub streamer: Option<ChunkStreamer>,
     /// How long the map may take of a frame to follow the players.
     pub(crate) streamer_time: Option<std::time::Duration>,
+    /// Until when this frame works on the pieces of map that come in.
+    pub(crate) map_until: Option<std::time::Instant>,
+    /// The piece that the last frame left half way, and which one it is.
+    pub(crate) activating: Option<(pz_world::save::chunk_file::ChunkActivationCursor, u64)>,
     /// The thread that writes the chunks and the hot save (`None`: the game
     /// waits for the disk).
     pub(crate) files: Option<std::sync::Arc<pz_jobs::files::Files>>,
@@ -276,6 +280,7 @@ pub struct IsoWorld {
     /// The time of a frame the zombies get.
     pub(crate) horde: crate::zombie_turns::HordeTime,
     pub(crate) zombie_groups: crate::zombie_groups::ZombieGroups,
+    pub(crate) new_bodies: crate::new_bodies::NewBodies,
     /// Where the zombies are, while a row of chunks goes.
     pub(crate) zombie_places: pz_characters::character::zombie::places::Places,
     /// The last `IsoMovingObject` id handed out (`IDMax`).
@@ -455,6 +460,8 @@ impl IsoWorld {
             item_configurator: pz_inventory::item_configurator::ItemConfigurator::new(),
             streamer: None,
             streamer_time: crate::world_update::STREAMER_TIME_PER_FRAME,
+            map_until: None,
+            activating: None,
             files: None,
             unfilled: Default::default(),
             complete: Default::default(),
@@ -491,6 +498,7 @@ impl IsoWorld {
             player_stand_ins: Vec::new(),
             horde: Default::default(),
             zombie_groups: Default::default(),
+            new_bodies: Default::default(),
             zombie_places: Default::default(),
             next_object_id: 0,
             states_runtime: Default::default(),

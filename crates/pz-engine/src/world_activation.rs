@@ -2,6 +2,7 @@
 //! boundaries. The streamer prepares chunks; this coordinator completes their
 //! object and per-square phases before publishing a renderer/population handoff.
 
+use crate::effort::{share, spent, Work};
 use pz_lua_api::bind_world::with_world;
 use pz_lua_api::LuaManager;
 use pz_world::save::chunk_file::{finish_square_erosion, ChunkActivationStep};
@@ -90,8 +91,33 @@ pub(crate) struct Unfilled {
     new: bool,
 }
 
-/// A chunk this near a player gets its loot at once.
-const FILL_NOW: i32 = 3;
+/// A chunk this near a player gets its loot at once: it could be opened on
+/// the next step.
+const NOW: i32 = 1;
+/// One this near has a bigger share of the frame.
+const SOON: i32 = 3;
+
+/// The chunks the players are in.
+fn player_chunks() -> Vec<(i32, i32)> {
+    crate::net::people::everyone()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let v = &p.borrow().vars;
+            let chunk = |c: f32| (c as i32).div_euclid(pz_world::chunk::CHUNK_WIDTH);
+            (chunk(v.x), chunk(v.y))
+        })
+        .collect()
+}
+
+/// How many chunks away the nearest player is.
+fn distance(players: &[(i32, i32)], chunk: (i32, i32)) -> i32 {
+    players.iter().map(|p| (p.0 - chunk.0).abs().max((p.1 - chunk.1).abs())).min().unwrap_or(i32::MAX)
+}
+
+fn is_near(players: &[(i32, i32)], chunk: (i32, i32)) -> bool {
+    distance(players, chunk) <= NOW
+}
 
 impl IsoWorld {
     /// This frame's share of the loot of the chunks that came to the edge of
@@ -101,28 +127,22 @@ impl IsoWorld {
         if self.unfilled.is_empty() {
             return;
         }
-        let players: Vec<(i32, i32)> = crate::net::people::everyone()
-            .into_iter()
-            .flatten()
-            .map(|p| {
-                let v = &p.borrow().vars;
-                let chunk = |c: f32| (c as i32).div_euclid(pz_world::chunk::CHUNK_WIDTH);
-                (chunk(v.x), chunk(v.y))
-            })
-            .collect();
-        let near = |u: &Unfilled| {
-            players.iter().any(|p| (p.0 - u.chunk.0).abs() <= FILL_NOW && (p.1 - u.chunk.1).abs() <= FILL_NOW)
-        };
+        let players = player_chunks();
         // Those that cannot wait go first, and all the squares of them.
-        self.unfilled.make_contiguous().sort_by_key(|u| !near(u));
-        let now = self.unfilled.iter().take_while(|u| near(u)).count();
+        self.unfilled.make_contiguous().sort_by_key(|u| distance(&players, u.chunk));
+        let now = self.unfilled.iter().take_while(|u| is_near(&players, u.chunk)).count();
         if now > 0 {
             let later = self.unfilled.split_off(now);
             self.fill_new_chunks(lua, None);
             self.unfilled = later;
         }
-        let time = 1.0 + 0.15 * self.unfilled.len() as f64;
-        self.fill_new_chunks(lua, Some(std::time::Duration::from_secs_f64(time / 1000.0)));
+        let Some(next) = self.unfilled.front() else { return };
+        // The more that waits the bigger its share: somebody in a car would
+        // get to them, and then it would be all of them at once.
+        let most = if distance(&players, next.chunk) <= SOON { 4000.0 } else { 700.0 + 40.0 * self.unfilled.len().min(60) as f32 };
+        let start = std::time::Instant::now();
+        self.fill_new_chunks(lua, Some(share(Work::Loot, std::time::Duration::from_micros(most as u64))));
+        spent(Work::Loot, start.elapsed(), !self.unfilled.is_empty());
     }
 
     /// `loadGridSquareIfNeeded` for the squares of the chunks that wait for
@@ -416,17 +436,33 @@ impl IsoWorld {
 
     /// Drain prepared chunks before subsequent world observers. No arbitrary
     /// callback is invoked inside with_stream or the WORLD/sprite guards.
-    pub(crate) fn activate_streamed_chunks(&mut self, lua: &mut LuaManager) -> Result<(), String> {
+    /// With `until` it stops there and goes on in the next frame, unless
+    /// the chunk is one that a player could get to.
+    pub(crate) fn activate_streamed_chunks(&mut self, lua: &mut LuaManager, until: Option<std::time::Instant>) -> Result<(), String> {
         if let Some((_, error)) = &self.failed_chunk_activation {
             return Err(error.clone());
         }
-        while let Some(mut cursor) = self
-            .streamer
-            .as_mut()
-            .and_then(|s| s.pop_pending_world_activation())
-        {
+        let players = until.map(|_| player_chunks());
+        loop {
+            let begun = self.activating.take();
+            if let Some((_, serial)) = &begun {
+                if self.streamer.as_ref().and_then(|s| s.activation_in_flight()) != Some(*serial) {
+                    // It left the map half done: on with the next one.
+                    drop(begun);
+                    self.with_stream(|streamer, cell, ctx| streamer.process_next_pending_load_grid_square(cell, ctx));
+                    continue;
+                }
+            }
+            let next = begun.map(|(cursor, _)| cursor).or_else(|| self.streamer.as_mut().and_then(|s| s.pop_pending_world_activation()));
+            let Some(mut cursor) = next else { break };
+            let until = until.filter(|_| players.as_ref().is_some_and(|players| !is_near(players, (cursor.wx, cursor.wy))));
+            let mut later = false;
             let result = (|| -> Result<(), String> {
                 loop {
+                    if until.is_some_and(|until| std::time::Instant::now() >= until) {
+                        later = true;
+                        return Ok(());
+                    }
                     let next = with_world(|w| w.cell.as_ref().map(|cell| cursor.next_step(cell)));
                     let next = next
                         .ok_or("chunk activation requires the live cell")?
@@ -513,6 +549,10 @@ impl IsoWorld {
             if let Err(error) = result {
                 self.failed_chunk_activation = Some((cursor, error.clone()));
                 return Err(error);
+            }
+            if later {
+                self.activating = self.streamer.as_ref().and_then(|s| s.activation_in_flight()).map(|serial| (cursor, serial));
+                return Ok(());
             }
         }
         Ok(())

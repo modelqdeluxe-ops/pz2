@@ -36,6 +36,7 @@ use pz_scripts::ScriptManager;
 use pz_sound::emitter::ParentObject;
 use pz_vehicle_render::lights::{cell_torches as render_cell_torches, LightbarWorldLights};
 use pz_vehicle_render::models::{MediaVehicleModels, ModelCache, VehicleModelSet};
+use pz_vehicle_render::VehicleSkinTextures;
 use pz_vehicle_render::render::{render_vehicle_object, SquareLight, VehicleFrame};
 use pz_vehicles::cell_link;
 use pz_vehicles::chunk_physics::ChunkPhysics;
@@ -1545,9 +1546,15 @@ impl WorldVehicles {
         let model_source = MediaVehicleModels::with_cache(&media, sm.clone(), false, &load_tex, store.read.clone());
         let item_part_model = |_part: &PartRef, _model_id: &str| -> Option<String> { None };
 
+        // Both the models and the pictures of its paint.
+        let ready = |v: &VehicleRef| {
+            let files = VehicleSkinTextures::skin_of(v).map(|s| VehicleSkinTextures::files(&s)).unwrap_or_default();
+            let painted = files.iter().fold(true, |all, path| tm_cell.borrow_mut().is_read(fs, path) && all);
+            model_source.ready(v, &item_part_model) && painted
+        };
         for v in &vehicles {
             if store.begun.insert(Rc::as_ptr(v) as usize) {
-                model_source.ready(v, &item_part_model);
+                ready(v);
             }
         }
 
@@ -1559,7 +1566,7 @@ impl WorldVehicles {
             }
             let key = Rc::as_ptr(v) as usize;
             let model_count = v.st().models.len();
-            if !opening && !store.models.contains_key(&key) && !model_source.ready(v, &item_part_model) {
+            if !opening && !store.models.contains_key(&key) && !ready(v) {
                 continue;
             }
             let entry = store.models.entry(key).or_insert_with(|| {

@@ -286,21 +286,32 @@ pub const HOOK_NAMES: &[&str] = &[
     "WeaponSwingHitPoint",
 ];
 
+mod paced;
+pub use paced::frame_by_frame;
+
 #[derive(Default)]
 pub struct Event {
     pub name: String,
     pub callbacks: Vec<Rc<LuaClosure>>,
+    /// Of an event that fires on every frame: when each one is called.
+    paced: paced::PacedList,
+    /// Of an event of the clock: those still to be called this time.
+    later: std::collections::VecDeque<Rc<LuaClosure>>,
 }
 
 impl TracePayload for Event {
     fn trace(&self, visitor: &mut TraceVisitor) {
-        for callback in &self.callbacks {
+        for callback in self.callbacks.iter().chain(paced::callbacks(&self.paced)).chain(&self.later) {
             visitor.closure(callback);
         }
     }
 
     fn detach(&mut self) -> Option<Box<dyn std::any::Any>> {
-        Some(Box::new(std::mem::take(&mut self.callbacks)))
+        Some(Box::new((
+            std::mem::take(&mut self.callbacks),
+            std::mem::take(&mut self.paced),
+            std::mem::take(&mut self.later),
+        )))
     }
 }
 
@@ -331,6 +342,8 @@ fn remove_callback(capture: &RefCell<EventCapture>, c: &mut NativeCall<'_>) -> L
         // ArrayList.remove(Object): first equal element.
         if let Some(index) = event.callbacks.iter().position(|value| Rc::ptr_eq(value, &callback)) {
             event.callbacks.remove(index);
+            event.paced.retain(|p| !p.is(&callback));
+            event.later.retain(|value| !Rc::ptr_eq(value, &callback));
         }
     }
     Ok(0)
@@ -404,7 +417,7 @@ impl EventManager {
         }
         let e = traceable(Event {
             name: name.to_string(),
-            callbacks: Vec::new(),
+            ..Event::default()
         });
         {
             let mut r = self.inner.borrow_mut();
@@ -466,6 +479,11 @@ pub(crate) fn trigger_registered_event(
     if e.borrow().callbacks.is_empty() {
         return false;
     }
+    // Those left from the last time go first.
+    while let Some(cb) = paced::next_of(e) {
+        call(thread, e, &cb, params);
+    }
+    let spread = paced::is_spread(&e.borrow().name);
     // Event.trigger: index-based loop that tolerates callbacks removing
     // themselves during the call.
     let guest = crate::shared_world::is_guest();
@@ -479,18 +497,12 @@ pub(crate) fn trigger_registered_event(
             n += 1;
             continue;
         }
-        let began = slow().map(|most| (most, std::time::Instant::now()));
-        if let Err((msg, trace)) = thread.pcall(&Value::Closure(cb.clone()), params) {
-            (thread.log)(&format!(
-                "{}\n{}",
-                pz_kahlua::exec::java_value_of(&msg),
-                trace
-            ));
+        if spread && paced::is_of_a_mod(&cb) {
+            e.borrow_mut().later.push_back(cb);
+            n += 1;
+            continue;
         }
-        if let Some((_, took)) = began.map(|(most, at)| (most, at.elapsed())).filter(|(most, took)| took >= most) {
-            let (file, line) = (cb.prototype.filename.as_deref().unwrap_or("?"), cb.prototype.lines.first().copied().unwrap_or(0));
-            println!("{} took {} ms in {file}:{line}", e.borrow().name, took.as_millis());
-        }
+        call(thread, e, &cb, params);
         if !e.borrow().callbacks.iter().any(|x| Rc::ptr_eq(x, &cb)) {
             continue;
         }
@@ -499,8 +511,43 @@ pub(crate) fn trigger_registered_event(
     true
 }
 
+/// One function of the event, if it is its turn.
+fn call(thread: &mut Thread, e: &Rc<RefCell<Event>>, cb: &Rc<LuaClosure>, params: &[Value]) {
+    let how = paced::call_of(&e.borrow().paced, cb);
+    if matches!(how, paced::Call::Wait) {
+        return;
+    }
+    let began = slow().map(|most| (most, std::time::Instant::now()));
+    let mut run = |params: &[Value]| {
+        if let Err((msg, trace)) = thread.pcall(&Value::Closure(cb.clone()), params) {
+            (thread.log)(&format!(
+                "{}\n{}",
+                pz_kahlua::exec::java_value_of(&msg),
+                trace
+            ));
+        }
+    };
+    if let paced::Call::Longer { time, tick } = how {
+        let at = std::time::Instant::now();
+        // `OnTick` says the number of the tick: each one has its own.
+        let own = [Value::Num(tick)];
+        let params = if matches!(params, [Value::Num(_)]) { &own } else { params };
+        let ((), each_frame) = paced::with_time(time, || run(params));
+        paced::called(&mut e.borrow_mut().paced, cb, at.elapsed().as_secs_f64() * 1000.0, each_frame);
+    } else {
+        run(params);
+    }
+    if let Some((_, took)) = began.map(|(most, at)| (most, at.elapsed())).filter(|(most, took)| took >= most) {
+        let (file, line) = (cb.prototype.filename.as_deref().unwrap_or("?"), cb.prototype.lines.first().copied().unwrap_or(0));
+        println!("{} took {} ms in {file}:{line}", e.borrow().name, took.as_millis());
+    }
+}
+
 #[cfg(test)]
 mod gc_tests;
+
+#[cfg(test)]
+mod paced_tests;
 
 #[cfg(test)]
 mod jar_name_tests {

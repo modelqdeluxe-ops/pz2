@@ -16,6 +16,7 @@ use crate::java::{coordmodulo, fastfloor, io_throwable, java_trim, GameRand};
 use crate::map_files::{
     header_name, lot_directories, zombie_intensity_for_chunk, MapFiles, MapInfo, LOTHEADER_MAGIC,
 };
+use crate::meta_chunks::{ChunkTable, IsoMetaChunk, IsoMetaChunkMut};
 use crate::zones::{ClipperOps, RoomTone, Zone, ZoneId, ZoneTables};
 
 /// `IsoDirections` ordinals used by `LotHeader.adjacentCells`.
@@ -39,86 +40,7 @@ pub trait ZombieVoronoi {
     fn prepare(&mut self, _cells: &[(i32, i32)]) {}
 }
 
-/// `IsoMetaChunk` (rooms, zones and zombie intensity). Zone methods are in
-/// [`crate::meta_zones`].
-#[derive(Clone, Debug, Default)]
-pub struct IsoMetaChunk {
-    zombie_intensity: u8,
-    rooms: Few<RoomIdx>,
-    pub(crate) zones: Few<ZoneId>,
-}
-
-/// A list that is empty in nearly all of the map's four million chunks, and
-/// takes a pointer there.
-#[derive(Clone, Debug)]
-#[allow(clippy::box_collection)]
-pub(crate) struct Few<T>(Option<Box<Vec<T>>>);
-
-impl<T> Default for Few<T> {
-    fn default() -> Self {
-        Few(None)
-    }
-}
-
-impl<T> std::ops::Deref for Few<T> {
-    type Target = [T];
-    fn deref(&self) -> &[T] {
-        self.0.as_ref().map_or(&[], |list| list)
-    }
-}
-
-impl<'a, T> IntoIterator for &'a Few<T> {
-    type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<T> Few<T> {
-    pub(crate) fn push(&mut self, one: T) {
-        self.0.get_or_insert_default().push(one);
-    }
-
-    pub(crate) fn remove(&mut self, i: usize) {
-        if let Some(list) = &mut self.0 {
-            list.remove(i);
-            if list.is_empty() {
-                self.0 = None;
-            }
-        }
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.0 = None;
-    }
-
-    pub(crate) fn shrink_to_fit(&mut self) {
-        if let Some(list) = &mut self.0 {
-            list.shrink_to_fit();
-        }
-    }
-}
-
-impl IsoMetaChunk {
-    pub fn get_zombie_intensity(&self) -> u8 {
-        self.zombie_intensity
-    }
-    pub fn set_zombie_intensity(&mut self, v: u8) {
-        self.zombie_intensity = v;
-    }
-    pub fn rooms(&self) -> &[RoomIdx] {
-        &self.rooms
-    }
-    pub fn add_room(&mut self, room: RoomIdx) {
-        self.rooms.push(room);
-    }
-    pub fn remove_room(&mut self, room: RoomIdx) {
-        if let Some(i) = self.rooms.iter().position(|&r| r == room) {
-            self.rooms.remove(i);
-        }
-    }
-
+impl IsoMetaChunk<'_> {
     /// `getRoomAt`: newest user-defined room wins, else the newest room.
     pub fn get_room_at(&self, rooms: &[RoomDef], x: i32, y: i32, z: i32) -> Option<RoomIdx> {
         let mut non_user_defined = None;
@@ -148,7 +70,7 @@ impl IsoMetaChunk {
         x: i32,
         y: i32,
     ) -> Result<Option<BuildingIdx>, String> {
-        for &idx in &self.rooms {
+        for &idx in self.rooms {
             let room = &rooms[idx.0 as usize];
             let b = room.building.ok_or("NullPointerException")?;
             let here = room.rects.iter().any(|rr| rr.x - 1 <= x && rr.y - 1 <= y && x <= rr.get_x2() && y <= rr.get_y2());
@@ -176,7 +98,7 @@ impl IsoMetaChunk {
         h: i32,
         result: &mut Vec<BuildingIdx>,
     ) {
-        for &idx in &self.rooms {
+        for &idx in self.rooms {
             let room = &rooms[idx.0 as usize];
             let Some(b) = room.building else { continue };
             if room.is_empty_outside() && !buildings[b.0 as usize].rooms.is_empty()
@@ -214,7 +136,7 @@ struct RuntimeBuildingRooms {
 pub struct IsoMetaCell {
     wx: i32,
     wy: i32,
-    pub(crate) chunk_map: Vec<Option<IsoMetaChunk>>,
+    pub(crate) chunk_map: ChunkTable,
     /// Header name of `info` within the highest-priority `MapFiles` that has it.
     pub info: Option<(usize, String)>,
     pub rooms: FxHashMap<i64, RoomIdx>,
@@ -243,7 +165,7 @@ impl IsoMetaCell {
         IsoMetaCell {
             wx,
             wy,
-            chunk_map: vec![None; 1024],
+            chunk_map: ChunkTable::default(),
             info: None,
             rooms: FxHashMap::default(),
             room_by_meta_id: HashMap::new(),
@@ -274,13 +196,13 @@ impl IsoMetaCell {
     pub fn has_chunk(&self, x: i32, y: i32) -> bool {
         (0..32).contains(&x)
             && (0..32).contains(&y)
-            && self.chunk_map[(y * 32 + x) as usize].is_some()
+            && self.chunk_map.has((y * 32 + x) as usize)
     }
-    pub fn chunk(&self, x: i32, y: i32) -> Option<&IsoMetaChunk> {
+    pub fn chunk(&self, x: i32, y: i32) -> Option<IsoMetaChunk<'_>> {
         if !(0..32).contains(&x) || !(0..32).contains(&y) {
             return None;
         }
-        self.chunk_map[(y * 32 + x) as usize].as_ref()
+        self.chunk_map.get((y * 32 + x) as usize)
     }
 
     /// `IsoMetaCell.removeRoom(room)`: removes the room from the chunks of
@@ -304,7 +226,7 @@ impl IsoMetaCell {
                     continue;
                 }
                 let i = (xx - ox / 8 + (yy - oy / 8) * 32) as usize;
-                if let Some(c) = self.chunk_map[i].as_mut() {
+                if let Some(mut c) = self.chunk_map.get_mut(i) {
                     c.remove_room(room);
                 }
             }
@@ -351,7 +273,7 @@ impl IsoMetaCell {
                     continue;
                 }
                 let i = (xx - ox / 8 + (yy - oy / 8) * 32) as usize;
-                if let Some(c) = &self.chunk_map[i] {
+                if let Some(c) = self.chunk_map.get(i) {
                     c.get_buildings_intersecting(rooms, buildings, x, y, w, h, result);
                 }
             }
@@ -655,8 +577,8 @@ impl IsoMetaGrid {
         cell_x: i32,
         cell_y: i32,
         i: usize,
-    ) -> Option<&mut IsoMetaChunk> {
-        let exists = self.get_cell_data(cell_x, cell_y)?.chunk_map[i].is_some();
+    ) -> Option<IsoMetaChunkMut<'_>> {
+        let exists = self.get_cell_data(cell_x, cell_y)?.chunk_map.has(i);
         if !exists {
             let header = self
                 .get_cell_data(cell_x, cell_y)?
@@ -669,25 +591,21 @@ impl IsoMetaGrid {
                 (i % 32) as i32,
                 (i / 32) as i32,
             );
-            let chunk = IsoMetaChunk {
-                zombie_intensity: if intensity >= 0 { intensity as u8 } else { 0 },
-                rooms: Few::default(),
-                zones: Few::default(),
-            };
-            self.get_cell_data_mut(cell_x, cell_y)?.chunk_map[i] = Some(chunk);
+            let intensity = if intensity >= 0 { intensity as u8 } else { 0 };
+            self.get_cell_data_mut(cell_x, cell_y)?.chunk_map.make(i, intensity);
         }
-        self.get_cell_data_mut(cell_x, cell_y)?.chunk_map[i].as_mut()
+        self.get_cell_data_mut(cell_x, cell_y)?.chunk_map.get_mut(i)
     }
 
     /// `getChunkData(chunkX, chunkY)` without creating the chunk.
-    pub fn get_chunk_data(&self, chunk_x: i32, chunk_y: i32) -> Option<&IsoMetaChunk> {
+    pub fn get_chunk_data(&self, chunk_x: i32, chunk_y: i32) -> Option<IsoMetaChunk<'_>> {
         let cell_x = fastfloor(chunk_x as f32 / 32.0);
         let cell_y = fastfloor(chunk_y as f32 / 32.0);
         self.get_cell_data(cell_x, cell_y)?
             .chunk(chunk_x - cell_x * 32, chunk_y - cell_y * 32)
     }
 
-    pub fn get_chunk_data_from_tile(&self, x: i32, y: i32) -> Option<&IsoMetaChunk> {
+    pub fn get_chunk_data_from_tile(&self, x: i32, y: i32) -> Option<IsoMetaChunk<'_>> {
         self.get_chunk_data(fastfloor(x as f32 / 8.0), fastfloor(y as f32 / 8.0))
     }
 
@@ -931,7 +849,7 @@ impl IsoMetaGrid {
                     continue;
                 }
                 let i = (xx - ox / 8 + (yy - oy / 8) * 32) as usize;
-                if let Some(c) = self.meta_chunk_mut(cell_x, cell_y, i) {
+                if let Some(mut c) = self.meta_chunk_mut(cell_x, cell_y, i) {
                     c.add_room(room);
                 }
             }
@@ -1269,8 +1187,8 @@ impl IsoMetaGrid {
                     continue;
                 }
                 let cell = self.get_cell_data_mut(w_x, w_y).unwrap();
-                cell.chunk_map[(wy * 32 + wx) as usize]
-                    .as_mut()
+                cell.chunk_map
+                    .get_mut((wy * 32 + wx) as usize)
                     .unwrap()
                     .set_zombie_intensity(intensity as u8);
             }
@@ -1948,28 +1866,6 @@ mod building_api_tests {
         g.get_chunk_data(wx, wy)
             .map(|c| c.rooms().to_vec())
             .unwrap_or_default()
-    }
-
-    #[test]
-    fn a_list_that_is_mostly_empty_is_a_list() {
-        let mut few = Few::<u32>::default();
-        let mut list = Vec::new();
-        assert_eq!(size_of_val(&few), size_of::<usize>());
-        for n in 0..6 {
-            assert_eq!(&*few, &list[..]);
-            few.push(n);
-            list.push(n);
-        }
-        for i in [2, 0, 3] {
-            few.remove(i);
-            list.remove(i);
-            assert!(few.iter().eq(&list) && (&few).into_iter().eq(&list));
-        }
-        few.shrink_to_fit();
-        let copy = few.clone();
-        (0..3).for_each(|_| few.remove(0));
-        assert!(few.is_empty() && few.0.is_none() && copy.iter().eq(&list));
-        few.remove(0);
     }
 
     #[test]

@@ -7,32 +7,18 @@
 //! Kahlua tables to [`ZoneProps`] / point slices and calls them.
 
 use crate::java::{fastfloor, java_equals_ignore_case};
-use crate::meta_grid::{IsoMetaCell, IsoMetaChunk, IsoMetaGrid};
+use crate::meta_chunks::IsoMetaChunk;
+use crate::meta_grid::{IsoMetaCell, IsoMetaGrid};
 use crate::zones::{
     calculate_polyline_outline_bounds, prop_string, world_gen_rocks, AnimalZoneData, ClipperOps,
     MannequinZoneData, PropValue, RoomTone, VehicleZone, VehicleZoneData, Zone, ZoneError,
     ZoneGeometryType, ZoneId, ZoneKind, ZoneProps, ANY_Z,
 };
 
-impl IsoMetaChunk {
-    pub fn zones(&self) -> &[ZoneId] {
-        &self.zones
-    }
-
+impl IsoMetaChunk<'_> {
     /// `getZonesSize()`.
     pub fn get_zones_size(&self) -> usize {
         self.zones.len()
-    }
-
-    pub fn add_zone(&mut self, zone: ZoneId) {
-        self.zones.push(zone);
-    }
-
-    /// Removes the first occurrence.
-    pub fn remove_zone(&mut self, zone: ZoneId) {
-        if let Some(i) = self.zones.iter().position(|&z| z == zone) {
-            self.zones.remove(i);
-        }
     }
 
     pub fn get_zone(&self, index: i32) -> Option<ZoneId> {
@@ -40,15 +26,6 @@ impl IsoMetaChunk {
             return None;
         }
         self.zones.get(index as usize).copied()
-    }
-
-    /// `compactZoneArray()`.
-    pub fn compact_zone_array(&mut self) {
-        self.zones.shrink_to_fit();
-    }
-
-    pub fn clear_zones(&mut self) {
-        self.zones.clear();
     }
 
     /// `getZoneAt`: newest zone containing the square, except that the
@@ -72,7 +49,7 @@ impl IsoMetaChunk {
 
     /// `getZonesAt`, oldest first, appended to `result`.
     pub fn get_zones_at(&self, defs: &[Zone], x: i32, y: i32, z: i32, result: &mut Vec<ZoneId>) {
-        for &id in &self.zones {
+        for &id in self.zones {
             if defs[id.0 as usize].contains(x, y, z) {
                 result.push(id);
             }
@@ -107,7 +84,7 @@ impl IsoMetaChunk {
         h: i32,
         result: &mut Vec<ZoneId>,
     ) {
-        for &id in &self.zones {
+        for &id in self.zones {
             if result.contains(&id) || !defs[id.0 as usize].intersects(x, y, z, w, h) {
                 continue;
             }
@@ -166,7 +143,7 @@ impl IsoMetaCell {
                     continue;
                 }
                 let i = (xx - cell_x / 8 + (yy - cell_y / 8) * 32) as usize;
-                if let Some(c) = &self.chunk_map[i] {
+                if let Some(c) = self.chunk_map.get(i) {
                     c.get_zones_intersecting(defs, x, y, z, w, h, result);
                 }
             }
@@ -176,8 +153,8 @@ impl IsoMetaCell {
     /// `getZonesUnique`: every zone referenced by a chunk, deduplicated in
     /// chunk order.
     pub fn get_zones_unique(&self, result: &mut Vec<ZoneId>) {
-        for c in self.chunk_map.iter().flatten() {
-            for &id in &c.zones {
+        for c in self.chunk_map.iter() {
+            for &id in c.zones {
                 if !result.contains(&id) {
                     result.push(id);
                 }
@@ -202,12 +179,9 @@ impl IsoMetaCell {
                     continue;
                 }
                 let i = (xx - cell_x / 8 + (yy - cell_y / 8) * 32) as usize;
-                let Some(c) = self.chunk_map[i].as_mut() else {
-                    continue;
-                };
-                c.remove_zone(id);
-                if c.rooms().is_empty() && c.zones.is_empty() {
-                    self.chunk_map[i] = None;
+                if let Some(mut c) = self.chunk_map.get_mut(i) {
+                    c.remove_zone(id);
+                    self.chunk_map.drop_if_empty(i);
                 }
             }
         }
@@ -646,7 +620,7 @@ impl IsoMetaGrid {
             }
         }
         for i in chunks {
-            if let Some(c) = self.meta_chunk_mut(cell_x, cell_y, i) {
+            if let Some(mut c) = self.meta_chunk_mut(cell_x, cell_y, i) {
                 c.add_zone(id);
             }
         }
@@ -750,10 +724,8 @@ impl IsoMetaGrid {
     pub fn process_zones(&mut self) -> usize {
         let mut max_zone = 0;
         for cell in self.grid.iter_mut().flatten() {
-            for c in cell.chunk_map.iter_mut().flatten() {
-                c.compact_zone_array();
-                max_zone = max_zone.max(c.get_zones_size());
-            }
+            cell.chunk_map.compact();
+            max_zone = cell.chunk_map.iter().map(|c| c.get_zones_size()).max().unwrap_or(0).max(max_zone);
         }
         max_zone
     }

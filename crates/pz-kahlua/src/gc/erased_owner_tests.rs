@@ -58,7 +58,7 @@ fn callable<T: 'static>(slots: Vec<Rc<dyn Any>>) -> Rc<NativeFunction> {
 
 struct Fixture {
     target: Rc<RefCell<Target>>,
-    table: Weak<RefCell<Table>>,
+    table: Weak<crate::gc::TableCell>,
     native: Weak<NativeFunction>,
     drops: Rc<Cell<usize>>,
 }
@@ -88,7 +88,7 @@ fn cycle<T: 'static>(registered: bool) -> Fixture {
 fn collect() {
     assert!(matches!(collect_tables(), CollectionResult::Collected(_)));
 }
-fn assert_live(target: &RefCell<Target>, table: &Weak<RefCell<Table>>) {
+fn assert_live(target: &RefCell<Target>, table: &Weak<crate::gc::TableCell>) {
     let target = target.borrow();
     assert_eq!(target.number, 409);
     assert_eq!(target.values.len(), 1);
@@ -201,10 +201,6 @@ impl<T: 'static> TraceDescriptor<T> for NoTrace {
 fn erased_vm_allocations_do_not_become_host_edges() {
     let table = TableRef::new();
     table.set_str("kept", 419);
-    assert_eq!(
-        register_existing::<_, NoTrace>(&table.0),
-        Err(RegistrationError::VmPayloadReserved)
-    );
     let native = callable::<Table>(vec![table.0.clone(), table.0.clone()]);
     table.set_str("callback", Value::Native(native));
     let weak = Rc::downgrade(&table.0);
@@ -220,10 +216,6 @@ fn erased_vm_allocations_do_not_become_host_edges() {
     let table = TableRef::new();
     table.set_str("kept", 421);
     let slot = UpValue::closed(table.clone().into());
-    assert_eq!(
-        register_existing::<_, NoTrace>(&slot),
-        Err(RegistrationError::VmPayloadReserved)
-    );
     table.set_str(
         "callback",
         Value::Native(callable::<UpValue>(vec![slot.clone(), slot.clone()])),

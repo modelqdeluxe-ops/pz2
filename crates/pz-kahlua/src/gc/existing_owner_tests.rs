@@ -252,14 +252,11 @@ fn vm_table_and_public_upvalue_backings_cannot_be_registered_as_host_nodes() {
             panic!("VM payload descriptor must never be installed");
         }
     }
-    let upvalue = UpValue::closed(Value::Nil);
-    let table = TableRef::new();
+    // Those of the machine are not even of a type it takes; one made by hand
+    // is turned down.
+    let table = Rc::new(RefCell::new(Table::default()));
     assert_eq!(
-        register_existing::<_, UpvalueDescriptor>(&upvalue),
-        Err(RegistrationError::VmPayloadReserved)
-    );
-    assert_eq!(
-        register_existing::<_, TableDescriptor>(&table.0),
+        register_existing::<_, TableDescriptor>(&table),
         Err(RegistrationError::VmPayloadReserved)
     );
     let raw = Rc::new(RefCell::new(UpValue::Closed(Value::Nil)));
@@ -267,10 +264,7 @@ fn vm_table_and_public_upvalue_backings_cannot_be_registered_as_host_nodes() {
         register_existing::<_, UpvalueDescriptor>(&raw),
         Err(RegistrationError::VmPayloadReserved)
     );
-    // The existing VM records keep their one physical allocation identity.
     collect();
-    assert_eq!(Rc::strong_count(&upvalue), 1);
-    assert_eq!(Rc::strong_count(&table.0), 1);
 }
 
 #[test]

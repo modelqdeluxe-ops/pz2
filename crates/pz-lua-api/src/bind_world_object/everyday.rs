@@ -121,6 +121,7 @@ fn painted(c: &NativeCall<'_>, f: impl FnOnce(&mut ObjectOutlineState)) -> LuaRe
 
 fn register_highlight(b: &ClassBuilder) {
     b.method("setHighlighted", |c| {
+        crate::events::frame_by_frame();
         // (on), (on, once), (player, on), (player, on, once)
         let numbered = matches!(c.arg(1), Value::Num(_));
         let (player, i) = if numbered { (Some((int_arg(c, 1) & 3) as usize), 2) } else { (None, 1) };
@@ -381,7 +382,7 @@ fn register_fields(b: &ClassBuilder) {
             return Ok(c.push(Value::Nil));
         }
         let tile = call_or(c.thread, &this, "getProperties", &[], Value::Nil)?;
-        let mut of = |t: &mut pz_kahlua::Thread, name: &str| -> LuaResult<Option<f32>> {
+        let of = |t: &mut pz_kahlua::Thread, name: &str| -> LuaResult<Option<f32>> {
             let v = call_or(t, &tile, "get", &[Value::str(name)], Value::Nil)?;
             Ok(v.as_str().and_then(|s| s.parse().ok()))
         };

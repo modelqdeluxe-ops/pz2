@@ -15,7 +15,7 @@ fn closure(env: TableRef, upvalues: Vec<UpValueRef>) -> Rc<LuaClosure> {
     LuaClosure::with_upvalues(Rc::new(Prototype::default()), env, upvalues)
 }
 
-fn environment_cycle() -> (Weak<RefCell<Table>>, Weak<LuaClosure>) {
+fn environment_cycle() -> (Weak<crate::gc::TableCell>, Weak<LuaClosure>) {
     let env = TableRef::new();
     let function = LuaClosure::new(Rc::new(Prototype::default()), env.clone());
     env.set_str("function", Value::Closure(function.clone()));
@@ -30,12 +30,9 @@ fn environment_and_closure_cycles_are_reclaimed() {
     assert_eq!(collected().tables_cleared, 1);
     assert!(env.upgrade().is_none());
     assert!(function.upgrade().is_none());
-    COLLECTOR.with(|collector| {
-        let collector = collector.borrow();
-        assert!(collector.tables.is_empty());
-        assert!(collector.closures.is_empty());
-        assert!(collector.upvalues.is_empty());
-    });
+    assert_eq!(TableCell::with_list(|l| l.len()), Some(0));
+    assert_eq!(LuaClosure::with_list(|l| l.len()), Some(0));
+    assert_eq!(UpValueCell::with_list(|l| l.len()), Some(0));
 }
 
 #[test]
@@ -108,7 +105,7 @@ fn repeated_closure_keys_values_and_shared_upvalue_slots_count_exactly_once_per_
 fn raw_unregistered_closure_and_upvalue_slots_are_conservative_roots() {
     let env = TableRef::new();
     env.set_str("kept", 73);
-    let raw = Rc::new(LuaClosure {
+    let raw = Rc::new(LuaClosure { place: crate::gc::Place::nowhere(),
         prototype: Rc::new(Prototype::default()),
         env: RefCell::new(env.clone()),
         upvalues: Vec::new(),
@@ -126,7 +123,7 @@ fn raw_unregistered_closure_and_upvalue_slots_are_conservative_roots() {
     assert!(weak.upgrade().is_none());
 
     let env = TableRef::new();
-    let slot = Rc::new(RefCell::new(UpValue::Closed(env.clone().into())));
+    let slot = crate::gc::UpValueCell::unlisted(UpValue::Closed(env.clone().into()));
     let function = closure(env.clone(), vec![slot.clone()]);
     env.set_str("function", Value::Closure(function.clone()));
     let weak = Rc::downgrade(&env.0);
@@ -360,8 +357,8 @@ fn active_vm_frame_and_nested_native_call_remain_roots() {
 
 struct ReentrantPayload {
     dropped: Rc<Cell<bool>>,
-    env: Weak<RefCell<Table>>,
-    slot: Weak<RefCell<UpValue>>,
+    env: Weak<crate::gc::TableCell>,
+    slot: Weak<crate::gc::UpValueCell>,
     function: Weak<LuaClosure>,
 }
 
@@ -439,49 +436,8 @@ fn closure_and_upvalue_registry_headers_are_bounded_without_gc_requests() {
         drop(LuaClosure::new(prototype.clone(), env.clone()));
         drop(UpValue::closed(Value::Num(113.0)));
     }
-    COLLECTOR.with(|collector| {
-        let collector = collector.borrow();
-        assert!(collector.closures.len() <= 4);
-        assert!(collector.upvalues.len() <= 4);
-    });
-}
-
-#[test]
-fn mostly_live_closure_and_upvalue_registries_reserve_pruning_headroom() {
-    let env = TableRef::new();
-    let prototype = Rc::new(Prototype::default());
-    let mut closures: Vec<_> = (0..1024)
-        .map(|_| LuaClosure::new(prototype.clone(), env.clone()))
-        .collect();
-    let capacity = COLLECTOR.with(|collector| collector.borrow().closures.capacity());
-    while closures.len() < capacity {
-        closures.push(LuaClosure::new(prototype.clone(), env.clone()));
-    }
-    drop(closures.pop());
-    drop(LuaClosure::new(prototype.clone(), env.clone()));
-    COLLECTOR.with(|collector| {
-        assert!(collector.borrow().closures.capacity() >= capacity + closures.len())
-    });
-
-    let mut upvalues: Vec<_> = (0..1024)
-        .map(|_| UpValue::closed(Value::Num(127.0)))
-        .collect();
-    let capacity = COLLECTOR.with(|collector| collector.borrow().upvalues.capacity());
-    while upvalues.len() < capacity {
-        upvalues.push(UpValue::closed(Value::Num(127.0)));
-    }
-    drop(upvalues.pop());
-    drop(UpValue::closed(Value::Num(127.0)));
-    COLLECTOR.with(|collector| {
-        assert!(collector.borrow().upvalues.capacity() >= capacity + upvalues.len())
-    });
-    collected();
-    assert!(closures
-        .iter()
-        .all(|function| function.env.borrow().ptr_eq(&env)));
-    assert!(upvalues
-        .iter()
-        .all(|slot| matches!(&*slot.borrow(), UpValue::Closed(Value::Num(127.0)))));
+    assert_eq!(LuaClosure::with_list(|l| (l.len(), l.places())), Some((0, 1)));
+    assert_eq!(UpValueCell::with_list(|l| (l.len(), l.places())), Some((0, 1)));
 }
 
 #[test]
