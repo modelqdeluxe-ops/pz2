@@ -416,6 +416,10 @@ mod tests {
         let heard = log.clone();
         lua.thread.log = Box::new(move |s| heard.borrow_mut().push(s.to_string()));
         assert!(enter_menu(&mut lua).is_empty(), "{:?}", log.borrow());
+        pz_lua_api::lua_census::begin();
+        while !pz_lua_api::lua_census::is_ready() {
+            std::thread::yield_now();
+        }
         report_missing(&mut lua);
         let globals = lua.thread.globals();
         assert!(matches!(globals.get_str("made"), pz_kahlua::Value::Bool(true)));

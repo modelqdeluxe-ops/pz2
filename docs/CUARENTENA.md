@@ -743,6 +743,32 @@ el tamaño correcto. No es bonito, pero se juega entero.
 - En `PZ_HEADLESS_INPUT`, cada línea es un fotograma y una acción: `40 mouse 640 100`, `60 button 1 down`, `90 57 down`
   (una tecla por su número), `208 wheel -1` o `300 png x.png`.
 
+## La carga (versión 21)
+
+De cero a dentro de una partida nueva, aquí, con 4 hilos de un Xeon a 2,1 GHz y sin ventana:
+
+| | Antes | Primera vez | Con la carga rápida hecha |
+|---|---|---|---|
+| Sin mods | 9,1 s | 5,7 s | 3,8 s |
+| Con los 63 mods | 34,4 s | 9,9 s | 6,6 s |
+
+Preparar la carga rápida con los 63 mods tarda 10 s. Cómo se consigue:
+
+- **Lo que se saca de cada archivo se guarda** de una vez para otra en `arranque/juntos.*`, al lado de las partidas
+  (`pz-jobs/src/kept.rs`: `made`/`keep_made`, con el tamaño y la fecha del original): el Lua ya compilado
+  (`pz-kahlua/src/pack.rs`), el índice de los paquetes de texturas (`pz-fs/src/pack.rs`) y las láminas de profundidad sin
+  comprimir (`pz-render/src/tile_depth/texture.rs`). Al cambiar una de esas formas hay que cambiarle el nombre (`FORM`).
+- **Lo que se va a pedir se adelanta** en los hilos que no tienen nada que hacer (`pz-jobs/src/ahead.rs`): quien lo pide
+  encuentra el resultado, o espera a que acabe, y si nadie lo empezó lo hace él. Lo que toca el azar o el orden de los mods
+  se junta después, en su orden: con la misma semilla sale el mismo mundo.
+- **Cada carpeta se mira una vez** (`pz_fs::entries`, `is_file`, `media_files`): un arranque con los 63 mods hacía 62.000
+  preguntas al disco, y en Windows el antivirus mira cada una.
+- **La carga rápida incluye los mods** encendidos (`pz-client/src/prepare.rs`): hace un arranque y una partida que nadie ve,
+  con las listas y las opciones del jugador. Si se corta a medias, lo hecho hasta ahí sirve.
+
+Para medirlo: `PZ_HEADLESS_TRACE=1` pone los pasos, y `PZ_HEADLESS_EVENTS=15` dice qué función de Lua, del juego o de un mod,
+tarda más de esos milisegundos en un aviso.
+
 ## El launcher
 
 Vive en `launcher/`, con su propio `Cargo.toml`, y usa GPUI. No comparte código con el motor: lo arranca como otro

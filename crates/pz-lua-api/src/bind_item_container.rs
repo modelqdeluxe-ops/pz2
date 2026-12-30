@@ -502,6 +502,9 @@ fn call_or(
     args: &[Value],
     default: Value,
 ) -> LuaResult<Value> {
+    if obj.is_nil() {
+        return Ok(default);
+    }
     let f = t.table_get(obj, &Value::str(name))?;
     if f.is_nil() {
         return Ok(default);
@@ -1062,8 +1065,12 @@ pub(crate) fn has_room_for_weight(
     c: &ContainerRef,
     chr: &Value,
     w: f32,
-    _floor: f32,
+    floor: f32,
 ) -> LuaResult<bool> {
+    // Something heavy goes in an empty seat with nobody in it.
+    if vehicle::free_seat(c) && c.borrow().items.is_empty() && floating_point_correction(w) <= 50.0 {
+        return Ok(true);
+    }
     // `inventoryContainer.getMaxItemSize()`: the bag's script limit.
     if let Some(b) = containing_item(c) {
         let max = b.borrow().template.max_item_size;
@@ -1071,8 +1078,31 @@ pub(crate) fn has_room_for_weight(
             return Ok(false);
         }
     }
+    if let Some(bag) = containing_item(c) {
+        // What is on the floor under a bag, the bag's among it, has a limit.
+        if !chr.is_nil() && !in_character_inventory(t, c, chr)? {
+            let here = world_item(t, c)?;
+            let square = call_or(t, &here, "getSquare", &[], Value::Nil)?;
+            if !square.is_nil() && num(&call(t, &square, "getTotalWeightOfItemsOnFloor", &[])?) as f32 + floor > 50.0 {
+                return Ok(false);
+            }
+        }
+        // And one in a vehicle weighs in what it is in.
+        if let Some(outer) = container_of(&bag).filter(|outer| vehicle::part_of(&outer.borrow()).is_some()) {
+            if floating_point_correction(capacity_weight(t, &outer)? + w) > effective_capacity(t, &outer, chr)? as f32 {
+                return Ok(false);
+            }
+        }
+    }
     let cw = capacity_weight(t, c)?;
     Ok(floating_point_correction(cw) + w <= effective_capacity(t, c, chr)? as f32)
+}
+
+/// `getWorldItem()`: that of the bag the container is of, if it lies on the
+/// ground.
+fn world_item(t: &mut Thread, c: &ContainerRef) -> LuaResult<Value> {
+    let Some(bag) = containing_item(c) else { return Ok(Value::Nil) };
+    call_or(t, &item_value(&bag), "getWorldItem", &[], Value::Nil)
 }
 
 /// `isPowered()`.
@@ -3334,12 +3364,14 @@ fn register_parent(b: &crate::expose::ClassBuilder) {
     });
     // A bag's world item is not shared (no `getWorldItem` on items yet).
     b.method("getWorldItem", |c| {
-        this(c)?;
-        Ok(c.push(Value::Nil))
+        let s = this(c)?;
+        let v = world_item(c.thread, &s)?;
+        Ok(c.push(v))
     });
     b.method("hasWorldItem", |c| {
-        this(c)?;
-        Ok(c.push(false))
+        let s = this(c)?;
+        let v = !world_item(c.thread, &s)?.is_nil();
+        Ok(c.push(v))
     });
     b.method("getSquare", |c| {
         let mut s = this(c)?;
@@ -3527,13 +3559,26 @@ fn register_weights(b: &crate::expose::ClassBuilder) {
         if !is_item_allowed(c.thread, &s, Some(&item))? {
             return Ok(c.push(false));
         }
-        // STUB: a bag whose equip parent's inventory is another container
-        // (`containingItem.getEquipParent()`) is not ported.
         let e = item_env();
         let w = item
             .borrow()
             .get_unequipped_weight(e.context(), e.owner(&item).as_ref());
-        let v = has_room_for_weight(c.thread, &s, &chr, w, w)?;
+        let bag = containing_item(&s).map_or(Value::Nil, |bag| item_value(&bag));
+        // What goes in a bag in the hand is carried by who holds it.
+        let holder = call_or(c.thread, &bag, "getEquipParent", &[], Value::Nil)?;
+        let theirs = call_or(c.thread, &holder, "getInventory", &[], Value::Nil)?;
+        if !theirs.is_nil() && !call(c.thread, &theirs, "contains", &[c.arg(2)])?.truthy() {
+            let has = num(&call(c.thread, &theirs, "getCapacityWeight", &[])?) as f32;
+            let room = !chr.is_nil()
+                && floating_point_correction(has) + w <= num(&call(c.thread, &theirs, "getEffectiveCapacity", &[chr.clone()])?) as f32;
+            let v = room && has_room_for_weight(c.thread, &s, &chr, w, w)?;
+            return Ok(c.push(v));
+        }
+        // On that floor already, in the bag or out of it, it adds nothing.
+        let here = world_item(c.thread, &s)?;
+        let square = call_or(c.thread, &here, "getSquare", &[], Value::Nil)?;
+        let on_it = !square.is_nil() && call_or(c.thread, &c.arg(2), "isOnGroundOrInsideBagOnSquare", &[square], Value::Nil)?.truthy();
+        let v = has_room_for_weight(c.thread, &s, &chr, w, if on_it { 0.0 } else { w })?;
         Ok(c.push(v))
     });
     b.method("isItemAllowed", |c| {

@@ -41,6 +41,11 @@ pub(super) fn capacity(c: &ContainerRef) -> Option<i32> {
     part_of(&c.borrow()).map(|p| p.container_capacity())
 }
 
+/// Whether it is a seat with nobody in it.
+pub(super) fn free_seat(c: &ContainerRef) -> bool {
+    part_of(&c.borrow()).is_some_and(|p| p.is_seat() && p.vehicle().character(p.container_seat_number()).is_none())
+}
+
 /// The door of the seat the container is.
 fn seat_door(p: &PartRef) -> Option<PartRef> {
     p.is_seat().then(|| p.vehicle().passenger_door(p.container_seat_number())).flatten()

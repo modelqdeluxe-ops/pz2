@@ -16,8 +16,9 @@ Todo está escrito y en la rama `rendimiento`. Falta publicarlo.
 
 ## 2. La carga
 
-De cero a dentro de una partida nueva, aquí (4 hilos de un Xeon a 2,1 GHz, disco en frío): 9,3 s la primera vez y de 6,3 a
-7,1 s con la carga rápida hecha. Imitando un Windows con antivirus, donde cada archivo que se abre cuesta: de 73 s a 16-19 s.
+De cero a dentro de una partida nueva, aquí (4 hilos de un Xeon a 2,1 GHz): 3,8 s sin mods y 6,6 s con los 63, con la carga
+rápida hecha; 5,7 y 9,9 s sin ella. RESULTADO_LENTA
+Cómo se hace, en [CUARENTENA.md](CUARENTENA.md), «La carga».
 Los 3 minutos que tardaba en el PC del dueño **no se han podido reproducir**: hace falta su `registros\ultimo.log`.
 
 ## 3. Los mods

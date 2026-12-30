@@ -3414,6 +3414,7 @@ pub(crate) mod tests {
             -- isEquipped: worn or in a hand.
             s:setPrimaryHandItem(cap)
             assert(s:isEquipped(cap) and not s:isEquippedClothing(cap))
+            assert(cap:getEquipParent() == s and tee:getEquipParent() == nil and coat:getEquipParent() == nil)
 
             -- The WornItems object writes through to the character.
             w:remove(coat)
@@ -3449,8 +3450,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(!chr.borrow().worn_clothing_can_ragdoll);
-        // A worn item taken out of the inventory reads back as nil.
-        run(&mut t, "s:getInventory():Remove(cap) assert(w:size() == 1 and w:get(0):getItem() == nil and s:getClothingItem_Head() == nil)")
+        // A worn item taken out of the inventory is still worn.
+        run(&mut t, "s:getInventory():Remove(cap) assert(w:size() == 1 and w:get(0):getItem() == cap and s:getClothingItem_Head() == cap)")
             .unwrap();
         run(&mut t, "s:clearWornItems() assert(w:isEmpty())").unwrap();
         assert!(chr.borrow().worn_clothing_can_ragdoll);

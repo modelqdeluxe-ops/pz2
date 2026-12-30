@@ -257,6 +257,19 @@ fn base(b: &ClassBuilder) {
         let here = crate::bind_world::square_coords(&at);
         Ok(c.push(here.is_some() && here == crate::bind_world::square_coords(&square)))
     });
+    // Who has it in a hand.
+    b.method("getEquipParent", |c| {
+        let (item, id) = (c.arg(0), this(c)?.borrow().id);
+        let container = call_or(c.thread, &item, "getContainer", &[], Value::Nil)?;
+        let owner = call_or(c.thread, &container, "getCharacter", &[], Value::Nil)?;
+        for hand in ["getPrimaryHandItem", "getSecondaryHandItem"] {
+            let held = call_or(c.thread, &owner, hand, &[], Value::Nil)?;
+            if item_arg_value(&held).is_some_and(|held| held.borrow().id == id) {
+                return Ok(c.push(owner));
+            }
+        }
+        Ok(c.push(Value::Nil))
+    });
     b.method("getEquipWornOrHotbarParent", |c| {
         let item = c.arg(0);
         let container = call_or(c.thread, &item, "getContainer", &[], Value::Nil)?;
