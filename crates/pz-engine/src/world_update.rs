@@ -5141,6 +5141,7 @@ fn with_save_game<R>(
             statistics: &world.statistics,
             local_players: &players,
             on_game_thread: true,
+            map: None,
         };
         Some(f(&mut g))
     })
@@ -5208,7 +5209,7 @@ impl IsoWorld {
             self.log_update_error(format!("ImportantAreaManager.save: {e}"));
         }
         // `saveLocalPlayersForce` above already queued them.
-        let mut report = self.game_window_save(lua, &sandbox, false, thumbnail)?;
+        let mut report = self.game_window_save(lua, &sandbox, false, thumbnail, None)?;
         // Ordinary quitting keeps its callback even when saving is disabled
         // or the prelude threw. Window close rereads currentCell at this
         // separate native block. The WORLD borrow ends before callbacks run.
@@ -5289,9 +5290,20 @@ impl IsoWorld {
         lua: &mut LuaManager,
         thumbnail: Option<ThumbnailCapture<'_>>,
     ) -> pz_characters::character::save::CharacterPersistenceResult<()> {
+        self.save_the_rest(lua, thumbnail, None)
+    }
+
+    /// The save, or what is left of one that was made little by little
+    /// ([`crate::gentle_save`]): all but the chunks and the rooms `begun`.
+    pub(crate) fn save_the_rest(
+        &mut self,
+        lua: &mut LuaManager,
+        thumbnail: Option<ThumbnailCapture<'_>>,
+        begun: Option<pz_world::meta_save::CellsWriting>,
+    ) -> pz_characters::character::save::CharacterPersistenceResult<()> {
         let sandbox = self.sandbox_save_bytes(lua);
         let can_save_players = self.player_db.as_ref().is_some_and(|db| db.can_save_players);
-        let mut report = self.game_window_save(lua, &sandbox, can_save_players, thumbnail)?;
+        let mut report = self.game_window_save(lua, &sandbox, can_save_players, thumbnail, begun)?;
         // `GlobalObject.save` and `wakeUp` log what `GameWindow.save` throws.
         for e in report.errors.drain(..) {
             self.log_update_error(e);
@@ -5368,6 +5380,7 @@ impl IsoWorld {
         sandbox: &[u8],
         can_save_players: bool,
         thumbnail: Option<ThumbnailCapture<'_>>,
+        begun: Option<pz_world::meta_save::CellsWriting>,
     ) -> pz_characters::character::save::CharacterPersistenceResult<pz_lua_api::world_save::SaveReport> {
         use pz_lua_api::world_save::{
             save_game_before_event, save_game_cell_actual as save_game_cell, save_game_finish, SaveReport,
@@ -5377,6 +5390,7 @@ impl IsoWorld {
         }
         // It would write over what is saved now what there was before.
         self.hot_saved.map = None;
+        self.gentle.overtaken();
         if let Some(rds) = pz_lua_api::bind_randomized_world::snapshot_unique_rds_spawned() {
             self.meta_world.unique_rds_spawned = rds;
         }
@@ -5387,16 +5401,21 @@ impl IsoWorld {
                 if report.saved {
                     lua.trigger_event("OnSave", &[]);
                     let carried: Vec<_> = self.zombies.iter().filter_map(|z| z.carried_corpse()).collect();
-                    self.with_stream(|s, cell, ctx| {
-                        s.wait_for_saves(ctx);
-                        crate::world_drag::lying(cell, &carried, |cell| s.save_chunk_maps(cell, ctx));
-                    });
-                    self.hand_off_events();
-                    self.wait_for_files();
+                    if begun.is_none() {
+                        self.with_stream(|s, cell, ctx| {
+                            s.wait_for_saves(ctx);
+                            crate::world_drag::lying(cell, &carried, |cell| s.save_chunk_maps(cell, ctx));
+                        });
+                        self.hand_off_events();
+                        self.wait_for_files();
+                    }
                     let sim = FrameSim::capture();
                     let reanimated = self.reanimated_players_to_save(&sim);
                     let mut hooks = QuitSaveHooks { capture: thumbnail };
-                    match with_save_game(self, sandbox, can_save_players, reanimated.as_deref(), |g| save_game_cell(g,&mut hooks,&mut report)) {
+                    match with_save_game(self, sandbox, can_save_players, reanimated.as_deref(), |g| {
+                        g.map = begun;
+                        save_game_cell(g, &mut hooks, &mut report)
+                    }) {
                         Some(Ok(()))=>{},
                         Some(Err(error))=>return Err(error.into()),
                         None=>return Err(pz_inventory::floor_drop::RuntimeHostError::InvalidHostState("actual save world disappeared after OnSave").into()),

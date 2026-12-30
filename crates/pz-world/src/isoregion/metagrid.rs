@@ -310,7 +310,7 @@ impl WorldRegionToMetaGrid {
         {
             let r = &mut run.ctx.meta.room_defs[room.0 as usize];
             r.id = 0;
-            r.name = String::new();
+            r.name = Default::default();
             r.explored = true;
             r.user_defined = true;
         }

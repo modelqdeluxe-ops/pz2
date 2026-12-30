@@ -1,5 +1,7 @@
 //! `zombie.scripting.objects.VehicleScript`.
 
+use std::rc::Rc;
+
 use super::inner::{clamp, map_put};
 use super::{
     at, discard_null_or_whitespace, non_empty, npe, parse_float, parse_int, Anim, Area, Container, Door,
@@ -89,7 +91,7 @@ pub struct VehicleScript {
     textures: Skin,
     skins: Vec<Skin>,
     areas: Vec<Area>,
-    parts: Vec<Part>,
+    parts: Vec<Rc<Part>>,
     has_siren: bool,
     lightbar: LightBar,
     sound: Sounds,
@@ -390,7 +392,7 @@ impl VehicleScript {
             }
             self.lightbar.enable = true;
             if self.part_by_id(Some("lightbar")).is_none() {
-                self.parts.push(Part { id: Some("lightbar".to_string()), ..Part::default() });
+                self.parts.push(Rc::new(Part { id: Some("lightbar".to_string()), ..Part::default() }));
             }
         }
         Ok(())
@@ -503,11 +505,11 @@ impl VehicleScript {
             let seat_id = self.parts[i].container.as_ref().and_then(|c| c.seat_id.clone());
             if let Some(seat_id) = seat_id.filter(|s| !s.is_empty()) {
                 let seat = self.passenger_index(Some(&seat_id));
-                self.parts[i].container.as_mut().unwrap().seat = seat;
+                Rc::make_mut(&mut self.parts[i]).container.as_mut().unwrap().seat = seat;
             }
             let mechanic_type = self.mechanic_type;
-            let part = &mut self.parts[i];
-            if part.specific_item {
+            if self.parts[i].specific_item {
+                let part = Rc::make_mut(&mut self.parts[i]);
                 if let Some(item_type) = &mut part.item_type {
                     for t in item_type.iter_mut() {
                         t.push_str(&mechanic_type.to_string());
@@ -726,12 +728,12 @@ impl VehicleScript {
         let full_name = self.full_name();
         let idx = match self.index_of_part_by_id(block.id.as_deref()) {
             -1 => {
-                self.parts.push(Part { id: block.id.clone(), ..Part::default() });
+                self.parts.push(Rc::new(Part { id: block.id.clone(), ..Part::default() }));
                 self.parts.len() - 1
             }
             i => i as usize,
         };
-        let part = &mut self.parts[idx];
+        let part = Rc::make_mut(&mut self.parts[idx]);
         for value in &block.values {
             let k = java::trim(value.get_key());
             let v = java::trim(value.get_value());
@@ -845,16 +847,16 @@ impl VehicleScript {
 
     /// `copyPartsFrom`.
     pub fn copy_parts_from(&mut self, sm: &ScriptManager, other: &VehicleScript, spec: &str) {
-        let copy = |this: &mut Self, p: &Part| match this.index_of_part_by_id(p.id.as_deref()) {
-            -1 => this.parts.push(p.make_copy()),
-            i => this.parts[i as usize] = p.make_copy(),
+        let copy = |this: &mut Self, p: &Rc<Part>| match this.index_of_part_by_id(p.id.as_deref()) {
+            -1 => this.parts.push(Part::copied(p)),
+            i => this.parts[i as usize] = Part::copied(p),
         };
         if spec == "*" {
             for p in &other.parts {
                 copy(self, p);
             }
         } else {
-            match other.part_by_id(Some(spec)) {
+            match other.parts.iter().find(|p| p.id.as_deref() == Some(spec)) {
                 Some(p) => copy(self, p),
                 None => sm.log(&format!("ERROR: part \"{spec}\" not found")),
             }
@@ -1019,11 +1021,11 @@ impl VehicleScript {
         &mut self.areas
     }
 
-    pub fn parts(&self) -> &[Part] {
+    pub fn parts(&self) -> &[Rc<Part>] {
         &self.parts
     }
 
-    pub fn parts_mut(&mut self) -> &mut [Part] {
+    pub fn parts_mut(&mut self) -> &mut [Rc<Part>] {
         &mut self.parts
     }
 

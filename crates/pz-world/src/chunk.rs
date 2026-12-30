@@ -1069,11 +1069,11 @@ fn place_lot_inner(
                         .get(tile_idx as usize)
                         .ok_or_else(place_error)?;
                     let tile = if info.fixed2x {
-                        tile.clone()
+                        tile.as_str().into()
                     } else {
                         env.fix2x.fix2x(tile, env.rand)
                     };
-                    let Some(&spr) = env.sprites.named_map.get(&tile) else {
+                    let Some(&spr) = env.sprites.named_map.get(&*tile) else {
                         // `Logger.getLogger(GameWindow.class.getName()).log(Level.SEVERE, ...)`.
                         debug::game_window_logger(
                             JulLevel::Severe,

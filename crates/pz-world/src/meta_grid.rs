@@ -17,6 +17,7 @@ use crate::map_files::{
     header_name, lot_directories, zombie_intensity_for_chunk, MapFiles, MapInfo, LOTHEADER_MAGIC,
 };
 use crate::meta_chunks::{ChunkTable, IsoMetaChunk, IsoMetaChunkMut};
+use crate::names::Name;
 use crate::zones::{ClipperOps, RoomTone, Zone, ZoneId, ZoneTables};
 
 /// `IsoDirections` ordinals used by `LotHeader.adjacentCells`.
@@ -379,7 +380,7 @@ struct HeaderFile {
     part: Part,
     error: Option<io::Error>,
     version: i32,
-    tiles: Vec<String>,
+    tiles: Vec<Name>,
     width: i32,
     height: i32,
     min_level: i32,
@@ -410,12 +411,14 @@ impl HeaderFile {
             return Err(io::Error::other(format!("Unsupported version {}", self.version)));
         }
         let tilecount = f.read_int_le()?;
+        let mut tiles = Vec::with_capacity(tilecount.clamp(0, 1 << 16) as usize);
         for _ in 0..tilecount {
             let s = f.get_next_line()?;
             // NPE on a null line upstream.
-            let s = s.ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
-            self.tiles.push(java_trim(&s).to_string());
+            tiles.push(s.ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?);
         }
+        self.tiles.reserve_exact(tiles.len());
+        Name::many(tiles.iter().map(|s| java_trim(s)), &mut self.tiles);
         if self.version == 0 {
             f.read()?;
         }
@@ -1085,6 +1088,9 @@ impl IsoMetaGrid {
         let mut stopped = |at: Part| if file.part == at { file.error.take().map_or(Ok(()), Err) } else { Ok(()) };
         let info = self.map_files[mf].header_mut(name).unwrap();
         info.version = file.version;
+        if info.tiles_used.is_empty() {
+            info.tiles_used = std::mem::take(&mut file.tiles);
+        }
         info.tiles_used.append(&mut file.tiles);
         (info.width, info.height) = (file.width, file.height);
         (info.min_level, info.max_level) = (file.min_level, file.max_level);

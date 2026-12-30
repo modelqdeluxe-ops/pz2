@@ -105,11 +105,10 @@ fn files_in(root: &Path, not: &[&str], not_folders: &[&str]) -> std::io::Result<
 }
 
 impl IsoWorld {
-    /// Saves the game, and gives the files of it that somebody who joins
-    /// needs. Another thread reads and packs them: they are megabytes, and
-    /// the others go on playing.
-    pub(super) fn files_for_a_visitor(&mut self, lua: &mut LuaManager, not: &'static [&'static str], not_folders: &'static [&'static str]) -> Result<Receiver<std::io::Result<Vec<(String, Bytes)>>>, String> {
-        self.save_during_play(lua).map_err(|e| e.to_string())?;
+    /// The files of the save that somebody who joins needs, once it is made.
+    /// Another thread reads and packs them: they are megabytes, and the
+    /// others go on playing.
+    pub(super) fn files_for_a_visitor(&self, not: &'static [&'static str], not_folders: &'static [&'static str]) -> Result<Receiver<std::io::Result<Vec<(String, Bytes)>>>, String> {
         let (files, folder) = (self.files.clone(), self.save_dir.clone());
         let (gives, takes) = std::sync::mpsc::channel();
         let packs = move || {

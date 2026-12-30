@@ -65,8 +65,8 @@ fn part_value(h: &ScriptHandle, i: usize) -> Value {
     h.child_mut(
         PART_CLASS,
         &format!("part{i}"),
-        move |v: &VehicleScript| v.parts().get(i),
-        move |v: &mut VehicleScript| v.parts_mut().get_mut(i),
+        move |v: &VehicleScript| v.parts().get(i).map(|p| &**p),
+        move |v: &mut VehicleScript| v.parts_mut().get_mut(i).map(std::rc::Rc::make_mut),
     )
 }
 

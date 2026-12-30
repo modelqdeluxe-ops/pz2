@@ -192,6 +192,13 @@ pub struct Table {
 }
 
 impl Table {
+    /// Keeps no more room than it uses.
+    pub(crate) fn shrink(&mut self) {
+        if self.map.capacity() > self.map.len() {
+            self.map.shrink_to_fit();
+        }
+    }
+
     /// Where own `key` is.
     fn position(&self, key: &Value) -> Option<usize> {
         // A list filled in order keeps element n at position n - 1.

@@ -29,7 +29,8 @@ pub struct InputScript {
     pub(crate) accepts_any_fluid: bool,
     pub(crate) accepts_any_energy: bool,
     pub(crate) type_: ResourceType,
-    pub(crate) item_script_cache: Vec<ScriptRef>,
+    /// The same one for all the lines that take any item.
+    pub(crate) item_script_cache: Rc<Vec<ScriptRef>>,
     pub(crate) item_apply_mode: ItemApplyMode,
     pub(crate) fluid_match_mode: FluidMatchMode,
     pub(crate) amount: f32,
@@ -66,7 +67,7 @@ impl InputScript {
             accepts_any_fluid: false,
             accepts_any_energy: false,
             type_,
-            item_script_cache: Vec::new(),
+            item_script_cache: Rc::default(),
             item_apply_mode: ItemApplyMode::Normal,
             fluid_match_mode: FluidMatchMode::Exact,
             amount: 0.0,
@@ -570,7 +571,7 @@ impl InputScript {
                     })
                 });
             }
-            self.item_script_cache = all;
+            self.item_script_cache = sm.shared_list(all);
             return Ok(());
         }
         for s in self.loaded_items.clone() {
@@ -578,7 +579,7 @@ impl InputScript {
                 Some(item) => {
                     if !self.items.contains(&s) {
                         self.items.push(s.clone());
-                        self.item_script_cache.push(item.clone());
+                        Rc::make_mut(&mut self.item_script_cache).push(item.clone());
                     }
                     mark_used_in_recipe(&item, recipe_name, buildable);
                 }
@@ -597,7 +598,7 @@ impl InputScript {
                 let Some(name) = name else { continue };
                 if had.insert(name.clone()) {
                     self.items.push(name);
-                    self.item_script_cache.push(item.clone());
+                    Rc::make_mut(&mut self.item_script_cache).push(item.clone());
                 }
                 mark_used_in_recipe(&item, recipe_name, buildable);
             }

@@ -227,7 +227,7 @@ fn square_objects_and_room(
             .meta_grid
             .as_ref()
             .and_then(|meta| sq.room_def(meta))
-            .map(|r| r.name.clone());
+            .map(|r| r.name.to_string());
         Ok(Some((objects, room)))
     })
     .map_err(|e| LuaError::runtime(format!("overlay square lookup: {e:?}")))

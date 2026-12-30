@@ -114,6 +114,11 @@ impl Files {
         }
     }
 
+    /// Whether everything given so far is in the disk.
+    pub fn is_idle(&self) -> bool {
+        lock(&self.shared.state).contents.is_empty()
+    }
+
     /// What could not be written since the last call.
     pub fn take_errors(&self) -> Vec<(PathBuf, io::Error)> {
         std::mem::take(&mut lock(&self.shared.state).errors)

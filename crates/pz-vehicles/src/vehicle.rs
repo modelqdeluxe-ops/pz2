@@ -1084,10 +1084,7 @@ impl BaseVehicle {
             return;
         };
         let old: Vec<PartRef> = std::mem::take(&mut *self.parts.borrow_mut());
-        let script_parts: Vec<pz_scripts::objects::vehicles::Part> = {
-            let s = script.borrow();
-            (0..s.part_count()).map(|i| s.part(i).clone()).collect()
-        };
+        let script_parts = script.borrow().parts().to_vec();
         for sp in &script_parts {
             let sp_id = sp.id.clone().unwrap_or_default();
             let mut found = None;
@@ -1109,7 +1106,7 @@ impl BaseVehicle {
             let part = found.unwrap_or_else(|| VehiclePart::new_weak(self.me.clone()));
             {
                 let mut pst = part.st_mut();
-                pst.script_part = Some(Rc::new(sp.clone()));
+                pst.script_part = Some(sp.clone());
                 pst.category = sp.category.clone();
                 pst.specific_item = sp.specific_item;
                 if sp.durability() > 0.0 {

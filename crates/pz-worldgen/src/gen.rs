@@ -1121,7 +1121,7 @@ impl WorldGen {
         tile: &str,
     ) -> JResult<(TileReplacement, Option<SpriteIdx>)> {
         let fixed = c.env.fix2x.fix2x(tile, c.env.rand);
-        let (spr, r) = match c.env.sprites.named_map.get(&fixed) {
+        let (spr, r) = match c.env.sprites.named_map.get(&*fixed) {
             Some(&s) => (s, TileReplacement::Success),
             None => {
                 let s = *c

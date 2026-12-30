@@ -450,12 +450,12 @@ impl LookupCell {
 struct Lookup {
     grid: Option<GridBounds>,
     /// `sharedServer.cells` / `sharedClient.cells`.
-    server: Option<Vec<Option<LookupCell>>>,
-    client: Option<Vec<Option<LookupCell>>>,
+    server: Option<Vec<Option<Box<LookupCell>>>>,
+    client: Option<Vec<Option<Box<LookupCell>>>>,
 }
 
 impl Lookup {
-    fn cells(&mut self, side: Side) -> &mut Option<Vec<Option<LookupCell>>> {
+    fn cells(&mut self, side: Side) -> &mut Option<Vec<Option<Box<LookupCell>>>> {
         match side {
             Side::Server => &mut self.server,
             Side::Client => &mut self.client,
@@ -484,13 +484,13 @@ impl Lookup {
             .as_mut()
             .ok_or_else(|| npe("GlobalObjectLookup cells are null"))?;
         if cells[index].is_none() && create {
-            cells[index] = Some(LookupCell {
+            cells[index] = Some(Box::new(LookupCell {
                 cx: g.min_x + cell_x,
                 cy: g.min_y + cell_y,
                 chunks: (0..CHUNKS_PER_CELL * CHUNKS_PER_CELL)
                     .map(|_| None)
                     .collect(),
-            });
+            }));
         }
         Ok(cells[index].as_ref().map(|_| index))
     }
@@ -498,7 +498,7 @@ impl Lookup {
     fn cell(&mut self, side: Side, index: usize) -> &mut LookupCell {
         self.cells(side)
             .as_mut()
-            .and_then(|c| c[index].as_mut())
+            .and_then(|c| c[index].as_deref_mut())
             .expect("cell checked by cell_at")
     }
 }
@@ -752,8 +752,13 @@ pub fn client_receive_server_command(
     command: &str,
     args: Value,
 ) -> LuaResult<bool> {
-    let s = system_by_name(Side::Client, system)
-        .ok_or_else(|| illegal_state(format!("system '{system}' not found")))?;
+    let Some(s) = system_by_name(Side::Client, system) else {
+        // A server has no scripts of the screen to tell it to.
+        if crate::shared_world::is_dedicated() {
+            return Ok(false);
+        }
+        return Err(illegal_state(format!("system '{system}' not found")));
+    };
     s.receive_server_command(thread, Value::str(command), args)?;
     Ok(true)
 }

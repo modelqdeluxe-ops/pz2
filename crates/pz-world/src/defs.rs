@@ -4,6 +4,7 @@
 //! in arenas owned by [`crate::IsoMetaGrid`] and refer to each other by index.
 
 use crate::java::fastfloor;
+use crate::names::Name;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RoomIdx(pub u32);
@@ -86,7 +87,7 @@ pub struct RoomDef {
     pub spawn_count: i32,
     /// `lightsActive`; light switches clear it while the map loads.
     pub lights_active: std::cell::Cell<bool>,
-    pub name: String,
+    pub name: Name,
     pub level: i32,
     pub building: Option<BuildingIdx>,
     pub id: i64,
@@ -110,7 +111,7 @@ impl RoomDef {
             indoor_zombies: 0,
             spawn_count: -1,
             lights_active: std::cell::Cell::new(false),
-            name,
+            name: name.into(),
             level: 0,
             building: None,
             id,

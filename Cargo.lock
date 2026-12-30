@@ -2054,6 +2054,7 @@ dependencies = [
  "pz-engine",
  "pz-fs",
  "pz-inventory",
+ "pz-jobs",
  "pz-kahlua",
  "pz-keeper",
  "pz-lua-api",

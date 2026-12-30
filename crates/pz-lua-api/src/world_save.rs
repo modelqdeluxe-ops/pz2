@@ -28,7 +28,7 @@ use pz_core::game_time_save;
 use pz_core::save_trackers::{InstanceTracker, MetaTracker, Statistics};
 use pz_core::thumbnail::{self, Thumbnail};
 use pz_kahlua::java_io::JavaWrite;
-use pz_world::meta_save::{try_finish_map_meta, try_save_map_meta, CellsWriting, MetaWorld, NetRole};
+use pz_world::meta_save::{try_finish_map_meta, CellsWriting, MetaWorld, NetRole};
 use pz_entity::runtime_load::HostResult;
 use pz_world::designation::DesignationIoError;
 use pz_world::save::vehicle::VehicleRow;
@@ -196,6 +196,8 @@ pub struct SaveGame<'a> {
     /// `Thread.currentThread() == GameWindow.gameThread`: only then is the
     /// thumbnail made.
     pub on_game_thread: bool,
+    /// What of the rooms of the map was written in earlier frames.
+    pub map: Option<CellsWriting>,
 }
 
 /// The steps of the save that belong to systems outside this crate, called
@@ -398,7 +400,8 @@ pub fn save_game_finish(g: &mut SaveGame<'_>, hooks: &mut dyn SaveGameHooks, rep
 /// ends it (logged).
 fn save_meta_grid(g: &mut SaveGame<'_>, report: &mut SaveReport) -> HostResult<()> {
     let dir = g.save_dir;
-    let meta = match try_save_map_meta(g.meta,g.meta_world,NetRole::SinglePlayer) {
+    let begun = g.map.take().unwrap_or_default();
+    let meta = match try_finish_map_meta(g.meta, begun, g.meta_world, NetRole::SinglePlayer) {
         Ok(meta)=>meta,
         Err(DesignationIoError::Host(error))=>return Err(error),
         Err(DesignationIoError::Io(error))=>{

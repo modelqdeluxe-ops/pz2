@@ -25,7 +25,7 @@
 //! Hosts holding world or rendering guards across such calls must keep a
 //! collection deferral alive until those guards end, then drain explicitly.
 
-use crate::table::{RetiredTableValues, Table};
+use crate::table::RetiredTableValues;
 use crate::value::Value;
 use crate::vm::{LuaClosure, NativeFunction, UpValue, UpValueRef};
 use std::any::TypeId;
@@ -195,6 +195,21 @@ pub fn collect_pending() -> CollectionResult {
     } else {
         CollectionResult::NotRequested
     }
+}
+
+/// Gives back the room that the tables have in case they grow. For when no
+/// more will be made in a while: after a load, or with nobody playing.
+pub fn tighten() {
+    let tables: Vec<_> = TableCell::with_list(|l| l.owners().map(|(t, _)| t).collect()).unwrap_or_default();
+    for table in tables {
+        if let Ok(mut t) = table.try_borrow_mut() {
+            t.shrink();
+        }
+    }
+    TableCell::with_list(listed::List::shrink);
+    LuaClosure::with_list(listed::List::shrink);
+    UpValueCell::with_list(listed::List::shrink);
+    NativeFunction::with_list(listed::List::shrink);
 }
 
 struct ActivePass;

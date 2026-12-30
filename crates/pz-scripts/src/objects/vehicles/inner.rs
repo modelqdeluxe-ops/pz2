@@ -2,6 +2,8 @@
 //! `VehicleScript.Passenger`, ...) and a stand-in for the `KahluaTable`s that
 //! part `table` blocks load into.
 
+use std::rc::Rc;
+
 use crate::java::JHashMap;
 use crate::math::Vector3;
 
@@ -175,7 +177,7 @@ pub enum LuaValue {
 // TODO(lua): materialize as a KahluaTable when parts are exposed to Lua.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LuaTable {
-    pub entries: Vec<(LuaKey, LuaValue)>,
+    pub entries: Rc<Vec<(LuaKey, LuaValue)>>,
 }
 
 impl LuaTable {
@@ -193,11 +195,11 @@ impl LuaTable {
     pub fn rawset(&mut self, key: LuaKey, value: Option<LuaValue>) {
         let pos = self.entries.iter().position(|(k, _)| *k == key);
         match (pos, value) {
-            (Some(i), Some(v)) => self.entries[i].1 = v,
+            (Some(i), Some(v)) => Rc::make_mut(&mut self.entries)[i].1 = v,
             (Some(i), None) => {
-                self.entries.remove(i);
+                Rc::make_mut(&mut self.entries).remove(i);
             }
-            (None, Some(v)) => self.entries.push((key, v)),
+            (None, Some(v)) => Rc::make_mut(&mut self.entries).push((key, v)),
             (None, None) => {}
         }
     }
@@ -299,6 +301,14 @@ impl Part {
     /// `makeCopy`: `LuaManager.copyTable` deep-copies the tables.
     pub fn make_copy(&self) -> Part {
         Part { container: self.container.as_ref().map(Container::make_copy), ..self.clone() }
+    }
+
+    /// [`Self::make_copy`]: the same one until somebody changes it. Every
+    /// car of a kind copies some sixty parts of its template.
+    pub fn copied(part: &Rc<Part>) -> Rc<Part> {
+        // A map made anew can go in another order.
+        let anew = part.container.as_ref().is_some_and(|c| c.sound_map.iter().next().is_some());
+        if anew { Rc::new(part.make_copy()) } else { Rc::clone(part) }
     }
 }
 

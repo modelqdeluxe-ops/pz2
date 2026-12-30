@@ -4,6 +4,7 @@
 //! it is not part of this repository: it is supplied at runtime, read from
 //! the installed `projectzomboid.jar`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::java::GameRand;
@@ -33,19 +34,19 @@ impl Fix2xTable {
 
     /// `IsoChunk.Fix2x(tileName)`. Returns the replacement name (possibly
     /// empty) or the input unchanged; `randBush`/`randPlant` draw from `rand`.
-    pub fn fix2x(&self, tile_name: &str, rand: &mut dyn GameRand) -> String {
+    pub fn fix2x<'a>(&'a self, tile_name: &'a str, rand: &mut dyn GameRand) -> Cow<'a, str> {
         let Some(s) = self.map.get(tile_name) else {
-            return tile_name.to_string();
+            return tile_name.into();
         };
         if s == "randBush" {
             let id = 64 + rand.next(16);
-            return format!("f_bushes_1_{id}");
+            return format!("f_bushes_1_{id}").into();
         }
         if s == "randPlant" {
             let id = rand.next(4) * 16 + rand.next(8);
-            return format!("d_plants_1_{id}");
+            return format!("d_plants_1_{id}").into();
         }
-        s.clone()
+        s.into()
     }
 }
 

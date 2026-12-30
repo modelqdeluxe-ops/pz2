@@ -8,6 +8,7 @@
 use super::stream::{DataInput, DataOutput};
 use super::wall_follower::WallFollower;
 use super::GameState;
+use pz_world::cell_grid::{CellGrid, MapCell};
 use std::io;
 use std::path::PathBuf;
 
@@ -279,8 +280,8 @@ pub struct McdCell {
     pub last_access: i64,
 }
 
-impl McdCell {
-    fn new(x: i32, y: i32) -> McdCell {
+impl MapCell for McdCell {
+    fn at(x: i32, y: i32) -> McdCell {
         McdCell {
             x: x as i16,
             y: y as i16,
@@ -291,7 +292,9 @@ impl McdCell {
             last_access: 0,
         }
     }
+}
 
+impl McdCell {
     fn file_name(&self, gs: &GameState) -> PathBuf {
         gs.save_file(&gs.subdir_chunkdata, &format!("chunkdata_{}_{}.bin", self.x, self.y))
     }
@@ -423,7 +426,7 @@ impl McdCell {
             self.dirty = false;
             self.save(gs);
         }
-        self.chunks.clear();
+        self.chunks = Vec::new();
         self.loaded = false;
     }
 
@@ -463,7 +466,7 @@ pub struct Mcd {
     pub min_y: i32,
     pub width: i32,
     pub height: i32,
-    pub cells: Vec<McdCell>,
+    pub cells: CellGrid<McdCell>,
     /// Loaded cells (indices into `cells`) in load order.
     pub loaded: Vec<usize>,
     /// Pending `findPath2` requests (taken from the back).
@@ -482,12 +485,7 @@ impl Mcd {
         self.min_y = min_y;
         self.width = width;
         self.height = height;
-        self.cells.clear();
-        for y in 0..height.max(0) {
-            for x in 0..width.max(0) {
-                self.cells.push(McdCell::new(min_x + x, min_y + y));
-            }
-        }
+        self.cells = CellGrid::new(min_x, min_y, width, height);
     }
 
     fn cell_index_world(&self, x: i32, y: i32) -> Option<usize> {
@@ -718,7 +716,7 @@ impl Mcd {
     /// The loaded chunk's raw state, for dumps and tests.
     pub fn chunk_at(&self, wx: i32, wy: i32) -> Option<&McdChunk> {
         let ci = self.cell_index_chunk(wx, wy)?;
-        let cell = self.cells.get(ci)?;
+        let cell = self.cells.made(ci)?;
         if !cell.loaded {
             return None;
         }

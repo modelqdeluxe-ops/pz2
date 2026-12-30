@@ -556,6 +556,7 @@ fn main() {
                     statistics: &statistics,
                     local_players: &[false],
                     on_game_thread: true,
+                    map: None,
                 };
                 let mut hooks = Hooks {
                     env: &mut env,

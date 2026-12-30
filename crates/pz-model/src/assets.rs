@@ -10,6 +10,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+
+use pz_fs::{FileList, Layers};
 
 use crate::import::Format;
 
@@ -19,7 +22,7 @@ use crate::import::Format;
 pub struct MediaIndex {
     /// lowercase path relative to the game root (`media/models_x/...`) to
     /// the real file.
-    files: HashMap<String, PathBuf>,
+    files: Layers,
     /// The animations inside folders of the folders, as `bob/clip`.
     nested_clips: std::cell::OnceCell<HashMap<String, String>>,
 }
@@ -40,11 +43,7 @@ impl MediaIndex {
                 return Ok(index);
             }
             let mut index = Self::scan(game_root)?;
-            MODS.with(|mods| {
-                for root in &*mods.borrow() {
-                    index.files.extend(pz_fs::media_files(root).iter().cloned());
-                }
-            });
+            MODS.with(|mods| index.files.0.extend(mods.borrow().iter().map(|root| pz_fs::media_files(root))));
             let index = Rc::new(index);
             *last = (game_root.to_path_buf(), Rc::downgrade(&index));
             Ok(index)
@@ -65,15 +64,12 @@ impl MediaIndex {
     /// Indexes `<game_root>/media` recursively.
     pub fn scan(game_root: &Path) -> std::io::Result<MediaIndex> {
         std::fs::read_dir(game_root.join("media"))?;
-        Ok(MediaIndex { files: pz_fs::media_files(game_root).iter().cloned().collect(), ..Default::default() })
+        Ok(MediaIndex { files: Layers(vec![pz_fs::media_files(game_root)]), ..Default::default() })
     }
 
     pub fn from_files(files: impl IntoIterator<Item = (String, PathBuf)>) -> MediaIndex {
         MediaIndex {
-            files: files
-                .into_iter()
-                .map(|(k, v)| (k.to_lowercase(), v))
-                .collect(),
+            files: Layers(vec![Arc::new(FileList::new(files.into_iter().map(|(k, v)| (k.to_lowercase(), v)).collect()))]),
             ..Default::default()
         }
     }
@@ -88,14 +84,14 @@ impl MediaIndex {
     fn nested_clip(&self, folder: &str, clip: &str) -> Option<&PathBuf> {
         let nested = self.nested_clips.get_or_init(|| {
             let mut nested = HashMap::new();
-            for path in self.files.keys() {
+            for (path, _) in self.files.iter() {
                 let Some(rest) = path.strip_prefix("media/anims_x/") else { continue };
                 let (Some((top, _)), Some((_, file))) = (rest.split_once('/'), rest.rsplit_once('/')) else { continue };
                 let Some((name, "x" | "fbx" | "glb")) = file.rsplit_once('.') else { continue };
                 if rest.matches('/').count() > 1 {
-                    let known = nested.entry(format!("{top}/{name}")).or_insert_with(|| path.clone());
-                    if path < known {
-                        known.clone_from(path);
+                    let known = nested.entry(format!("{top}/{name}")).or_insert_with(|| path.to_string());
+                    if path < known.as_str() {
+                        *known = path.to_string();
                     }
                 }
             }
@@ -114,7 +110,6 @@ impl MediaIndex {
             .files
             .iter()
             .filter(|(k, _)| k.starts_with(&prefix))
-            .map(|(k, v)| (k.as_str(), v))
             .collect();
         v.sort();
         v

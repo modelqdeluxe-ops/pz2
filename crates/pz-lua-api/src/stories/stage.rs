@@ -104,7 +104,7 @@ impl House {
                 let r = (r.0 as usize, &meta.room_defs[r.0 as usize]);
                 Room {
                     id: r.0,
-                    name: r.1.name.clone(),
+                    name: r.1.name.to_string(),
                     level: r.1.level,
                     area: r.1.area,
                     explored: r.1.explored,

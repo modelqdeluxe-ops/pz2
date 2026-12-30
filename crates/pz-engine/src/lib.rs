@@ -17,6 +17,7 @@ mod designation;
 mod floor_world;
 mod gore;
 pub mod game_loading;
+mod gentle_save;
 pub mod game_state;
 pub mod game_window;
 #[cfg(test)]

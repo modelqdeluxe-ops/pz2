@@ -170,7 +170,7 @@ pub fn call_bool(name: &str, args: &[LuaArg]) -> Option<bool> {
 /// strings and nested tables).
 pub fn script_table_to_lua(t: &ScriptTable) -> TableRef {
     let out = TableRef::new();
-    for (k, v) in &t.entries {
+    for (k, v) in t.entries.iter() {
         let key = match k {
             LuaKey::Str(s) => Value::str(s),
             LuaKey::Num(n) => Value::Num(*n),

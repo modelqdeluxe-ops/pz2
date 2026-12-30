@@ -146,7 +146,7 @@ pub struct LotHeader {
     pub max_level: i32,
     pub version: i32,
     pub fixed2x: bool,
-    pub tiles_used: Vec<String>,
+    pub tiles_used: Vec<crate::names::Name>,
     zombie_intensity: Box<[u8; 1024]>,
     /// Index of the owning [`MapFiles`] (its priority).
     pub map_files: usize,

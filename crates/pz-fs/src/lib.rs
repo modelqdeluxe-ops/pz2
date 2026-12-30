@@ -12,6 +12,7 @@
 //! (`zombie.fileSystem.TexturePackDevice`).
 
 pub use pz_jobs::{kept, progress};
+mod files;
 pub mod java;
 pub mod jfile;
 pub mod mods;
@@ -22,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use files::Places;
+pub use files::{FileList, Files, Layers};
 use jfile::SEP;
 pub use mods::{ActiveMods, GameVersion, ModInfo, PackFile, TileDef};
 
@@ -35,8 +38,8 @@ pub struct GameFs {
     media: String,
     /// `activeFileMap`: lower-cased relative path -> absolute path.
     /// (A copy of the file system shares it until one of them changes.)
-    pub active_file_map: Arc<HashMap<String, String>>,
-    all_absolute_paths: Arc<HashSet<String>>,
+    pub active_file_map: Arc<HashMap<String, Arc<str>>>,
+    all_absolute_paths: Arc<HashSet<Arc<str>>>,
     /// `relativeMap`: memoised `getRelativeFile` results.
     relative_map: Mutex<HashMap<String, String>>,
     /// `Core.getGameVersion()`. The engine sets it from the installed
@@ -151,6 +154,7 @@ impl GameFs {
         let folders = fs.folders.clone();
         let (map, paths) = folders.known.get_or_init(|| {
             let files = fs.own_files();
+            let files: Vec<(String, Arc<str>)> = files.into_iter().map(|(rel, abs)| (rel, abs.into())).collect();
             let paths = files.iter().map(|(_, abs)| abs.clone()).collect::<HashSet<_>>();
             (files.into_iter().collect::<HashMap<_, _>>().into(), paths.into())
         });
@@ -263,7 +267,7 @@ impl GameFs {
     /// `getString(str)` when the path is known: the absolute path of the
     /// active (possibly mod-overridden) file.
     pub fn lookup(&self, s: &str) -> Option<&str> {
-        self.active_file_map.get(&self.relative_key(s)).map(String::as_str)
+        self.active_file_map.get(&self.relative_key(s)).map(|p| &**p)
     }
 
     /// `getString(str)`: the known absolute path, or `s` itself.
@@ -295,7 +299,7 @@ impl GameFs {
 
     /// `getAbsolutePath(rel)`: direct map lookup of the lower-cased key.
     pub fn absolute_path(&self, rel: &str) -> Option<&str> {
-        self.active_file_map.get(&java::lower(rel)).map(String::as_str)
+        self.active_file_map.get(&java::lower(rel)).map(|p| &**p)
     }
 
     /// `validatePrefix(input)`: whether `input` lies inside the install, the
@@ -321,7 +325,7 @@ impl GameFs {
 
     /// `getAllPathsContaining(str)` (unordered, like the HashMap it scans).
     pub fn all_paths_containing(&self, s: &str) -> Vec<&str> {
-        self.active_file_map.iter().filter(|(k, _)| k.contains(s)).map(|(_, v)| v.as_str()).collect()
+        self.active_file_map.iter().filter(|(k, _)| k.contains(s)).map(|(_, v)| &**v).collect()
     }
 
     /// Opens a path the way the original does: `getString(rel)`, then a
@@ -675,7 +679,7 @@ impl GameFs {
             let root_uri = jfile::uri_path(&jfile::absolute(&java::lower(&root), &self.base_str));
             let list = looked.get(&root).cloned().unwrap_or_else(|| listing(&root));
             for (entry, is_dir) in &list.files {
-                let abs = jfile::absolute(entry, &self.base_str);
+                let abs: Arc<str> = jfile::absolute(entry, &self.base_str).into();
                 let rel = java::lower(&self.relative_of(&root_uri, entry, &abs, || *is_dir));
                 if own_map.contains_key(&rel) && !rel.ends_with("mod.info") && !rel.ends_with("poster.png") {
                     eprintln!("mod \"{id}\" overrides {rel}");
@@ -707,7 +711,6 @@ impl GameFs {
 
     /// A second look at the same files, with the mods there are now.
     pub fn snapshot(&self) -> Self {
-        let relative = self.relative_map.lock().map(|m| m.clone()).unwrap_or_default();
         Self {
             base: self.base.clone(),
             base_str: self.base_str.clone(),
@@ -715,7 +718,7 @@ impl GameFs {
             media: self.media.clone(),
             active_file_map: self.active_file_map.clone(),
             all_absolute_paths: self.all_absolute_paths.clone(),
-            relative_map: Mutex::new(relative),
+            relative_map: Mutex::default(),
             game_version: self.game_version.clone(),
             texture_compression: self.texture_compression,
             cache_dir: self.cache_dir.clone(),
@@ -760,7 +763,7 @@ impl GameFs {
                 }
                 let path = java::lower(&self.relative_file(&format!("media/{}.tiles", def.name)));
                 match self.active_file_map.get(&path) {
-                    Some(file) => out.push((PathBuf::from(file), def.file_number)),
+                    Some(file) => out.push((PathBuf::from(&**file), def.file_number)),
                     None => eprintln!("tiledef file \"{}\" needed by {id} not found", def.name),
                 }
             }
@@ -803,7 +806,7 @@ fn default_cache_dir() -> PathBuf {
 }
 
 /// What [`GameFs`] keeps of the game's own files.
-type Known = (Arc<HashMap<String, String>>, Arc<HashSet<String>>);
+type Known = (Arc<HashMap<String, Arc<str>>>, Arc<HashSet<Arc<str>>>);
 
 /// What there is under a folder: asking the disk again for each file is what
 /// most of a start went in, above all on Windows, where the antivirus looks
@@ -823,11 +826,12 @@ struct Listing {
     tree: OnceLock<Tree>,
 }
 
-/// What each folder has, and every file, by [`path_key`].
+/// What each folder has, and every file, by [`path_key`]: where they are in
+/// `Listing::files` and, the folders, in `Listing::dirs`.
 #[derive(Default)]
 struct Tree {
-    folders: HashMap<String, Vec<(PathBuf, bool)>>,
-    files: HashSet<String>,
+    folders: HashMap<String, (Vec<u32>, Vec<u32>)>,
+    files: Places,
 }
 
 /// A path as [`Tree`] compares it: as the system does, whether or not it
@@ -841,27 +845,34 @@ fn path_key(path: &Path) -> String {
 impl Listing {
     fn tree(&self) -> &Tree {
         self.tree.get_or_init(|| {
-            let mut tree = Tree { folders: self.dirs.iter().map(|d| (path_key(Path::new(d)), Vec::new())).collect(), files: HashSet::new() };
-            let files = self.files.iter().filter(|(_, folder)| !folder).map(|(file, _)| (file, false));
-            for (path, folder) in files.chain(self.dirs.iter().map(|d| (d, true))) {
-                let path = PathBuf::from(path);
-                if !folder {
-                    tree.files.insert(path_key(&path));
-                }
-                if let Some(of) = path.parent().and_then(|parent| tree.folders.get_mut(&path_key(parent))) {
-                    of.push((path, folder));
+            let mut folders: HashMap<_, (Vec<u32>, Vec<u32>)> = self.dirs.iter().map(|d| (path_key(Path::new(d)), Default::default())).collect();
+            for (i, (file, _)) in self.files.iter().enumerate().filter(|(_, (_, folder))| !folder) {
+                if let Some(of) = Path::new(file).parent().and_then(|parent| folders.get_mut(&path_key(parent))) {
+                    of.0.push(i as u32);
                 }
             }
-            tree
+            for (i, dir) in self.dirs.iter().enumerate() {
+                if let Some(of) = Path::new(dir).parent().and_then(|parent| folders.get_mut(&path_key(parent))) {
+                    of.1.push(i as u32);
+                }
+            }
+            let files = Places::of(self.files.iter().map(|(file, _)| path_key(Path::new(file))), |i, key| self.is_file_at(i, key));
+            Tree { folders, files }
         })
     }
 
+    fn is_file_at(&self, i: usize, key: &str) -> bool {
+        path_key(Path::new(&self.files[i].0)) == key
+    }
+
     fn entries(&self, folder: &Path) -> Vec<(PathBuf, bool)> {
-        self.tree().folders.get(&path_key(folder)).cloned().unwrap_or_default()
+        let Some((files, dirs)) = self.tree().folders.get(&path_key(folder)) else { return Vec::new() };
+        let files = files.iter().map(|&i| (PathBuf::from(&self.files[i as usize].0), false));
+        files.chain(dirs.iter().map(|&i| (PathBuf::from(&self.dirs[i as usize]), true))).collect()
     }
 
     fn is_file(&self, path: &Path) -> bool {
-        self.tree().files.contains(&path_key(path))
+        self.tree().files.find(&path_key(path), |i, key| self.is_file_at(i, key)).is_some_and(|i| !self.files[i].1)
     }
 }
 
@@ -889,9 +900,6 @@ pub fn entries(folder: &Path) -> Vec<(PathBuf, bool)> {
 pub fn is_file(path: &Path) -> bool {
     listing_with(path).map_or_else(|| path.is_file(), |list| list.is_file(path))
 }
-
-/// Files by their path in lower case, from the folder that has the `media`.
-pub type Files = Arc<Vec<(String, PathBuf)>>;
 
 /// A folder's path as the system compares it.
 fn folder_key(abs: &str) -> String {
@@ -932,7 +940,7 @@ fn listing(folder: &str) -> Arc<Listing> {
 pub fn media_files(root: &Path) -> Files {
     let list = listed(root);
     let files = || within(root, list.files.iter().filter(|(_, folder)| !folder).map(|(file, _)| file.as_str()));
-    list.media.get_or_init(|| Arc::new(files())).clone()
+    list.media.get_or_init(|| Arc::new(FileList::new(files()))).clone()
 }
 
 /// Every folder in the `media` of `root`, as [`media_files`] gives the files.

@@ -350,7 +350,7 @@ pub struct ScriptManager {
     base: RefCell<Option<GameFs>>,
     /// What there is in the `media` of the game and then of each mod
     /// (`activeFileMap`): a later one takes the place of an earlier one.
-    active: RefCell<HashMap<String, PathBuf>>,
+    active: RefCell<pz_fs::Layers>,
     current_load_file_mod: RefCell<Option<String>>,
     current_load_file_abs_path: RefCell<Option<String>>,
     current_load_file_name: RefCell<Option<String>>,
@@ -369,6 +369,8 @@ pub struct ScriptManager {
     /// `ItemTags`: the items of each tag, in loading order, by the address
     /// of the tag. Made anew by `post_world_dictionary_init`.
     items_by_tag: RefCell<HashMap<usize, Vec<ScriptRef>>>,
+    /// The long lists that many scripts have alike ([`Self::shared_list`]).
+    shared_lists: RefCell<Vec<std::rc::Weak<Vec<ScriptRef>>>>,
 }
 
 impl Default for ScriptManager {
@@ -410,6 +412,7 @@ impl ScriptManager {
             native_game_modes: None,
             builtin_tables: Default::default(),
             items_by_tag: RefCell::default(),
+            shared_lists: RefCell::default(),
         }
     }
 
@@ -855,7 +858,7 @@ impl ScriptManager {
             roots.extend(m.common_dir.iter().cloned());
             roots.extend(m.version_dir.iter().cloned());
         }
-        *self.active.borrow_mut() = roots.iter().flat_map(|root| pz_fs::media_files(root).to_vec()).collect();
+        self.active.borrow_mut().0 = roots.iter().map(|root| pz_fs::media_files(root)).collect();
         *self.base.borrow_mut() = Some(GameFs::new(fs.base.clone()));
         if let Err(e) = self.load_files(fs, mods) {
             self.log_exception(&e);
@@ -995,6 +998,20 @@ impl ScriptManager {
             }
         }
         *self.items_by_tag.borrow_mut() = by_tag;
+    }
+
+    /// `list`, or the one that says the same if somebody has it.
+    pub(crate) fn shared_list(&self, mut list: Vec<ScriptRef>) -> Rc<Vec<ScriptRef>> {
+        let mut known = self.shared_lists.borrow_mut();
+        known.retain(|k| k.strong_count() > 0);
+        let same = |k: &Rc<Vec<ScriptRef>>| k.len() == list.len() && k.iter().zip(&list).all(|(a, b)| a.ptr_eq(b));
+        if let Some(same) = known.iter().filter_map(std::rc::Weak::upgrade).find(same) {
+            return same;
+        }
+        list.shrink_to_fit();
+        let list = Rc::new(list);
+        known.push(Rc::downgrade(&list));
+        list
     }
 
     /// `ItemTags.getItemsForTag(tag)`.

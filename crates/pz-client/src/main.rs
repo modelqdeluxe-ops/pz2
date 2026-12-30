@@ -42,6 +42,25 @@ use std::path::{Path, PathBuf};
 #[global_allocator]
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+fn give_memory_back() {
+    #[cfg(not(feature = "system-memory"))]
+    {
+        extern "C" {
+            fn mi_collect(force: bool);
+        }
+        // SAFETY: it is of the allocator above, and can be called at any time.
+        unsafe { mi_collect(true) };
+    }
+    #[cfg(all(feature = "system-memory", target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: the C library's own, which can be called at any time.
+        unsafe { malloc_trim(0) };
+    }
+}
+
 fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), png::EncodingError> {
     let file = std::fs::File::create(path)?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
@@ -96,6 +115,7 @@ fn parse_size(value: &str) -> Option<(u32, u32)> {
 fn main() {
     // What was chosen in the launcher and in the game's menu goes first, and
     // over it what is asked here.
+    pz_jobs::memory::set_how(give_memory_back);
     let told: Vec<String> = std::env::args().skip(1).collect();
     if let [what, folder] = told.as_slice() {
         match what.as_str() {
@@ -300,7 +320,9 @@ fn main() {
     let start = match (new_game, load_game) {
         _ if joined.is_some() => {
             let (game_mode, world) = joined.unwrap_or_default();
-            let known = cache_dir.join("Saves").join(&game_mode).join(&world).join("players.db").is_file();
+            let folder = cache_dir.join("Saves").join(&game_mode).join(&world);
+            // Whoever left before having a character, or lost it, begins with another.
+            let known = pz_lua_api::savefile::is_player_alive(false, &folder.to_string_lossy(), 1);
             let new_game = (!known).then_some(pz_engine::iso_world::NewGameSetup { spawn, seed });
             Start::Game(DevGame { game_mode, world, new_game, map })
         }

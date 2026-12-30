@@ -15,6 +15,7 @@ pub mod zone;
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexSet;
+use pz_world::cell_grid::{CellGrid, MapCell};
 use pz_world::java::fastfloor;
 use pz_world::save::io::{Reader, SaveResult, Writer};
 use pz_world::save::movers::AnimalTracks;
@@ -188,11 +189,14 @@ pub struct AnimalCell {
     pub added_junctions: bool,
 }
 
-impl AnimalCell {
-    fn new(x: i32, y: i32) -> Self {
-        AnimalCell { x, y, ..Default::default() }
+impl MapCell for AnimalCell {
+    /// With its paths joined, which is done for all of them at the start.
+    fn at(x: i32, y: i32) -> Self {
+        AnimalCell { x, y, added_junctions: true, ..Default::default() }
     }
+}
 
+impl AnimalCell {
     fn chunk_index_from_square(&self, x: i32, y: i32) -> Option<usize> {
         if !self.loaded {
             return None;
@@ -260,7 +264,8 @@ pub struct AnimalPopulation<A> {
     /// `newChunks` (`wy << 16 | wx`).
     pub new_chunks: HashSet<i32>,
     /// `AnimalManagerWorker.cells` (`null` before `init` / after `stop`).
-    pub cells: Option<Vec<Option<AnimalCell>>>,
+    /// Made when looked at; a client has only those it asked for.
+    pub cells: Option<CellGrid<AnimalCell>>,
     /// `loadedCells` (indices into `cells`).
     pub loaded_cells: Vec<usize>,
     /// `AnimalZones.chunksWithTracks` (chunk positions).
@@ -321,11 +326,11 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
     }
 
     fn cell(&self, i: usize) -> &AnimalCell {
-        self.cells.as_ref().unwrap()[i].as_ref().unwrap()
+        &self.cells.as_ref().unwrap()[i]
     }
 
     fn cell_mut(&mut self, i: usize) -> &mut AnimalCell {
-        self.cells.as_mut().unwrap()[i].as_mut().unwrap()
+        &mut self.cells.as_mut().unwrap()[i]
     }
 
     pub fn chunk(&self, (c, k): ChunkKey) -> &AnimalChunk {
@@ -451,19 +456,18 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
     fn worker_init(&mut self, client: bool, server: bool, cx: &mut PopCx<'_, A>) {
         self.server = server;
         self.client = client;
-        let n = (self.width * self.height).max(0) as usize;
-        self.cells = Some(vec![None; n]);
+        self.cells = Some(CellGrid::new(self.min_x, self.min_y, self.width, self.height));
         if client {
             return;
         }
-        for i in 0..n {
-            self.alloc_cell(i, cx);
+        // The original makes them one after another: each finds those before.
+        for i in 0..self.cells.as_ref().map_or(0, |c| c.len()) {
+            self.join_paths(i, i, cx.meta);
         }
     }
 
     fn alloc_cell(&mut self, index: usize, cx: &mut PopCx<'_, A>) {
-        let (x, y) = (self.min_x + index as i32 % self.width, self.min_y + index as i32 / self.width);
-        self.cells.as_mut().unwrap()[index] = Some(AnimalCell::new(x, y));
+        self.cell_mut(index).added_junctions = false;
         self.create_junctions(index, cx.meta);
     }
 
@@ -544,7 +548,11 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
             return None;
         }
         let i = (x + y * self.width) as usize;
-        self.cells.as_ref()?.get(i)?.as_ref().map(|_| i)
+        self.has_cell(i).then_some(i)
+    }
+
+    fn has_cell(&self, i: usize) -> bool {
+        self.cells.as_ref().is_some_and(|c| i < c.len() && (!self.client || c.made(i).is_some()))
     }
 
     fn cell_index_from_square_pos(&self, x: i32, y: i32) -> Option<usize> {
@@ -557,7 +565,7 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
             return None;
         }
         let i = (cx + cy * self.width) as usize;
-        self.cells.as_ref()?.get(i)?.as_ref().map(|_| i)
+        self.has_cell(i).then_some(i)
     }
 
     fn cell_index_from_chunk_pos(&self, x: i32, y: i32) -> Option<usize> {
@@ -1021,8 +1029,14 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
             return;
         }
         self.cell_mut(cell).added_junctions = true;
-        let (x, y) = (self.cell(cell).x, self.cell(cell).y);
-        let Some(zones) = meta.get_cell_data(x, y).map(|m| m.animal_zones.clone()) else {
+        self.join_paths(cell, usize::MAX, meta);
+    }
+
+    /// The paths of a cell with one another and with those of the cells
+    /// around it that come before `end`.
+    fn join_paths(&self, cell: usize, end: usize, meta: &mut IsoMetaGrid) {
+        let (x, y) = (self.min_x + cell as i32 % self.width, self.min_y + cell as i32 / self.width);
+        let Some(zones) = meta.get_cell_data(x, y).map(|m| m.animal_zones.clone()).filter(|z| !z.is_empty()) else {
             return;
         };
         for (i, &a) in zones.iter().enumerate() {
@@ -1037,11 +1051,10 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
                 let Some(c2) = self.cell_index_from_cell_pos(x + dx, y + dy) else {
                     continue;
                 };
-                if c2 == cell {
+                if c2 == cell || c2 >= end {
                     continue;
                 }
-                let (x2, y2) = (self.cell(c2).x, self.cell(c2).y);
-                let Some(zones2) = meta.get_cell_data(x2, y2).map(|m| m.animal_zones.clone()) else {
+                let Some(zones2) = meta.get_cell_data(x + dx, y + dy).map(|m| m.animal_zones.clone()) else {
                     continue;
                 };
                 for &a in &zones {
@@ -1336,14 +1349,15 @@ impl<A: HerdAnimal> AnimalPopulation<A> {
     }
 
     fn try_chunk_mut(&mut self, (c, k): ChunkKey) -> Option<&mut AnimalChunk> {
-        self.cells.as_mut()?.get_mut(c)?.as_mut()?.chunks.as_mut()?.get_mut(k)?.as_mut()
+        self.cells.as_ref()?.made(c)?;
+        self.cell_mut(c).chunks.as_mut()?.get_mut(k)?.as_mut()
     }
 
     /// Whether the chunk it was in, or the chunk at its position, holds
     /// the virtual animal `uid`.
     fn is_placed(&self, uid: u64, key: ChunkKey, x: f32, y: f32) -> bool {
         let holds = |k: ChunkKey| {
-            self.cells.as_ref().and_then(|c| c.get(k.0)?.as_ref()?.chunks.as_ref()?.get(k.1)?.as_ref())
+            self.cells.as_ref().and_then(|c| c.made(k.0)?.chunks.as_ref()?.get(k.1)?.as_ref())
                 .is_some_and(|ch| ch.animals.contains(&uid))
         };
         if holds(key) {

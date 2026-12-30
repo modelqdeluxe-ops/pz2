@@ -218,6 +218,7 @@ impl crate::iso_world::IsoWorld {
         cars::share_out();
         ROLE.with(|r| *r.borrow_mut() = Some(role));
         pz_lua_api::shared_world::set_company(is_shared());
+        crate::guard::times::of("guardar", || self.saves_on(lua));
     }
 
     /// What the others have to know, once the world has moved.

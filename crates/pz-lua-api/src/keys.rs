@@ -121,7 +121,7 @@ fn building(id: usize) -> Option<Building> {
         Some(Building {
             key: def.key_id,
             explored: rooms().all(|r| r.explored),
-            rooms: rooms().map(|r| r.name.clone()).collect(),
+            rooms: rooms().map(|r| r.name.to_string()).collect(),
         })
     })
 }

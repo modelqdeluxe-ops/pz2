@@ -136,7 +136,7 @@ impl KeySquare for WorldKeySquare {
             let cell = w.cell.as_ref()?;
             let sq = cell.get_grid_square(self.x, self.y, self.z)?;
             let sq = sq.try_borrow().ok()?;
-            sq.room_def(meta).map(|r| r.name.clone())
+            sq.room_def(meta).map(|r| r.name.to_string())
         })
     }
 

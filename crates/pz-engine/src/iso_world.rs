@@ -231,6 +231,8 @@ pub struct IsoWorld {
     pub(crate) others: crate::net::people::Others,
     /// When the world's other files were last saved with the chunks.
     pub(crate) hot_saved: HotSaved,
+    /// The save that is made while others play.
+    pub(crate) gentle: crate::gentle_save::GentleSaves,
     /// A failed native activation stops subsequent handoffs and retains the
     /// actual cursor/receiver for diagnostics and an explicit load abort.
     pub failed_chunk_activation:
@@ -472,6 +474,7 @@ impl IsoWorld {
             watch: Default::default(),
             others: Default::default(),
             hot_saved: HotSaved::default(),
+            gentle: Default::default(),
             failed_chunk_activation: None,
             meta_world: MetaWorld::default(),
             spawned_zones: SpawnedZombieZones::default(),
@@ -577,7 +580,7 @@ impl IsoWorld {
                     if let Some(b) = meta.building_defs.get(bid.0 as usize) {
                         for &rid in &b.rooms {
                             if let Some(r) = meta.room_defs.get(rid.0 as usize) {
-                                rooms.push(r.name.clone());
+                                rooms.push(r.name.to_string());
                             }
                         }
                     }
@@ -1110,6 +1113,11 @@ impl IsoWorld {
             "OnInitGlobalModData",
             &[pz_kahlua::Value::Bool(self.dictionary_new_game)],
         );
+        if pz_lua_api::shared_world::is_dedicated() {
+            // The scripts of the screen leave it there, and a server has
+            // none. Each player looks for food in their own copy.
+            lua.thread.globals().rawset("forageData".into(), pz_kahlua::Value::Table(pz_kahlua::table::TableRef::new()));
+        }
         if let Err(e) = self.instance_tracker.load_file(&self.save_dir, no_save) {
             self.log_error(format!("InstanceTracker.load: {e}"));
         }

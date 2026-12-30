@@ -20,12 +20,7 @@ impl Native {
         w.min_y = min_y;
         w.width = width;
         w.height = height;
-        w.cells.clear();
-        for y in 0..height.max(0) {
-            for x in 0..width.max(0) {
-                w.cells.push(Cell::new(min_x + x, min_y + y));
-            }
-        }
+        w.cells = CellGrid::new(min_x, min_y, width, height);
         self.worker.next_save_ms = self.gs.now() + 300_000;
         self.id_file_load();
         self.virtual_file_load();

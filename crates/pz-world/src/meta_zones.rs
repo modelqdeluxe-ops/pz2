@@ -722,9 +722,17 @@ impl IsoMetaGrid {
     /// `processZones()`: compacts chunk arrays; returns the largest number
     /// of zones on one chunk (logged upstream).
     pub fn process_zones(&mut self) -> usize {
+        // They grew by doubling, and few more will come.
+        fn trim<T>(all: &mut Vec<T>) {
+            all.shrink_to(all.len() + all.len() / 16 + 64);
+        }
+        trim(&mut self.room_defs);
+        trim(&mut self.building_defs);
+        trim(&mut self.zone_defs);
         let mut max_zone = 0;
+        let mut said = Default::default();
         for cell in self.grid.iter_mut().flatten() {
-            cell.chunk_map.compact();
+            cell.chunk_map.compact(&mut said);
             max_zone = cell.chunk_map.iter().map(|c| c.get_zones_size()).max().unwrap_or(0).max(max_zone);
         }
         max_zone

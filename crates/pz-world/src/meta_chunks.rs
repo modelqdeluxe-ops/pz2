@@ -1,6 +1,11 @@
 //! The chunks of an `IsoMetaCell`. The map has more than four million and
 //! nearly all of them are only their number of zombies, so that is what one
-//! takes: a byte.
+//! takes: a byte. Of the others, those next to each other are in the same
+//! zones, and what they say is kept once.
+
+use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
 
 use crate::defs::RoomIdx;
 use crate::zones::ZoneId;
@@ -8,8 +13,8 @@ use crate::zones::ZoneId;
 const CHUNKS: usize = 32 * 32;
 
 /// The rooms and the zones of a chunk that has any.
-#[derive(Debug, Default)]
-struct Lists {
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Lists {
     rooms: Vec<RoomIdx>,
     zones: Vec<ZoneId>,
 }
@@ -23,8 +28,11 @@ pub(crate) struct ChunkTable {
     intensity: Vec<u8>,
     /// One more than the place in `lists`, or 0; empty until there is one.
     place: Vec<u16>,
-    lists: Vec<Lists>,
+    lists: Vec<Arc<Lists>>,
 }
+
+/// What chunks of the map say, once each.
+pub(crate) type Said = FxHashSet<Arc<Lists>>;
 
 impl ChunkTable {
     pub fn has(&self, i: usize) -> bool {
@@ -69,15 +77,21 @@ impl ChunkTable {
 
     /// `loadZone`: no chunk is in any zone.
     pub fn clear_zones(&mut self) {
-        self.lists.iter_mut().for_each(|l| l.zones = Vec::new());
+        self.lists.iter_mut().filter(|l| !l.zones.is_empty()).for_each(|l| Arc::make_mut(l).zones = Vec::new());
         (0..CHUNKS).for_each(|i| self.drop_if_empty(i));
     }
 
     /// `compactZoneArray()` of each.
-    pub fn compact(&mut self) {
+    pub fn compact(&mut self, said: &mut Said) {
         for l in &mut self.lists {
-            l.zones.shrink_to_fit();
-            l.rooms.shrink_to_fit();
+            if let Some(same) = said.get(l) {
+                *l = same.clone();
+                continue;
+            }
+            let own = Arc::make_mut(l);
+            own.zones.shrink_to_fit();
+            own.rooms.shrink_to_fit();
+            said.insert(l.clone());
         }
         self.lists.shrink_to_fit();
     }
@@ -85,10 +99,10 @@ impl ChunkTable {
     fn lists(&mut self, i: usize) -> &mut Lists {
         self.place.resize(CHUNKS, 0);
         if self.place[i] == 0 {
-            self.lists.push(Lists::default());
+            self.lists.push(Arc::default());
             self.place[i] = self.lists.len() as u16;
         }
-        &mut self.lists[self.place[i] as usize - 1]
+        Arc::make_mut(&mut self.lists[self.place[i] as usize - 1])
     }
 }
 
@@ -199,10 +213,30 @@ mod tests {
         assert!(t.has(0));
         t.clear_zones();
         assert!(!t.has(0) && t.has(1) && !t.has(2));
-        t.compact();
+        t.compact(&mut Said::default());
         assert_eq!(t.get(1).unwrap().rooms(), [RoomIdx(4)]);
         // And comes back without what it had.
         t.make(0, 8);
         assert_eq!((t.get(0).unwrap().get_zombie_intensity(), t.get(0).unwrap().zones()), (8, &[][..]));
+    }
+
+    #[test]
+    fn what_several_say_is_kept_once_until_one_changes() {
+        let (mut a, mut b, mut said) = (ChunkTable::default(), ChunkTable::default(), Said::default());
+        for i in 0..4 {
+            for t in [&mut a, &mut b] {
+                t.make(i, 1);
+                t.get_mut(i).unwrap().add_zone(ZoneId(7));
+            }
+        }
+        a.compact(&mut said);
+        b.compact(&mut said);
+        assert_eq!(said.len(), 1);
+        assert!(a.lists.iter().chain(&b.lists).all(|l| Arc::ptr_eq(l, &a.lists[0])));
+        b.get_mut(2).unwrap().add_zone(ZoneId(8));
+        a.get_mut(1).unwrap().remove_zone(ZoneId(7));
+        assert_eq!(b.get(2).unwrap().zones(), [ZoneId(7), ZoneId(8)]);
+        assert!(a.get(1).unwrap().zones().is_empty());
+        assert!([(&a, 0), (&a, 3), (&b, 1)].iter().all(|(t, i)| t.get(*i).unwrap().zones() == [ZoneId(7)]));
     }
 }

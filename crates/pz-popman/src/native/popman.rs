@@ -8,6 +8,7 @@ use super::rand::NativeRand;
 use super::stream::{DataInput, DataOutput};
 use super::wall_follower::{self, WallFollower};
 use super::{ffloor, GameState};
+use pz_world::cell_grid::{CellGrid, MapCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::PathBuf;
@@ -98,8 +99,8 @@ pub struct Cell {
     pub last_redistribute: f32,
 }
 
-impl Cell {
-    fn new(x: i32, y: i32) -> Cell {
+impl MapCell for Cell {
+    fn at(x: i32, y: i32) -> Cell {
         Cell {
             x: x as i16,
             y: y as i16,
@@ -121,6 +122,9 @@ impl Cell {
             last_redistribute: 0.0,
         }
     }
+}
+
+impl Cell {
 
     /// `getChunkFromWorldPos`.
     pub fn chunk_index_world(&self, x: i32, y: i32) -> Option<usize> {
@@ -488,7 +492,7 @@ pub struct Worker {
     pub min_y: i32,
     pub width: i32,
     pub height: i32,
-    pub cells: Vec<Cell>,
+    pub cells: CellGrid<Cell>,
     pub loaded_cells: Vec<CellIdx>,
     pub vzs: Vec<VzId>,
     pub vz_dirty: bool,
@@ -594,7 +598,7 @@ impl Native {
                 min_y: 0,
                 width: 0,
                 height: 0,
-                cells: Vec::new(),
+                cells: CellGrid::default(),
                 loaded_cells: Vec::new(),
                 vzs: Vec::new(),
                 vz_dirty: true,

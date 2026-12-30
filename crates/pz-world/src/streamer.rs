@@ -61,7 +61,7 @@
 //! [`ChunkStreamer::take_retired_chunks`] at that boundary. Stream events
 //! retain their original order; external item handles remain valid owners.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -1758,24 +1758,38 @@ impl ChunkStreamer {
     /// `IsoChunkMap.Save()` for every player's map in player order
     /// (`IsoCell.save`): each chunk of the grid, x outer and y inner, is
     /// saved with `IsoChunk.Save(true)` (file and vehicles; it stays loaded
-    /// and is not reused). A chunk in two maps is saved twice, like the
-    /// original.
+    /// and is not reused). The original saves twice a chunk in two maps:
+    /// the second time writes the same.
     pub fn save_chunk_maps(&mut self, cell: &IsoCell, ctx: &mut StreamCtx<'_>) {
+        for at in self.chunks_in_maps() {
+            self.save_loaded_chunk(at, cell, ctx);
+        }
+    }
+
+    /// The chunks of every player's map, each once, in the order the
+    /// original saves them.
+    pub fn chunks_in_maps(&self) -> Vec<(i32, i32)> {
+        let mut found = Vec::new();
+        let mut known = HashSet::new();
+        for m in 0..self.maps.len() {
+            for (x, y) in (0..self.width).flat_map(|x| (0..self.width).map(move |y| (x, y))) {
+                let Some(id) = self.get_chunk(m, x, y) else { continue };
+                let at = (self.records[&id].wx, self.records[&id].wy);
+                if known.insert(at) {
+                    found.push(at);
+                }
+            }
+        }
+        found
+    }
+
+    /// `IsoChunk.Save(true)` of one that is still loaded.
+    pub fn save_loaded_chunk(&mut self, at: (i32, i32), cell: &IsoCell, ctx: &mut StreamCtx<'_>) {
         if self.supply.is_some() {
             return;
         }
-        for m in 0..self.maps.len() {
-            for x in 0..self.width {
-                for y in 0..self.width {
-                    let Some(id) = self.get_chunk(m, x, y) else {
-                        continue;
-                    };
-                    let (wx, wy) = (self.records[&id].wx, self.records[&id].wy);
-                    if let Some(chunk) = cell.chunks.get(&(wx, wy)) {
-                        Self::save_chunk_file(&mut self.events, self.files.as_deref(), (wx, wy), chunk, None, ctx);
-                    }
-                }
-            }
+        if let Some(chunk) = cell.chunks.get(&at) {
+            Self::save_chunk_file(&mut self.events, self.files.as_deref(), at, chunk, None, ctx);
         }
     }
 

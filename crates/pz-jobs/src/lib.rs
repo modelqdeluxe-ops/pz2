@@ -13,6 +13,7 @@
 pub mod ahead;
 pub mod files;
 pub mod kept;
+pub mod memory;
 pub mod progress;
 
 use std::collections::VecDeque;

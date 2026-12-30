@@ -200,6 +200,43 @@ impl AnimClip {
         clip
     }
 
+    /// Forgets how the bones that `keep` does not name move: they stay as
+    /// the body has them.
+    pub fn keep_bones(&mut self, keep: impl Fn(&str) -> bool) {
+        let (mut times, mut vectors, mut rotations) = (Vec::new(), Vec::new(), Vec::new());
+        let mut same_times = None;
+        for (keys, name) in self.bones.iter_mut().zip(&mut self.bone_names) {
+            if !keep(name) {
+                (*keys, *name) = (BoneKeys::default(), "".into());
+                continue;
+            }
+            let n = keys.len as usize;
+            fn take<T: Copy>(from: &[T], to: &mut Vec<T>, values: Values, n: usize) -> Values {
+                let first = to.len() as u32;
+                to.extend((0..if values.step == 0 { n.min(1) } else { n }).map(|i| from[values.at(i)]));
+                Values { first, ..values }
+            }
+            let of = (keys.times, n);
+            keys.times = match same_times {
+                Some((known, taken)) if known == of => taken,
+                _ => take(&self.times, &mut times, keys.times, n),
+            };
+            same_times = Some((of, keys.times));
+            keys.positions = take(&self.vectors, &mut vectors, keys.positions, n);
+            keys.rotations = take(&self.rotations, &mut rotations, keys.rotations, n);
+            keys.scales = take(&self.vectors, &mut vectors, keys.scales, n);
+        }
+        let used = self.bones.iter().rposition(|b| b.len > 0).map_or(0, |last| last + 1);
+        self.bones.truncate(used);
+        self.bone_names.truncate(used);
+        self.bones.shrink_to_fit();
+        self.bone_names.shrink_to_fit();
+        times.shrink_to_fit();
+        vectors.shrink_to_fit();
+        rotations.shrink_to_fit();
+        (self.times, self.vectors, self.rotations) = (times, vectors, rotations);
+    }
+
     /// Everything it is, to have it again with [`Self::unpack`] and without
     /// reading the file of the game, which is text and seven times larger.
     pub fn pack(&self, out: &mut Vec<u8>) {
@@ -345,5 +382,35 @@ impl AnimClip {
     pub fn translation_length(&self, bone_name: &str, axis: BoneAxis) -> f32 {
         let v = self.total_translation(bone_name, axis);
         ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn of_a_movement_only_some_bones_can_be_kept() {
+        let names = ["Dummy01", "Bip01", "Bip01_L_Hand", "Bip01_Head", "Bip01_R_Foot"];
+        let mut keyframes = Vec::new();
+        for bone in 0..names.len() as i32 {
+            for frame in 0..4 {
+                let v = (bone * 10 + frame) as f32;
+                keyframes.push(Keyframe { bone, time: frame as f32 * 0.1, position: Vector3f { x: v, y: 0.0, z: 1.0 }, ..Keyframe::identity() });
+            }
+        }
+        let of_bone: Vec<String> = keyframes.iter().map(|k| names[k.bone as usize].to_string()).collect();
+        let whole = AnimClip::new("Walk", 0.3, keyframes, of_bone, true, false);
+        let mut clip = whole.clone();
+        clip.keep_bones(|b| b != "Bip01_L_Hand" && b != "Bip01_R_Foot");
+        assert!(clip.vectors.len() < whole.vectors.len() && clip.bones.len() == 4);
+        for (bone, kept) in [(0, true), (1, true), (2, false), (3, true), (4, false)] {
+            let (of, all) = (clip.bone_frames(bone), whole.bone_frames(bone));
+            assert_eq!(of.len(), if kept { 4 } else { 0 });
+            assert!((0..of.len()).all(|i| of.time(i) == all.time(i) && of.position(i) == all.position(i) && of.scale(i) == all.scale(i)));
+        }
+        let mut packed = Vec::new();
+        clip.pack(&mut packed);
+        assert!(AnimClip::unpack(&mut packed.as_slice()).is_some());
     }
 }

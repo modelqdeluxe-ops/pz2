@@ -23,7 +23,7 @@ impl ZoneWorld for WorldZones {
             };
             let id = square.borrow().room_id;
             let room = (id != -1)
-                .then(|| w.meta_grid.as_ref()?.get_room_def_by_id(id).map(|r| r.name.clone()))
+                .then(|| w.meta_grid.as_ref()?.get_room_def_by_id(id).map(|r| r.name.to_string()))
                 .flatten();
             Ok(Some(room))
         })

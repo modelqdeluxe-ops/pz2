@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pz_model::import::Format;
 use pz_model::loader::load_animation;
@@ -75,8 +76,33 @@ pub fn read(body: &SkinningData, files: &[(PathBuf, Format)]) -> Vec<(PathBuf, V
     files.iter().map(|(path, format)| (path.clone(), clips_of(path, *format, body, &form))).collect()
 }
 
-/// Those of one file. Those of another start are already worked out.
+static NOBODY_LOOKS: AtomicBool = AtomicBool::new(false);
+
+/// For a process that draws nothing: from here on, of each movement only
+/// what carries the body and its head is kept. Arms, legs, fingers and
+/// clothes are nine tenths of it.
+pub fn nobody_looks() {
+    NOBODY_LOOKS.store(true, Ordering::Relaxed);
+}
+
+fn carries_the_body(bone: &str) -> bool {
+    ["Translation_Data", "Dummy01", "Bip01", "Bip01_Pelvis", "Bip01_Spine", "Bip01_Spine1", "Bip01_Neck", "Bip01_Head"]
+        .iter()
+        .any(|b| b.eq_ignore_ascii_case(bone))
+}
+
+/// Those of one file.
 fn clips_of(path: &Path, format: Format, body: &SkinningData, form: &str) -> Vec<AnimClip> {
+    let mut clips = whole_clips_of(path, format, body, form);
+    if NOBODY_LOOKS.load(Ordering::Relaxed) {
+        clips.iter_mut().filter(|c| !c.is_ragdoll).for_each(|c| c.keep_bones(carries_the_body));
+        clips.shrink_to_fit();
+    }
+    clips
+}
+
+/// Those of another start are already worked out.
+fn whole_clips_of(path: &Path, format: Format, body: &SkinningData, form: &str) -> Vec<AnimClip> {
     if let Some(clips) = pz_jobs::kept::made(path, form).and_then(|data| unpack(&data)) {
         return clips;
     }

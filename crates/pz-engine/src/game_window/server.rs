@@ -40,6 +40,7 @@ impl Pulse {
 pub fn serve(folder: &std::path::Path, launch: Launch, plan: Plan) -> crate::failure::EngineResult<()> {
     let _retirement_boundary = HostRetirementBoundary;
     shared_world::set_dedicated();
+    pz_anim::library::nobody_looks();
     crate::guard::contain_faults();
     net::set_goes_on_empty(plan.goes_on_empty);
     net::set_plan(Some(net::Plan::Host { port: plan.port, password: plan.password.clone(), name: String::new() }));
@@ -50,7 +51,7 @@ pub fn serve(folder: &std::path::Path, launch: Launch, plan: Plan) -> crate::fai
     served::say("fase", &["abriendo"]);
     let mut app = headless_app(launch)?;
     app.boot_server()?;
-    let mut keeper = Turns { folder: folder.to_path_buf(), plan, orders, stops: false, saved: Instant::now(), told: Instant::now(), pulse: Pulse::default(), open: false, company: false, slow_ones: 0 };
+    let mut keeper = Turns { folder: folder.to_path_buf(), plan, orders, stops: false, saved: Instant::now(), told: Instant::now(), pulse: Pulse::default(), open: false, company: false, untidy: false, slow_ones: 0, saving: None };
     let done = keeper.run(&mut app);
     served::say("fase", &["guardando"]);
     app.close();
@@ -85,8 +86,26 @@ struct Turns {
     open: bool,
     /// There was somebody in the last turn.
     company: bool,
+    /// Somebody has played since the last [`tidy`].
+    untidy: bool,
     /// How many turns that took too long have been told.
     slow_ones: u32,
+    saving: Option<Saving>,
+}
+
+/// The save that is being made.
+struct Saving {
+    number: u32,
+    since: Instant,
+    /// The databases have to be put apart for a copy.
+    for_a_copy: bool,
+}
+
+/// Leaves the memory as small as it can be, now that nobody waits.
+fn tidy() {
+    let _ = pz_kahlua::gc::collect_tables();
+    pz_kahlua::gc::tighten();
+    pz_jobs::memory::give_back();
 }
 
 impl Turns {
@@ -105,6 +124,7 @@ impl Turns {
                     return Err(format!("El puerto {} está ocupado por otro programa", self.plan.port).into());
                 }
                 self.open = true;
+                tidy();
                 crate::guard::times::start();
                 self.saved = Instant::now();
                 served::say("fase", &["abierto"]);
@@ -112,6 +132,12 @@ impl Turns {
             if playing {
                 self.obey(app);
                 self.save_in_time(app);
+                self.has_saved(app);
+                self.untidy |= self.company;
+                if self.untidy && !self.company && self.saving.is_none() {
+                    self.untidy = false;
+                    tidy();
+                }
             } else if let Some("zombie.gameStates.GameLoadingState" | "zombie.gameStates.LoadingQueueState") | None = app.current_state() {
                 // The world loads in one go.
                 continue;
@@ -141,15 +167,8 @@ impl Turns {
         for order in orders {
             let Some(lua) = app.lua.as_mut() else { return };
             match order {
-                Order::Save => self.save(app),
-                Order::Copy => {
-                    self.save(app);
-                    let apart = self.folder.join(plan::APART);
-                    if let Some(Err(e)) = app.world.as_mut().map(|w| w.puts_databases_in(&apart)) {
-                        eprintln!("Las bases de datos no se han podido apartar para la copia: {e}");
-                    }
-                    served::say("copiable", &[]);
-                }
+                Order::Save => self.save(app, false),
+                Order::Copy => self.save(app, true),
                 Order::Stop => self.stops = true,
                 Order::Say(text) => {
                     net::with_host(|h| h.announces(&text));
@@ -201,20 +220,35 @@ impl Turns {
         let goes_on = company || self.plan.goes_on_empty;
         let every = Duration::from_secs(u64::from(self.plan.saves_every) * 60);
         if left || goes_on && self.saved.elapsed() >= every {
-            self.save(app);
+            self.save(app, false);
         }
     }
 
-    fn save(&mut self, app: &mut App) {
-        let started = Instant::now();
-        let (Some(world), Some(lua)) = (app.world.as_mut(), app.lua.as_mut()) else { return };
-        let done = crate::guard::part("guardar", || world.save_during_play(lua));
+    /// Begins to save, a little in each turn.
+    fn save(&mut self, app: &mut App, for_a_copy: bool) {
+        let Some(world) = app.world.as_mut() else { return };
+        let number = world.saves_gently(true);
+        let saving = self.saving.get_or_insert(Saving { number, since: Instant::now(), for_a_copy });
+        saving.number = number;
+        saving.for_a_copy |= for_a_copy;
         self.saved = Instant::now();
+    }
+
+    /// Tells that it is saved, once it is.
+    fn has_saved(&mut self, app: &mut App) {
+        let (Some(world), Some(saving)) = (app.world.as_mut(), &self.saving) else { return };
+        let Some(done) = world.has_saved(saving.number) else { return };
         match done {
-            Some(Ok(())) => served::say("guardado", &[&started.elapsed().as_millis().to_string()]),
-            Some(Err(e)) => eprintln!("El mundo no se ha podido guardar: {e}"),
-            None => {}
+            Ok(()) => served::say("guardado", &[&saving.since.elapsed().as_millis().to_string()]),
+            Err(e) => eprintln!("El mundo no se ha podido guardar: {e}"),
         }
+        if saving.for_a_copy {
+            if let Err(e) = world.puts_databases_in(&self.folder.join(plan::APART)) {
+                eprintln!("Las bases de datos no se han podido apartar para la copia: {e}");
+            }
+            served::say("copiable", &[]);
+        }
+        self.saving = None;
     }
 
     fn tell(&mut self, app: &App) {

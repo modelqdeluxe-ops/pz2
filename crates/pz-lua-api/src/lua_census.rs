@@ -37,6 +37,10 @@ thread_local! {
 
 /// Adds a file of the game, compiled.
 pub fn note(packed: Vec<u8>) {
+    // A server has no menu, which is where it is told.
+    if crate::shared_world::is_dedicated() {
+        return;
+    }
     FILES.with(|f| f.borrow_mut().push(packed));
 }
 

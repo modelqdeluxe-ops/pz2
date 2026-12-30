@@ -150,6 +150,7 @@ impl World {
             statistics: &self.statistics,
             local_players: &[false, true],
             on_game_thread: true,
+            map: None,
         }
     }
 }
@@ -165,7 +166,7 @@ fn actual_cell_save_reads_live_class_list_and_does_not_catch_host_borrow_as_file
     let d = Dir::new();
     let mut w = World::new();
     let registry = live_designation(&mut w);
-    let expected = try_save_map_meta(&w.meta, &w.meta_world, NetRole::SinglePlayer).unwrap();
+    let expected = pz_world::meta_save::try_save_map_meta(&w.meta, &w.meta_world, NetRole::SinglePlayer).unwrap();
     let mut hooks = Log { dir: &d.0, calls: Vec::new() };
     let mut report = SaveReport { saved: true, ..Default::default() };
     save_game_cell_actual(&mut w.game(&d.0, &[vec![9]]), &mut hooks, &mut report).unwrap();

@@ -47,6 +47,15 @@ impl<T> List<T> {
         self.free.push(place);
     }
 
+    /// Leaves only the places up to the last one alive.
+    pub(crate) fn shrink(&mut self) {
+        let used = self.nodes.iter().rposition(|n| !n.at.is_null()).map_or(0, |last| last + 1);
+        self.nodes.truncate(used);
+        self.nodes.shrink_to_fit();
+        self.free.retain(|&place| (place as usize) < used);
+        self.free.shrink_to_fit();
+    }
+
     /// How many are alive.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

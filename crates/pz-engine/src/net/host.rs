@@ -87,7 +87,33 @@ pub struct Host {
     /// Those who have been put out, until they have had time to hear why.
     dismissed: Vec<(PeerId, Instant)>,
     /// The files being made ready for those who have just come.
-    packing: Vec<(PeerId, Receiver<std::io::Result<Vec<(String, Bytes)>>>)>,
+    packing: Vec<(PeerId, Packing)>,
+}
+
+/// What is missing for somebody to have the files of the world.
+enum Packing {
+    /// That the save with this number is made.
+    Saving(u32),
+    Reading(Receiver<std::io::Result<Vec<(String, Bytes)>>>),
+}
+
+impl Packing {
+    /// The files, or why there are none, once it is known.
+    fn goes_on(&mut self, world: &IsoWorld) -> Option<Result<Vec<(String, Bytes)>, String>> {
+        if let Self::Saving(number) = self {
+            let read = world.has_saved(*number)?.and_then(|()| world.files_for_a_visitor(&NOT_THEIRS, &NOT_THEIR_FOLDERS));
+            match read {
+                Ok(files) => *self = Self::Reading(files),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        let Self::Reading(files) = self else { return None };
+        match files.try_recv() {
+            Ok(files) => Some(files.map_err(|e| e.to_string())),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err("the thread that read them fell".into())),
+        }
+    }
 }
 
 impl Host {
@@ -241,7 +267,7 @@ impl Host {
                 if self.visitors[i].place.is_some() {
                     return;
                 }
-                if let Err(why) = self.welcome(i, version, name, &key, world, lua) {
+                if let Err(why) = self.welcome(i, version, name, &key, world) {
                     self.say(peer, Way::Sure, &ToGuest::No { why });
                     self.visitors[i].place = None;
                 }
@@ -428,7 +454,7 @@ impl Host {
     }
 
     /// Lets visitor `i` in: their place and the save as it is now.
-    fn welcome(&mut self, i: usize, version: u32, name: String, key: &str, world: &mut IsoWorld, lua: &mut LuaManager) -> Result<(), u8> {
+    fn welcome(&mut self, i: usize, version: u32, name: String, key: &str, world: &mut IsoWorld) -> Result<(), u8> {
         if version != VERSION {
             return Err(why::VERSION);
         }
@@ -436,10 +462,6 @@ impl Host {
             house.may_come(&name, key, self.visitors.iter().filter(|v| v.place.is_some()).map(|v| v.name.as_str()))?;
         }
         let place = (1..=self.room).find(|p| !self.visitors.iter().any(|v| v.place == Some(*p))).ok_or(why::FULL)?;
-        let files = world.files_for_a_visitor(lua, &NOT_THEIRS, &NOT_THEIR_FOLDERS).map_err(|e| {
-            eprintln!("No se pudo guardar la partida para {name}: {e}");
-            why::NOT_NOW
-        })?;
         let taken: Vec<String> = std::iter::once(self.name.clone()).chain(self.visitors.iter().map(|v| v.name.clone())).collect();
         let name = super::talk::name_apart(&name, &taken);
         let v = &mut self.visitors[i];
@@ -448,7 +470,7 @@ impl Host {
             crate::served::say("entra", &[&name, &v.from.to_string()]);
         }
         (v.name, v.place) = (name.clone(), Some(place));
-        self.packing.push((v.peer, files));
+        self.packing.push((v.peer, Packing::Saving(world.saves_gently(false))));
         Ok(())
     }
 
@@ -456,14 +478,10 @@ impl Host {
     /// here.
     fn send_files(&mut self, world: &IsoWorld) {
         let mut ready = Vec::new();
-        self.packing.retain(|(peer, files)| match files.try_recv() {
-            Err(TryRecvError::Empty) => true,
-            Ok(files) => {
-                ready.push((*peer, files.map_err(|e| e.to_string())));
-                false
-            }
-            Err(TryRecvError::Disconnected) => {
-                ready.push((*peer, Err("the thread that made them fell".into())));
+        self.packing.retain_mut(|(peer, packing)| match packing.goes_on(world) {
+            None => true,
+            Some(files) => {
+                ready.push((*peer, files));
                 false
             }
         });

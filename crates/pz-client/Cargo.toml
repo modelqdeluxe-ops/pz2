@@ -19,6 +19,7 @@ pz-scripts.workspace = true
 pz-inventory.workspace = true
 pz-ui.workspace = true
 pz-engine.workspace = true
+pz-jobs.workspace = true
 pz-keeper.workspace = true
 png = "0.17"
 mimalloc.workspace = true

@@ -542,7 +542,7 @@ impl VehicleWorld for EngineVehicleWorld {
             });
             let has_floor = floor_sprite.is_some() || !sq.objects.is_empty();
             let meta = w.meta_grid.as_ref();
-            let room_def = meta.and_then(|m| sq.room_def(m).map(|r| r.name.clone()));
+            let room_def = meta.and_then(|m| sq.room_def(m).map(|r| r.name.to_string()));
             let in_room = sq.room_id != -1;
             let zone_type = meta.and_then(|m| {
                 m.get_zones_at(x, y, z)
@@ -567,7 +567,7 @@ impl VehicleWorld for EngineVehicleWorld {
         pz_lua_api::bind_world::read_world(|w| {
             let square = w.cell.as_ref()?.get_grid_square(x, y, z)?;
             let square = square.borrow();
-            w.meta_grid.as_ref().and_then(|m| square.room_def(m).map(|r| r.name.clone()))
+            w.meta_grid.as_ref().and_then(|m| square.room_def(m).map(|r| r.name.to_string()))
         })
     }
 

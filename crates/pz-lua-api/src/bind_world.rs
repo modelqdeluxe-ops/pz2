@@ -829,7 +829,7 @@ fn register_room_def(thread: &mut Thread) {
         let v = str_arg(c, 1)
             .ok_or_else(|| LuaError::runtime("setName: null name is not supported"))?;
         grid(|g| {
-            g.room_defs[r].name = v.to_string();
+            g.room_defs[r].name = v.to_string().into();
             Ok(())
         })
     });
@@ -2119,7 +2119,7 @@ pub(crate) fn square_room_info(x: i32, y: i32, z: i32) -> Option<SquareRoom> {
         let d = &g.room_defs[r];
         Ok(SquareRoom {
             id: d.id,
-            name: d.name.clone(),
+            name: d.name.to_string(),
             x: d.x,
             y: d.y,
             x2: d.x2,

@@ -95,7 +95,7 @@ pub fn check_chunk(thread: &mut Thread, chunk: (i32, i32), rules: &LootRespawn) 
             if !there {
                 continue;
             }
-            let room = sq.room_def(meta).map(|r| (r.name.clone(), r.building));
+            let room = sq.room_def(meta).map(|r| (r.name.to_string(), r.building));
             if let Some(building) = room.as_ref().and_then(|r| r.1).filter(|_| sq.z == 0) {
                 let def = &mut meta.building_defs[building.0 as usize];
                 def.loot_respawn_hour = def.loot_respawn_hour.min(rules.world_age_hours as i32);
