@@ -682,6 +682,11 @@ fn register_part(thread: &mut Thread) {
         p.st().mechanic_skill_installer as f64
     ));
     pmethod!(b, "getDurability", |p, c| f(p.st().durability));
+    pmethod!(b, "isSetAllModelsVisible", |p, c| Value::Bool(p.is_set_all_models_visible()));
+    pmethod!(b, "setAllModelsVisible", |p, c| {
+        p.set_all_models_visible(matches!(c.arg(1), Value::Bool(true)));
+        Value::Nil
+    });
     pmethod!(b, "setModelVisible", |p, c| {
         if let Some(id) = str_arg(c, 1) {
             p.set_model_visible(&id, bool_arg(c, 2));

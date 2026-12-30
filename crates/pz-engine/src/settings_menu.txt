@@ -75,7 +75,9 @@ for _, n in ipairs({"majestic.world_scale", "majestic.dynamic_scale", "majestic.
     DEL_PERFIL[n] = true
 end
 
--- The sections: a name, and inside headings ("# ...") and options.
+-- The sections: a name, the page of the original whose place they take
+-- (the original looks for it) and inside headings ("# ...") and options. Those
+-- with nothing inside are pages of the original, left whole.
 local APARTADOS = {
     {t("Rendimiento", "Performance"), {
         t("# Perfil", "# Profile"), "majestic.profile",
@@ -83,7 +85,7 @@ local APARTADOS = {
         t("# Alivio para la gráfica", "# Relief for the graphics card"), "majestic.world_scale", "majestic.dynamic_scale", "majestic.upscale", "majestic.smoothing", "majestic.shadows",
         t("# Alivio para el procesador", "# Relief for the processor"), "majestic.horde", "lightingFPS", "UIRenderFPS", "maxActiveRagdolls", "usePhysicsHitReaction",
     }},
-    {getText("UI_optionscreen_display"), {
+    {t("Pantalla", "Display"), de = "display", {
         t("# Ventana", "# Window"), "majestic.fullscreen", "majestic.size", "majestic.vsync", "focusloss", "lockCursorToWindow",
     }},
     {t("Gráficos", "Graphics"), {
@@ -97,30 +99,30 @@ local APARTADOS = {
         t("# Cursor", "# Cursor"), "iso_cursor", "showCursorWhileAiming", "meleeOutline",
         t("# Mira de las armas de fuego", "# Firearm reticle"), "reticleMode", "showAimTexture", "aimTexture", "showReticleTexture", "reticleTexture", "showValidTargetReticleTexture", "validTargetReticleTexture", "crosshairTexture", "maxCrosshairOffset", "targetColor", "noTargetColor",
     }},
-    {getText("UI_optionscreen_UI"), {
+    {t("Interfaz", "Interface"), de = "UI", {
         t("# Tamaños", "# Sizes"), "fontSize", "contextMenuFont", "inventoryFont", "tooltipFont", "moodleSize", "sidebarSize", "inventoryContainerSize", "actionProgressBarSize",
         t("# Qué se muestra", "# What is shown"), "showItemModInfo", "showSurvivalGuide", "showCraftingXP", "doContainerOutline", "objHighColor", "worldItemHighlightColor",
         t("# Reloj y temperatura", "# Clock and temperature"), "clockFormat", "clockSize", "clock24hour", "temperatureDisplay",
         t("# Idioma", "# Language"), "comlang", "language",
     }},
-    {getText("UI_optionscreen_audio"), {
+    {t("Sonido", "Sound"), de = "audio", {
         t("# Volumen", "# Volume"), "soundVolume", "musicVolume", "jumpscareVolume", "vehicleEngineVolume",
-        t("# Música", "# Music"), "musicLibrary", "musicActionStyle", "streamerMode", "?",
+        t("# Música", "# Music"), "musicLibrary", "musicActionStyle", "streamerMode",
     }},
-    {getText("UI_optionscreen_keybinding")},
-    {getText("UI_optionscreen_controller")},
+    {t("Teclas", "Keys"), de = "keybinding"},
+    {t("Mando", "Controller"), de = "controller"},
     {t("Jugabilidad", "Gameplay"), {
         t("# Ayudas", "# Helpers"), "autoDrink", "autoWalkContainer", "keyInIgnition", "autoRevealPrintMediaMapLocations", "dropItemsOnSquareCenter",
         t("# Tiempo", "# Time"), "timedActionGameSpeedReset", "mapViewPause",
         t("# Menús", "# Menus"), "radialMenuKeyToggle", "reloadRadialInstant", "cycleContainerKey", "shoulderButtonContainerSwitch", "enableLeftJoystickRadialMenu", "singleContextMenu",
     }},
-    {getText("UI_optionscreen_accessibility"), {
+    {t("Accesibilidad", "Accessibility"), de = "accessibility", {
         t("# Lectura", "# Reading"), "enableDyslexicFont",
         t("# Colores", "# Colours"), "colorblindPatterns", "goodHighColor", "badHighColor",
         t("# Destellos", "# Flashes"), "disableLightningDuringStorms",
         "ignoreMouseWheelAcceleration", "mapHorizontalMouseWheelToVertical",
     }},
-    {getText("UI_optionscreen_multiplayer"), {
+    {t("Multijugador", "Multiplayer"), de = "multiplayer", {
         t("# Tu nombre", "# Your name"), "showUsername", "mpTextColor",
     }},
 }
@@ -178,7 +180,7 @@ function Lado:prerender()
             self:drawRect(0, arriba, self.width - 1, alto, 0.08, 1, 1, 1)
         end
         local c = activa and 1 or 0.78
-        self:drawText(v.name, 18, arriba + math.floor((alto - LETRA) / 2), c, c, c, 1, CHICA)
+        self:drawText(v.majestic or v.name, 18, arriba + math.floor((alto - LETRA) / 2), c, c, c, 1, CHICA)
     end
 end
 
@@ -251,14 +253,30 @@ end
 
 local function pon_todo(self)
     local tabs, lado = self.tabs, self.majesticLado
+    -- The pages keep the width the original gives them: the sections go beside.
+    local pantalla = getCore():getScreenWidth()
+    local ancho = math.floor(math.min(pantalla * 0.98, pantalla * (pantalla <= 1024 and 0.95 or 0.7) + lado.width))
+    if self.width ~= ancho then
+        self:setWidth(ancho)
+        self:setX(math.floor((pantalla - ancho) / 2))
+    end
     local arriba = lado:getY()
     local alto = self.height - arriba - (self.height - self.backButton:getY()) - 7
     lado:setHeight(alto)
+    -- What is in a page follows its size on its own; the page, only this.
+    local function mide(que, ancho, alto)
+        que:setAnchorRight(false); que:setAnchorBottom(false)
+        if que:getWidth() ~= ancho or que:getHeight() ~= alto then
+            que:setWidth(ancho); que:setHeight(alto)
+            que:recalcSize()
+        end
+    end
     tabs:setX(lado.width); tabs:setY(arriba)
-    tabs:setWidth(self.width - lado.width); tabs:setHeight(alto)
+    mide(tabs, self.width - lado.width, alto)
     for _, v in ipairs(tabs.viewList) do
         local p = v.view
-        p:setX(0); p:setY(0); p:setWidth(tabs.width); p:setHeight(alto)
+        p:setX(0); p:setY(0)
+        mide(p, tabs.width, alto)
         if p.majestic then
             coloca(p)
         else
@@ -479,14 +497,12 @@ local function rehaz(self)
     propias(self)
     table.insert(viejas, banco)
 
-    local sitio, sueltas, resto = {}, {}, {}
+    local sitio, resto = {}, {}
     for _, p in ipairs(viejas) do
         for _, cosa in ipairs(recoge(self, p)) do
             if cosa.opcion then
                 sitio[cosa.opcion.name] = cosa
                 table.insert(resto, cosa)
-            elseif cosa.control then
-                table.insert(sueltas, cosa)
             end
         end
     end
@@ -515,22 +531,23 @@ local function rehaz(self)
     end
     local usadas = {}
     for _, a in ipairs(APARTADOS) do
-        local nombre, que = a[1], a[2]
+        local que, nombre = a[2], a.de and getText("UI_optionscreen_" .. a.de) or a[1]
         if not que then
-            if quedan[nombre] then
-                table.insert(orden, quedan[nombre])
-                quedan[nombre] = nil
+            local v = quedan[nombre]
+            if v then
+                v.majestic = a[1]
+                table.insert(orden, v)
+                quedan[v.name] = nil
             end
         else
             local pagina = self:addPage(nombre)
             local v = self.tabs.viewList[#self.tabs.viewList]
+            v.majestic = a[1]
             pagina.majestic = {}
             local titulo
             for _, cosa in ipairs(que) do
                 if luautils.stringStarts(cosa, "# ") then
                     titulo = cosa:sub(3)
-                elseif cosa == "?" then
-                    for _, s in ipairs(sueltas) do anade(pagina, s) end
                 elseif sitio[cosa] then
                     if titulo then anade(pagina, {titulo = titulo}) end
                     titulo = nil
@@ -538,7 +555,7 @@ local function rehaz(self)
                     usadas[cosa] = true
                 end
             end
-            if traductores and nombre == getText("UI_optionscreen_UI") then
+            if traductores and a.de == "UI" then
                 pagina:addChild(traductores)
                 pagina.majesticPie = traductores
             end
@@ -561,6 +578,7 @@ local function rehaz(self)
     if #suyas > 0 then
         local pagina = self:addPage(getText("UI_mainscreen_mods"))
         local v = self.tabs.viewList[#self.tabs.viewList]
+        v.majestic = "Mods"
         pagina.majestic = {}
         for _, cosa in ipairs(suyas) do anade(pagina, cosa) end
         table.insert(orden, v)
@@ -597,7 +615,7 @@ local function rehaz(self)
     end
 
     local ancho = 0
-    for _, v in ipairs(orden) do ancho = math.max(ancho, getTextManager():MeasureStringX(CHICA, v.name)) end
+    for _, v in ipairs(orden) do ancho = math.max(ancho, getTextManager():MeasureStringX(CHICA, v.majestic or v.name)) end
     local lado = Lado:new(1, self.tabs:getY(), ancho + 40, self.tabs:getHeight())
     lado.tabs = self.tabs
     lado:initialise()

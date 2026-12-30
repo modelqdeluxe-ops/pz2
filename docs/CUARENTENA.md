@@ -295,6 +295,33 @@ cargo test --release -p pz-popman --test manager a_city -- --ignored --nocapture
 Jugando: `--show-fps` pone en el título los fotogramas vistos, los dibujados y los peores, y al cerrar el motor escribe
 el resumen (`frame rate: …`). El launcher lo enseña abajo.
 
+## Perfiles y ajustes
+
+Cinco perfiles de un clic, de «PC modesto» a «Ultra», en el launcher y en el menú del juego. Lo que pone cada uno está en
+una tabla, `crates/pz-core/src/profiles.txt`; el launcher elige uno la primera vez según la tarjeta, y al tocar un ajuste
+suelto el perfil pasa a «personalizado».
+
+Los ajustes del motor se guardan en `majestic.ini`, en la carpeta de partidas. Lo leen y lo escriben los dos programas con
+el mismo código (`pz-core/src/majestic/settings.rs`): lo que se cambia en uno se ve en el otro. Casi todo cambia sobre la
+marcha; DLSS desde apagado y el tamaño de las texturas, al volver a abrir. Los argumentos (`--world-scale`, `--fsr`…)
+mandan sobre el archivo: son para probar.
+
+Lo que hay para equipos con años, además de lo que ya traía el juego:
+
+| Ajuste | Qué hace |
+|---|---|
+| `shadows` off, near, all | Sombras de personajes y zombis: ninguna, a menos de 12 casillas o todas |
+| `horde` auto, high, most | Los zombis lejanos se animan menos veces. Los cercanos, igual |
+| `smoothing` off, fxaa, taa | FXAA va hasta con OpenGL. `taa` es DLAA en una RTX y FSR a tamaño completo en las demás |
+| `idle_fps` | Fotogramas con otra ventana delante |
+| Objetos del suelo en 3D | Apagado, son iconos planos |
+| Tamaño de las texturas | Se reducen al leerlas: menos memoria, sobre todo con mods de coches |
+
+**El menú de opciones del juego** se ordena en apartados, con una ayuda en cada ajuste (`pz-engine/src/settings_menu.txt`).
+El menú original crea sus opciones como siempre y aquí solo se colocan: las que añada un mod salen en su apartado. No se
+enseñan las que no hacen nada en este motor. Si algo falla, queda el menú original y el registro dice por qué.
+`PZ_HEADLESS_MENU=<archivo>` lo lee de fuera, para probar cambios sin compilar.
+
 ## Generación de fotogramas
 
 `--frame-gen N` (1 a 4) enseña N imágenes por cada una dibujada; `auto`, dos si la tarjeta es dedicada y ninguna de más si
@@ -631,7 +658,9 @@ programa se cierra y se vuelve a abrir solo donde estaba.
 
 **Los mods** ponen también sus baldosas y muebles (`tiledef`), modelos, animaciones, mapas y habilidades (`perks.txt`):
 lo que trae el último mod ocupa el sitio de lo que traen el juego y los anteriores. Lo que no se mezcla son los
-`actiongroups`: el original tampoco lo hace, lee los de una sola carpeta.
+`actiongroups`: el original tampoco lo hace, lee los de una sola carpeta. De cada mod se leen además sus opciones de partida
+(`sandbox-options.txt`, en `pz-sandbox/src/custom.rs`) y sus etiquetas, rasgos, profesiones y partes del cuerpo
+(`registries.lua`, en `pz-lua-api/src/mod_registries.rs`).
 
 **Compilación.** El motor se compila para `x86-64-v2` (SSE4.2 y POPCNT), que Windows 11 ya exige y el i5-3470 tiene.
 
@@ -697,9 +726,9 @@ el tamaño correcto. No es bonito, pero se juega entero.
 ## El launcher
 
 Vive en `launcher/`, con su propio `Cargo.toml`, y usa GPUI. No comparte código con el motor: lo arranca como otro
-programa con sus opciones (`pz-client --help`).
+programa con sus opciones (`pz-client --help`). Solo comparte un archivo, el de los ajustes (`majestic/settings.rs`).
 
-- `steam.rs` busca el juego; `partidas.rs`, las partidas; `ajustes.rs` guarda lo elegido y monta los argumentos.
+- `steam.rs` busca el juego; `partidas.rs`, las partidas; `ajustes.rs`, los perfiles y los argumentos.
 - `motor.rs` busca el motor: al lado del launcher, como viene en el `.zip`, o en `%LOCALAPPDATA%\MajesticZ\motor`. Solo
   arranca el que tenga la huella (SHA-256) del que se compiló con él. Lo que dice queda en `registros\ultimo.log`.
 - `novedades.rs` mira `version.json` en la Release `majestic-z`, baja el `.zip` nuevo, lo comprueba con su SHA-256 y cambia

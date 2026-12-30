@@ -384,6 +384,7 @@ fn register_fields(b: &ClassBuilder) {
     get(b, "getSpriteName", |i: &Item| i.sprite_name.clone());
     get(b, "getSplatNumber", |i: &Item| i.splat_number);
     get(b, "getClothingItem", |i: &Item| i.clothing_item.clone());
+    get(b, "getClothingItemAsset", |i: &Item| crate::bind_item_visual::clothing_item_named(i.clothing_item.as_deref()));
     get(b, "getDoorHitSound", |i: &Item| i.door_hit_sound.clone());
     get(b, "getMaxHitCount", |i: &Item| i.max_hit_count);
     get(b, "getAmmoType", |i: &Item| key_value(AMMO_TYPE_CLASS, i.ammo_type.as_ref()));

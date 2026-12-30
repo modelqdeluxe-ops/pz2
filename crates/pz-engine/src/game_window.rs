@@ -1108,6 +1108,7 @@ fn close_headless(app: &mut App) -> crate::failure::EngineResult<()> {
 
 fn headless_app(launch: Launch) -> crate::failure::EngineResult<App> {
     let core = launch_core(&launch)?;
+    chosen::follow_pending_profile(&mut core.borrow_mut());
     // `PZ_HEADLESS_VIEW=all`: as somebody plays it, not only what is seen.
     if std::env::var_os("PZ_HEADLESS_VIEW").is_some_and(|v| v == "all") {
         pz_world_render::lighting::set_full_view(true);

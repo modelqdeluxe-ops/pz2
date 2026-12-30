@@ -344,6 +344,13 @@ fn clothing_of(item: &ItemRef) -> LuaResult<Option<ClothingItem>> {
     result.map_err(|error| error.to_lua_error())
 }
 
+/// What the game knows of the garment with that name, if anything.
+pub fn clothing_item_named(name: Option<&str>) -> Value {
+    let env = item_env();
+    let Some(assets) = env.context().assets() else { return Value::Nil };
+    clothing_item_value(name.and_then(|n| assets.clothing_items.get(n)))
+}
+
 /// `ItemVisual.getClothingItem()`: by the visual's alternate model name.
 fn visual_clothing_item(item: &ItemRef) -> Option<ClothingItem> {
     let e = item_env();
