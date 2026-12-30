@@ -102,7 +102,7 @@ macro_rules! by_place {
 by_place!(bool: false, true);
 by_place!(TargetKind: TargetKind::Main, TargetKind::Chunk, TargetKind::Offscreen);
 by_place!(MeshKind: MeshKind::Static, MeshKind::Skinned, MeshKind::StaticUv2, MeshKind::SkinnedUv2);
-by_place!(VehicleShader: VehicleShader::Vehicle, VehicleShader::MultiUv, VehicleShader::NoRandomMultiUv, VehicleShader::Wheel, VehicleShader::Workshop);
+by_place!(VehicleShader: VehicleShader::Vehicle, VehicleShader::MultiUv, VehicleShader::NoRandomMultiUv, VehicleShader::Wheel, VehicleShader::Workshop, VehicleShader::WorkshopWheel);
 by_place!(ModelPass:
     ModelPass::Character { cull: false },
     ModelPass::Character { cull: true },

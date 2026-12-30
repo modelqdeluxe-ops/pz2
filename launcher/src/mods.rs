@@ -202,13 +202,27 @@ impl Activos {
         datos.join("mods").join("default.txt")
     }
 
-    /// Los de las partidas nuevas.
+    /// La primera vez que el juego abre en una carpeta sin esta señal, vacía la lista: así aparta los mods de
+    /// versiones viejas. Quien activa mods aquí antes de su primera partida los perdería.
+    fn senal(datos: &Path) -> PathBuf {
+        datos.join("mods").join("reset-mods-42_00.txt")
+    }
+
+    /// Los de las partidas nuevas: los que el juego cargaría.
     pub fn cargar(datos: &Path) -> Self {
+        if !Self::senal(datos).exists() {
+            return Self::default();
+        }
         Self::leer(&Self::ruta(datos))
     }
 
     pub fn guardar(&self, datos: &Path) -> std::io::Result<()> {
-        crate::rutas::escribir(&Self::ruta(datos), self.texto().as_bytes())
+        crate::rutas::escribir(&Self::ruta(datos), self.texto().as_bytes())?;
+        let senal = Self::senal(datos);
+        if !senal.exists() {
+            crate::rutas::escribir(&senal, b"If this file does not exist, default.txt will be reset to empty (no mods active).")?;
+        }
+        Ok(())
     }
 
     /// Los de una partida guardada.
@@ -338,11 +352,19 @@ mod tests {
             "VERSION = 1,\r\n\r\nmods\r\n{\r\n    mod = \\uno,\r\n    mod = dos tres,\r\n}\r\n\r\nmaps\r\n{\r\n    map = Muldraugh, KY,\r\n}\r\n",
         )
         .unwrap();
+        // Sin la señal del juego, esa lista es de una versión vieja y el juego la vaciaría.
+        assert_eq!(Activos::cargar(&datos), Activos::default());
+        std::fs::write(datos.join("mods/reset-mods-42_00.txt"), "").unwrap();
         let mut a = Activos::cargar(&datos);
         assert_eq!((a.mods.clone(), a.mapas.clone()), (ids(&["uno", "dos tres"]), ids(&["Muldraugh, KY"])));
         a.mods.push("cuatro".into());
         a.guardar(&datos).unwrap();
         assert_eq!(Activos::cargar(&datos), a);
-        assert_eq!(Activos::cargar(&datos.join("no existe")), Activos::default());
+        // Y en una carpeta nueva, la señal queda puesta: la primera partida lleva los mods.
+        let nueva = datos.join("nueva");
+        assert_eq!(Activos::cargar(&nueva), Activos::default());
+        a.guardar(&nueva).unwrap();
+        assert!(nueva.join("mods/reset-mods-42_00.txt").exists());
+        assert_eq!(Activos::cargar(&nueva), a);
     }
 }

@@ -120,7 +120,7 @@ fn the_pipelines_of_the_last_time_are_there_before_the_first_frame() {
     }
     first.render_frame(&[(FrameParams::ui(SIDE, SIDE), &dl)], &mut TextureManager::new());
     let mut cars = Vec::new();
-    for shader in [VehicleShader::Vehicle, VehicleShader::MultiUv, VehicleShader::NoRandomMultiUv, VehicleShader::Wheel, VehicleShader::Workshop] {
+    for shader in [VehicleShader::Vehicle, VehicleShader::MultiUv, VehicleShader::NoRandomMultiUv, VehicleShader::Wheel, VehicleShader::Workshop, VehicleShader::WorkshopWheel] {
         for reflect in [false, true] {
             cars.push(VehicleKey { kind: MeshKind::StaticUv2, shader, reflect, invert_x: false, target: TargetKind::Offscreen, mark: true });
         }

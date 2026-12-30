@@ -168,6 +168,9 @@ pub enum VehicleShader {
     /// What the cars of the Workshop bring: the skin is painted already, and
     /// rust, dents and blood go on it lit apart.
     Workshop,
+    /// Their wheels, seats and racks: a [`Self::Wheel`] that reads the
+    /// first texture coordinates of the mesh.
+    WorkshopWheel,
 }
 
 impl VehicleShader {
@@ -190,11 +193,16 @@ impl VehicleShader {
     }
 
     /// The one that does what a mod's own shader does, by its name and what
-    /// it is written with (`media/shaders/<name>.frag`).
-    pub fn of_mod(name: &str, written: &str) -> Option<(VehicleShader, bool)> {
+    /// it is written with (`media/shaders/<name>.frag`, and the
+    /// `<name>_static.vert` that gives it the vertices).
+    pub fn of_mod(name: &str, written: &str, vertices: &str) -> Option<(VehicleShader, bool)> {
         let name = name.to_ascii_lowercase();
         if !written.contains("TextureRust") {
-            return name.contains("wheel").then_some((VehicleShader::Wheel, true));
+            // The game's reads its texture coordinates from the second set.
+            let packed: String = vertices.split_whitespace().collect();
+            let first = packed.contains("location=2)invec2") && !packed.contains("location=3)invec2");
+            let wheel = if first { VehicleShader::WorkshopWheel } else { VehicleShader::Wheel };
+            return name.contains("wheel").then_some((wheel, true));
         }
         let packed: String = written.split_whitespace().collect();
         // Those of the game fill what is transparent with the paint.
@@ -210,7 +218,7 @@ impl VehicleShader {
 
     /// `Shader.isVehicleShader`: has the `TextureRust` uniform.
     pub fn is_vehicle_shader(self) -> bool {
-        self != VehicleShader::Wheel
+        !matches!(self, VehicleShader::Wheel | VehicleShader::WorkshopWheel)
     }
 }
 
@@ -282,14 +290,16 @@ mod tests {
     #[test]
     fn the_programs_of_mods_have_one_here() {
         let car = "uniform sampler2D TextureRust; varying vec2 texCoords1; vec3 paintColor = TexturePainColor.xyz;";
-        assert_eq!(VehicleShader::of_mod("a_car", car), Some((VehicleShader::Workshop, false)));
-        assert_eq!(VehicleShader::of_mod("a_car_NoReflect_shader", car), Some((VehicleShader::Workshop, true)));
+        assert_eq!(VehicleShader::of_mod("a_car", car, ""), Some((VehicleShader::Workshop, false)));
+        assert_eq!(VehicleShader::of_mod("a_car_NoReflect_shader", car, ""), Some((VehicleShader::Workshop, true)));
         let filled = format!("{car} col = mix(col, paint, 1.0 - tex.a);");
-        assert_eq!(VehicleShader::of_mod("b", &filled), Some((VehicleShader::MultiUv, false)));
+        assert_eq!(VehicleShader::of_mod("b", &filled, ""), Some((VehicleShader::MultiUv, false)));
         let own = format!("{car} vec3 p = rgb2hsv(tex.rgb).xyz;");
-        assert_eq!(VehicleShader::of_mod("c", &own), Some((VehicleShader::NoRandomMultiUv, false)));
-        assert_eq!(VehicleShader::of_mod("a_wheel_shader", "uniform float Alpha;"), Some((VehicleShader::Wheel, true)));
-        assert_eq!(VehicleShader::of_mod("a_hat", "uniform float Alpha;"), None);
+        assert_eq!(VehicleShader::of_mod("c", &own, ""), Some((VehicleShader::NoRandomMultiUv, false)));
+        let wheel = |vertices: &str| VehicleShader::of_mod("a_wheel_shader", "uniform float Alpha;", vertices);
+        assert_eq!(wheel("layout (location = 3) in vec2 uv;"), Some((VehicleShader::Wheel, true)));
+        assert_eq!(wheel("layout (location = 2) in vec2 uv;"), Some((VehicleShader::WorkshopWheel, true)));
+        assert_eq!(VehicleShader::of_mod("a_hat", "uniform float Alpha;", ""), None);
     }
 
     #[test]

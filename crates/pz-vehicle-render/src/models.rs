@@ -7,7 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use pz_anim::AnimationPlayer;
+use pz_anim::skeleton::Skeleton;
+use pz_anim::{AnimBoneWeight, AnimationPlayer};
 use pz_iso_render::joml::Matrix4f;
 use pz_model::assets::{resolve_model_file, split_mesh_path, texture_path, AssetKind, MediaIndex};
 use pz_model::loader::{load_mesh, MeshParams};
@@ -42,6 +43,9 @@ pub struct VehicleModel {
     pub mesh_transform: Option<Mat4>,
     /// The skinned mesh's skeleton and clips (`model.tag`).
     pub skinning: Option<Rc<SkinningData>>,
+    /// The bones as this mesh is tied to them: a window has its own ties to
+    /// the skeleton its door moves.
+    pub skeleton: Option<Rc<Skeleton>>,
     pub is_static: bool,
     /// The shader after `ModelManager.modifyShaderName`; `None` for a
     /// non-vehicle shader.
@@ -207,6 +211,7 @@ impl<'a> MediaVehicleModels<'a> {
             name: name.to_string(),
             mesh: mm.mesh,
             mesh_transform: mm.transform,
+            skeleton: mm.skinning.as_ref().map(|s| Rc::new(Skeleton::from_skinning_data(s))),
             skinning: mm.skinning.map(Rc::new),
             is_static: ms.is_static,
             shader: self.shader(&shader),
@@ -229,9 +234,10 @@ impl MediaVehicleModels<'_> {
         }
         let mut read = self.cache.programs.borrow_mut();
         let (shader, noreflect) = (*read.entry(name.to_string()).or_insert_with(|| {
-            let file = self.media.get(&format!("media/shaders/{name}.frag"))?;
-            let written = pz_jobs::kept::read(file).ok()?;
-            VehicleShader::of_mod(name, &String::from_utf8_lossy(&written))
+            let read = |file: String| pz_jobs::kept::read(self.media.get(&file)?).ok();
+            let written = read(format!("media/shaders/{name}.frag"))?;
+            let vertices = read(format!("media/shaders/{name}_static.vert")).unwrap_or_default();
+            VehicleShader::of_mod(name, &String::from_utf8_lossy(&written), &String::from_utf8_lossy(&vertices))
         }))?;
         Some((shader, noreflect || !self.reflections))
     }
@@ -413,6 +419,15 @@ impl VehicleModelSet {
         };
         let old = self.parts[i].track.take();
         let open_delta = part.st().window.map(|w| w.open_delta);
+        // The bones its clip may move: in a window's, the door may be open.
+        let only: Vec<AnimBoneWeight> = self.parts[i].model.as_ref().map_or_else(Vec::new, |m| {
+            let own = |w: &pz_scripts::objects::models::model_script::AnimBoneWeight| AnimBoneWeight {
+                bone_name: w.bone_name.clone().unwrap_or_default(),
+                weight: w.weight,
+                include_descendants: w.include_descendants,
+            };
+            m.bone_weights.iter().map(own).collect()
+        });
         let player = self.parts[owner].anim.as_mut().expect("player");
         if let Some(t) = old {
             player.remove_track(t);
@@ -423,7 +438,12 @@ impl VehicleModelSet {
         let Some(id) = player.play(&clip, anim.loop_, false, -1.0) else {
             return;
         };
+        let skeleton = player.skeleton().clone();
         if let Some(t) = player.track_mut(id) {
+            if !only.is_empty() {
+                t.set_bone_weights(Some(&only));
+                t.init_bone_weights(&skeleton);
+            }
             t.set_blend_weight(1.0);
             t.set_speed_delta(anim.rate);
             t.is_playing = anim.animate;

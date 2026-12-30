@@ -108,6 +108,7 @@ fn shader_index(s: VehicleShader) -> u32 {
         VehicleShader::NoRandomMultiUv => 2,
         VehicleShader::Wheel => 3,
         VehicleShader::Workshop => 4,
+        VehicleShader::WorkshopWheel => 5,
     }
 }
 

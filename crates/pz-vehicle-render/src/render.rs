@@ -11,7 +11,7 @@ use pz_iso_render::models::{encode_light, ModelBasis, ModelCamera, LEVEL_HEIGHT}
 use pz_iso_render::objects::{ObjectRender, ShadowRequest};
 use pz_iso_render::shadows::SlopedSurface;
 use pz_render::iso::{self, fastfloor};
-use pz_render::model::{ModelDraw, ModelPlace, ModelLight, ModelPass, VehicleDraw, VehicleShader};
+use pz_render::model::{ModelDraw, ModelPlace, ModelLight, ModelPass, VehicleDraw};
 use pz_render::{DrawCmd, Texture};
 use pz_vehicles::BaseVehicle;
 
@@ -187,7 +187,7 @@ pub fn vehicle_draws(
         let Some(m) = &p.model else { continue };
         let tex = m.texture.clone().or_else(|| set.skin.tex.clone());
         let palette = (!m.is_static)
-            .then(|| set.part_player(i).map(|pl| pl.palette()))
+            .then(|| set.part_player(i).map(|pl| m.skeleton.as_ref().map_or_else(|| pl.palette(), |s| pl.palette_for(s))))
             .flatten();
         instances.push(Instance {
             model: m,
@@ -240,7 +240,7 @@ pub fn vehicle_draws(
                     uniforms: set.instance.uniforms(frame.alpha, frame.sky_texture_shift),
                 })));
             }
-            Some((VehicleShader::Wheel, _)) => {
+            Some((wheel, _)) => {
                 let mut t: pz_render::model::VehicleTextures = Default::default();
                 t[0] = inst.tex.clone();
                 let mut u = pz_render::model::VehicleUniforms::default();
@@ -249,7 +249,7 @@ pub fn vehicle_draws(
                 u.paint_color[3] = if inst.is_sub { frame.alpha } else { 1.0 };
                 out.push(DrawCmd::VehicleModel(Box::new(VehicleDraw {
                     base,
-                    shader: VehicleShader::Wheel,
+                    shader: wheel,
                     noreflect: true,
                     invert_x: inst.model.invert_x,
                     textures: t,

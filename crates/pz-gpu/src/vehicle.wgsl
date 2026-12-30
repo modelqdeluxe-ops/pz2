@@ -2,7 +2,7 @@
 // `vehicle_norandom_multiuv`, each with and without `_noreflect`, and
 // `vehiclewheel`; static and skinned vertex stages), and what the cars of
 // the Workshop are painted with. The Rust side prepends `SHADER`
-// (0 vehicle, 1 multiuv, 2 norandom multiuv, 3 wheel, 4 Workshop) and
+// (0 vehicle, 1 multiuv, 2 norandom multiuv, 3 wheel, 4 Workshop, 5 its wheel) and
 // `REFLECT`.
 //
 // The enable matrices (`TextureLightsEnables1` ..) arrive as the arrays the
@@ -247,7 +247,7 @@ fn fs_vehicle(in: VsOut) -> @location(0) vec4<f32> {
     var col = tex.xyz;
     let light = lighting(normal);
     let tint = desaturate(v.tint.xyz, 0.3);
-    if (SHADER == 3u) {
+    if (SHADER == 3u || SHADER == 5u) {
         // vehiclewheel.frag.
         col = col * light * tint;
         if (!(v.paint.w > 0.0)) {
