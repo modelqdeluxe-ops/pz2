@@ -28,7 +28,7 @@ use pz_core::game_time_save;
 use pz_core::save_trackers::{InstanceTracker, MetaTracker, Statistics};
 use pz_core::thumbnail::{self, Thumbnail};
 use pz_kahlua::java_io::JavaWrite;
-use pz_world::meta_save::{try_save_map_meta, MetaWorld, NetRole};
+use pz_world::meta_save::{try_finish_map_meta, try_save_map_meta, CellsWriting, MetaWorld, NetRole};
 use pz_entity::runtime_load::HostResult;
 use pz_world::designation::DesignationIoError;
 use pz_world::save::vehicle::VehicleRow;
@@ -537,9 +537,9 @@ pub fn close_stores(
 
 /// The world state the hot save reads.
 pub struct HotSave<'a> {
-    /// Whether to write the rooms, buildings and zones of the whole map too,
-    /// that take longer than all the rest.
-    pub map_too: bool,
+    /// With the rooms, buildings and zones of the whole map too, that take
+    /// longer than all the rest: what of the first is already written.
+    pub map: Option<CellsWriting>,
     pub save_dir: &'a Path,
     pub no_save: bool,
     pub meta: &'a mut IsoMetaGrid,
@@ -571,10 +571,18 @@ pub fn hot_save_ancillary(h: &mut HotSave<'_>) -> Vec<String> {
 pub fn hot_save_ancillary_actual(h: &mut HotSave<'_>) -> HostResult<Vec<String>> {
     let mut errors = Vec::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    let metadata_prefix_ok=h.map_too && match try_save_map_meta(h.meta,h.meta_world,NetRole::SinglePlayer) {
-        Ok(bytes)=>{files.push(("map_meta.bin".into(),bytes));true},
-        Err(DesignationIoError::Host(error))=>return Err(error),
-        Err(DesignationIoError::Io(error))=>{errors.push(format!("IsoMetaGrid.saveToBufferMap: {error}"));false},
+    let written = h.map.take().map(|cells| try_finish_map_meta(h.meta, cells, h.meta_world, NetRole::SinglePlayer));
+    let metadata_prefix_ok = match written {
+        None => false,
+        Some(Ok(bytes)) => {
+            files.push(("map_meta.bin".into(), bytes));
+            true
+        }
+        Some(Err(DesignationIoError::Host(error))) => return Err(error),
+        Some(Err(DesignationIoError::Io(error))) => {
+            errors.push(format!("IsoMetaGrid.saveToBufferMap: {error}"));
+            false
+        }
     };
     // `saveToBufferMap`: the first failure ends the meta grid's part.
     let meta = if metadata_prefix_ok { h

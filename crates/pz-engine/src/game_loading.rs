@@ -314,7 +314,12 @@ impl GameLoadingState {
         }
         self.wait_for_asset_loading_to_finish2 = true;
         if pz_lua_api::shared_world::is_dedicated() {
-            // What follows is for who looks at the screen.
+            // What follows is for who looks at the screen. But anybody may
+            // come, and nobody is to wait for how they move to be read.
+            progress::step("personajes");
+            if let Some(world) = cx.world.as_mut() {
+                world.read_characters_ahead(cx.lua, &[true, false]);
+            }
             return Ok(());
         }
         progress::step("dibujo");
@@ -354,7 +359,7 @@ impl GameLoadingState {
         if let (Some(world), Some(player)) = (cx.world.as_mut(), pz_lua_api::bind_players::player_instance()) {
             progress::step("personajes");
             let female = pz_inventory::visual::human::HumanVisualOwner::is_female(&*player.borrow());
-            world.read_characters_ahead(cx.lua, female);
+            world.read_characters_ahead(cx.lua, &[female]);
         }
         println!("bWaitForAssetLoadingToFinish2 start");
         Ok(())

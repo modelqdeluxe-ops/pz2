@@ -106,6 +106,24 @@ fn cells_layout_and_grid_round_trip() {
 }
 
 #[test]
+fn the_cells_can_be_written_a_few_at_a_time() {
+    let g = grid();
+    let mut whole = Vec::new();
+    g.meta_cells().write(&mut whole);
+    let mut writing = CellsWriting::default();
+    let mut frames = 1;
+    loop {
+        let mut left = 1;
+        if g.write_cells(&mut writing, || std::mem::replace(&mut left, 0) == 1) {
+            break;
+        }
+        frames += 1;
+    }
+    assert!(frames > 1);
+    assert_eq!(writing.out, whole);
+}
+
+#[test]
 fn unknown_and_cellless_records_are_dropped() {
     let mut m = grid().meta_cells();
     m.cells[0].0.push(RoomRecord {

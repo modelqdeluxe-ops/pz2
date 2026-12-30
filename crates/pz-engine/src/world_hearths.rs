@@ -123,7 +123,12 @@ pub struct WorldHearths {
     /// change of what its chunk draws, and a city has a hundred thousand
     /// objects to look through.
     squares: FxHashMap<(i32, i32), (u64, Vec<(i32, i32, i32)>)>,
+    turn: u32,
 }
+
+/// A server draws nothing, and nobody tells it of a new hearth: it looks for
+/// them in each chunk once in this many turns.
+const LOOK_AGAIN: u32 = 64;
 
 /// The chunk's squares with a fireplace or a barbecue.
 fn hearth_squares(chunk: &IsoChunk) -> Vec<(i32, i32, i32)> {
@@ -178,15 +183,15 @@ impl WorldHearths {
             })
         };
 
+        self.turn = self.turn.wrapping_add(1);
         let mut known = std::mem::take(&mut self.squares);
         for (&at, chunk) in &cell.chunks {
             let revision = render.as_deref().and_then(|r| r.world.revision(at.0, at.1));
-            let squares = match revision {
+            let its_turn = (at.0.wrapping_mul(7).wrapping_add(at.1) as u32) % LOOK_AGAIN == self.turn % LOOK_AGAIN;
+            let still = |then: u64| revision.map_or(!its_turn, |now| then == now);
+            let squares = match known.remove(&at).filter(|&(then, _)| still(then)) {
+                Some((_, squares)) => squares,
                 None => hearth_squares(chunk),
-                Some(revision) => match known.remove(&at).filter(|&(then, _)| then == revision) {
-                    Some((_, squares)) => squares,
-                    None => hearth_squares(chunk),
-                },
             };
             for sq_ref in squares.iter().filter_map(|&(x, y, z)| cell.get_grid_square(x, y, z)) {
                 let Ok(sq) = sq_ref.try_borrow() else {
@@ -282,9 +287,7 @@ impl WorldHearths {
                     }
                 }
             }
-            if let Some(revision) = revision {
-                self.squares.insert(at, (revision, squares));
-            }
+            self.squares.insert(at, (revision.unwrap_or(0), squares));
         }
 
         // Prune hearths whose chunks/objects were unloaded or removed.

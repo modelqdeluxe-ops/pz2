@@ -1,6 +1,7 @@
 //! La ventana: inicio, partidas, servidores, mods, ajustes y consola.
 mod ajustes;
 mod campo;
+mod cierre;
 mod inicio;
 mod jugar;
 mod marco;
@@ -102,6 +103,8 @@ pub struct Launcher {
     mods: mods::Mods,
     /// El cuadro para pedir un mod, si está abierto.
     solicitud: Option<solicitar::Solicitud>,
+    /// Se ha pedido cerrar con un servidor encendido.
+    por_cerrar: bool,
     servidores: servidor::Servidores,
     raiz: FocusHandle,
 }
@@ -132,6 +135,7 @@ impl Launcher {
             por_borrar: None,
             mods: mods::Mods::default(),
             solicitud: None,
+            por_cerrar: false,
             servidores: servidor::Servidores::default(),
             raiz: cx.focus_handle(),
         };
@@ -142,7 +146,9 @@ impl Launcher {
         yo.mods.releer();
         yo.mirar_precarga();
         yo.mirar_tarjeta();
-        std::thread::spawn(crate::servidor::poner_al_dia);
+        std::thread::spawn(crate::servidor::seguir);
+        let este = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| este.update(cx, |yo: &mut Self, cx| yo.puede_cerrarse(cx)).unwrap_or(true));
         window.focus(&yo.raiz, cx);
         if yo.pagina == Pagina::Servidor {
             yo.abrir_servidores();
@@ -239,7 +245,7 @@ impl Launcher {
     fn ir_a(&mut self, pagina: Pagina, cx: &mut Context<Self>) {
         let de_mods = self.pagina == Pagina::Mods;
         if self.pagina == Pagina::Servidor && pagina != Pagina::Servidor {
-            self.dejar_servidores();
+            self.dejar_servidores(cx);
         }
         self.pagina = pagina;
         self.por_borrar = None;
@@ -322,7 +328,7 @@ impl Launcher {
         });
         self.estado = Juego::Preparando(listo);
         if self.pagina == Pagina::Servidor {
-            self.dejar_servidores();
+            self.dejar_servidores(cx);
         }
         self.pagina = Pagina::Inicio;
         cx.notify();
@@ -418,7 +424,8 @@ impl Launcher {
                 }
                 match acabada {
                     Some(Ok(programa)) => {
-                        // La nueva se abre y esta se va.
+                        // La nueva se abre y esta se va. Con ella se apagan los servidores: la nueva los vuelve a encender.
+                        crate::servidor::apuntar_los_encendidos();
                         match std::process::Command::new(programa).spawn() {
                             Ok(_) => cx.quit(),
                             Err(e) => self.error = Some(format!("Ya está instalada: vuelve a abrir el launcher ({e}).")),
@@ -513,6 +520,23 @@ impl Launcher {
                 .child(titular(32.).flex_none().child(titulo))
                 .child(parrafo(dice).flex_none().pt(px(4.)).pb(px(20.)))
                 .child(contenido.flex_none().max_w(px(1180.))),
+        )
+    }
+
+    /// Una que no se desplaza entera: su contenido llena lo que queda, y cada parte se desplaza por su lado.
+    fn hoja_fija(titulo: &'static str, dice: impl Into<SharedString>, contenido: Div) -> Div {
+        div().flex().flex_col().flex_1().min_h_0().child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .px(px(40.))
+                .pt(px(8.))
+                .pb(px(20.))
+                .child(titular(32.).flex_none().child(titulo))
+                .child(parrafo(dice).flex_none().pt(px(4.)).pb(px(20.)))
+                .child(contenido.flex_1().min_h_0().w_full().max_w(px(1180.))),
         )
     }
 
@@ -622,5 +646,6 @@ impl Render for Launcher {
                     .child(pagina),
             )
             .children(self.cuadro_de_solicitud(window, cx))
+            .children(self.cuadro_de_cierre(cx))
     }
 }

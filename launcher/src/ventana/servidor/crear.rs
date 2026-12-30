@@ -63,6 +63,7 @@ pub(super) const DE_SIEMPRE: &str = "Muldraugh, KY";
 impl Launcher {
     pub(super) fn empezar_servidor(&mut self, cx: &mut Context<Self>) {
         let Some(juego) = self.juego.clone() else { return };
+        self.recoger_lo_escrito(cx);
         self.error = None;
         let s = &mut self.servidores;
         s.preguntando = None;
@@ -81,7 +82,7 @@ impl Launcher {
             }
         };
         // Empieza con los mods con los que juega quien lo crea.
-        let suyos = Activos { mods: self.mods.activos().to_vec(), ..Activos::default() };
+        let suyos = Activos::solo_mods(self.mods.activos().to_vec());
         if let Err(e) = suyos.guardar(&nuevo.datos()) {
             self.error = Some(format!("No se han podido preparar los mods del servidor: {e}"));
         }
@@ -106,6 +107,7 @@ impl Launcher {
     }
 
     fn crear_servidor(&mut self, encender: bool, cx: &mut Context<Self>) {
+        self.recoger_lo_escrito(cx);
         let s = &mut self.servidores;
         s.preguntando = None;
         let Some((nuevo, _)) = s.nuevo.clone() else { return };
@@ -114,11 +116,6 @@ impl Launcher {
                 s.nuevo = None;
                 s.elegido = Some(hecho.carpeta.clone());
                 s.parte = Some(Parte::Resumen);
-                if hecho.plan.with_computer {
-                    if let Err(e) = servidor::con_el_ordenador(&hecho) {
-                        self.error = Some(e);
-                    }
-                }
                 self.releer_servidores();
                 self.mirar_servidor();
                 if encender {
@@ -131,11 +128,12 @@ impl Launcher {
     }
 
     fn al_paso(&mut self, paso: Paso, cx: &mut Context<Self>) {
+        self.recoger_lo_escrito(cx);
         if let Some((_, p)) = &mut self.servidores.nuevo {
             *p = paso;
         }
         self.servidores.campos.clear();
-        self.servidores.hoja = 0;
+        self.servidores.hoja = reglas::DEL_MUNDO;
         if paso == Paso::Reglas {
             self.pedir_ofertas();
         }
@@ -177,13 +175,20 @@ impl Launcher {
             Paso::Nombre => ("Ponle nombre y decide quién puede entrar.", self.paso_nombre(&nuevo, window, cx)),
             Paso::Modo => ("El punto de partida. En «Reglas» puedes cambiar después lo que quieras.", self.paso_modo(&nuevo, window, cx)),
             Paso::Mods => ("Los que lleva el servidor. Empiezas con los que tienes encendidos para jugar.", self.mods_del_servidor(cx)),
-            Paso::Reglas => ("Las mismas de «Mundo abierto»: todo se puede cambiar, ahora y más adelante.", self.paso_reglas(&nuevo, window, cx)),
+            Paso::Reglas => ("Las mismas de «Mundo abierto»: todo se puede cambiar, ahora y más adelante.", self.editor_de_reglas(window, cx)),
             Paso::Listo => ("Repásalo y enciéndelo.", self.paso_listo(&nuevo, cx)),
         };
+        // Siempre a la vista: las reglas son muchas.
         let pie = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(10.))
+            .px(px(40.))
+            .py(px(14.))
+            .border_t_1()
+            .border_color(raya())
+            .bg(ca(0x000000, 0.35))
             .child(boton("dejar-de-crear", Tono::Normal, 44.).child("Cancelar").on_click(cx.listener(|yo, _, _, cx| yo.dejar_de_crear(cx))))
             .child(div().flex_1())
             .when_some(paso.a(-1), |d, antes| d.child(boton("paso-atras", Tono::Normal, 44.).child("Atrás").on_click(cx.listener(move |yo, _, _, cx| yo.al_paso(antes, cx)))))
@@ -195,7 +200,9 @@ impl Launcher {
                     .child(boton("crear-apagado", Tono::Normal, 44.).child("Crear sin encender").on_click(cx.listener(|yo, _, _, cx| yo.crear_servidor(false, cx))))
                     .child(con_icono(boton("crear-y-encender", Tono::Principal, 44.), "rayo", Tono::Principal, "Crear y encender").on_click(cx.listener(|yo, _, _, cx| yo.crear_servidor(true, cx)))),
             });
-        Self::hoja("crear", "Crear un servidor", dice, div().flex().flex_col().gap(px(18.)).child(pasos).child(contenido).child(pie))
+        let todo = div().flex().flex_col().gap(px(18.)).child(pasos.flex_none()).child(contenido);
+        let titulo = "Crear un servidor";
+        if paso == Paso::Reglas { Self::hoja_fija(titulo, dice, todo) } else { Self::hoja("crear", titulo, dice, todo) }.child(pie)
     }
 
     fn paso_nombre(&mut self, nuevo: &Suyo, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -236,7 +243,7 @@ impl Launcher {
                         .flex_1()
                         .min_w_0()
                         .gap(px(5.))
-                        .child(div().flex().items_center().gap(px(8.)).child(titular(18.).child(m.nombre)).when(elegido, |d| d.child(icono("bien", 16., VERDE))))
+                        .child(div().flex().items_center().gap(px(8.)).child(titular(if m.nombre.len() > 14 { 15.5 } else { 18. }).whitespace_nowrap().child(m.nombre)).when(elegido, |d| d.child(icono("bien", 16., VERDE))))
                         .child(texto(13.5, FontWeight::NORMAL, SUAVE).line_height(px(19.)).child(m.dice)),
                 )
                 .on_click(cx.listener(move |yo, _, _, cx| {
@@ -247,7 +254,9 @@ impl Launcher {
         div().grid().grid_cols(columnas).gap(px(14.)).children(tarjetas)
     }
 
-    fn paso_reglas(&mut self, nuevo: &Suyo, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// Lo que solo se elige antes de que el mundo empiece.
+    pub(super) fn semilla_y_mapas(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(nuevo) = self.servidores.este().cloned() else { return Vec::new() };
         let semilla = self.campo("semilla", &nuevo.plan.seed, "Al azar", 40, window, cx);
         let mapas = self.servidores.ofertas.as_ref().map_or_else(Vec::new, |o| o.mapas.clone());
         let otros: Vec<(String, String)> = mapas.into_iter().filter(|(c, _)| c != DE_SIEMPRE).collect();
@@ -265,22 +274,11 @@ impl Launcher {
                 cx.notify();
             }))
         }));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(
-                panel()
-                    .flex()
-                    .flex_col()
-                    .px(px(26.))
-                    .pb(px(4.))
-                    .child(fila("Semilla", "Con la misma semilla, el botín y las casas salen igual. Vacía, cada mundo es distinto.", div().flex().w(px(240.)).child(semilla)).border_t_0())
-                    .when(!otros.is_empty(), |d| {
-                        d.child(fila_de_opciones("Mapas de tus mods", "Se añaden al mapa del juego. Luego no se pueden cambiar sin empezar un mundo nuevo.", mandos))
-                    }),
-            )
-            .child(self.editor_de_reglas(window, cx))
+        let mut filas = vec![fila("Semilla", "Con la misma semilla, el botín y las casas salen igual. Vacía, cada mundo es distinto.", div().flex().w(px(240.)).child(semilla)).border_t_0()];
+        if !otros.is_empty() {
+            filas.push(fila_de_opciones("Mapas de tus mods", "Se añaden al mapa del juego. Luego no se pueden cambiar sin empezar un mundo nuevo.", mandos));
+        }
+        filas
     }
 
     fn paso_listo(&mut self, nuevo: &Suyo, cx: &mut Context<Self>) -> Div {
@@ -315,10 +313,10 @@ impl Launcher {
                     .child(dato("Reglas", cambiadas))
                     .child(dato("Mods", mods))
                     .child(dato("Jugadores a la vez", p.players.to_string()))
-                    .child(dato("Contraseña", if p.password.is_empty() { "Sin contraseña: entra quien tenga el código".into() } else { "Sí".into() })),
+                    .child(dato("Contraseña", if p.password.is_empty() { "Sin contraseña: entra quien tenga tu IP y tu puerto".into() } else { "Sí".into() })),
             )
-            .child(panel().flex().flex_col().px(px(26.)).pb(px(6.)).child(self.fila_con_el_ordenador(p, cx).border_t_0()).child(self.fila_router(p, cx)).child(self.fila_vacio(p, cx)))
-            .child(parrafo("Funciona en este ordenador: si lo apagas o se duerme, el servidor también. Puedes cerrar el juego y el launcher sin miedo."))
+            .child(panel().flex().flex_col().px(px(26.)).pb(px(6.)).child(self.fila_router(p, cx).border_t_0()).child(self.fila_vacio(p, cx)))
+            .child(parrafo("Funciona en este ordenador mientras el launcher esté abierto. Puedes salir del juego o minimizarlo; al cerrarlo, se guarda el mundo y el servidor se apaga."))
     }
 }
 

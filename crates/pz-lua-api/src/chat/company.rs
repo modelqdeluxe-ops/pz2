@@ -83,6 +83,10 @@ pub fn hears(thread: &mut Thread, said: &Said) -> LuaResult<()> {
     Ok(())
 }
 
+pub fn is_open() -> bool {
+    with_chat_manager(|m| m.is_working())
+}
+
 /// The game itself says something, in the server's chat.
 pub fn tells(thread: &mut Thread, text: &str) -> LuaResult<()> {
     super::ChatBase::forget_speakers();

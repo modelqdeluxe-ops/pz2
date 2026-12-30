@@ -19,6 +19,7 @@
 //! matches records to the loaded map by meta id the way the original does.
 
 use crate::designation::{self, DesignationHost, DesignationIoError, DesignationRegistryRef};
+use crate::meta_grid::IsoMetaCell;
 use crate::IsoMetaGrid;
 use pz_entity::runtime_load::{HostResult, RuntimeHostError};
 use pz_entity::RetiredComponents;
@@ -140,29 +141,38 @@ impl MetaCells {
     /// `savePart(output, 0, …)`: always the current version.
     pub fn write(&self, out: &mut Vec<u8>) {
         out.reserve(24 + self.cells.iter().map(|(rooms, buildings)| 8 + rooms.len() * 10 + buildings.len() * 23).sum::<usize>());
-        out.extend_from_slice(&MAGIC);
-        out.put_i32(WORLD_VERSION);
-        out.put_i32(self.min_x);
-        out.put_i32(self.min_y);
-        out.put_i32(self.max_x);
-        out.put_i32(self.max_y);
+        put_header(out, [self.min_x, self.min_y, self.max_x, self.max_y]);
         for (rooms, buildings) in &self.cells {
             out.put_i32(rooms.len() as i32);
-            for r in rooms {
-                out.put_i64(r.meta_id);
-                out.put_i16(r.flags());
-            }
+            rooms.iter().for_each(|r| r.put(out));
             out.put_i32(buildings.len() as i32);
-            for b in buildings {
-                out.put_i64(b.meta_id);
-                out.put_bool(b.alarmed);
-                out.put_i32(b.key_id);
-                out.put_bool(b.seen);
-                out.put_bool(b.has_been_visited);
-                out.put_i32(b.loot_respawn_hour);
-                out.put_i32(b.alarm_decay);
-            }
+            buildings.iter().for_each(|b| b.put(out));
         }
+    }
+}
+
+fn put_header(out: &mut Vec<u8>, bounds: [i32; 4]) {
+    out.extend_from_slice(&MAGIC);
+    out.put_i32(WORLD_VERSION);
+    bounds.into_iter().for_each(|b| out.put_i32(b));
+}
+
+impl RoomRecord {
+    fn put(&self, out: &mut Vec<u8>) {
+        out.put_i64(self.meta_id);
+        out.put_i16(self.flags());
+    }
+}
+
+impl BuildingRecord {
+    fn put(&self, out: &mut Vec<u8>) {
+        out.put_i64(self.meta_id);
+        out.put_bool(self.alarmed);
+        out.put_i32(self.key_id);
+        out.put_bool(self.seen);
+        out.put_bool(self.has_been_visited);
+        out.put_i32(self.loot_respawn_hour);
+        out.put_i32(self.alarm_decay);
     }
 }
 
@@ -244,55 +254,81 @@ impl IsoMetaGrid {
 
     /// The grid half of `savePart(output, 0, …)`.
     pub fn meta_cells(&self) -> MetaCells {
-        let mut cells = Vec::with_capacity((self.width * self.height) as usize);
-        for x in 0..self.width {
-            for y in 0..self.height {
-                let mut rooms = Vec::new();
-                let mut buildings = Vec::new();
-                if let Some(cell) = self.get_cell(x, y).filter(|c| c.info.is_some()) {
-                    rooms.reserve_exact(cell.room_list.len());
-                    buildings.reserve_exact(cell.buildings.len());
-                    for idx in &cell.room_list {
-                        let r = &self.room_defs[idx.0 as usize];
-                        if r.user_defined {
-                            continue;
-                        }
-                        rooms.push(RoomRecord {
-                            meta_id: r.meta_id,
-                            explored: r.explored,
-                            lights_active: r.lights_active.get(),
-                            done_spawn: r.done_spawn,
-                            roof_fixed: r.roof_fixed,
-                        });
-                    }
-                    for idx in &cell.buildings {
-                        let b = &self.building_defs[idx.0 as usize];
-                        if b.user_defined {
-                            continue;
-                        }
-                        buildings.push(BuildingRecord {
-                            meta_id: b.meta_id,
-                            alarmed: b.alarmed,
-                            key_id: b.key_id,
-                            seen: b.seen,
-                            has_been_visited: b.has_been_visited,
-                            loot_respawn_hour: b.loot_respawn_hour,
-                            alarm_decay: b.alarm_decay,
-                        });
-                    }
-                }
-                cells.push((rooms, buildings));
-            }
-        }
-        MetaCells {
-            world_version: WORLD_VERSION,
-            min_x: self.min_x,
-            min_y: self.min_y,
-            max_x: self.max_x,
-            max_y: self.max_y,
-            cells,
-        }
+        let cells = (0..self.width * self.height)
+            .map(|i| (self.rooms_to_save(i).collect(), self.buildings_to_save(i).collect()))
+            .collect();
+        MetaCells { world_version: WORLD_VERSION, min_x: self.min_x, min_y: self.min_y, max_x: self.max_x, max_y: self.max_y, cells }
     }
+
+    /// Cell `i` of the file, if it has map.
+    fn cell_to_save(&self, i: i32) -> Option<&IsoMetaCell> {
+        self.get_cell(i / self.height, i % self.height).filter(|c| c.info.is_some())
+    }
+
+    fn rooms_to_save(&self, i: i32) -> impl Iterator<Item = RoomRecord> + '_ {
+        let rooms = self.cell_to_save(i).into_iter().flat_map(|c| &c.room_list);
+        rooms.map(|idx| &self.room_defs[idx.0 as usize]).filter(|r| !r.user_defined).map(|r| RoomRecord {
+            meta_id: r.meta_id,
+            explored: r.explored,
+            lights_active: r.lights_active.get(),
+            done_spawn: r.done_spawn,
+            roof_fixed: r.roof_fixed,
+        })
+    }
+
+    fn buildings_to_save(&self, i: i32) -> impl Iterator<Item = BuildingRecord> + '_ {
+        let buildings = self.cell_to_save(i).into_iter().flat_map(|c| &c.buildings);
+        buildings.map(|idx| &self.building_defs[idx.0 as usize]).filter(|b| !b.user_defined).map(|b| BuildingRecord {
+            meta_id: b.meta_id,
+            alarmed: b.alarmed,
+            key_id: b.key_id,
+            seen: b.seen,
+            has_been_visited: b.has_been_visited,
+            loot_respawn_hour: b.loot_respawn_hour,
+            alarm_decay: b.alarm_decay,
+        })
+    }
+
+    /// Goes on with `writing` while `more` says so. Whether it is all there.
+    pub fn write_cells(&self, writing: &mut CellsWriting, mut more: impl FnMut() -> bool) -> bool {
+        let out = &mut writing.out;
+        if out.is_empty() {
+            out.reserve_exact(24 + 8 * (self.width * self.height) as usize + self.room_defs.len() * 10 + self.building_defs.len() * 23);
+            put_header(out, [self.min_x, self.min_y, self.max_x, self.max_y]);
+        }
+        while writing.next < self.width * self.height {
+            if !more() {
+                return false;
+            }
+            let i = writing.next;
+            let at = out.len();
+            out.put_i32(0);
+            let mut rooms = 0i32;
+            self.rooms_to_save(i).for_each(|r| {
+                r.put(out);
+                rooms += 1;
+            });
+            out[at..at + 4].copy_from_slice(&rooms.to_be_bytes());
+            let at = out.len();
+            out.put_i32(0);
+            let mut buildings = 0i32;
+            self.buildings_to_save(i).for_each(|b| {
+                b.put(out);
+                buildings += 1;
+            });
+            out[at..at + 4].copy_from_slice(&buildings.to_be_bytes());
+            writing.next += 1;
+        }
+        true
+    }
+}
+
+/// Part 0 of `map_meta.bin` on its way: the rooms and buildings of the whole
+/// map are too many to go over in one frame.
+#[derive(Default)]
+pub struct CellsWriting {
+    out: Vec<u8>,
+    next: i32,
 }
 
 /// `SafeHouse` (saved fields).
@@ -984,16 +1020,27 @@ pub fn try_save_map_meta(
     world: &MetaWorld,
     role: NetRole,
 ) -> Result<Vec<u8>, DesignationIoError> {
-    let mut out = Vec::new();
-    grid.meta_cells().write(&mut out);
+    try_finish_map_meta(grid, CellsWriting::default(), world, role)
+}
+
+/// The same, with the first part begun in earlier frames.
+pub fn try_finish_map_meta(
+    grid: &IsoMetaGrid,
+    mut cells: CellsWriting,
+    world: &MetaWorld,
+    role: NetRole,
+) -> Result<Vec<u8>, DesignationIoError> {
+    grid.write_cells(&mut cells, || true);
+    let mut out = cells.out;
     world.try_save(&mut out, role)?;
     Ok(out)
 }
 
 /// `IsoMetaGrid.save(ByteBuffer)`: the whole of `map_meta.bin`.
 pub fn save_map_meta(grid: &IsoMetaGrid, world: &MetaWorld, role: NetRole) -> Vec<u8> {
-    let mut out = Vec::new();
-    grid.meta_cells().write(&mut out);
+    let mut cells = CellsWriting::default();
+    grid.write_cells(&mut cells, || true);
+    let mut out = cells.out;
     world.save(&mut out, role);
     out
 }

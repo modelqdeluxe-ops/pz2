@@ -198,6 +198,10 @@ pub struct Activos {
 }
 
 impl Activos {
+    pub fn solo_mods(mods: Vec<String>) -> Self {
+        Self { mods, mapas: Vec::new() }
+    }
+
     fn ruta(datos: &Path) -> PathBuf {
         datos.join("mods").join("default.txt")
     }

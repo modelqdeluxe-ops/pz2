@@ -575,7 +575,7 @@ fn main() {
         for e in s.take_events() {
             if e == StreamEvent::HotSave {
                 let errors = world_save::hot_save_ancillary(&mut HotSave {
-                    map_too: true,
+                    map: Some(Default::default()),
                     save_dir: work,
                     no_save: false,
                     meta: &mut meta,

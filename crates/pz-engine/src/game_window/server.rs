@@ -10,6 +10,9 @@ use pz_lua_api::shared_world;
 const TURNS: u32 = 20;
 /// The same while there is nobody: only to hear who comes.
 const EMPTY_TURNS: u32 = 5;
+/// How many of the turns that take too long are told: the first ones say it
+/// all.
+const SLOW_ONES: u32 = 100;
 /// How often it says how it goes.
 const TELL: Duration = Duration::from_secs(2);
 
@@ -47,7 +50,7 @@ pub fn serve(folder: &std::path::Path, launch: Launch, plan: Plan) -> crate::fai
     served::say("fase", &["abriendo"]);
     let mut app = headless_app(launch)?;
     app.boot_server()?;
-    let mut keeper = Turns { folder: folder.to_path_buf(), plan, orders, stops: false, saved: Instant::now(), told: Instant::now(), pulse: Pulse::default(), open: false, company: false };
+    let mut keeper = Turns { folder: folder.to_path_buf(), plan, orders, stops: false, saved: Instant::now(), told: Instant::now(), pulse: Pulse::default(), open: false, company: false, slow_ones: 0 };
     let done = keeper.run(&mut app);
     served::say("fase", &["guardando"]);
     app.close();
@@ -66,7 +69,7 @@ pub fn describe(folder: &std::path::Path, launch: Launch) -> crate::failure::Eng
     crate::guard::contain_faults();
     let mut app = headless_app(launch)?;
     app.boot()?;
-    let done = served::describe::write(app.lua.as_mut().ok_or("no Lua")?, folder);
+    let done = served::describe::write(app.lua.as_mut().ok_or("no Lua")?, folder, &app.launch.game_dir);
     pz_jobs::kept::settle_now();
     done.map_err(|e| format!("describe: {e}").into())
 }
@@ -82,6 +85,8 @@ struct Turns {
     open: bool,
     /// There was somebody in the last turn.
     company: bool,
+    /// How many turns that took too long have been told.
+    slow_ones: u32,
 }
 
 impl Turns {
@@ -90,7 +95,7 @@ impl Turns {
         app.last_frame = next;
         while !self.stops {
             let started = Instant::now();
-            app.turn();
+            crate::guard::times::of("lo demas", || app.turn());
             if let Some(error) = app.error.take() {
                 return Err(error);
             }
@@ -100,6 +105,7 @@ impl Turns {
                     return Err(format!("El puerto {} está ocupado por otro programa", self.plan.port).into());
                 }
                 self.open = true;
+                crate::guard::times::start();
                 self.saved = Instant::now();
                 served::say("fase", &["abierto"]);
             }
@@ -112,6 +118,11 @@ impl Turns {
             }
             let room = Duration::from_secs(1) / if net::waits_for_somebody() { EMPTY_TURNS } else { TURNS };
             self.pulse.count(started.elapsed(), room);
+            // Somebody may have felt it: the log says why.
+            if let Some(why) = crate::guard::times::end_of_turn(1000.0 / f64::from(TURNS)).filter(|_| self.slow_ones < SLOW_ONES) {
+                self.slow_ones += 1;
+                println!("Una vuelta de {why}");
+            }
             self.tell(app);
             next += room;
             let now = Instant::now();

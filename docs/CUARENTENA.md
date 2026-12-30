@@ -261,10 +261,18 @@ muchas cosas caían en el mismo fotograma. Ahora cada una tiene su turno:
 - **Los mods que recorren casas** (`bind_world_object.rs::object_value`): lo que se le acaba de dar a un mod no se vuelve a
   apuntar para la limpieza de memoria. `getLightSwitches` mira las casillas sin pasar por Lua.
 - **La memoria de Lua** (`pz-kahlua/src/gc/listed.rs`): la lista de lo que hay vivo ya no se repasa entera cada cierto tiempo.
+- **Un bote común por fotograma** (`effort.rs`, `Work`): el mapa, el botín, las historias, los cuerpos, los zombis y los mods
+  sacan su tiempo del mismo sitio. Si uno gasta mucho, los demás esperan al fotograma siguiente en vez de sumarse.
+- **Apuntar lo nuevo para la limpieza** (`component_gc.rs`) se deja para el final del fotograma y se reparte.
+- **Guardar sobre la marcha** (`world_update.rs::writes_rooms`, `pz-world/src/meta_save.rs::CellsWriting`): las habitaciones de
+  todo el mapa se escriben 0,3 ms por fotograma y no de golpe. Guardar la partida entera tira lo que hubiera a medias.
+- **Los programas de la gráfica** que hacen falta para dibujar coches y objetos se preparan antes de pedirse
+  (`pz-gpu/src/combiner.rs`).
 
 Para buscar tirones: el registro del juego dice cada 30 segundos cómo ha ido (`ritmo: …`), con lo que tardó de más en los
 fotogramas malos. Sin ventana, `PZ_HEADLESS_LONG=20` cuenta cada fotograma de más de 20 ms y `PZ_LUA_PROFILE=<archivo>` apunta
-en qué línea de qué mod se va el tiempo.
+en qué línea de qué mod se va el tiempo. En un servidor, `registros/servidor.log` cuenta cada vuelta de más de 50 ms y en qué
+se fue.
 
 ### Equipos con poca memoria
 
@@ -840,6 +848,10 @@ programa con sus opciones (`pz-client --help`). Solo comparte un archivo, el de 
   de 60 (`for_monitor`, en `game_window.rs`).
 - Los textos dicen qué gana el jugador, sin jerga ni cifras que caduquen: lo pidió el dueño.
 - El logo, el nombre, el icono y el fondo se dibujan con `launcher/herramientas/marca.py` y `fondo.py`; no son del juego.
+
+- **«Servidor»** (`servidor.rs`, `ventana/servidor/`): crea la partida, la enciende con el mismo motor sin ventana y la lleva
+  desde ahí. Se apaga con «Apagar» o al cerrar el launcher, que pregunta antes (`ventana/cierre.rs`). Cómo funciona por dentro,
+  en [SERVIDOR.md](SERVIDOR.md).
 
 Para probarlo sin tocar nada tuyo: `CUARENTENA_CASA` y `CUARENTENA_DATOS` cambian sus carpetas, `CUARENTENA_MOTOR_RUTA`
 usa otro motor, y `CUARENTENA_PAGINA` y `CUARENTENA_APARTADO` abren en otra página.

@@ -779,6 +779,7 @@ impl Gpu {
             std::thread::sleep(std::time::Duration::from_millis(5));
             gpu.take_warmed();
         }
+        gpu.combiner.warmed_up();
         Ok(gpu.warm.seen().len())
     }
 
@@ -3213,6 +3214,7 @@ impl Gpu {
     /// does not stop the game while its own is built.
     pub fn remember_pipelines(&mut self, file: std::path::PathBuf) {
         self.warm = warm::Warm::open(file);
+        self.combiner.warm_up(&self.device);
         // How sharp the enlarged world is, and with it its pipelines, is
         // known before there is a world.
         if let Some(mut t) = self.temporal.take() {

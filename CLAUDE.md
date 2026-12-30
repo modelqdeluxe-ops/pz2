@@ -1,7 +1,8 @@
 # Reglas del repo
 
 - Responde al dueño en español.
-- **La versión 21 está a medias:** empieza por `docs/CONTINUAR-V21.md` (qué está hecho, qué falta y en qué orden).
+- **La versión 21 está publicada y la 22 va en la rama `rendimiento`:** empieza por `docs/CONTINUAR-V22.md` (qué está hecho,
+  qué falta y en qué orden).
 - Lee `docs/CUARENTENA.md` antes de tocar nada: qué hemos añadido, qué es aproximado, qué falta y cómo se prueba.
 - **Nunca** subas material del juego: código decompilado, Lua, texturas, mapas, sonidos ni datos sacados de ellos. Lo
   local va en `local/`, que git ignora.

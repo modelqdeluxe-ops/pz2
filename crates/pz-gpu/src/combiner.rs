@@ -16,6 +16,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver};
 
 use bytemuck::{Pod, Zeroable};
 use pz_render::combiner::{
@@ -88,6 +89,8 @@ pub(crate) struct CombinerState {
     uniform_layout: wgpu::BindGroupLayout,
     layout: wgpu::PipelineLayout,
     pipelines: HashMap<CombinerKey, wgpu::RenderPipeline>,
+    /// Those that a thread is making ([`CombinerState::warm_up`]).
+    warm: Option<Receiver<(CombinerKey, wgpu::RenderPipeline)>>,
     pool: Vec<CombinerFbo>,
     /// Result textures by texture id.
     targets: HashMap<u32, wgpu::Texture>,
@@ -100,6 +103,8 @@ pub(crate) struct CombinerState {
 
 /// `TextureCombiner.fboPool` keeps at most this many free textures a size.
 const POOL_LIMIT: usize = 100;
+/// How all of them are laid one over another.
+const USUAL_BLEND: [u32; 4] = [770, 771, 1, 771];
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 impl CombinerState {
@@ -135,6 +140,7 @@ impl CombinerState {
             uniform_layout,
             layout,
             pipelines: HashMap::new(),
+            warm: None,
             pool: Vec::new(),
             targets: HashMap::new(),
             created: 0,
@@ -142,70 +148,97 @@ impl CombinerState {
         }
     }
 
+    /// Makes those that clothes use in a thread: the first zombie to dress
+    /// would stop the game while they were made.
+    pub(crate) fn warm_up(&mut self, device: &wgpu::Device) {
+        let (tell, made) = channel();
+        let (device, module, layout) = (device.clone(), self.module.clone(), self.layout.clone());
+        self.warm = Some(made);
+        std::thread::spawn(move || {
+            for shader in CombinerShader::ALL {
+                let key = CombinerKey { shader, blend: USUAL_BLEND };
+                if tell.send((key, pipeline(&device, &module, &layout, key))).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    /// Waits for those of the thread.
+    pub(crate) fn warmed_up(&mut self) {
+        self.pipelines.extend(self.warm.take().iter().flat_map(|made| made.iter()));
+    }
+
     fn ensure_pipeline(&mut self, device: &wgpu::Device, key: CombinerKey) {
         if self.pipelines.contains_key(&key) {
             return;
         }
-        let fs = match key.shader {
-            CombinerShader::Blit => "fs_blit",
-            CombinerShader::HueChange => "fs_hue_change",
-            CombinerShader::OverlayMask => "fs_overlay_mask",
-            CombinerShader::DirtMask => "fs_dirt_mask",
-            CombinerShader::BodyMask => "fs_body_mask",
-            CombinerShader::BodyMaskHue => "fs_body_mask_hue",
-            CombinerShader::BodyMaskTint => "fs_body_mask_tint",
-            CombinerShader::AddHole => "fs_add_hole",
-            CombinerShader::RemoveHole => "fs_remove_hole",
-        };
-        let [sc, dc, sa, da] = key.blend;
-        let blend = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: gl::blend_factor(sc),
-                dst_factor: gl::blend_factor(dc),
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: gl::blend_factor(sa),
-                dst_factor: gl::blend_factor(da),
-                operation: wgpu::BlendOperation::Add,
-            },
-        };
-        let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(key.shader.name()),
-            layout: Some(&self.layout),
-            vertex: wgpu::VertexState {
-                module: &self.module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<CombinerVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2],
-                })],
-            },
-            // glDisable(GL_CULL_FACE), no depth or stencil.
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.module,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
-                    blend: Some(blend),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        self.pipelines.insert(key, p);
+        self.pipelines.extend(self.warm.iter().flat_map(|made| made.try_iter()));
+        if !self.pipelines.contains_key(&key) {
+            self.pipelines.insert(key, pipeline(device, &self.module, &self.layout, key));
+        }
     }
+}
+
+fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, key: CombinerKey) -> wgpu::RenderPipeline {
+    let fs = match key.shader {
+        CombinerShader::Blit => "fs_blit",
+        CombinerShader::HueChange => "fs_hue_change",
+        CombinerShader::OverlayMask => "fs_overlay_mask",
+        CombinerShader::DirtMask => "fs_dirt_mask",
+        CombinerShader::BodyMask => "fs_body_mask",
+        CombinerShader::BodyMaskHue => "fs_body_mask_hue",
+        CombinerShader::BodyMaskTint => "fs_body_mask_tint",
+        CombinerShader::AddHole => "fs_add_hole",
+        CombinerShader::RemoveHole => "fs_remove_hole",
+    };
+    let [sc, dc, sa, da] = key.blend;
+    let blend = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: gl::blend_factor(sc),
+            dst_factor: gl::blend_factor(dc),
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: gl::blend_factor(sa),
+            dst_factor: gl::blend_factor(da),
+            operation: wgpu::BlendOperation::Add,
+        },
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(key.shader.name()),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<CombinerVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2],
+            })],
+        },
+        // glDisable(GL_CULL_FACE), no depth or stencil.
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: FORMAT,
+                blend: Some(blend),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 impl Gpu {

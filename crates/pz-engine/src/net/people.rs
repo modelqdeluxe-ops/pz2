@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use pz_characters::character::save::SaveEnv;
@@ -12,6 +13,7 @@ use pz_lua_api::bind_character_sim::LuaGameCharacterRef;
 use pz_lua_api::{bind_players, LuaManager};
 
 use super::messages::{doing, Here, Look, Loud};
+use super::wire::Bytes;
 use crate::iso_world::IsoWorld;
 use crate::sim::FrameSim;
 
@@ -104,11 +106,22 @@ fn files_in(root: &Path, not: &[&str], not_folders: &[&str]) -> std::io::Result<
 
 impl IsoWorld {
     /// Saves the game, and gives the files of it that somebody who joins
-    /// needs.
-    pub(super) fn files_for_a_visitor(&mut self, lua: &mut LuaManager, not: &[&str], not_folders: &[&str]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    /// needs. Another thread reads and packs them: they are megabytes, and
+    /// the others go on playing.
+    pub(super) fn files_for_a_visitor(&mut self, lua: &mut LuaManager, not: &'static [&'static str], not_folders: &'static [&'static str]) -> Result<Receiver<std::io::Result<Vec<(String, Bytes)>>>, String> {
         self.save_during_play(lua).map_err(|e| e.to_string())?;
-        self.settles_files()?;
-        files_in(&self.save_dir, not, not_folders).map_err(|e| e.to_string())
+        let (files, folder) = (self.files.clone(), self.save_dir.clone());
+        let (gives, takes) = std::sync::mpsc::channel();
+        let packs = move || {
+            // What the save left being written.
+            if let Some(files) = files {
+                files.flush();
+            }
+            let found = files_in(&folder, not, not_folders);
+            let _ = gives.send(found.map(|f| f.into_iter().map(|(name, data)| (name, Bytes::packed(&data))).collect()));
+        };
+        std::thread::Builder::new().name("para quien entra".into()).spawn(packs).map_err(|e| e.to_string())?;
+        Ok(takes)
     }
 
     /// What was being written while the world went on is in its files.

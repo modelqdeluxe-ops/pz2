@@ -7,7 +7,6 @@ use gpui::{
 use std::ops::Range;
 
 const LETRA_DEL_CAMPO: f32 = 14.5;
-const TAPADA: char = '•';
 
 pub enum Escrito {
     Cambia,
@@ -32,8 +31,8 @@ pub struct Campo {
     /// Lo que se ve cuando no hay nada escrito.
     ejemplo: SharedString,
     foco: FocusHandle,
-    tapado: bool,
-    alto: f32,
+    /// Se ha escrito algo y todavía no se ha dicho que está listo.
+    pendiente: bool,
     /// Cómo quedó dibujado: para poner el cursor donde se pulsa.
     dibujado: Option<(ShapedLine, Bounds<Pixels>, Pixels)>,
 }
@@ -100,35 +99,25 @@ impl Campo {
         cx.on_blur(&foco, window, |yo, _, cx| {
             yo.l.todo = false;
             yo.l.componiendo = None;
-            cx.emit(Escrito::Listo);
+            yo.listo(cx);
             cx.notify();
         })
         .detach();
-        Self { l: Linea { cursor: texto.len(), texto, largo, ..Linea::default() }, ejemplo: ejemplo.into(), foco, tapado: false, alto: 40., dibujado: None }
+        Self { l: Linea { cursor: texto.len(), texto, largo, ..Linea::default() }, ejemplo: ejemplo.into(), foco, pendiente: false, dibujado: None }
     }
 
-    /// No se lee lo escrito.
-    pub fn tapado(mut self) -> Self {
-        self.tapado = true;
-        self
+    fn listo(&mut self, cx: &mut Context<Self>) {
+        self.pendiente = false;
+        cx.emit(Escrito::Listo);
     }
 
-    pub fn bajo(mut self) -> Self {
-        self.alto = 34.;
-        self
-    }
-
-    pub fn destapar(&mut self, cx: &mut Context<Self>) {
-        self.tapado = !self.tapado;
-        cx.notify();
+    /// Lo escrito que nadie ha recogido, si hay algo.
+    pub fn recoger(&mut self) -> Option<String> {
+        std::mem::take(&mut self.pendiente).then(|| self.l.texto.clone())
     }
 
     pub fn tiene_el_foco(&self, window: &Window) -> bool {
         self.foco.is_focused(window)
-    }
-
-    pub fn se_lee(&self) -> bool {
-        !self.tapado
     }
 
     pub fn texto(&self) -> &str {
@@ -142,37 +131,14 @@ impl Campo {
             self.l.cursor = self.l.texto.len();
             self.l.todo = false;
             self.l.componiendo = None;
+            self.pendiente = false;
             cx.notify();
-        }
-    }
-
-    fn visible(&self) -> String {
-        if self.tapado {
-            self.l.texto.chars().map(|_| TAPADA).collect()
-        } else {
-            self.l.texto.clone()
-        }
-    }
-
-    /// De un sitio del texto al mismo de lo que se ve, y al revés.
-    fn a_visible(&self, i: usize) -> usize {
-        if self.tapado {
-            self.l.texto[..i].chars().count() * TAPADA.len_utf8()
-        } else {
-            i
-        }
-    }
-
-    fn de_visible(&self, i: usize) -> usize {
-        if self.tapado {
-            self.l.texto.char_indices().nth(i / TAPADA.len_utf8()).map_or(self.l.texto.len(), |(i, _)| i)
-        } else {
-            i
         }
     }
 
     fn cambiar(&mut self, donde: Range<usize>, nuevo: &str, cx: &mut Context<Self>) -> Range<usize> {
         let puesto = self.l.cambiar(donde, nuevo);
+        self.pendiente = true;
         cx.emit(Escrito::Cambia);
         cx.notify();
         puesto
@@ -185,7 +151,7 @@ impl Campo {
             yo.l.todo = false;
         };
         match tecla.key.as_str() {
-            "enter" => cx.emit(Escrito::Listo),
+            "enter" => self.listo(cx),
             "escape" => window.blur(cx),
             "backspace" | "delete" if self.l.todo => drop(self.cambiar(0..self.l.texto.len(), "", cx)),
             "backspace" if con.secondary(cx) => drop(self.cambiar(0..self.l.cursor, "", cx)),
@@ -199,12 +165,10 @@ impl Campo {
             "v" if con.secondary(cx) => self.pegar(cx),
             "insert" if con.shift => self.pegar(cx),
             "c" | "x" if con.secondary(cx) => {
-                if !self.tapado {
-                    // Sin nada elegido, todo: es una línea.
-                    cx.write_to_clipboard(ClipboardItem::new_string(self.l.texto.clone()));
-                    if tecla.key == "x" {
-                        self.cambiar(0..self.l.texto.len(), "", cx);
-                    }
+                // Sin nada elegido, todo: es una línea.
+                cx.write_to_clipboard(ClipboardItem::new_string(self.l.texto.clone()));
+                if tecla.key == "x" {
+                    self.cambiar(0..self.l.texto.len(), "", cx);
                 }
             }
             // Lo demás lo escribe el sistema por su lado, ya compuesto.
@@ -223,7 +187,7 @@ impl Campo {
 
     fn sitio(&self, donde: Point<Pixels>) -> usize {
         match &self.dibujado {
-            Some((linea, caja, corrido)) if !self.l.texto.is_empty() => self.de_visible(linea.closest_index_for_x(donde.x - caja.left() + *corrido)),
+            Some((linea, caja, corrido)) if !self.l.texto.is_empty() => linea.closest_index_for_x(donde.x - caja.left() + *corrido),
             _ => self.l.texto.len(),
         }
     }
@@ -264,7 +228,7 @@ impl EntityInputHandler for Campo {
     fn bounds_for_range(&mut self, r: Range<usize>, caja: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
         let (linea, _, corrido) = self.dibujado.as_ref()?;
         let r = self.l.rango(r);
-        let x = |i: usize| caja.left() + linea.x_for_index(self.a_visible(i)) - *corrido;
+        let x = |i: usize| caja.left() + linea.x_for_index(i) - *corrido;
         Some(Bounds::from_corners(point(x(r.start), caja.top()), point(x(r.end), caja.bottom())))
     }
 
@@ -277,8 +241,8 @@ impl Render for Campo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let aqui = self.foco.is_focused(window);
         let (yo, foco) = (cx.entity(), self.foco.clone());
-        let (para_dibujar, vacio) = if self.l.texto.is_empty() { (self.ejemplo.clone(), true) } else { (self.visible().into(), false) };
-        let (cursor, todo) = (self.a_visible(self.l.cursor), self.l.todo && !vacio);
+        let (para_dibujar, vacio) = if self.l.texto.is_empty() { (self.ejemplo.clone(), true) } else { (self.l.texto.clone().into(), false) };
+        let (cursor, todo) = (self.l.cursor, self.l.todo && !vacio);
         let linea = canvas(
             move |_, window, _| {
                 let mut letra = gpui::font(LETRA);
@@ -309,6 +273,12 @@ impl Render for Campo {
             .id("campo")
             .track_focus(&self.foco)
             .on_key_down(cx.listener(Self::tecla))
+            // Pulsar en otra parte es haber terminado.
+            .on_mouse_down_out(cx.listener(|yo, _, window, cx| {
+                if yo.tiene_el_foco(window) {
+                    window.blur(cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|yo, e: &MouseDownEvent, window, cx| {
@@ -323,7 +293,7 @@ impl Render for Campo {
             .flex_1()
             .min_w_0()
             .items_center()
-            .h(px(self.alto))
+            .h(px(40.))
             .px(px(13.))
             .rounded(px(10.))
             .bg(ca(0x000000, 0.42))

@@ -2,6 +2,7 @@
 //! what the rest do.
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Instant;
 
 use pz_lua_api::LuaManager;
@@ -85,6 +86,8 @@ pub struct Host {
     helicopter: bool,
     /// Those who have been put out, until they have had time to hear why.
     dismissed: Vec<(PeerId, Instant)>,
+    /// The files being made ready for those who have just come.
+    packing: Vec<(PeerId, Receiver<std::io::Result<Vec<(String, Bytes)>>>)>,
 }
 
 impl Host {
@@ -94,7 +97,7 @@ impl Host {
         let now = Instant::now();
         // Who watches over a server asks for it, once for all its turns.
         let router = house.is_none().then(|| Opening::ask(table.port()));
-        Ok(Self { table, room, house, router, door: Door::Asking, helicopter: false, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new(), dismissed: Vec::new() })
+        Ok(Self { table, room, house, router, door: Door::Asking, helicopter: false, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new(), dismissed: Vec::new(), packing: Vec::new() })
     }
 
     pub fn port(&self) -> u16 {
@@ -445,17 +448,47 @@ impl Host {
             crate::served::say("entra", &[&name, &v.from.to_string()]);
         }
         (v.name, v.place) = (name.clone(), Some(place));
-        let peer = v.peer;
-        let files: Vec<(String, Bytes)> = files.into_iter().map(|(n, b)| (n, Bytes::packed(&b))).collect();
-        let bytes = files.iter().map(|f| f.1 .0.len() as u32).sum();
-        let (mode, game, mark) = world.which_game();
-        let width = world.streamer.as_ref().map_or(0, |s| s.width);
-        self.say(peer, Way::Sure, &ToGuest::Welcome { place: place as u8, who: name, mode, world: game, mark, bytes, width });
-        for (name, data) in files {
-            self.say(peer, Way::Long, &ToGuest::File { name, data });
-        }
-        self.say(peer, Way::Long, &ToGuest::AllThere {});
+        self.packing.push((v.peer, files));
         Ok(())
+    }
+
+    /// The files that are ready, for whom they were made if they are still
+    /// here.
+    fn send_files(&mut self, world: &IsoWorld) {
+        let mut ready = Vec::new();
+        self.packing.retain(|(peer, files)| match files.try_recv() {
+            Err(TryRecvError::Empty) => true,
+            Ok(files) => {
+                ready.push((*peer, files.map_err(|e| e.to_string())));
+                false
+            }
+            Err(TryRecvError::Disconnected) => {
+                ready.push((*peer, Err("the thread that made them fell".into())));
+                false
+            }
+        });
+        for (peer, files) in ready {
+            let Some(i) = self.visitors.iter().position(|v| v.peer == peer) else { continue };
+            let Some(place) = self.visitors[i].place else { continue };
+            let who = self.visitors[i].name.clone();
+            let files = match files {
+                Ok(files) => files,
+                Err(e) => {
+                    eprintln!("No se pudo preparar la partida para {who}: {e}");
+                    self.say(peer, Way::Sure, &ToGuest::No { why: why::NOT_NOW });
+                    self.visitors[i].place = None;
+                    continue;
+                }
+            };
+            let bytes = files.iter().map(|f| f.1 .0.len() as u32).sum();
+            let (mode, game, mark) = world.which_game();
+            let width = world.streamer.as_ref().map_or(0, |s| s.width);
+            self.say(peer, Way::Sure, &ToGuest::Welcome { place: place as u8, who, mode, world: game, mark, bytes, width });
+            for (name, data) in files {
+                self.say(peer, Way::Long, &ToGuest::File { name, data });
+            }
+            self.say(peer, Way::Long, &ToGuest::AllThere {});
+        }
     }
 
     /// Visitor `i`'s character, new or as it is now.
@@ -472,6 +505,9 @@ impl Host {
         let (peer, name) = (v.peer, v.name.clone());
         self.say_all(Some(peer), Way::Long, &ToGuest::Person { who: place as u8, name, data });
         if new {
+            if let Some(text) = self.house.as_ref().and_then(House::greeting) {
+                self.say(peer, Way::Sure, &ToGuest::Tells { text: text.into() });
+            }
             // And those who were here.
             if let Some((_, own)) = &self.own {
                 self.say(peer, Way::Long, &ToGuest::Person { who: 0, name: self.name.clone(), data: own.clone() });
@@ -497,6 +533,7 @@ impl Host {
         if !self.has_company() {
             return;
         }
+        self.send_files(world);
         // The squares first: a chunk sent now has them as they are.
         for now in world.changed_squares(&super::people::where_all_are()) {
             self.say_square(None, now);

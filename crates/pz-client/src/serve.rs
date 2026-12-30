@@ -6,9 +6,21 @@ use std::path::{Path, PathBuf};
 use pz_engine::game_window::{DevGame, Launch, Start};
 use pz_engine::served::plan::{self, Plan};
 
-/// Keeps the server in `folder` on, with this same program for its world:
-/// `--serve FOLDER` ([`pz_keeper`]).
-pub fn keep(folder: &Path, at_rest: bool) -> i32 {
+/// How long a server is on.
+pub enum On {
+    /// Until it is told to stop: `--serve FOLDER`.
+    Always,
+    /// The same, and its world is not opened until somebody comes:
+    /// `--serve-at-rest FOLDER`.
+    AtRest,
+    /// Until what started it closes, and with it this program's standard
+    /// input: `--serve-with-launcher FOLDER`.
+    WithTheLauncher,
+}
+
+/// Keeps the server in `folder` on, with this same program for its world
+/// ([`pz_keeper`]).
+pub fn keep(folder: &Path, on: On) -> i32 {
     let program = match std::env::current_exe() {
         Ok(program) => program,
         Err(e) => {
@@ -16,7 +28,11 @@ pub fn keep(folder: &Path, at_rest: bool) -> i32 {
             return 1;
         }
     };
-    pz_keeper::keep::keep(folder, at_rest, pz_keeper::keep::Opens { program, args: vec!["--serve-world".into()] })
+    let leash: Option<Box<dyn std::io::Read + Send>> = match on {
+        On::WithTheLauncher => Some(Box::new(std::io::stdin())),
+        On::Always | On::AtRest => None,
+    };
+    pz_keeper::keep::keep(folder, matches!(on, On::AtRest), leash, pz_keeper::keep::Opens { program, args: vec!["--serve-world".into()] })
 }
 
 /// What is needed to open the engine for the server in `folder`: its plan and

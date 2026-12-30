@@ -53,6 +53,8 @@ pub(crate) const STREAMER_TIME_PER_FRAME: Option<std::time::Duration> =
 /// several times a second. Leaving the game saves them all anyway.
 const HOT_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 const HOT_SAVE_MAP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+/// What each frame gives to writing the rooms of the whole map.
+const HOT_SAVE_SHARE: std::time::Duration = std::time::Duration::from_micros(300);
 
 /// `IsoPlayer.MAX`.
 const MAX_PLAYERS: usize = 4;
@@ -3457,14 +3459,14 @@ impl IsoWorld {
 
     /// The characters' files, read behind the loading screen
     /// ([`WorldModels::read_ahead`]).
-    pub fn read_characters_ahead(&mut self, lua: &LuaManager, female: bool) {
+    pub fn read_characters_ahead(&mut self, lua: &LuaManager, players: &[bool]) {
         for group in ["player", "player-vehicle", "zombie", "zombie-crawler"] {
             self.action_groups.get(group);
         }
         let (game_dir, fs) = (&self.game_dir, &lua.fs);
         self.models
             .get_or_insert_with(|| WorldModels::new(game_dir, fs.clone(), pz_lua_api::bind_render::textures()))
-            .read_ahead(female);
+            .read_ahead(players);
         self.models.iter_mut().for_each(|m| m.ensure_animal_definitions(lua.thread.globals()));
     }
 
@@ -4244,19 +4246,36 @@ impl IsoWorld {
         self.zombie_places.forget();
         pz_lua_api::bind_process_items::remove_items_of(&gone);
         let due = |last: Option<std::time::Instant>, every| last.is_none_or(|at| at.elapsed() >= every);
-        if self.hot_saved.wanted && due(self.hot_saved.at, HOT_SAVE_EVERY) {
-            let now = Some(std::time::Instant::now());
-            let map_too = due(self.hot_saved.map_at, HOT_SAVE_MAP_EVERY);
-            let map_at = if map_too { now } else { self.hot_saved.map_at };
-            self.hot_saved = crate::iso_world::HotSaved { at: now, map_at, wanted: false };
-            self.hot_save_ancillary(map_too);
+        let now = std::time::Instant::now();
+        if self.hot_saved.map.is_some() {
+            if self.writes_rooms(now + HOT_SAVE_SHARE) {
+                let map = self.hot_saved.map.take();
+                self.hot_saved.at = Some(now);
+                self.hot_saved.map_at = Some(now);
+                self.hot_save_ancillary(map);
+            }
+        } else if self.hot_saved.wanted && due(self.hot_saved.at, HOT_SAVE_EVERY) {
+            self.hot_saved.wanted = false;
+            if due(self.hot_saved.map_at, HOT_SAVE_MAP_EVERY) {
+                self.hot_saved.map = Some(Default::default());
+            } else {
+                self.hot_saved.at = Some(now);
+                self.hot_save_ancillary(None);
+            }
         }
+    }
+
+    /// Goes on writing the rooms of the map. Whether they are all there.
+    fn writes_rooms(&mut self, until: std::time::Instant) -> bool {
+        let Some(writing) = &mut self.hot_saved.map else { return true };
+        let more = || std::time::Instant::now() < until;
+        with_world(|w| w.meta_grid.as_ref().is_none_or(|meta| meta.write_cells(writing, more)))
     }
 
     /// `ChunkSaveWorker.HotsaveAncilliarySystems` for `StreamEvent::HotSave`:
     /// write `map_meta.bin`, `map_zone.bin`, `map_animals.bin`, queued meta
     /// cells, `map_t.bin`, then `PlayerDB.savePlayers()` when allowed.
-    fn hot_save_ancillary(&mut self, map_too: bool) {
+    fn hot_save_ancillary(&mut self, map: Option<pz_world::meta_save::CellsWriting>) {
         let core = pz_lua_api::bind_core::shared_core();
         let no_save = core.borrow().is_no_save();
         let gt = pz_lua_api::bind_climate::shared_game_time();
@@ -4275,7 +4294,7 @@ impl IsoWorld {
             let gt = gt.borrow();
             let core = core.borrow();
             let mut hs = pz_lua_api::world_save::HotSave {
-                map_too,
+                map,
                 save_dir,
                 no_save,
                 meta,
@@ -5356,6 +5375,8 @@ impl IsoWorld {
         if let Some(stash) = pz_lua_api::bind_stash::snapshot_state() {
             self.meta_world.stash = Some(stash);
         }
+        // It would write over what is saved now what there was before.
+        self.hot_saved.map = None;
         if let Some(rds) = pz_lua_api::bind_randomized_world::snapshot_unique_rds_spawned() {
             self.meta_world.unique_rds_spawned = rds;
         }

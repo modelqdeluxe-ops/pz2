@@ -101,8 +101,9 @@ fn main() {
         match what.as_str() {
             "--serve-world" => std::process::exit(serve::world(Path::new(folder))),
             "--describe-server" => std::process::exit(serve::describe(Path::new(folder))),
-            "--serve" => std::process::exit(serve::keep(Path::new(folder), false)),
-            "--serve-at-rest" => std::process::exit(serve::keep(Path::new(folder), true)),
+            "--serve" => std::process::exit(serve::keep(Path::new(folder), serve::On::Always)),
+            "--serve-at-rest" => std::process::exit(serve::keep(Path::new(folder), serve::On::AtRest)),
+            "--serve-with-launcher" => std::process::exit(serve::keep(Path::new(folder), serve::On::WithTheLauncher)),
             _ => {}
         }
     }

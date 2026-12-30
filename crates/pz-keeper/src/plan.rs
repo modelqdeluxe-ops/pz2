@@ -60,8 +60,6 @@ pub struct Plan {
     pub copies_kept: u32,
     /// Ask the router to let the players in.
     pub router: bool,
-    /// Runs again when the computer is turned on.
-    pub with_computer: bool,
     /// The language its texts are in, as the game calls it.
     pub language: String,
     pub game_dir: PathBuf,
@@ -88,7 +86,6 @@ impl Default for Plan {
             copies_every: 24,
             copies_kept: 7,
             router: true,
-            with_computer: false,
             language: "ES".into(),
             game_dir: PathBuf::new(),
             workshop: Vec::new(),
@@ -140,7 +137,6 @@ impl Plan {
                 "copia_cada" => p.copies_every = number(p.copies_every),
                 "copias" => p.copies_kept = number(p.copies_kept).clamp(1, 100),
                 "router" => p.router = yes,
-                "con_el_ordenador" => p.with_computer = yes,
                 "idioma" => p.language = value,
                 "juego" => p.game_dir = value.into(),
                 "taller" => p.workshop.push(value.into()),
@@ -171,7 +167,6 @@ impl Plan {
             ("copia_cada", self.copies_every.to_string()),
             ("copias", self.copies_kept.to_string()),
             ("router", yes(self.router)),
-            ("con_el_ordenador", yes(self.with_computer)),
             ("idioma", self.language.clone()),
             ("juego", path(&self.game_dir)),
         ] {

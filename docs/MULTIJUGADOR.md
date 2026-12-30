@@ -54,8 +54,8 @@ si no se toca), una contraseña y su nombre, y pulsa «Hospedar». La siguiente
 partida que abra, nueva o guardada, queda abierta. Al empezar, una ventana
 dice qué dirección tiene que dar a los demás.
 
-**Quien se une**: en el menú, «Multijugador». Escribe la dirección, la
-contraseña y su nombre, y pulsa «Unirse». Si es la primera vez en esa partida,
+**Quien se une**: en el menú, «Multijugador». Escribe la IP y el
+puerto (`85.12.34.56:16261`), la contraseña y su nombre, y pulsa «Unirse». Si es la primera vez en esa partida,
 crea su personaje; las siguientes sigue con el que tenía.
 
 El puerto es UDP. El juego se lo pide al router (UPnP), que muchos conceden;

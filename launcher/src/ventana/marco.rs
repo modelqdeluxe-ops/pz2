@@ -111,7 +111,7 @@ impl Launcher {
             (_, None) => ("esperando al juego".into(), TENUE),
             (Precarga::Hecha, _) => ("lista".into(), VERDE),
             (Precarga::EnMarcha { parte, .. }, _) => (format!("preparándola · {} %", (parte * 100.) as u32).into(), VERDE),
-            (Precarga::Falta, _) => ("pulsa para prepararla".into(), TENUE),
+            (Precarga::Falta, _) => ("pulsa y prepárala".into(), TENUE),
         };
         let se_puede = matches!(self.precarga, Precarga::Falta) && self.juego.is_some() && matches!(self.estado, Juego::Parado);
         div()
@@ -154,6 +154,7 @@ impl Launcher {
         let arrastre = arrastre.window_control_area(WindowControlArea::Drag);
         #[cfg(not(target_os = "windows"))]
         let arrastre = arrastre.on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.start_window_move());
+        let novedad = self.novedad(cx);
         let control = |nombre: &'static str, area: WindowControlArea| {
             let cerrar = nombre == "cerrar";
             let d = div()
@@ -173,11 +174,12 @@ impl Launcher {
             }
             #[cfg(not(target_os = "windows"))]
             {
-                d.on_click(move |_, window, _| match area {
+                d.on_click(cx.listener(move |yo, _, window, cx| match area {
                     WindowControlArea::Min => window.minimize_window(),
                     WindowControlArea::Max => window.zoom_window(),
-                    _ => window.remove_window(),
-                })
+                    _ if yo.puede_cerrarse(cx) => window.remove_window(),
+                    _ => {}
+                }))
             }
         };
         div()
@@ -187,7 +189,7 @@ impl Launcher {
             .w_full()
             .h(px(ALTO_BARRA))
             .child(arrastre)
-            .children(self.novedad(cx))
+            .children(novedad)
             .child(control("minimizar", WindowControlArea::Min))
             .child(control("maximizar", WindowControlArea::Max))
             .child(control("cerrar", WindowControlArea::Close))

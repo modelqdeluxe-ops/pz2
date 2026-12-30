@@ -77,12 +77,17 @@ impl LookAhead {
     pub fn follow(&mut self, players: &[Option<PlayerPos>], half: i32, meta: &IsoMetaGrid, save_dir: &Path) {
         self.going.resize(players.len(), None);
         let mut moved = false;
+        // Those who have just come, or are far from where they were: nothing
+        // around them has been read.
+        let mut new_here = Vec::new();
         for (was, p) in self.going.iter_mut().zip(players) {
             let now = p.as_ref().map(|p| Going {
                 chunk: (fastfloor(p.x / 8.0), fastfloor(p.y / 8.0)),
                 to: direction(p).or(was.map(|w| w.to)).unwrap_or((0, 0)),
             });
             moved |= now != *was;
+            let far = |g: &Going| was.is_none_or(|w| (w.chunk.0 - g.chunk.0).abs().max((w.chunk.1 - g.chunk.1).abs()) > ROWS);
+            new_here.push(now.as_ref().is_some_and(far));
             *was = now;
         }
         if !moved {
@@ -104,10 +109,14 @@ impl LookAhead {
                 (low.0..=high.0).contains(&x) && (low.1..=high.1).contains(&y)
             })
         });
-        for g in going.iter().flatten() {
+        for (g, &new_here) in going.iter().zip(&new_here) {
+            let Some(g) = g else { continue };
             let (x, y) = g.chunk;
             let (low, high) = (cell_of((x - reach, y - reach)), cell_of((x + reach, y + reach)));
-            for cell in (low.0..=high.0).flat_map(|x| (low.1..=high.1).map(move |y| (x, y))) {
+            let mut around: Vec<_> = (low.0..=high.0).flat_map(|x| (low.1..=high.1).map(move |y| (x, y))).collect();
+            // The one they are in first.
+            around.sort_by_key(|c| ((c.0 * 32 + 16 - x).abs()).max((c.1 * 32 + 16 - y).abs()));
+            for cell in around {
                 if cells.insert(cell) {
                     if let Some(path) = lotpack(meta, cell) {
                         self.files.read(path.clone());
@@ -117,16 +126,18 @@ impl LookAhead {
             let far = half + ROWS;
             for (dx, dy) in (-far..=far).flat_map(|dx| (-far..=far).map(move |dy| (dx, dy))) {
                 let chunk = (x + dx, y + dy);
-                if dx.abs().max(dy.abs()) > half && meta.is_valid_chunk(chunk.0, chunk.1) && chunks.insert(chunk) {
+                if (new_here || dx.abs().max(dy.abs()) > half) && meta.is_valid_chunk(chunk.0, chunk.1) && chunks.insert(chunk) {
                     self.files.read(chunk_path(save_dir, chunk.0, chunk.1));
                 }
             }
         }
     }
 
-    /// Whether the file at `path` is on its way.
-    pub fn is_reading(&self, path: &Path) -> bool {
-        self.files.is_reading(path)
+    /// Whether the file that a chunk is made from is on its way: its own if
+    /// it was saved, or its cell's.
+    pub fn is_on_its_way(&self, chunk: (i32, i32), meta: &IsoMetaGrid, save_dir: &Path) -> bool {
+        let own = chunk_path(save_dir, chunk.0, chunk.1);
+        self.files.is_reading(&own) || self.is_reading_cell(chunk, meta) && !own.exists()
     }
 
     /// Whether the cell of a chunk is on its way.

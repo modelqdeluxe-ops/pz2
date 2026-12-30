@@ -35,7 +35,7 @@ function R:hazlo(que)
     self.textos = {}
     if que == "UNIRSE" then
         self.titulo = t("Unirse a la partida de un amigo", "Join a friend's game")
-        self:campo("donde", t("Dirección (la que te dé quien hospeda)", "Address (the one the host gives you)"), d.address)
+        self:campo("donde", t("IP y puerto de quien hospeda (o su código)", "The host's IP and port (or their code)"), d.address)
     else
         self.titulo = t("Hospedar: abre tu partida a tus amigos", "Host: open your game to your friends")
         self:campo("puerto", t("Puerto", "Port"), d.port)
@@ -101,6 +101,9 @@ function R:lineas()
             if d.joining > 0 then
                 return {string.format(t("Trayendo la partida: %d %%", "Fetching the game: %d %%"), math.floor(d.joining * 100))}
             end
+            if d.gettingUp then
+                return {t("El servidor estaba descansando y se está poniendo en marcha. Entras en unos segundos.", "The server was resting and is starting up. You will be in within seconds.")}
+            end
             return {t("Llamando a quien hospeda...", "Calling the host...")}
         end
         if d.ended then return {d.ended}, true end
@@ -113,7 +116,7 @@ function R:lineas()
         }
     end
     return {
-        t("La siguiente partida que abras, nueva o guardada, quedará abierta (hasta 4 jugadores).", "The next game you open, new or saved, will be open (up to 4 players)."),
+        t("La siguiente partida que abras, nueva o guardada, quedará abierta a tus amigos.", "The next game you open, new or saved, will be open to your friends."),
         t("Si el cortafuegos de Windows pregunta, permite el acceso para que puedan entrar.", "If the Windows firewall asks, allow access so that they can come in."),
     }
 end

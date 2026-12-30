@@ -19,7 +19,7 @@ const PERMITIDOS: Papel = Papel {
     dice: "Solo cuenta con «Solo entran los de mi lista» encendido.",
     campo: "*permitir",
 };
-const VETADOS: Papel = Papel { archivo: plan::BANNED, titulo: "Los que no pueden entrar", dice: "Ni con el código ni con la contraseña. Quítalos de aquí para perdonarlos.", campo: "*vetar" };
+const VETADOS: Papel = Papel { archivo: plan::BANNED, titulo: "Los que no pueden entrar", dice: "Ni aunque sepan la contraseña. Quítalos de aquí para perdonarlos.", campo: "*vetar" };
 const AYUDANTES: Papel = Papel {
     archivo: plan::ADMINS,
     titulo: "Los que te ayudan a llevarlo",
@@ -79,7 +79,7 @@ impl Launcher {
                 panel().px(px(22.)).pb(px(4.)).child(
                     fila(
                         "Solo entran los de mi lista",
-                        "Aunque alguien tenga el código y la contraseña, si su nombre no está en la lista no entra. A cambio, tienes que apuntar a cada amigo.",
+                        "Aunque alguien tenga tu IP y la contraseña, si su nombre no está en la lista no entra. A cambio, tienes que apuntar a cada amigo.",
                         interruptor("solo-mi-lista", solo).on_click(cx.listener(move |yo, _, _, cx| {
                             yo.cambiar_plan(|p| p.only_allowed = !solo);
                             cx.notify();
@@ -365,12 +365,15 @@ impl Launcher {
         let campo = abierto.then(|| self.campo("*decir", "", "Escribe algo y lo leen todos los que están jugando", 200, window, cx));
         let s = &self.servidores;
         let carpeta = s.este().map(|e| e.carpeta.join(plan::LOGS)).unwrap_or_default();
-        let lineas = s.registro.iter().rev().take(300).rev().map(|l| {
+        let entero = s.registro_entero;
+        let vistas: Vec<&Linea> = s.registro.iter().rev().filter(|l| entero || l.importante).take(300).collect();
+        let nada = vistas.is_empty();
+        let lineas = vistas.into_iter().rev().map(|l| {
             div()
-                .font_family(if cfg!(windows) { "Consolas" } else { "monospace" })
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .text_color(c(if l.importante { TINTA } else { SUAVE }))
+                .when(entero, |d| d.font_family(if cfg!(windows) { "Consolas" } else { "monospace" }))
+                .text_size(px(if entero { 13. } else { 14. }))
+                .line_height(px(if entero { 19. } else { 25. }))
+                .text_color(c(if l.importante && entero { TINTA } else { SUAVE }))
                 .child(if l.texto.is_empty() { " ".to_string() } else { l.texto.clone() })
         });
         let todo = s.registro.iter().map(|l| l.texto.as_str()).collect::<Vec<_>>().join("\n");
@@ -396,12 +399,21 @@ impl Launcher {
                     .track_scroll(&s.registro_scroll)
                     .p(px(18.))
                     .children(lineas)
-                    .when(s.registro.is_empty(), |d| d.child(texto(15., FontWeight::NORMAL, TENUE).child("Aquí se apunta lo que pasa mientras está encendido."))),
+                    .when(nada, |d| d.child(texto(15., FontWeight::NORMAL, TENUE).child("Aquí se apunta lo que pasa mientras está encendido."))),
             )
             .child(
                 div()
                     .flex()
                     .gap(px(10.))
+                    .child(
+                        boton("registro-entero", Tono::Normal, 38.).child(if entero { "Ver solo lo importante" } else { "Ver también lo que dice el motor" }).on_click(cx.listener(
+                            |yo, _, _, cx| {
+                                yo.servidores.registro_entero ^= true;
+                                yo.servidores.registro_scroll.scroll_to_bottom();
+                                cx.notify();
+                            },
+                        )),
+                    )
                     .child(
                         con_icono(boton("copiar-registro", Tono::Normal, 38.), "copiar", Tono::Normal, "Copiar todo")
                             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(todo.clone()))),
@@ -419,7 +431,7 @@ impl Launcher {
 
     pub(super) fn fila_contrasena(&mut self, p: &Plan, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let campo = self.campo("contrasena", &p.password, "Sin contraseña", 32, window, cx);
-        fila("Contraseña", "Quien entra tiene que saberla. Sin ella entra cualquiera que tenga el código.", div().flex().flex_none().w(px(300.)).child(campo))
+        fila("Contraseña", "Quien entra tiene que saberla. Sin ella entra cualquiera que tenga tu IP y tu puerto.", div().flex().flex_none().w(px(300.)).child(campo))
     }
 
     pub(super) fn fila_plazas(&self, p: &Plan, cx: &mut Context<Self>) -> Div {
@@ -427,24 +439,6 @@ impl Launcher {
             "Jugadores a la vez",
             "Cuántos caben. Cuantos más haya dentro, más trabaja este ordenador y más internet de subida hace falta.",
             self.elige_plan("plazas", &[(2, "2"), (4, "4"), (8, "8"), (12, "12"), (16, "16"), (24, "24"), (32, "32")], p.players, |p, n| p.players = n, cx),
-        )
-    }
-
-    pub(super) fn fila_con_el_ordenador(&self, p: &Plan, cx: &mut Context<Self>) -> Div {
-        let si = p.with_computer;
-        fila(
-            "Encenderlo con el ordenador",
-            "Al prender este equipo, el servidor queda listo solo y sin abrir nada en pantalla.",
-            interruptor("con-el-ordenador", si).on_click(cx.listener(move |yo, _, _, cx| {
-                yo.cambiar_plan(|p| p.with_computer = !si);
-                // El que se está creando se apunta al crearlo, que es cuando tiene su carpeta.
-                if !yo.servidores.creando() {
-                    if let Some(Err(e)) = yo.servidores.este().map(servidor::con_el_ordenador) {
-                        yo.error = Some(e);
-                    }
-                }
-                cx.notify();
-            })),
         )
     }
 
@@ -492,8 +486,7 @@ impl Launcher {
             )
             .child(
                 caja()
-                    .child(self.fila_con_el_ordenador(p, cx).border_t_0())
-                    .child(self.fila_vacio(p, cx))
+                    .child(self.fila_vacio(p, cx).border_t_0())
                     .when(!p.goes_on_empty, |d| {
                         d.child(fila_de_opciones(
                             "Descansar sin nadie",
@@ -509,7 +502,7 @@ impl Launcher {
             )
             .child(caja().child(self.fila_router(p, cx).border_t_0()).child(fila(
                 "Puerto",
-                "Por dónde entran. Cámbialo solo si otro programa lo usa: vale desde la próxima vez que se encienda, y el código cambia.",
+                "Por dónde entran. Cámbialo solo si otro programa lo usa: vale desde la próxima vez que se encienda, y tus amigos tienen que poner el nuevo.",
                 div().flex().flex_none().w(px(110.)).child(puerto),
             )))
             .child(

@@ -17,6 +17,8 @@ pub struct House {
     allowed: Vec<String>,
     banned: Vec<String>,
     admins: Vec<String>,
+    /// What everybody reads when they come in.
+    greeting: String,
     known: Vec<(String, String)>,
 }
 
@@ -31,7 +33,7 @@ fn mark(key: &str) -> String {
 impl House {
     pub fn new(folder: &Path, plan: &Plan) -> Self {
         let known = names(&folder.join(KNOWN)).iter().filter_map(|l| l.split_once('\t')).map(|(n, m)| (n.to_string(), m.to_string())).collect();
-        let mut house = Self { folder: folder.to_path_buf(), room: 0, only_allowed: false, allowed: Vec::new(), banned: Vec::new(), admins: Vec::new(), known };
+        let mut house = Self { folder: folder.to_path_buf(), room: 0, only_allowed: false, allowed: Vec::new(), banned: Vec::new(), admins: Vec::new(), greeting: String::new(), known };
         house.read_again(plan);
         house
     }
@@ -42,6 +44,11 @@ impl House {
         self.allowed = names(&self.folder.join(plan::ALLOWED));
         self.banned = names(&self.folder.join(plan::BANNED));
         self.admins = names(&self.folder.join(plan::ADMINS));
+        self.greeting = plan.welcome.trim().to_string();
+    }
+
+    pub fn greeting(&self) -> Option<&str> {
+        Some(self.greeting.as_str()).filter(|g| !g.is_empty())
     }
 
     pub fn room(&self) -> usize {

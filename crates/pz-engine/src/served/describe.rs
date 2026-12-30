@@ -32,6 +32,8 @@ const MODES: [(&str, &str); 5] = [
     ("SixMonthsLater", "UI_NewGame_SixMonths"),
 ];
 
+/// The map of the game.
+const USUAL: &str = "Muldraugh, KY";
 const MAPS: &str = "local out, all = {}, getLotDirectories()
 for i = 1, all and all:size() or 0 do
     local info = getMapInfo(all:get(i - 1))
@@ -72,7 +74,7 @@ fn call(lua: &mut LuaManager, source: &str, args: &[Value]) -> Result<Vec<Value>
     lua.thread.pcall_ex(&f, args).map_err(|(_, _, e)| e.to_string())
 }
 
-pub(crate) fn write(lua: &mut LuaManager, folder: &Path) -> Result<(), String> {
+pub(crate) fn write(lua: &mut LuaManager, folder: &Path, game_dir: &Path) -> Result<(), String> {
     let mut out = Lines(String::new());
     // The game's own screen knows what goes with what, and adds the pages of
     // the mods.
@@ -129,7 +131,11 @@ pub(crate) fn write(lua: &mut LuaManager, folder: &Path) -> Result<(), String> {
     for map in call(lua, MAPS, &[])?.first().map(items).unwrap_or_default() {
         let map = items(&map);
         if let [folder, name] = map.as_slice() {
-            out.line(&["mapa", &text(folder), &text(name)]);
+            let (folder, name) = (text(folder), text(name));
+            // The towns of the game are parts of its map, not maps to add.
+            if folder == USUAL || !game_dir.join("media/maps").join(&folder).is_dir() {
+                out.line(&["mapa", &folder, &name]);
+            }
         }
     }
     plan::whole(&folder.join(plan::OFFERS), out.0.as_bytes()).map_err(|e| e.to_string())

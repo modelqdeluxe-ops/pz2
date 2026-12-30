@@ -1,5 +1,6 @@
 //! Los servidores de este equipo: cada uno en su carpeta, con su mundo, sus reglas y sus copias. Los tiene encendidos el
-//! propio motor, que sigue aunque se cierren el juego y el launcher; aquí se crean, se encienden y se les habla.
+//! propio motor, que sigue aunque se cierre el juego y se apaga, guardando, cuando se cierra el launcher; aquí se crean, se
+//! encienden y se les habla.
 #[allow(dead_code)]
 #[path = "../../crates/pz-keeper/src/control.rs"]
 pub mod control;
@@ -13,12 +14,13 @@ use crate::{motor, rutas};
 use plan::Plan;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 
 /// Mientras se prepara, un servidor vive aquí: si no se termina de crear, no queda nada suyo en la lista.
 const A_MEDIAS: &str = ".nuevo";
-/// Con qué motor se encendió la última vez.
-const MOTOR: &str = "motor.txt";
+/// Los que estaban encendidos cuando el launcher se fue para actualizarse.
+const SEGUIR: &str = ".seguir";
 
 pub fn carpetas() -> PathBuf {
     rutas::launcher().join("servidores")
@@ -115,49 +117,32 @@ pub fn encendido(carpeta: &Path) -> bool {
     control::ask(carpeta, "estado").is_ok()
 }
 
-/// El motor con el que corre ya no es el de este launcher.
-pub fn motor_de_antes(carpeta: &Path) -> bool {
-    let suyo = std::fs::read_to_string(carpeta.join(MOTOR)).unwrap_or_default();
-    !suyo.is_empty() && !motor::huella_esperada().is_empty() && suyo != motor::huella_esperada()
+/// Los que ha encendido este launcher. Cada uno tiene agarrada una punta de su entrada: cuando el launcher se cierra, o se cae,
+/// esa punta se suelta sola, y el servidor guarda y se apaga.
+static ENCENDIDOS: Mutex<Vec<(PathBuf, Child)>> = Mutex::new(Vec::new());
+
+/// Los suyos que siguen en marcha.
+pub fn en_marcha() -> Vec<PathBuf> {
+    let mut todos = ENCENDIDOS.lock().unwrap_or_else(|e| e.into_inner());
+    todos.retain_mut(|(_, hijo)| matches!(hijo.try_wait(), Ok(None)));
+    todos.iter().map(|(carpeta, _)| carpeta.clone()).collect()
 }
 
-/// Tras actualizar el motor, los que siguen encendidos con el de antes y sin nadie dentro se encienden con el nuevo. A los
-/// que tienen gente no se los toca.
-pub fn poner_al_dia() {
-    for s in listar().into_iter().filter(|s| motor_de_antes(&s.carpeta)) {
-        let Ok(estado) = control::ask(&s.carpeta, "estado") else { continue };
-        if mirada::Estado::leer(&estado).jugadores.is_empty() {
-            let _ = cambiar_de_motor(&s);
-        }
-    }
-}
-
-/// Lo apaga, espera a que acabe de guardar y lo enciende con el motor de ahora.
-pub fn cambiar_de_motor(s: &Suyo) -> Result<(), String> {
-    let _ = control::ask(&s.carpeta, "apaga");
-    // Un mundo grande tarda en guardarse.
-    for _ in 0..600 {
-        if !encendido(&s.carpeta) {
-            return encender(s);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-    Err("El servidor no acaba de apagarse. Prueba otra vez en un momento.".into())
-}
-
-/// Lo enciende y no espera a que abra: el motor se queda solo, sin colgar de este programa.
+/// Lo enciende y no espera a que abra.
 pub fn encender(s: &Suyo) -> Result<(), String> {
     let motor = motor::preparar()?;
-    if !encendido(&s.carpeta) {
-        soltar(&motor, "--serve", &s.carpeta).map_err(|e| format!("No se pudo encender el servidor: {e}"))?;
-        let _ = std::fs::write(s.carpeta.join(MOTOR), motor::huella_esperada());
+    if encendido(&s.carpeta) {
+        return Ok(());
     }
+    let hijo = soltar(&motor, &s.carpeta).map_err(|e| format!("No se pudo encender el servidor: {e}"))?;
+    en_marcha();
+    ENCENDIDOS.lock().unwrap_or_else(|e| e.into_inner()).push((s.carpeta.clone(), hijo));
     Ok(())
 }
 
-fn soltar(motor: &Path, orden: &str, carpeta: &Path) -> std::io::Result<()> {
+fn soltar(motor: &Path, carpeta: &Path) -> std::io::Result<Child> {
     let mut hijo = Command::new(motor);
-    hijo.arg(orden).arg(carpeta).current_dir(carpeta).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    hijo.arg("--serve-with-launcher").arg(carpeta).current_dir(carpeta).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -167,42 +152,38 @@ fn soltar(motor: &Path, orden: &str, carpeta: &Path) -> std::io::Result<()> {
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut hijo, 0);
-    let mut hijo = hijo.spawn()?;
-    // Quien lo enciende recoge lo que devuelva, si acaba antes que el launcher.
-    std::thread::spawn(move || hijo.wait());
-    Ok(())
+    hijo.spawn()
 }
 
-/// Que se encienda con el ordenador, o que deje de hacerlo. Descansa hasta que llame alguien.
-#[cfg(windows)]
-pub fn con_el_ordenador(s: &Suyo) -> Result<(), String> {
-    const CLAVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    let nombre = format!("Majestic Z {}", s.carpeta.file_name().unwrap_or_default().to_string_lossy());
-    let hecho = windows_registry::CURRENT_USER.create(CLAVE).and_then(|k| {
-        if s.plan.with_computer {
-            let motor = motor::carpeta().join(motor::NOMBRE);
-            k.set_string(&nombre, format!("\"{}\" --serve-at-rest \"{}\"", motor.display(), s.carpeta.display()))
-        } else {
-            // Puede que nunca haya estado.
-            let _ = k.remove_value(&nombre);
-            Ok(())
+/// Antes de irse para actualizarse.
+pub fn apuntar_los_encendidos() {
+    let nombres: Vec<String> = en_marcha().iter().filter_map(|c| Some(c.file_name()?.to_str()?.to_string())).collect();
+    if !nombres.is_empty() {
+        let _ = guardar_nombres(&carpetas().join(SEGUIR), &nombres);
+    }
+}
+
+/// El launcher recién actualizado vuelve a encender los que lo estaban, en cuanto acaban de guardar.
+pub fn seguir() {
+    let apuntados = plan::names(&carpetas().join(SEGUIR));
+    let _ = std::fs::remove_file(carpetas().join(SEGUIR));
+    for s in listar().iter().filter(|s| s.carpeta.file_name().is_some_and(|n| apuntados.iter().any(|a| n == a.as_str()))) {
+        // Un mundo grande tarda en guardarse.
+        for _ in 0..600 {
+            if !encendido(&s.carpeta) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
         }
-    });
-    hecho.map_err(|e| format!("Windows no ha dejado cambiar lo que se enciende con el ordenador: {e}"))
-}
-
-#[cfg(not(windows))]
-pub fn con_el_ordenador(_: &Suyo) -> Result<(), String> {
-    Ok(())
+        let _ = encender(s);
+    }
 }
 
 /// A la papelera, con su mundo y sus copias.
-pub fn borrar(mut s: Suyo) -> Result<(), String> {
+pub fn borrar(s: Suyo) -> Result<(), String> {
     if encendido(&s.carpeta) {
         return Err("Apaga el servidor antes de borrarlo.".into());
     }
-    s.plan.with_computer = false;
-    let _ = con_el_ordenador(&s);
     trash::delete(&s.carpeta).map_err(|e| format!("No se pudo mandar el servidor a la papelera: {e}"))
 }
 
@@ -280,19 +261,22 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn se_queda_encendido_solo() {
+    fn se_apaga_cuando_se_suelta() {
         use std::os::unix::fs::PermissionsExt;
         let c = crate::pruebas::carpeta("soltar");
         let motor = c.join("motor.sh");
-        std::fs::write(&motor, "#!/bin/sh\necho \"$1\" > \"$2/dicho\"\n").unwrap();
+        std::fs::write(&motor, "#!/bin/sh\necho \"$1\" > \"$2/dicho\"\ncat > /dev/null\necho guardado >> \"$2/dicho\"\n").unwrap();
         std::fs::set_permissions(&motor, std::fs::Permissions::from_mode(0o755)).unwrap();
-        soltar(&motor, "--serve", &c).unwrap();
-        for _ in 0..100 {
-            if std::fs::read_to_string(c.join("dicho")).is_ok_and(|t| t == "--serve\n") {
-                return;
-            }
+        let mut hijo = soltar(&motor, &c).unwrap();
+        let dice = |que: &str| (0..100).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        panic!("no se ha encendido");
+            std::fs::read_to_string(c.join("dicho")).is_ok_and(|t| t == que)
+        });
+        assert!(dice("--serve-with-launcher\n"));
+        assert!(hijo.try_wait().unwrap().is_none());
+        // Lo que pasa cuando el launcher ya no está.
+        drop(hijo.stdin.take());
+        assert!(dice("--serve-with-launcher\nguardado\n"));
+        assert!(hijo.wait().unwrap().success());
     }
 }

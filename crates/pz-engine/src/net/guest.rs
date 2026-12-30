@@ -372,7 +372,7 @@ impl Guest {
                     }
                 }
                 ToGuest::Tells { text } => {
-                    super::fault("La charla", pz_lua_api::chat::company::tells(&mut lua.thread, &text));
+                    super::talk::server_says(text);
                 }
                 ToGuest::Out { why } => {
                     self.stage = Stage::Over(if why.trim().is_empty() { "Te han echado de la partida.".into() } else { format!("Te han echado de la partida: {why}") });

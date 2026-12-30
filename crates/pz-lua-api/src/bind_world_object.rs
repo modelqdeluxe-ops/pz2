@@ -720,14 +720,17 @@ pub(crate) fn adopt_square(this: &Value, object: &IsoObjectRef, square: &Value) 
 /// [`adopt_square`] of an object that Lua may not have seen yet: a wall or
 /// a floor, that holds nothing, needs no value for it.
 pub(crate) fn adopt(object: &IsoObjectRef, (x, y, z): (i32, i32, i32)) -> LuaResult<()> {
-    {
-        let body = object.try_borrow().map_err(|_| borrowed("IsoObject body"))?;
-        let holds = body.runtime_containers.is_some() || body.container.is_some() || !body.secondary_containers.is_empty();
-        if !holds && !matches!(body.kind, ObjectKind::Mannequin(_)) {
-            return Ok(());
-        }
+    if !may_hold(object)? {
+        return Ok(());
     }
     adopt_square(&object_value(object)?, object, &crate::bind_world::square_value(x, y, z))
+}
+
+/// Whether there is something in it for [`adopt_square`] to do.
+pub(crate) fn may_hold(object: &IsoObjectRef) -> LuaResult<bool> {
+    let body = object.try_borrow().map_err(|_| borrowed("IsoObject body"))?;
+    let holds = body.runtime_containers.is_some() || body.container.is_some() || !body.secondary_containers.is_empty();
+    Ok(holds || matches!(body.kind, ObjectKind::Mannequin(_)))
 }
 
 /// `isPropaneBBQ()`: an IsoBarbecue whose sprite has `propaneTank`.
@@ -793,7 +796,16 @@ fn register_special_tooltip(object: &crate::expose::ClassBuilder) {
 }
 
 pub fn object_value(object: &IsoObjectRef) -> LuaResult<Value> {
-    let class = class_of(object)?;
+    let mut class = class_of(object)?;
+    // An inconsistent adopted body must not be returned with its old class as
+    // a successfully validated receiver.
+    if let Ok(body) = object.try_borrow() {
+        let now = body.kind.native_class_name();
+        if now != class {
+            ensure_class(object, now)?;
+            class = class_of(object)?;
+        }
+    }
     let (userdata, known) = USERDATA
         .try_with(|cache| -> LuaResult<(Rc<LuaWorldObject>, bool)> {
             let mut cache = cache
@@ -814,17 +826,12 @@ pub fn object_value(object: &IsoObjectRef) -> LuaResult<Value> {
             Ok((value, false))
         })
         .map_err(|_| unsupported("world userdata cache unavailable"))??;
-    // A mod that goes over a whole house asks for the same things again and
-    // again: what was looked at a moment ago is not looked at again.
-    if known && crate::component_gc::object_walked(object) {
-        return Ok(Value::Object(userdata));
+    // A mod that goes over all the squares around asks for thousands of these
+    // and lets them go at once: only those still held when the frame ends are
+    // registered, with all they hang from.
+    if !known {
+        crate::component_gc::register_world_userdata_later(&userdata);
     }
-    // Register typed userdata before erasure; cache hits retry registration.
-    crate::component_gc::register_world_userdata(&userdata)
-        .map_err(|error| unsupported(error.to_string()))?;
-    // Registration can discover an inconsistent adopted body. It must not
-    // return an old cached class as a successfully validated receiver.
-    class_of(object)?;
     Ok(Value::Object(userdata))
 }
 

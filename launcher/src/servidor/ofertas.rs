@@ -48,7 +48,6 @@ pub struct Pagina {
 #[derive(Clone, Debug)]
 pub struct Modo {
     pub clave: String,
-    pub nombre: String,
     pub da: BTreeMap<String, String>,
 }
 
@@ -143,7 +142,7 @@ impl Ofertas {
                         r.valores.push((otra(), otra()));
                     }
                 }
-                "modo" => o.modos.push(Modo { clave: otra(), nombre: otra(), da: BTreeMap::new() }),
+                "modo" => o.modos.push(Modo { clave: otra(), da: BTreeMap::new() }),
                 "da" => {
                     if let Some(m) = o.modos.last_mut() {
                         m.da.insert(otra(), otra());

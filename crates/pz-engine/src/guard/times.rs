@@ -193,6 +193,22 @@ pub fn end_of_frame() {
     if let Some(line) = line { println!("{line}"); }
 }
 
+/// A turn of a server ended: what took it `long` ms or more, by its parts.
+pub fn end_of_turn(long: f64) -> Option<String> {
+    SPENT.with(|s| {
+        let parts = &mut s.borrow_mut().1;
+        let total: f64 = parts.iter().map(|p| p.now).sum();
+        let line = (total >= long).then(|| {
+            let mut dear: Vec<(&str, f64)> = parts.iter().filter(|p| p.now >= long / 20.0).map(|p| (p.name, p.now)).collect();
+            dear.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let list: Vec<String> = dear.iter().map(|(name, ms)| format!("{name} {ms:.0}")).collect();
+            format!("{total:.0} ms: {}", list.join(", "))
+        });
+        parts.iter_mut().for_each(|p| p.now = 0.0);
+        line
+    })
+}
+
 /// A frame of play went by.
 pub fn frame() {
     if ON.get() {

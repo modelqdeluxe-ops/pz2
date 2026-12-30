@@ -142,6 +142,8 @@ pub(crate) struct HotSaved {
     pub at: Option<std::time::Instant>,
     /// The rooms and zones of the whole map.
     pub map_at: Option<std::time::Instant>,
+    /// Its rooms, being written a few at a time.
+    pub map: Option<pz_world::meta_save::CellsWriting>,
     /// Chunks have been written since.
     pub wanted: bool,
 }

@@ -50,6 +50,8 @@ enum News {
     Back(Result<(), String>),
     /// The computer is being turned off.
     End(SyncSender<()>),
+    /// Whoever turned it on is not there any more.
+    Alone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,9 +140,10 @@ struct Keeper {
     stops: bool,
 }
 
-/// Keeps the server in `folder` on until it is turned off. `at_rest`: its
-/// world is not opened until somebody comes.
-pub fn keep(folder: &Path, at_rest: bool, opens: Opens) -> i32 {
+/// Keeps the server in `folder` on until it is turned off, or until `leash`
+/// ends: whoever turned it on has closed, or fallen. `at_rest`: its world is
+/// not opened until somebody comes.
+pub fn keep(folder: &Path, at_rest: bool, leash: Option<Box<dyn Read + Send>>, opens: Opens) -> i32 {
     if control::ask(folder, "estado").is_ok() {
         eprintln!("El servidor ya está encendido.");
         return 0;
@@ -181,6 +184,10 @@ pub fn keep(folder: &Path, at_rest: bool, opens: Opens) -> i32 {
             let _ = wait.recv_timeout(CLOSES_IN);
         }
     });
+    if let Some(leash) = leash {
+        let alone = tell.clone();
+        hear(leash, |_| true, move || drop(alone.send(News::Alone)));
+    }
     computer::stays_awake();
     let now = Instant::now();
     let copied = last_copy(&folder.join(plan::COPIES)).and_then(|ago| now.checked_sub(ago));
@@ -290,6 +297,10 @@ impl Keeper {
                 Ok(News::Way(way)) => self.way_is(way),
                 Ok(News::Copied(why, done)) => self.copy_made(why, done),
                 Ok(News::Back(done)) => self.went_back(done),
+                Ok(News::Alone) => {
+                    self.journal.event("Se ha cerrado el launcher: guardando");
+                    self.close(Then::Stop);
+                }
                 Ok(News::End(done)) => {
                     self.journal.event("El ordenador se apaga: guardando");
                     waiting.push(done);
@@ -780,7 +791,7 @@ done
         fn on(&mut self, at_rest: bool) {
             let folder = self.folder.clone();
             let opens = Opens { program: "sh".into(), args: vec![folder.join("mundo.sh").to_string_lossy().into_owned()] };
-            self.thread = Some(std::thread::spawn(move || keep(&folder, at_rest, opens)));
+            self.thread = Some(std::thread::spawn(move || keep(&folder, at_rest, None, opens)));
         }
 
         fn ask(&self, order: &str) -> Vec<String> {
@@ -839,6 +850,22 @@ done
         assert_eq!(std::fs::read_to_string(s.folder.join("veces")).unwrap().lines().count(), 3);
         let log = s.off();
         assert!(log.contains("algo se ha roto") && log.contains("Srv: di"), "{log}");
+    }
+
+    #[test]
+    fn it_closes_with_who_turned_it_on() {
+        let mut s = Server::new("correa", Plan::default());
+        let (folder, opens) = (s.folder.clone(), Opens { program: "sh".into(), args: vec![s.folder.join("mundo.sh").to_string_lossy().into_owned()] });
+        let mut launcher = std::process::Command::new("sleep").arg("60").stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let leash = launcher.stdout.take().unwrap();
+        s.thread = Some(std::thread::spawn(move || keep(&folder, false, Some(Box::new(leash)), opens)));
+        s.until("fase\tabierto");
+        launcher.kill().unwrap();
+        launcher.wait().unwrap();
+        assert_eq!(s.thread.take().unwrap().join().unwrap(), 0);
+        let log = std::fs::read_to_string(s.folder.join(plan::LOGS).join("servidor.log")).unwrap();
+        assert!(log.contains("Se ha cerrado el launcher") && log.contains("Servidor apagado"), "{log}");
+        std::fs::remove_dir_all(&s.folder).unwrap();
     }
 
     #[test]

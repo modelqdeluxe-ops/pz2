@@ -163,6 +163,7 @@ pub(crate) fn opens(lua: &mut LuaManager) {
                     _ => 0.0,
                 };
                 t.set_str("joining", Value::from(far));
+                t.set_str("gettingUp", Value::Bool(matches!(guest.stage(), Stage::GettingUp)));
             }
         });
         Ok(c.push(t))

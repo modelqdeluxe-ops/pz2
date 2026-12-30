@@ -6,6 +6,8 @@ use crate::ventana::ajustes::que_es;
 /// Con una búsqueda muy abierta no se dibujan todas.
 const MAX_ENCONTRADAS: usize = 60;
 const BUSCAR: &str = "*buscar";
+/// La hoja de lo que solo se elige al crear el mundo.
+pub(in crate::ventana) const DEL_MUNDO: usize = usize::MAX;
 
 impl Launcher {
     /// Pone una regla, o la deja como venía. En un mundo ya empezado hay que decirle también lo de antes.
@@ -49,7 +51,7 @@ impl Launcher {
 
     pub(super) fn editor_de_reglas(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         // Se toma mientras se dibuja, que los cuadros también son de aquí.
-        let Some(o) = self.servidores.ofertas.take() else {
+        let Some(mut o) = self.servidores.ofertas.take() else {
             let dice = if self.servidores.preguntando.is_some() {
                 "Leyendo todas las reglas de tu juego y de tus mods. Tarda lo que el juego en abrir."
             } else {
@@ -66,12 +68,16 @@ impl Launcher {
         };
         let buscador = self.campo(BUSCAR, "", "Buscar: agua, zombis, botín…", 60, window, cx);
         let buscado = buscador.read(cx).texto().trim().to_string();
-        let hoja = self.servidores.hoja.min(o.paginas.len().saturating_sub(1));
-        let indice = o.paginas.iter().enumerate().map(|(i, p)| {
+        // La búsqueda no la mira: no es una regla.
+        let del_mundo = self.servidores.creando() && self.servidores.hoja == DEL_MUNDO;
+        let hoja = if del_mundo { DEL_MUNDO } else { self.servidores.hoja.min(o.paginas.len().saturating_sub(1)) };
+        let suya = self.servidores.creando().then_some((DEL_MUNDO, "Semilla y mapas"));
+        let indice = suya.into_iter().chain(o.paginas.iter().enumerate().map(|(i, p)| (i, p.nombre.as_str()))).map(|(i, nombre)| {
             let aqui = buscado.is_empty() && i == hoja;
             div()
                 .id(("pagina-de-reglas", i))
                 .flex()
+                .flex_none()
                 .items_center()
                 .h(px(38.))
                 .px(px(14.))
@@ -80,16 +86,24 @@ impl Launcher {
                 .cursor_pointer()
                 .when(aqui, |d| d.bg(ca(VERDE, 0.12)).border_color(ca(VERDE, 0.38)))
                 .when(!aqui, |d| d.border_color(ca(0, 0.)).hover(|s| s.bg(ca(0xd6f5bd, 0.05))))
-                .child(texto(14., FontWeight::SEMIBOLD, if aqui { TINTA } else { SUAVE }).min_w_0().truncate().child(p.nombre.clone()))
+                .child(texto(14., FontWeight::SEMIBOLD, if aqui { TINTA } else { SUAVE }).min_w_0().truncate().child(nombre.to_string()))
                 .on_click(cx.listener(move |yo, _, _, cx| {
+                    yo.recoger_lo_escrito(cx);
                     yo.servidores.hoja = i;
                     yo.servidores.campos.clear();
                     cx.notify();
                 }))
         });
+        let indice: Vec<_> = indice.collect();
         let mut filas: Vec<Div> = Vec::new();
         let titulo;
-        if buscado.is_empty() {
+        if buscado.is_empty() && del_mundo {
+            titulo = "Semilla y mapas".to_string();
+            // Los mapas están en lo que se ha tomado.
+            self.servidores.ofertas = Some(o);
+            filas = self.semilla_y_mapas(window, cx);
+            o = self.servidores.ofertas.take().unwrap_or_default();
+        } else if buscado.is_empty() {
             titulo = o.paginas.get(hoja).map_or(String::new(), |p| p.nombre.clone());
             for cosa in o.paginas.get(hoja).map_or(&[][..], |p| &p.cosas) {
                 filas.push(match cosa {
@@ -113,14 +127,19 @@ impl Launcher {
         self.servidores.ofertas = Some(o);
         div()
             .flex()
+            .flex_1()
+            .min_h_0()
             .items_start()
             .gap(px(22.))
             .child(
                 div()
+                    .id("indice-de-reglas")
                     .flex()
                     .flex_col()
                     .flex_none()
                     .w(px(240.))
+                    .h_full()
+                    .overflow_y_scroll()
                     .gap(px(4.))
                     .child(div().flex().pb(px(8.)).child(buscador))
                     .children(indice)
@@ -135,7 +154,22 @@ impl Launcher {
                         })))
                     }),
             )
-            .child(panel().flex().flex_col().flex_1().min_w_0().px(px(26.)).pt(px(20.)).pb(px(8.)).child(titular(20.).pb(px(12.)).child(titulo)).children(filas))
+            .child(
+                panel()
+                    // Cada hoja empieza por arriba.
+                    .id(("hoja-de-reglas", hoja))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .px(px(26.))
+                    .pt(px(20.))
+                    .pb(px(8.))
+                    .child(titular(20.).flex_none().pb(px(12.)).child(titulo))
+                    .children(filas.into_iter().map(|f| f.flex_none())),
+            )
     }
 
     fn fila_de_regla(&mut self, o: &Ofertas, r: &Regla, pagina: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Div {

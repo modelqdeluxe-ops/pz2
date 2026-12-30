@@ -1,4 +1,4 @@
-//! La página de los servidores: tener un mundo encendido siempre, aunque el juego y el launcher estén cerrados.
+//! La página de los servidores: tener un mundo encendido mientras el launcher esté abierto, se juegue o no.
 mod crear;
 mod partes;
 mod reglas;
@@ -12,8 +12,8 @@ use crate::servidor::mirada::{Estado, Fase, Linea, Mirada, Noticia};
 use crate::servidor::ofertas::{self, Ofertas};
 use crate::servidor::plan::{self, Plan};
 use crate::servidor::{self, Copia, Suyo};
-use crate::{motor, partidas, rutas};
-use gpui::{div, prelude::*, px, ClipboardItem, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Stateful, Window};
+use crate::{motor, partidas};
+use gpui::{div, prelude::*, px, ClipboardItem, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Window};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -64,6 +64,8 @@ pub struct Servidores {
     copias: Vec<Copia>,
     registro: VecDeque<Linea>,
     registro_scroll: ScrollHandle,
+    /// Se quiere ver también lo que dice el motor.
+    registro_entero: bool,
     campos: HashMap<String, Entity<Campo>>,
     /// Lo que se ha pedido y falta confirmar.
     por_confirmar: Option<String>,
@@ -140,7 +142,8 @@ impl Launcher {
     }
 
     /// Al irse de la página ya no se pregunta nada.
-    pub(super) fn dejar_servidores(&mut self) {
+    pub(super) fn dejar_servidores(&mut self, cx: &mut Context<Self>) {
+        self.recoger_lo_escrito(cx);
         self.servidores.mirada = None;
         self.servidores.por_confirmar = None;
         self.servidores.campos.clear();
@@ -164,7 +167,7 @@ impl Launcher {
         s.por_confirmar = None;
         s.ofertas = None;
         s.preguntando = None;
-        s.hoja = 0;
+        s.hoja = if s.creando() { reglas::DEL_MUNDO } else { 0 };
         let Some(este) = s.este().cloned() else { return };
         s.reglas = servidor::reglas(&este.carpeta);
         s.mods = Activos::cargar(&este.datos());
@@ -202,7 +205,7 @@ impl Launcher {
                     s.con_mapas_nuevos(&o);
                     s.ofertas = Some(o);
                     s.preguntando = None;
-                    s.hoja = 0;
+                    s.hoja = if s.creando() { reglas::DEL_MUNDO } else { 0 };
                     algo = true;
                 }
                 Ok(Err(e)) => {
@@ -328,8 +331,29 @@ impl Launcher {
         nuevo
     }
 
+    /// Lo que se estaba escribiendo cuenta aunque no se haya pulsado Intro: antes de cambiar de sitio.
+    pub(super) fn recoger_lo_escrito(&mut self, cx: &mut Context<Self>) {
+        let campos: Vec<(String, Entity<Campo>)> = self.servidores.campos.iter().filter(|(c, _)| !c.starts_with(SUELTO)).map(|(c, e)| (c.clone(), e.clone())).collect();
+        for (clave, campo) in campos {
+            if let Some(texto) = campo.update(cx, |c, _| c.recoger()) {
+                self.poner_lo_escrito(&clave, texto.trim(), true);
+            }
+        }
+    }
+
     fn escrito(&mut self, clave: &str, texto: &str, listo: bool, window: &mut Window, cx: &mut Context<Self>) {
         let escrito = texto.trim();
+        match clave {
+            "*permitir" | "*vetar" | "*ayudar" if listo && self.servidores.campos[clave].read(cx).tiene_el_foco(window) => self.apuntar(clave, cx),
+            "*decir" if listo && !escrito.is_empty() && self.servidores.campos[clave].read(cx).tiene_el_foco(window) => {
+                self.ordenar(format!("di\t{escrito}"), "El mundo tiene que estar abierto para decir algo.");
+                self.servidores.campos[clave].update(cx, |c, cx| c.poner("", cx));
+            }
+            _ => self.poner_lo_escrito(clave, escrito, listo),
+        }
+    }
+
+    fn poner_lo_escrito(&mut self, clave: &str, escrito: &str, listo: bool) {
         if let Some(regla) = clave.strip_prefix("regla:") {
             if listo {
                 self.escribir_regla(regla, escrito);
@@ -337,21 +361,16 @@ impl Launcher {
             return;
         }
         match clave {
-            "*permitir" | "*vetar" | "*ayudar" if listo && self.servidores.campos[clave].read(cx).tiene_el_foco(window) => self.apuntar(clave, cx),
             "nombre" if !escrito.is_empty() => self.cambiar_plan(|p| p.name = escrito.into()),
-            "contrasena" if listo => self.cambiar_plan(|p| p.password = escrito.into()),
-            "semilla" if listo => self.cambiar_plan(|p| p.seed = escrito.into()),
-            "bienvenida" if listo => self.cambiar_plan(|p| p.welcome = escrito.into()),
+            "contrasena" => self.cambiar_plan(|p| p.password = escrito.into()),
+            "semilla" => self.cambiar_plan(|p| p.seed = escrito.into()),
+            "bienvenida" => self.cambiar_plan(|p| p.welcome = escrito.into()),
             "puerto" if listo => {
                 if let Some(puerto) = escrito.parse().ok().filter(|p| *p >= 1024) {
                     self.cambiar_plan(|p| p.port = puerto);
                 } else {
                     self.error = Some("El puerto tiene que ser un número entre 1024 y 65535.".into());
                 }
-            }
-            "*decir" if listo && !escrito.is_empty() && self.servidores.campos[clave].read(cx).tiene_el_foco(window) => {
-                self.ordenar(format!("di\t{escrito}"), "El mundo tiene que estar abierto para decir algo.");
-                self.servidores.campos[clave].update(cx, |c, cx| c.poner("", cx));
             }
             _ => {}
         }
@@ -383,18 +402,20 @@ impl Launcher {
         };
         let partes = opciones().children(Parte::TODAS.into_iter().map(|(p, nombre)| {
             opcion(nombre, nombre, p == parte).on_click(cx.listener(move |yo, _, _, cx| {
+                yo.recoger_lo_escrito(cx);
                 yo.servidores.parte = Some(p);
                 yo.servidores.por_confirmar = None;
                 yo.servidores.campos.clear();
                 cx.notify();
             }))
         }));
-        Self::hoja(
-            "servidor",
-            "Servidor",
-            "Tu mundo, encendido siempre: tus amigos entran cuando quieran, estés tú o no.",
-            div().flex().flex_col().gap(px(16.)).child(self.lista_de_servidores(cx)).child(div().flex().child(partes)).child(contenido),
-        )
+        let dice = "Tu mundo en línea: tus amigos entran cuando quieran, estés tú jugando o no.";
+        let todo = div().flex().flex_col().gap(px(16.)).child(self.lista_de_servidores(cx).flex_none()).child(div().flex().flex_none().child(partes)).child(contenido);
+        if parte == Parte::Reglas {
+            Self::hoja_fija("Servidor", dice, todo)
+        } else {
+            Self::hoja("servidor", "Servidor", dice, todo)
+        }
     }
 
     fn sin_servidores(&self, cx: &mut Context<Self>) -> Div {
@@ -412,7 +433,7 @@ impl Launcher {
         Self::hoja(
             "servidor",
             "Servidor",
-            "Tu mundo, encendido siempre: tus amigos entran cuando quieran, estés tú o no.",
+            "Tu mundo en línea: tus amigos entran cuando quieran, estés tú jugando o no.",
             div()
                 .flex()
                 .flex_col()
@@ -422,9 +443,9 @@ impl Launcher {
                         .grid()
                         .grid_cols(3)
                         .gap(px(14.))
-                        .child(ventaja("rayo", "Siempre encendido", "Sigue abierto aunque cierres el juego y el launcher. Solo se apaga cuando tú lo dices, o si se apaga este ordenador."))
+                        .child(ventaja("rayo", "Encendido sin ti", "Sigue abierto aunque salgas del juego. Se apaga, con el mundo guardado, cuando tú lo dices o al cerrar el launcher."))
                         .child(ventaja("ajustes", "A tu manera", "Elige cómo se juega, las reglas y los mods al crearlo, y cámbialos cuando quieras."))
-                        .child(ventaja("amigos", "Entrar es fácil", "Pásales un código a tus amigos. Con él entran desde su casa, sin instalar nada más.")),
+                        .child(ventaja("amigos", "Entrar es fácil", "Pásales tu IP y tu puerto a tus amigos. Entran desde su casa, solo con el juego y Majestic Z.")),
                 )
                 .child(
                     div().flex().child(
@@ -460,6 +481,7 @@ impl Launcher {
                 .child(div().size(px(8.)).rounded_full().bg(c(color)))
                 .child(texto(14.5, FontWeight::SEMIBOLD, if aqui { TINTA } else { SUAVE }).child(h.plan.name.clone()))
                 .on_click(cx.listener(move |yo, _, _, cx| {
+                    yo.recoger_lo_escrito(cx);
                     yo.servidores.elegido = Some(carpeta.clone());
                     yo.mirar_servidor();
                     cx.notify();
@@ -560,18 +582,6 @@ impl Launcher {
                 )
                 .child(mandos),
         );
-        if e.is_some() && servidor::motor_de_antes(&este.carpeta) {
-            let suyo = este.clone();
-            contenido = contenido.child(aviso("Hay una versión nueva del motor. Se pone al reiniciarlo: tus amigos tienen que tener la misma para entrar.".into(), AMBAR).child(
-                boton("motor-nuevo", Tono::Normal, 36.).child("Reiniciar ahora").on_click(cx.listener(move |yo, _, _, cx| {
-                    let (a, hecho) = channel();
-                    let suyo = suyo.clone();
-                    yo.servidores.encendiendo.push((suyo.carpeta.clone(), hecho));
-                    std::thread::spawn(move || drop(a.send(servidor::cambiar_de_motor(&suyo))));
-                    cx.notify();
-                })),
-            ));
-        }
         if let Some(e) = e.filter(|e| !e.fallo.is_empty()) {
             contenido = contenido.child(aviso(format!("La última vez se paró por esto: {}", e.fallo), ROJO));
         }
@@ -614,14 +624,14 @@ impl Launcher {
         })
     }
 
-    /// El código, y lo que haya que hacer en casa para que valga desde fuera.
+    /// La IP y el puerto, y lo que haya que hacer en casa para que valga desde fuera.
     fn como_entrar(&self, este: &Suyo, e: &Estado, cx: &mut Context<Self>) -> Div {
         let copiar = |id: &'static str, que: String| {
             con_icono(boton(id, Tono::Normal, 40.), "copiar", Tono::Normal, "Copiar").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(que.clone())))
         };
         let (dice, color) = match e.salida.as_str() {
             "comprobada" => ("Ya ha entrado gente desde fuera: funciona.".to_string(), VERDE),
-            "abierta" => ("Tu router deja entrar a tus amigos. Pásales este código.".to_string(), VERDE),
+            "abierta" => ("Tu router deja entrar a tus amigos. Pásales tu IP y tu puerto.".to_string(), VERDE),
             "a mano" => (
                 format!("Tu router no se abre solo. Entra en su página de ajustes y abre el puerto {} (UDP) hacia {}. Desde tu casa ya se puede entrar.", e.puerto, e.aqui),
                 AMBAR,
@@ -633,6 +643,7 @@ impl Launcher {
             "sin linea" => ("Este equipo no tiene internet ahora mismo: solo se puede entrar desde tu casa.".to_string(), AMBAR),
             _ => ("Mirando si se puede entrar desde fuera…".to_string(), TENUE),
         };
+        let dato = |que: &'static str| div().flex().items_center().gap(px(12.)).child(texto(14., FontWeight::NORMAL, SUAVE).w(px(150.)).child(que));
         let puede = matches!(self.estado, Juego::Parado) && self.juego.is_some() && e.fase != Fase::Cerrando;
         let entrar = Inicio::Servidor { puerto: e.puerto, contrasena: este.plan.password.clone() };
         panel()
@@ -653,31 +664,24 @@ impl Launcher {
                             .when(puede, |d| d.on_click(cx.listener(move |yo, _, _, cx| yo.jugar(entrar.clone(), cx)))),
                     ),
             )
-            .when(!e.codigo.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(texto(14., FontWeight::NORMAL, SUAVE).w(px(150.)).child("Código para amigos"))
-                        .child(titular(21.).child(e.codigo.clone()))
-                        .child(copiar("copiar-codigo", e.codigo.clone())),
-                )
+            .when(!e.fuera.is_empty(), |d| {
+                let direccion = format!("{}:{}", e.fuera, e.puerto);
+                d.child(dato("Tu IP y puerto").child(titular(21.).child(direccion.clone())).child(copiar("copiar-fuera", direccion)))
             })
             .when(!e.aqui.is_empty(), |d| {
                 let direccion = format!("{}:{}", e.aqui, e.puerto);
+                d.child(dato("Desde tu casa").child(texto(15., FontWeight::SEMIBOLD, TINTA).child(direccion.clone())).child(copiar("copiar-aqui", direccion)))
+            })
+            .when(!e.codigo.is_empty(), |d| {
                 d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(texto(14., FontWeight::NORMAL, SUAVE).w(px(150.)).child("Desde tu casa"))
-                        .child(texto(15., FontWeight::SEMIBOLD, TINTA).child(direccion.clone()))
-                        .child(copiar("copiar-direccion", direccion)),
+                    dato("Código corto")
+                        .child(texto(15., FontWeight::SEMIBOLD, TINTA).child(e.codigo.clone()))
+                        .child(copiar("copiar-codigo", e.codigo.clone()))
+                        .child(texto(13.5, FontWeight::NORMAL, TENUE).child("Es tu IP y tu puerto, más fácil de dictar.")),
                 )
             })
             .when(este.plan.password.is_empty(), |d| {
-                d.child(texto(13.5, FontWeight::NORMAL, TENUE).child("No tiene contraseña: entra cualquiera que tenga el código. Se la puedes poner en «Ajustes»."))
+                d.child(texto(13.5, FontWeight::NORMAL, TENUE).child("No tiene contraseña: entra cualquiera que tenga tu IP y tu puerto. Se la puedes poner en «Ajustes»."))
             })
     }
 }

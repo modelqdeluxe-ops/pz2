@@ -1277,14 +1277,37 @@ pub fn register_world_userdata(
     Ok(merged(status, register_object(&world.object)?))
 }
 
+thread_local! {
+    /// The map objects given to Lua in this frame.
+    static GIVEN: RefCell<Vec<Weak<LuaWorldObject>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// [`register_world_userdata`] when the frame ends, if somebody still holds it.
+/// Until then the collector takes it for held from outside.
+pub(crate) fn register_world_userdata_later(world: &Rc<LuaWorldObject>) {
+    let many = GIVEN
+        .try_with(|given| {
+            let Ok(mut given) = given.try_borrow_mut() else { return false };
+            given.push(Rc::downgrade(world));
+            given.len() >= NODES_REMEMBERED
+        })
+        .unwrap_or(false);
+    if many {
+        register_given();
+    }
+}
+
+fn register_given() {
+    let given = GIVEN.try_with(|given| given.try_borrow_mut().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()).unwrap_or_default();
+    for world in given.iter().filter_map(Weak::upgrade) {
+        let _ = register_world_userdata(&world);
+    }
+}
+
 /// Capture-free callbacks installed before any actual entity owner cycle is
 /// attached. Deferred registrations remain weak and conservative until retry.
 pub fn observe_item(item: &ItemRef) {
     let _ = register_item(item);
-}
-/// Whether the object and all it hangs from were looked at a moment ago.
-pub(crate) fn object_walked(object: &IsoObjectRef) -> bool {
-    walked("object", object)
 }
 /// Only looked at: once is enough.
 fn see_item(item: &ItemRef) {
@@ -1354,6 +1377,7 @@ pub fn retry_pending() {
             w.nodes.clear();
         }
     });
+    register_given();
     let records = PENDING
         .try_with(|queue| {
             queue

@@ -46,7 +46,18 @@ thread_local! {
     static HERE: RefCell<[Option<String>; SEATS]> = const { RefCell::new([const { None }; SEATS]) };
 }
 
+thread_local! {
+    /// What the server has said and nobody has read: the chat window opens a
+    /// little after its greeting comes.
+    static UNREAD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn server_says(text: String) {
+    UNREAD.with(|u| u.borrow_mut().push(text));
+}
+
 pub(super) fn forget() {
+    UNREAD.with(|u| u.borrow_mut().clear());
     HERE.with(|h| *h.borrow_mut() = [const { None }; SEATS]);
 }
 
@@ -65,6 +76,11 @@ pub(super) fn turn(lua: &mut LuaManager, name: &str) {
     }
     super::fault("La ventana de charla", company::opens(&mut lua.thread, name));
     company::turn();
+    if company::is_open() {
+        for text in UNREAD.with(RefCell::take) {
+            super::fault("La ventana de charla", company::tells(&mut lua.thread, &text));
+        }
+    }
     let now: [Option<String>; SEATS] =
         std::array::from_fn(|i| bind_players::other(i).and_then(|o| o.borrow().username().map(str::to_string)));
     let before = HERE.with(|h| h.replace(now.clone()));

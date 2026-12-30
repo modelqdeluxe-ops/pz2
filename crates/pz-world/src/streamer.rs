@@ -1157,7 +1157,7 @@ impl ChunkStreamer {
                 if let Some(s) = supply.as_deref_mut() {
                     return s.is_here(r.wx, r.wy);
                 }
-                self.ahead.as_ref().is_none_or(|a| !a.is_reading(&chunk_path(ctx.save_dir, r.wx, r.wy)))
+                self.ahead.as_ref().is_none_or(|a| !a.is_on_its_way((r.wx, r.wy), ctx.meta, ctx.save_dir))
             };
             let i = if self.by_pieces || supplied {
                 // All of them are asked for, the nearest first.
