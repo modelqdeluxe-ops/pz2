@@ -12,7 +12,8 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
 4. **Reescalado y generación de fotogramas** según la tarjeta, con la etiqueta «Experimental».
 5. **Perfiles de un clic**, más ajustes para equipos con años y el **menú de opciones del juego** reordenado.
 
-Todo está escrito y en la rama `rendimiento`. Falta publicarlo.
+**La 21 está publicada** (30 de diciembre de 2026), desde `main`: compila en Windows, el launcher abre su ventana y Defender no
+marca nada. El trabajo sigue en la rama `rendimiento`, y a `main` solo se lleva con permiso del dueño, porque publica.
 
 ## 2. La carga
 
@@ -66,7 +67,10 @@ Milisegundos de juego por fotograma, sin contar la gráfica, con 4 hilos de un X
 
 Un push a `main` compila en Windows, pasa Defender y publica la Release `majestic-z` (`.github/workflows/cuarentena.yml`).
 El número de versión es `GITHUB_RUN_NUMBER + 19`: si otra compilación no llega a publicarse, hay que bajarlo uno más. Los
-launchers viejos miran en el repositorio de antes: esta versión se baja a mano una vez.
+launchers viejos miran en el repositorio de antes: la 21 se baja a mano una vez, y desde ella ya se actualiza solo.
+
+«Platform source checks» quedó en rojo en la 21 por una prueba que pedía un archivo con la otra barra de Windows
+(`one_compiled_ahead_is_the_same_one`). No afecta al juego, que siempre pide con `/`, y está corregida en `rendimiento`.
 
 ## 6. Lo que queda por comprobar en un equipo de verdad
 
