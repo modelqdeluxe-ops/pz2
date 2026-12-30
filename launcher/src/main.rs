@@ -44,6 +44,7 @@ const ARCHIVOS: &[(&str, &[u8])] = recursos![
     "iconos/amigos.svg",
     "iconos/aviso.svg",
     "iconos/bajar.svg",
+    "iconos/bien.svg",
     "iconos/calavera.svg",
     "iconos/carpeta.svg",
     "iconos/casa.svg",

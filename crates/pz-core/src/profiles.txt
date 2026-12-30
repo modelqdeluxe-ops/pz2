@@ -1,10 +1,10 @@
 # What each profile sets: the engine reads it, and the launcher too.
 # The ones that begin with "game." are options of the game's own menu.
+# How many images a second is the player's choice, and no profile touches it.
 setting              low   smooth balanced quality ultra
 world_scale          67    83     100      100     100
 dynamic_scale        on    on     on       on      off
 smoothing            off   off    fxaa     fxaa    taa
-max_fps              60    screen screen   screen  screen
 shadows              off   near   all      all     all
 game.lighting        10    10     15       15      30
 game.water           2     1      1        0       0

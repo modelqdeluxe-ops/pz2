@@ -18,19 +18,19 @@ local function t(es, en) return ES and es or en end
 -- original's, that is translated to more languages.
 local QUE = {
     ["majestic.profile"] = {nil, t("Un clic y todo queda ajustado para ese tipo de PC. Puedes cambiar después lo que quieras.", "One click sets everything for that kind of PC. You can still change anything afterwards.")},
-    ["majestic.max_fps"] = {t("Límite de fotogramas", "Frame rate limit"), t("«Tu pantalla» sigue los hercios de tu monitor. Un límite más bajo calienta menos el PC.", "\"Your screen\" follows your monitor. A lower limit keeps the PC cooler.")},
+    ["majestic.max_fps"] = {t("Límite de fotogramas", "Frame rate limit"), t("«Tu pantalla» usa todos los hercios de tu monitor. Un límite más bajo calienta menos el PC, pero se mueve menos suave. Los perfiles no lo cambian.", "\"Your screen\" uses all your monitor's hertz. A lower limit keeps the PC cooler, but moves less smoothly. The profiles leave it alone.")},
     ["majestic.idle_fps"] = {t("Límite con otra ventana delante", "Limit while in the background"), t("Descansa cuando sales del juego sin cerrarlo.", "Rests while you are in another window.")},
-    ["majestic.vsync"] = {t("Sincronización vertical", "Vertical sync"), t("Solo si ves cortes en la imagen: añade algo de retraso al ratón.", "Only if you see tearing: it adds a little mouse delay.")},
+    ["majestic.vsync"] = {t("Sincronización vertical", "Vertical sync"), t("Solo si ves la imagen partirse al moverte. A cambio, los FPS no pasan de los hercios de tu pantalla y el ratón responde un poco más tarde.", "Only if you see the image split when you move. In return, the FPS stay within your screen's hertz and the mouse answers a little later.")},
     ["majestic.show_fps"] = {t("Mostrar los fotogramas por segundo", "Show frames per second"), t("En la esquina de arriba a la izquierda.", "In the top left corner.")},
-    ["majestic.images"] = {t("Generación de fotogramas", "Frame generation"), t("Muestra más imágenes de las que dibuja: el movimiento se ve más suave.", "Shows more images than it draws: movement looks smoother.")},
+    ["majestic.images"] = {t("Generación de fotogramas", "Frame generation"), t("Muestra más imágenes de las que dibuja: el movimiento se ve más suave. A cambio, el ratón responde un poco más tarde y puede verse algún borde raro.", "Shows more images than it draws: movement looks smoother. In return, the mouse answers a little later and an odd edge may show.")},
     ["majestic.upscale"] = {t("Reescalado", "Upscaling"), nil},
-    ["majestic.world_scale"] = {t("Detalle del mundo", "World resolution"), t("Dibuja el mundo con menos puntos. Lo que más ayuda a una gráfica débil; los menús siguen nítidos.", "Draws the world with fewer pixels. What helps a weak card most; menus stay sharp.")},
-    ["majestic.dynamic_scale"] = {t("Bajar el detalle solo cuando haga falta", "Lower it only when needed"), t("En los momentos difíciles baja el detalle un instante para no dar tirones.", "In hard moments it lowers the resolution for an instant instead of stuttering.")},
+    ["majestic.world_scale"] = {t("Detalle del mundo", "World resolution"), t("Menos detalle, muchos más FPS: es lo que más ayuda a una gráfica débil. A cambio, el mundo se ve algo borroso; los menús siguen nítidos.", "Less detail, many more FPS: what helps a weak card most. In return, the world looks a bit blurry; menus stay sharp.")},
+    ["majestic.dynamic_scale"] = {t("Bajar el detalle solo cuando haga falta", "Lower it only when needed"), t("Si los FPS caen, por ejemplo con una horda encima, el mundo se ve algo borroso un momento para que nada se trabe, y luego vuelve.", "If the FPS drop, as with a horde on you, the world looks a bit blurry for a moment so that nothing stutters, and then it comes back.")},
     ["majestic.smoothing"] = {t("Suavizado de bordes", "Edge smoothing"), nil},
-    ["majestic.shadows"] = {t("Sombras de personajes y zombis", "Character and zombie shadows"), t("Quitarlas alivia mucho a la gráfica cuando hay cientos en pantalla.", "Without them the card rests a lot with hundreds on the screen.")},
+    ["majestic.shadows"] = {t("Sombras de personajes y zombis", "Character and zombie shadows"), t("Sin ellas ganas FPS, sobre todo con cientos en pantalla. A cambio, el juego se ve más plano.", "Without them you gain FPS, above all with hundreds on the screen. In return, the game looks flatter.")},
     ["majestic.fullscreen"] = {t("Pantalla completa", "Full screen"), t("Sin bordes: puedes pasar a otra ventana al instante.", "Borderless: you can switch to another window at once.")},
     ["majestic.size"] = {t("Tamaño de la ventana", "Window size"), t("Cuando no está a pantalla completa.", "When it is not full screen.")},
-    ["majestic.view"] = {t("Lo que ve tu personaje", "What your character sees"), t("El juego original solo enseña lo que tienes delante.", "The original game only shows what is in front of you.")},
+    ["majestic.view"] = {t("Lo que ve tu personaje", "What your character sees"), t("Solo lo que tiene delante: como el original, un zombi puede llegarte por la espalda. Todo alrededor: ves también lo que tienes detrás; a cambio pierdes el susto, el juego es más fácil y con hordas bajan los FPS.", "Only what is in front: as in the original, a zombie can come from behind. Everything around: you also see what is behind you; in return you lose the scare, the game is easier and hordes take more FPS.")},
 
     lightingFPS = {t("Refresco de la luz", "Light updates"), t("Veces por segundo que se calculan luces y sombras. Más bajo, menos procesador.", "How many times a second lights are worked out. Lower takes less processor.")},
     UIRenderFPS = {t("Refresco de los menús", "Menu updates"), t("Veces por segundo que se redibujan inventario y paneles.", "How many times a second the inventory and panels are drawn again.")},
@@ -70,7 +70,7 @@ end
 
 -- Those a profile sets.
 local DEL_PERFIL = {}
-for _, n in ipairs({"majestic.world_scale", "majestic.dynamic_scale", "majestic.smoothing", "majestic.max_fps", "majestic.shadows", "lightingFPS", "waterQuality", "perf_puddles", "puddlesQuality", "fogQuality", "perf_skybox", "bloodDecals", "precipOption", "simpleClothingTex", "simpleWeaponTex", "doWindSpriteEffects", "doDoorSpriteEffects", "highResPlacedItems", "perf_3Ditems", "corpseShadows", "maxTextureSize", "maxVehicleTextureSize", "maxActiveRagdolls", "usePhysicsHitReaction", "UIRenderFPS"}) do
+for _, n in ipairs({"majestic.world_scale", "majestic.dynamic_scale", "majestic.smoothing", "majestic.shadows", "lightingFPS", "waterQuality", "perf_puddles", "puddlesQuality", "fogQuality", "perf_skybox", "bloodDecals", "precipOption", "simpleClothingTex", "simpleWeaponTex", "doWindSpriteEffects", "doDoorSpriteEffects", "highResPlacedItems", "perf_3Ditems", "corpseShadows", "maxTextureSize", "maxVehicleTextureSize", "maxActiveRagdolls", "usePhysicsHitReaction", "UIRenderFPS"}) do
     DEL_PERFIL[n] = true
 end
 

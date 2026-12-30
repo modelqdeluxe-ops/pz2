@@ -53,9 +53,9 @@ impl Launcher {
             "escape" => return self.cerrar_solicitud(window, cx),
             "enter" => return self.enviar_solicitud(cx),
             _ if s.enviada => return,
-            "backspace" if con.secondary() => s.enlace.clear(),
+            "backspace" if con.secondary(cx) => s.enlace.clear(),
             "backspace" | "delete" => drop(s.enlace.pop()),
-            "v" if con.secondary() => return self.pegar(cx),
+            "v" if con.secondary(cx) => return self.pegar(cx),
             "insert" if con.shift => return self.pegar(cx),
             _ if con.control || con.platform => return,
             _ => {
@@ -112,11 +112,9 @@ impl Launcher {
             .border_color(if aqui { ca(VERDE, 0.55) } else { raya() })
             .cursor_text()
             .overflow_hidden()
-            .child(match s.enlace.is_empty() {
-                true => texto(14., FontWeight::NORMAL, TENUE).child("https://steamcommunity.com/sharedfiles/…"),
-                false => texto(14., FontWeight::MEDIUM, TINTA).whitespace_nowrap().child(SharedString::from(s.enlace.clone())),
-            })
-            .when(aqui, |d| d.child(div().flex_none().ml(px(2.)).w(px(1.5)).h(px(18.)).bg(c(VERDE))));
+            .when(!s.enlace.is_empty(), |d| d.child(texto(14., FontWeight::MEDIUM, TINTA).whitespace_nowrap().child(SharedString::from(s.enlace.clone()))))
+            .when(aqui, |d| d.child(div().flex_none().mx(px(2.)).w(px(1.5)).h(px(18.)).bg(c(VERDE))))
+            .when(s.enlace.is_empty(), |d| d.child(texto(14., FontWeight::NORMAL, TENUE).child("https://steamcommunity.com/sharedfiles/…")));
         let mut cuadro = panel()
             .id("cuadro-de-solicitud")
             .occlude()

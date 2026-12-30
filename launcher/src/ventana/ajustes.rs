@@ -172,7 +172,14 @@ impl Launcher {
         let que = PERFILES.iter().find(|p| p.0 == ahora).map_or("A tu gusto: has cambiado algo a mano. Elige uno y todo queda listo con un clic.", |p| p.2);
         let suyo = self.tarjeta.as_ref().map(recomendado).filter(|r| *r != ahora).and_then(|r| PERFILES.iter().find(|p| p.0 == r));
         let que = suyo.map_or(que.to_string(), |s| format!("{que} Para tu tarjeta recomendamos «{}».", s.1));
-        fila_de_opciones("Perfil", que, botones).border_t_0().pt_0()
+        // El motor quita el recado cuando lo ha puesto todo.
+        let puesto = (ahora != "custom" && !ahora.is_empty()).then(|| match majestic::get("pending") == Some(ahora) {
+            true => "Guardado. Lo verás la próxima vez que abras el juego.",
+            false => "En uso: el juego ya está así.",
+        });
+        fila_de_opciones("Perfil", que, botones).border_t_0().pt_0().children(puesto.map(|p| {
+            div().flex().items_center().gap(px(8.)).child(icono("bien", 15., VERDE)).child(texto(13.5, FontWeight::MEDIUM, SUAVE).child(p))
+        }))
     }
 
     fn ajustes_de_rendimiento(&self, cx: &mut Context<Self>) -> Vec<Div> {
@@ -182,7 +189,7 @@ impl Launcher {
             self.perfiles(cx),
             fila_de_opciones(
                 "Fluidez",
-                "Majestic se ajusta a lo que tu pantalla puede mostrar. Bájala si quieres que tu equipo trabaje menos.",
+                "Cuántos FPS como máximo. «Toda la de tu pantalla» usa todos sus hercios. Los perfiles no la cambian.",
                 self.entre(
                     "max_fps",
                     &[("screen", "Toda la de tu pantalla"), ("30", "30"), ("60", "60"), ("90", "90"), ("120", "120"), ("144", "144"), ("165", "165"), ("240", "240"), ("none", "Sin límite")],
@@ -195,7 +202,7 @@ impl Launcher {
         if !ampliada {
             filas.push(fila_de_opciones(
                 "Nitidez del mundo",
-                "¿Equipo modesto? Baja un punto: ganas mucha fluidez y casi no se nota.",
+                "Más baja, muchos más FPS. A cambio, el mundo se ve algo más borroso; los menús y los textos siguen igual de nítidos.",
                 self.entre("world_scale", &[("100", "Máxima"), ("83", "Alta"), ("67", "Media"), ("50", "Baja")], cx),
             ));
         }
@@ -203,18 +210,18 @@ impl Launcher {
         if dlss || fsr {
             suavizado.push(("taa", if dlss { "Máximo (DLAA)" } else { "Máximo (TAA)" }));
         }
-        filas.push(fila_de_opciones("Bordes suaves", "Quita los dientes de sierra de la imagen. El rápido sirve hasta en gráficas antiguas.", self.entre("smoothing", &suavizado, cx)));
+        filas.push(fila_de_opciones("Bordes suaves", if dlss || fsr { "Quita los dientes de sierra. El rápido casi no cuesta, pero ablanda un poco la imagen. El máximo es el más limpio y el que más le pide a tu tarjeta." } else { "Quita los dientes de sierra. Casi no cuesta. A cambio, la imagen queda un poco más blanda." }, self.entre("smoothing", &suavizado, cx)));
         // Solo lo que la tarjeta puede hacer: lo demás ni se enseña.
         if let Some(t) = t.filter(|t| t.fsr && t.imagenes > 1) {
             let extra = [("1", "Apagado"), ("2", "× 2"), ("3", "× 3"), ("4", "× 4")];
-            let ayuda = format!("Crea fotogramas entre los que dibuja tu tarjeta para que todo se mueva más suave. La tuya llega hasta × {}.", t.imagenes);
+            let ayuda = format!("Crea fotogramas entre los que dibuja tu tarjeta para que todo se mueva más suave. La tuya llega hasta × {}. A cambio, el ratón responde un poco más tarde y puede verse algún borde raro al moverte rápido.", t.imagenes);
             filas.push(con_opciones(que_es_a_prueba("Generación de fotogramas", ayuda), self.entre("images", &extra[..t.imagenes as usize], cx)));
         }
         if dlss || fsr {
             let (titulo, que_hace) = if dlss {
-                ("NVIDIA DLSS", "La inteligencia artificial de tu RTX reconstruye la imagen: más fotogramas y bordes más limpios.")
+                ("NVIDIA DLSS", "La inteligencia artificial de tu RTX reconstruye la imagen: más FPS y bordes más limpios. A cambio, cuanto más rápido el modo, menos detalle fino.")
             } else {
-                ("AMD FSR 3.1", "Dibuja menos y reconstruye la imagen con lo que ya se vio: más fotogramas sin perder el detalle.")
+                ("AMD FSR 3.1", "Dibuja menos y reconstruye el resto con lo que ya se vio: más FPS. A cambio, cuanto más rápido el modo, menos detalle fino.")
             };
             let que_hace = match &self.escalado {
                 Some(como) if ampliada => format!("{que_hace} {como}"),
@@ -226,14 +233,14 @@ impl Launcher {
         filas.extend([
             fila_de_opciones(
                 "Sombras de los personajes",
-                "Con cientos de zombis en pantalla, quitarlas le da un respiro a tu gráfica.",
+                "Las tuyas y las de los zombis. Sin ellas ganas FPS, sobre todo con hordas. A cambio, el juego se ve más plano.",
                 self.entre("shadows", &[("off", "Ninguna"), ("near", "Solo las cercanas"), ("all", "Todas")], cx),
             ),
         ]);
         if !ampliada {
             filas.push(fila(
                 "Sin tirones en los momentos difíciles",
-                "Cuando se te echan encima, la imagen se aligera un momento para que nada se trabe.",
+                "Si los FPS caen, por ejemplo con una horda encima, la imagen baja de nitidez un momento para que nada se trabe, y luego vuelve.",
                 self.si_o_no("dynamic_scale", cx),
             ));
         }
@@ -241,22 +248,22 @@ impl Launcher {
     }
 
     fn ajustes_de_pantalla(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let mut filas = vec![fila("Pantalla completa", "El juego ocupa todo tu monitor.", self.si_o_no("fullscreen", cx))];
+        let mut filas = vec![fila("Pantalla completa", "El juego ocupa todo tu monitor. Apagada, va en una ventana.", self.si_o_no("fullscreen", cx))];
         if !majestic::is_on("fullscreen") {
             let tamanos = [("1280x720", "1280 × 720"), ("1600x900", "1600 × 900"), ("1920x1080", "1920 × 1080"), ("2560x1440", "2560 × 1440"), ("3840x2160", "3840 × 2160")];
             filas.push(fila_de_opciones("Tamaño de la ventana", "Elige cuánto ocupa el juego.", self.entre("size", &tamanos, cx)));
         }
         filas.extend([
             fila("Mostrar los FPS", "En la esquina de arriba, mientras juegas.", self.si_o_no("show_fps", cx)),
-            fila("Imagen sin cortes", "Actívalo si ves la imagen partirse al moverte rápido.", self.si_o_no("vsync", cx)),
+            fila("Imagen sin cortes", "Para cuando ves la imagen partirse al moverte rápido. A cambio, los FPS no pasan de los hercios de tu pantalla y el ratón responde un poco más tarde.", self.si_o_no("vsync", cx)),
             fila_de_opciones(
                 "Lo que ve tu personaje",
-                "Como el original, lo que tengas detrás no lo ves venir. Con todo alrededor, ves también tu espalda.",
+                "Como el original: solo ves lo que tienes delante, y un zombi puede llegarte por la espalda. Todo alrededor: ves también lo que tienes detrás. A cambio pierdes el susto, el juego es más fácil y con hordas bajan los FPS.",
                 self.entre("view", &[("cone", "Como el original"), ("all", "Todo alrededor")], cx),
             ),
             fila_de_opciones(
                 "Descanso en segundo plano",
-                "Fotogramas por segundo cuando pasas a otra ventana sin cerrar el juego.",
+                "Los FPS del juego mientras estás en otra ventana. Menos, y tu PC queda más libre para lo demás. Al volver, todo sigue como estaba.",
                 self.entre("idle_fps", &[("none", "Los mismos"), ("60", "60"), ("30", "30"), ("15", "15"), ("5", "5")], cx),
             ),
         ]);
@@ -269,7 +276,7 @@ impl Launcher {
         vec![
             fila(
                 "Carga rápida",
-                "Majestic deja el juego preparado mientras tú haces otra cosa, para que abra antes.",
+                "Deja el juego preparado mientras tú haces otra cosa, para que abra antes. A cambio, usa algo de espacio en tu disco.",
                 interruptor("precargar-solo", a.precargar).on_click(cx.listener(|yo, _, _, cx| {
                     yo.cambiar(cx, |a| a.precargar = !a.precargar);
                     yo.mirar_precarga();
@@ -277,7 +284,7 @@ impl Launcher {
             ),
             fila(
                 "Ocultar el launcher al jugar",
-                "Vuelve solo cuando sales del juego.",
+                "Se quita de en medio mientras juegas y vuelve solo cuando sales.",
                 self.interruptor_de("minimizar-al-jugar", a.minimizar, |a| a.minimizar = !a.minimizar, cx),
             ),
             fila(

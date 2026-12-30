@@ -130,6 +130,7 @@ impl Launcher {
             raiz: cx.focus_handle(),
         };
         majestic::open(&rutas::datos());
+        yo.ajustes.mirar_fps();
         yo.buscar_juego();
         yo.releer();
         yo.mods.releer();

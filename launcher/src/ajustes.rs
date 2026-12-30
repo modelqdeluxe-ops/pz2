@@ -11,11 +11,11 @@ pub const IMAGENES_MAX: u32 = 4;
 
 /// Los perfiles, con su nombre y para quién es cada uno.
 pub const PERFILES: [(&str, &str, &str); 5] = [
-    ("low", "PC modesto", "Para equipos con años o sin tarjeta gráfica: fuera todo lo que pesa. La máxima fluidez, también con hordas."),
-    ("smooth", "Fluido", "Para portátiles y gráficas sencillas: la fluidez va primero y el juego conserva su aspecto."),
-    ("balanced", "Equilibrado", "Buen aspecto y buena fluidez. El que mejor le va a la mayoría."),
-    ("quality", "Calidad", "Para una tarjeta gráfica dedicada: detalle alto en todo."),
-    ("ultra", "Ultra", "Lo mejor que puede verse, para equipos potentes."),
+    ("low", "PC modesto", "Para equipos con años o sin tarjeta gráfica. Quita las sombras, simplifica el agua, la niebla y la ropa, y baja la nitidez del mundo."),
+    ("smooth", "Fluido", "Para portátiles y gráficas sencillas. Deja las sombras cercanas y aligera el agua, la niebla y la ropa. El juego conserva su aspecto."),
+    ("balanced", "Equilibrado", "Todas las sombras, el mundo con toda su nitidez y texturas normales. El que mejor le va a la mayoría."),
+    ("quality", "Calidad", "Para una tarjeta gráfica dedicada: agua, charcos, viento y texturas con mucho más detalle."),
+    ("ultra", "Ultra", "Lo mejor que puede verse, con todo al máximo. Para equipos potentes."),
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,11 +27,13 @@ pub struct Ajustes {
     pub minimizar: bool,
     /// Precargar sin que se lo pidan, cuando cambian el juego, el motor o los mods.
     pub precargar: bool,
+    /// Ya se miró si el límite de 60 lo puso un perfil y no el jugador: hasta la 21 «PC modesto» lo ponía.
+    pub fps_mirados: bool,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { juego: None, minimizar: true, precargar: true }
+        Self { juego: None, minimizar: true, precargar: true, fps_mirados: false }
     }
 }
 
@@ -52,6 +54,19 @@ impl Ajustes {
     /// Los guardados; un archivo roto o de otra versión no impide jugar.
     pub fn cargar() -> Self {
         std::fs::read(Self::ruta()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// Quita el límite que ponía «PC modesto»: ningún perfil manda ya en la fluidez. Solo la primera vez, que después
+    /// un 60 es del jugador.
+    pub fn mirar_fps(&mut self) {
+        if std::mem::replace(&mut self.fps_mirados, true) {
+            return;
+        }
+        if majestic::get("profile") == Some("low") && majestic::get("max_fps") == Some("60") {
+            majestic::set("max_fps", "screen");
+            majestic::save();
+        }
+        let _ = self.guardar();
     }
 
     pub fn guardar(&self) -> std::io::Result<()> {
@@ -134,6 +149,21 @@ mod tests {
         assert!(majestic::chosen(&base));
         let ahora = ["profile", "pending", "shadows", "world_scale", "vsync"].map(|c| majestic::get(c).unwrap());
         assert_eq!(ahora, ["custom", "low", "all", "67", "on"]);
+        // La fluidez es cosa del jugador: ningún perfil la toca.
+        elegir("max_fps", "240");
+        for (perfil, ..) in PERFILES {
+            elegir_perfil(perfil);
+            assert_eq!((majestic::get("profile"), majestic::get("max_fps")), (Some(perfil), Some("240")));
+        }
+        // El 60 que dejó «PC modesto» se quita una vez, y el que elige el jugador se queda.
+        elegir_perfil("low");
+        elegir("max_fps", "60");
+        let mut a = Ajustes { fps_mirados: true, ..Ajustes::default() };
+        a.mirar_fps();
+        assert_eq!(majestic::get("max_fps"), Some("60"));
+        a.fps_mirados = false;
+        a.mirar_fps();
+        assert_eq!((majestic::get("max_fps"), a.fps_mirados), (Some("screen"), true));
         let _ = std::fs::remove_dir_all(base);
     }
 
