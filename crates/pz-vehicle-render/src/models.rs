@@ -53,6 +53,8 @@ pub struct VehicleModel {
     pub invert_x: bool,
     pub attachments: Vec<Attachment>,
     pub bone_weights: Vec<pz_scripts::objects::models::model_script::AnimBoneWeight>,
+    /// The snow of a mod on it (`pz_render::model::snow`).
+    pub snow: f32,
 }
 
 impl VehicleModel {
@@ -113,13 +115,15 @@ fn txt_mesh(data: &[u8], is_static: bool, id: u64) -> Option<pz_model::ModelMesh
 /// is read from the disk once, and no two meshes share an id.
 pub struct ModelCache {
     models: RefCell<HashMap<String, Option<Rc<VehicleModel>>>>,
+    /// The programs of the mods read so far.
+    programs: RefCell<HashMap<String, Option<(VehicleShader, bool)>>>,
     next_id: Cell<u64>,
 }
 
 impl Default for ModelCache {
     fn default() -> Self {
         // Vehicle mesh ids sit apart from the character resources' ids.
-        ModelCache { models: RefCell::default(), next_id: Cell::new(1 << 40) }
+        ModelCache { models: RefCell::default(), programs: RefCell::default(), next_id: Cell::new(1 << 40) }
     }
 }
 
@@ -205,13 +209,31 @@ impl<'a> MediaVehicleModels<'a> {
             mesh_transform: mm.transform,
             skinning: mm.skinning.map(Rc::new),
             is_static: ms.is_static,
-            shader: VehicleShader::from_name(&shader),
+            shader: self.shader(&shader),
+            snow: pz_render::model::snow(Some(&shader)),
             texture,
             scale: ms.scale,
             invert_x: ms.invert_x,
             attachments,
             bone_weights: ms.bone_weights.clone(),
         }))
+    }
+}
+
+impl MediaVehicleModels<'_> {
+    /// The program for the name in the script: the game's, or the one that
+    /// does the same as the one a mod brings.
+    fn shader(&self, name: &str) -> Option<(VehicleShader, bool)> {
+        if let Some(ours) = VehicleShader::from_name(name) {
+            return Some(ours);
+        }
+        let mut read = self.cache.programs.borrow_mut();
+        let (shader, noreflect) = (*read.entry(name.to_string()).or_insert_with(|| {
+            let file = self.media.get(&format!("media/shaders/{name}.frag"))?;
+            let written = pz_jobs::kept::read(file).ok()?;
+            VehicleShader::of_mod(name, &String::from_utf8_lossy(&written))
+        }))?;
+        Some((shader, noreflect || !self.reflections))
     }
 }
 

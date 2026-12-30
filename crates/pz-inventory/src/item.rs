@@ -535,6 +535,9 @@ pub struct InventoryItem {
     /// `staticModelsByIndex` / `worldStaticModelsByIndex`: the script's
     /// lists when not empty (`Item.InstanceItem`), not saved.
     pub static_models_by_index: Option<Rc<Vec<String>>>,
+    /// What can be hung from it, when it is not what its script says; not
+    /// saved.
+    pub attachments_provided: Option<Rc<Vec<String>>>,
     pub world_static_models_by_index: Option<Rc<Vec<String>>>,
     pub world_x_rotation: f32,
     pub world_y_rotation: f32,
@@ -695,6 +698,7 @@ impl InventoryItem {
             textures: crate::item_texture::ItemTextures::default(),
             model_index: -1,
             static_models_by_index: t.static_models_by_index.clone().filter(|l| !l.is_empty()),
+            attachments_provided: None,
             world_static_models_by_index: t
                 .world_static_models_by_index
                 .clone()

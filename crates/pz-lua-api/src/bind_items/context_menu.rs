@@ -160,7 +160,14 @@ pub(super) fn register(thread: &mut Thread) {
         }),
     ] {
         item.method(name, move |c| {
-            let script = this(c)?.borrow().template.script.clone();
+            let (script, own) = {
+                let item = this(c)?;
+                let item = item.borrow();
+                (item.template.script.clone(), item.attachments_provided.clone())
+            };
+            if let Some(own) = own.filter(|_| name == "getAttachmentsProvided") {
+                return Ok(c.push(opt_string_list(Some(own.iter()))));
+            }
             Ok(c.push(script.map_or(Value::Nil, |s| get(&s.0.borrow()))))
         });
     }

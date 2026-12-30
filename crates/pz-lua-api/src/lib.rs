@@ -41,7 +41,7 @@ pub mod bind_designation;
 pub mod bind_credits;
 pub mod bind_debug;
 mod bind_leftovers;
-mod bind_loose_ends;
+pub mod bind_loose_ends;
 pub mod bind_line_drawer;
 pub mod bind_climate;
 pub mod bind_puddles;

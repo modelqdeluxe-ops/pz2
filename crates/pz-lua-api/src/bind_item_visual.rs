@@ -595,6 +595,16 @@ fn register_item_visual(thread: &mut Thread) {
             Ok(0)
         });
     }
+    b.method("removeHole", |c| {
+        let p = part_index(c, 1);
+        vis(c, |v, _| v.remove_hole(p))?;
+        Ok(0)
+    });
+    b.method("setItemType", |c| {
+        let kind = str_arg(c, 1).unwrap_or_default();
+        vis(c, |v, _| v.full_type = kind.to_string())?;
+        Ok(0)
+    });
     b.method("removePatch", |c| {
         let p = part_index(c, 1);
         vis(c, |v, _| v.remove_patch(p))?;

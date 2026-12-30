@@ -273,7 +273,7 @@ impl Stage<'_> {
     }
 
     /// Two pictures of a sheet, that of the head first.
-    fn pair(&mut self, (x, y, z): At, north: bool, sheet: &str, [head, feet]: [i32; 2], earth: bool) -> LuaResult<()> {
+    pub(super) fn pair(&mut self, (x, y, z): At, north: bool, sheet: &str, [head, feet]: [i32; 2], earth: bool) -> LuaResult<()> {
         let other = if north { (x, y - 1, z) } else { (x - 1, y, z) };
         self.tile(other, &format!("{sheet}_{head}"), earth)?;
         self.tile((x, y, z), &format!("{sheet}_{feet}"), earth)
@@ -287,14 +287,7 @@ impl Stage<'_> {
                 self.pair((x - 1, y, z), false, "camping_01", [2, 3], false)
             };
         }
-        let colour = roll(4) * 32;
-        for i in 0..8 {
-            let (row, along) = (i / 4, i % 4);
-            let (at, n) =
-                if north { ((x - 1 + row, y - along, z), i) } else { ((x - 3 + along, y - 1 + row, z), 16 + i) };
-            self.tile(at, &format!("camping_04_{}", n + colour), false)?;
-        }
-        Ok(())
+        self.new_tent((x, y, z), north)
     }
 
     pub fn tent_or_bag(&mut self, (x, y, z): At, north: bool) -> LuaResult<()> {

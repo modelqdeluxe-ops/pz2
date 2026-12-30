@@ -54,6 +54,10 @@ fn finish(draw: u32, local: vec4<f32>, normal: vec3<f32>, uv: vec2<f32>) -> VsOu
     // origin term drops out.
     var clip = (o.z / o.w + 1.0) / 2.0;
     clip = clip + at.params.x - 0.5;
+    // Snow lies on the model it is a copy of.
+    if (m.tint.w >= 100.0) {
+        clip = clip - 0.00001;
+    }
     var out: VsOut;
     // GL window depth `clip`; wgpu takes clip-space z in 0..w.
     out.pos = vec4<f32>(o.x, o.y * at.ambient.w, clip * o.w, o.w);
@@ -103,6 +107,36 @@ fn hue_shift(col: vec3<f32>, amount: f32) -> vec3<f32> {
     return hsv2rgb(c);
 }
 
+// Specks from 0 to 1, soft between one and the next.
+fn speck(at: vec2<i32>) -> f32 {
+    var h = u32(at.x) * 0x9E3779B1u ^ (u32(at.y) * 0x85EBCA77u);
+    h = (h ^ (h >> 15u)) * 0x2C1B3C6Du;
+    h = h ^ (h >> 13u);
+    return f32(h & 0xFFFFu) / 65535.0;
+}
+
+fn specks(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), fract(p));
+    let top = mix(speck(i), speck(i + vec2<i32>(1, 0)), f.x);
+    let low = mix(speck(i + vec2<i32>(0, 1)), speck(i + vec2<i32>(1, 1)), f.x);
+    return mix(top, low, f.y);
+}
+
+// How deep the snow is at a place of a model that has `much` of it (0 to 1),
+// below 0 where there is none: most on what looks up, some stuck to the
+// sides, none underneath.
+fn snow_depth(uv: vec2<f32>, up: f32, much: f32) -> f32 {
+    let lies = 1.0 - (1.0 - much) * (1.0 - much);
+    let reach = lies * (0.12 + 0.88 * smoothstep(0.1, 0.8, up)) * smoothstep(-0.5, 0.0, up);
+    let where_ = specks(uv * 21.0) * 0.6 + specks(uv * 55.0) * 0.4;
+    return where_ - (1.0 - reach * 0.85);
+}
+
+fn snow_colour(depth: f32) -> vec3<f32> {
+    return mix(vec3<f32>(0.70, 0.77, 0.86), vec3<f32>(0.92, 0.94, 0.96), smoothstep(0.0, 0.2, depth));
+}
+
 @fragment
 fn fs_model(in: VsOut) -> @location(0) vec4<f32> {
     let m = &MODEL(in.draw);
@@ -113,7 +147,28 @@ fn fs_model(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     var col = t.rgb;
-    if (m.tint.w != 0.0) {
+    var tint = m.tint.xyz;
+    if (m.tint.w >= 100.0) {
+        // The snow of a mod (`pz_render::model::snow`).
+        var much = m.tint.w - 101.0;
+        if (much >= 100.0) {
+            much = much - 100.0;
+        }
+        if (much < 0.0) {
+            much = clamp(tint.x, 0.0, 1.0);
+        }
+        let depth = snow_depth(in.uv, n.y, much);
+        if (m.tint.w < 200.0) {
+            if (depth < 0.0 || t.a < 0.5) {
+                discard;
+            }
+            col = snow_colour(depth);
+            tint = vec3<f32>(1.0);
+        } else if (depth >= 0.0) {
+            col = snow_colour(depth);
+            tint = vec3<f32>(1.0);
+        }
+    } else if (m.tint.w != 0.0) {
         col = hue_shift(col, m.tint.w);
     }
     var lighting = vec3<f32>(0.0);
@@ -122,7 +177,7 @@ fn fs_model(in: VsOut) -> @location(0) vec4<f32> {
         lighting = lighting + at.light_col[i].xyz * d;
     }
     lighting = min(lighting + at.ambient.xyz, vec3<f32>(1.0));
-    col = col * m.tint.xyz * lighting;
+    col = col * tint * lighting;
     let a = at.params.w;
     // GL alpha test GREATER 0.01 on top of the shader's own discard.
     if (!(a * t.a > 0.01)) {

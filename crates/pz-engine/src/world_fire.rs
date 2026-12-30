@@ -158,6 +158,8 @@ impl FireSoundSlots {
 pub enum HeatSourceKey {
     Fire(FireRef),
     Object((i32, i32, i32), u32),
+    /// Of a script (`IsoCell.addHeatSource`), by its turn.
+    Script(usize),
 }
 
 /// One live `IsoHeatSource` in the cell.
@@ -219,6 +221,14 @@ impl HeatSourceRegistry {
     /// Removes a fire's `IsoHeatSource` (`IsoFire.removeFromWorld`).
     pub fn remove_fire(&mut self, r: FireRef) {
         self.entries.remove(&HeatSourceKey::Fire(r));
+    }
+
+    /// The warmth scripts have put in the world, as it is now.
+    pub fn sync_scripts(&mut self, warmth: &[[i32; 5]]) {
+        self.entries.retain(|k, _| !matches!(k, HeatSourceKey::Script(i) if *i >= warmth.len()));
+        for (i, &[x, y, z, radius, temperature]) in warmth.iter().enumerate() {
+            self.entries.insert(HeatSourceKey::Script(i), HeatSourceEntry { x, y, z, radius, temperature });
+        }
     }
 
     /// Synchronises a hearth (`IsoFireplace` / `IsoBarbecue`) `IsoHeatSource`.

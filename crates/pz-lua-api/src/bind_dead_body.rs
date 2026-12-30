@@ -282,6 +282,38 @@ pub(crate) fn register(thread: &mut Thread) {
         };
         Ok(Value::Num(f64::from(d_sq)))
     });
+    get(&b, "getCurrentSquare", |c| {
+        let (x, y, z) = position(&this(c)?)?;
+        let (x, y, z) = square_of(x, y, z);
+        Ok(crate::bind_world::square_value(x, y, z))
+    });
+    get(&b, "getID", |c| Ok(Value::Num(f64::from(this(c)?.try_borrow().map_err(|_| borrowed())?.object_id.0))));
+    get(&b, "isOnFloor", |_| Ok(Value::Bool(true)));
+    get(&b, "getAngle", |c| Ok(Value::Num(f64::from(this(c)?.try_borrow().map_err(|_| borrowed())?.angle))));
+    for name in ["getHumanVisual", "getVisual"] {
+        get(&b, name, |c| {
+            let body = this(c)?;
+            let human = matches!(
+                body.try_borrow().map_err(|_| borrowed())?.visual,
+                pz_world::save::visual::CorpseVisual::Human(_)
+            );
+            if !human {
+                return Ok(Value::Nil);
+            }
+            Ok(Value::Object(Rc::new(crate::bind_characters::HumanVisualObject::Body(body))))
+        });
+    }
+    // `setReanimateTime(hours)`: when they get up again, never below 0.
+    b.method("setReanimateTime", |c| {
+        this(c)?.try_borrow_mut().map_err(|_| borrowed())?.reanimate_time = num_arg(c, 1) as f32;
+        Ok(0)
+    });
+    // `reanimate()`: they get up at once, which is when the world next goes
+    // over its corpses.
+    get(&b, "reanimate", |c| {
+        this(c)?.try_borrow_mut().map_err(|_| borrowed())?.reanimate_time = f32::MIN_POSITIVE;
+        Ok(Value::Nil)
+    });
     get(&b, "getStaticMovingObjectIndex", |c| Ok(Value::Num(f64::from(static_moving_index(&this(c)?)?))));
     get(&b, "getContainer", |c| {
         let body = this(c)?;

@@ -296,20 +296,41 @@ fn missing(thread: &Thread, game: &mut Game) -> String {
     lines.into_iter().collect()
 }
 
+/// The functions this engine has for the objects of a class.
+fn methods_of(thread: &Thread, class: &str) -> Option<TableRef> {
+    match thread.class_metatables.get_str(class) {
+        Value::Table(meta) => meta.get_str("__index").as_table().cloned(),
+        _ => None,
+    }
+}
+
+/// An animal is a player to the game, which has its functions; here it is
+/// only a character. Each one that is right for animals too is theirs, and
+/// what needs somebody at the keyboard is answered neutrally.
+fn animals_are_players(thread: &Thread, game: &mut Game) {
+    use crate::bind_character_sim::{ISO_ANIMAL_CLASS, ISO_PLAYER_CLASS};
+    let (Some(player), Some(animal)) = (methods_of(thread, ISO_PLAYER_CLASS), methods_of(thread, ISO_ANIMAL_CLASS)) else {
+        return;
+    };
+    let theirs = game.members(ISO_ANIMAL_CLASS);
+    for (name, method) in player.entries() {
+        let (Some(name), Value::Native(method)) = (name.as_str().map(str::to_string), method) else { continue };
+        let Some(Value::Native(neutral)) = theirs.methods.get(&name).cloned() else { continue };
+        if has_method(thread, ISO_ANIMAL_CLASS, &name) {
+            continue;
+        }
+        let one = NativeFunction::new(&name, move |c| (method.f)(c).or_else(|_| (neutral.f)(c)));
+        animal.set_str(&name, Value::Native(one));
+    }
+}
+
 /// A body is an object of the map to Lua, and is asked what one is asked: what
 /// only those of the map can say here is answered neutrally for it, once and
 /// for all, in place of an error that cuts the script short.
 fn answers_for_who_moves(thread: &Thread, game: &mut Game) {
     use crate::bind_world_object::{LuaWorldObject, ISO_OBJECT};
     const MOVING: &str = crate::bind_dead_body::ISO_MOVING_OBJECT;
-    let methods_of = |class: &str| match thread.class_metatables.get_str(class) {
-        Value::Table(meta) => match meta.get_str("__index") {
-            Value::Table(methods) => Some(methods),
-            _ => None,
-        },
-        _ => None,
-    };
-    let (Some(object), Some(moving)) = (methods_of(ISO_OBJECT), methods_of(MOVING)) else { return };
+    let (Some(object), Some(moving)) = (methods_of(thread, ISO_OBJECT), methods_of(thread, MOVING)) else { return };
     let neutral = game.members(MOVING);
     for (name, method) in object.entries() {
         let (Some(name), Value::Native(method)) = (name.as_str().map(str::to_string), method) else { continue };
@@ -343,6 +364,7 @@ pub fn install(thread: &mut Thread, jar: Jar) {
     }
 
     answers_for_who_moves(thread, &mut game.borrow_mut());
+    animals_are_players(thread, &mut game.borrow_mut());
 
     let globals = game.borrow_mut().members(GLOBALS);
     let env = thread.globals().clone();

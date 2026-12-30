@@ -126,6 +126,31 @@ impl std::ops::DerefMut for ModelDraw {
     }
 }
 
+/// The snow a mod has put on a model, by the name of the program it brings:
+/// what [`ModelDraw::hue`] says for the model program to draw it. From 100
+/// to 200 only the snow is drawn, over the model it is a copy of; from 200
+/// on, the model and the snow on it. The rest of the number is how much there
+/// is, from 0 to 1; exactly 100 has it in the red of the tint.
+pub fn snow(program: Option<&str>) -> f32 {
+    const ONLY_SNOW: f32 = 101.0;
+    const AND_THE_MODEL: f32 = 201.0;
+    let Some(program) = program.and_then(|p| p.strip_prefix("isnow_")) else { return 0.0 };
+    if program.starts_with("char") {
+        return 100.0;
+    }
+    // `<what>_<kind><1 to 6>[_<which>]`.
+    let stage = program.split('_').skip(1).find_map(|part| {
+        let n: f32 = part.get(1..)?.parse().ok()?;
+        Some(if part.starts_with('g') { n / 12.0 } else { n / 6.0 })
+    });
+    let much = stage.unwrap_or(0.0).clamp(0.0, 0.99);
+    match program {
+        p if p.starts_with("vs") || p.starts_with("vehicle") => ONLY_SNOW + much,
+        p if p.starts_with("item") => AND_THE_MODEL + much,
+        _ => 0.0,
+    }
+}
+
 /// The vehicle shader a vehicle mesh draws with (the model script's
 /// `shader`, after `ModelManager.modifyShaderName`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -140,6 +165,9 @@ pub enum VehicleShader {
     NoRandomMultiUv,
     /// `vehiclewheel`: the texture lit and tinted, alpha from `Alpha`.
     Wheel,
+    /// What the cars of the Workshop bring: the skin is painted already, and
+    /// rust, dents and blood go on it lit apart.
+    Workshop,
 }
 
 impl VehicleShader {
@@ -159,6 +187,25 @@ impl VehicleShader {
             _ => return None,
         };
         Some((s, noreflect))
+    }
+
+    /// The one that does what a mod's own shader does, by its name and what
+    /// it is written with (`media/shaders/<name>.frag`).
+    pub fn of_mod(name: &str, written: &str) -> Option<(VehicleShader, bool)> {
+        let name = name.to_ascii_lowercase();
+        if !written.contains("TextureRust") {
+            return name.contains("wheel").then_some((VehicleShader::Wheel, true));
+        }
+        let packed: String = written.split_whitespace().collect();
+        // Those of the game fill what is transparent with the paint.
+        let filled = packed.contains("1.0-tex.a");
+        let s = match (filled, packed.contains("texCoords1")) {
+            (true, false) => VehicleShader::Vehicle,
+            (true, true) => VehicleShader::MultiUv,
+            (false, _) if packed.contains("rgb2hsv(tex") => VehicleShader::NoRandomMultiUv,
+            (false, _) => VehicleShader::Workshop,
+        };
+        Some((s, name.contains("noreflect")))
     }
 
     /// `Shader.isVehicleShader`: has the `TextureRust` uniform.
@@ -226,4 +273,34 @@ pub struct VehicleDraw {
     pub invert_x: bool,
     pub textures: VehicleTextures,
     pub uniforms: VehicleUniforms,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_programs_of_mods_have_one_here() {
+        let car = "uniform sampler2D TextureRust; varying vec2 texCoords1; vec3 paintColor = TexturePainColor.xyz;";
+        assert_eq!(VehicleShader::of_mod("a_car", car), Some((VehicleShader::Workshop, false)));
+        assert_eq!(VehicleShader::of_mod("a_car_NoReflect_shader", car), Some((VehicleShader::Workshop, true)));
+        let filled = format!("{car} col = mix(col, paint, 1.0 - tex.a);");
+        assert_eq!(VehicleShader::of_mod("b", &filled), Some((VehicleShader::MultiUv, false)));
+        let own = format!("{car} vec3 p = rgb2hsv(tex.rgb).xyz;");
+        assert_eq!(VehicleShader::of_mod("c", &own), Some((VehicleShader::NoRandomMultiUv, false)));
+        assert_eq!(VehicleShader::of_mod("a_wheel_shader", "uniform float Alpha;"), Some((VehicleShader::Wheel, true)));
+        assert_eq!(VehicleShader::of_mod("a_hat", "uniform float Alpha;"), None);
+    }
+
+    #[test]
+    fn how_much_snow_a_program_puts() {
+        assert_eq!(snow(None), 0.0);
+        assert_eq!(snow(Some("basicEffect")), 0.0);
+        assert_eq!(snow(Some("isnow_snowman")), 0.0);
+        assert_eq!(snow(Some("isnow_char_shell")), 100.0);
+        assert_eq!(snow(Some("isnow_vsb_s3")), 101.5);
+        assert_eq!(snow(Some("isnow_vswd_c6_2")), 101.99);
+        assert_eq!(snow(Some("isnow_vsw_pv_1")), 101.0);
+        assert_eq!(snow(Some("isnow_itemd_s3")), 201.5);
+    }
 }

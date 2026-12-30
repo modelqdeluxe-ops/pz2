@@ -603,6 +603,19 @@ fn register_meta_grid_zones(b: &ClassBuilder, fs: Rc<RefCell<GameFs>>) {
         let (x, y, z) = (int_arg(c, 1), int_arg(c, 2), int_arg(c, 3));
         grid(|g| Ok(zone_value(g, g.get_zone_at(x, y, z))))
     });
+    get(b, "getZones", |c| {
+        self_meta_grid(c)?;
+        let zones = grid(|g| Ok(g.zones.iter().map(|id| zone_value(g, Some(*id))).collect::<Vec<_>>()))?;
+        Ok(crate::bind_java_util::list_value(zones))
+    });
+    void(b, "removeZone", |c| {
+        self_meta_grid(c)?;
+        let Ok(Key::Zone(id, _)) = key_of(&c.arg(1)) else { return Ok(()) };
+        grid(|g| {
+            g.remove_zone(ZoneId(id));
+            Ok(())
+        })
+    });
     // `isZoneAbove(zone, other, x, y, z)`: the one made later lies on top.
     get(b, "isZoneAbove", |c| {
         self_meta_grid(c)?;

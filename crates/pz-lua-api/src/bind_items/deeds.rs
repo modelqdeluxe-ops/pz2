@@ -504,7 +504,7 @@ fn defense(most: i32, level: i32) -> i32 {
 }
 
 /// `new ClothingPatch(tailorLvl, fabricType, hasHole)`.
-fn new_patch(level: i32, fabric: i8, hole: bool) -> ClothingPatch {
+pub(crate) fn new_patch(level: i32, fabric: i8, hole: bool) -> ClothingPatch {
     let (scratch, bite) = most(fabric);
     ClothingPatch { tailor_lvl: level as i8, fabric_type: fabric, scratch_defense: defense(scratch, level) as i8, bite_defense: defense(bite, level) as i8, has_hole: hole, condition_gain: 0 }
 }

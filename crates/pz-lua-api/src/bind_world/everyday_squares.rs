@@ -3,6 +3,7 @@
 //! data. The rest of `IsoGridSquare` is in the neighbouring files.
 
 use super::*;
+use crate::item_tooltip::chr::call_or;
 use pz_world::objects::ObjectKind;
 use pz_world::square::{EdgeFacing, IsoDirections};
 use pz_world::{IsoGridSquare, IsoObjectRef};
@@ -448,6 +449,46 @@ pub(super) fn register(b: &ClassBuilder) {
     ask(b, "hasElevatedFloor", |w, s| s.has_elevated_floor(w.sprites));
     ask(b, "HasElevatedFloor", |w, s| s.has_elevated_floor(w.sprites));
     ask(b, "HasStairsBelow", |w, s| w.env().has_stairs_below(s));
+    ask(b, "HasStairTopNorth", |w, s| s.has_type(w.sprites.tables.ty.stairsTN));
+    ask(b, "HasStairTopWest", |w, s| s.has_type(w.sprites.tables.ty.stairsTW));
+    ask(b, "HasStairTop", |w, s| {
+        let ty = &w.sprites.tables.ty;
+        s.has_type(ty.stairsTN) || s.has_type(ty.stairsTW)
+    });
+    get(b, "isStairBlockedTo", |c| {
+        let (a, Some(o)) = (self_square(c)?, square_coords(&c.arg(1))) else { return Ok(false.into()) };
+        crate::bind_climb::with_query_world(|w| {
+            let ty = &w.sprites.tables.ty;
+            let top = |t| w.cell.get_grid_square(a.0, a.1, a.2).is_some_and(|s| s.borrow().has_type(t));
+            Ok((a.0 > o.0 && top(ty.stairsTW) || a.1 > o.1 && top(ty.stairsTN)).into())
+        })
+    });
+    // A window between the two that one cannot go through as it is.
+    get(b, "isWindowBlockedTo", |c| {
+        let (this, other) = (c.arg(0), c.arg(1));
+        if other.is_nil() {
+            return Ok(false.into());
+        }
+        let window = call_or(c.thread, &this, "getWindowTo", &[other], Value::Nil)?;
+        if window.is_nil() {
+            return Ok(false.into());
+        }
+        let mut is = |name: &str| Ok::<_, LuaError>(call_or(c.thread, &window, name, &[], Value::Bool(false))?.truthy());
+        Ok((is("isBarricaded")? || !is("IsOpen")? && !is("isDestroyed")?).into())
+    });
+    // `getSquareZombiesType()`: who walks about here, by the map.
+    get(b, "getSquareZombiesType", |c| {
+        let (x, y, _) = self_square(c)?;
+        let name = grid(|g| {
+            let there = g.get_zones_at(x, y, 0).into_iter();
+            Ok(there.map(|id| g.zone(id)).find(|z| z.zone_type == "ZombiesType").map(|z| z.name.clone()))
+        })?;
+        Ok(name.map_or(Value::Nil, Value::from))
+    });
+    // What is cached there is asked anew each time here.
+    for name in ["setCachedIsFree", "setSolidFloorCached"] {
+        void(b, name, |_| Ok(()));
+    }
     ask(b, "hasSlopedSurface", |_, s| s.has_sloped_surface());
     ask(b, "hasRainBlockingTile", |w, s| s.has_rain_blocking_tile(w.sprites));
     ask(b, "haveRoofFull", |_, s| s.have_roof);

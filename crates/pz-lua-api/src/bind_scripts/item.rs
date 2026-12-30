@@ -385,6 +385,17 @@ fn register_fields(b: &ClassBuilder) {
     get(b, "getSplatNumber", |i: &Item| i.splat_number);
     get(b, "getClothingItem", |i: &Item| i.clothing_item.clone());
     get(b, "getClothingItemAsset", |i: &Item| crate::bind_item_visual::clothing_item_named(i.clothing_item.as_deref()));
+    void(b, "setClothingItemAsset", |c, h| {
+        let name = match c.arg(1) {
+            pz_kahlua::Value::Object(o) => o
+                .as_any()
+                .downcast_ref::<crate::bind_item_visual::ClothingItemObject>()
+                .map(|asset| asset.0.name.clone()),
+            _ => None,
+        };
+        h.write(|i: &mut Item| i.clothing_item = name)
+    });
+    get(b, "getBloodClothingType", |i: &Item| opt_string_list(i.blood_clothing_type.as_ref()));
     get(b, "getDoorHitSound", |i: &Item| i.door_hit_sound.clone());
     get(b, "getMaxHitCount", |i: &Item| i.max_hit_count);
     get(b, "getAmmoType", |i: &Item| key_value(AMMO_TYPE_CLASS, i.ammo_type.as_ref()));

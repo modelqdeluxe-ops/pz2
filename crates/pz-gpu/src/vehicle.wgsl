@@ -1,8 +1,9 @@
 // Ports of the vehicle shaders (`vehicle`, `vehicle_multiuv`,
 // `vehicle_norandom_multiuv`, each with and without `_noreflect`, and
-// `vehiclewheel`; static and skinned vertex stages). The Rust side
-// prepends `SHADER` (0 vehicle, 1 multiuv, 2 norandom multiuv, 3 wheel)
-// and `REFLECT`.
+// `vehiclewheel`; static and skinned vertex stages), and what the cars of
+// the Workshop are painted with. The Rust side prepends `SHADER`
+// (0 vehicle, 1 multiuv, 2 norandom multiuv, 3 wheel, 4 Workshop) and
+// `REFLECT`.
 //
 // The enable matrices (`TextureLightsEnables1` ..) arrive as the arrays the
 // game uploads with `transpose = true`: GLSL element [c][r] is array
@@ -275,7 +276,32 @@ fn fs_vehicle(in: VsOut) -> @location(0) vec4<f32> {
     let ref_en = z[6] + z[7] + z[8] + z[9] + z[10] + z[11];
     let tex_ref = mix(ref_b, ref_a, v.reflection.x);
 
-    if (SHADER == 0u) {
+    if (SHADER == 4u) {
+        // The skin as it is painted, lit first; what is worn off it is lit
+        // apart, and the lamps are under the rust and the dents.
+        let lit = light * tint;
+        let shiny = clamp(ref_en + z[16], 0.0, 1.0);
+        var glass = 0.4;
+        var body = 0.3;
+        if (REFLECT) {
+            col = col * lit;
+        } else {
+            col = col * lit * 1.1;
+            glass = 0.1;
+            body = 0.15;
+        }
+        col = mix(col, tex_ref, shiny * (0.1 + v.reflection.y * glass));
+        col = mix(col, tex_ref / 4.0, (1.0 - shiny) * (0.05 + v.reflection.z * body));
+        col = mix(col, lights.xyz, lights.a * t1en);
+        col = mix(col, rust.xyz * vec3<f32>(1.1, 0.7, 0.5) * lit, rust.a * v.params.y);
+        let intensity = enables(z, 4);
+        let mask_alpha = step(0.5, enables(z, 5));
+        let blood = vec4<f32>(d2o.rgb * light, d2o.a);
+        col = add_blood(blood, d1o, intensity, mask_alpha * shiny, col);
+        col = mix(col, d1s.xyz * lit, d1s.a * t2en);
+        col = mix(col, d2s.xyz * lit, d2s.a * t3en);
+        col = add_blood(blood, d1o, intensity, mask_alpha * (1.0 - shiny), col);
+    } else if (SHADER == 0u) {
         col = mix(col, paint_hsv(col, paint), 1.0 - tex.a);
         if (REFLECT) {
             col = mix(col, tex_ref, ref_en * (0.1 + v.reflection.y * 0.5));

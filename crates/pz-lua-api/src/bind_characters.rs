@@ -407,6 +407,27 @@ pub fn desc_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<Rc<RefCell<LuaSurvivo
 pub enum HumanVisualObject {
     Desc(Rc<RefCell<LuaSurvivorDesc>>),
     Character(crate::bind_character_sim::LuaGameCharacterRef),
+    /// The look of somebody dead.
+    Body(pz_world::save::visual::DeadBodyRef),
+}
+
+/// Who a corpse was.
+struct Deceased {
+    female: bool,
+    zombie: bool,
+    skeleton: bool,
+}
+
+impl pz_inventory::visual::human::HumanVisualOwner for Deceased {
+    fn is_female(&self) -> bool {
+        self.female
+    }
+    fn is_zombie(&self) -> bool {
+        self.zombie
+    }
+    fn is_skeleton(&self) -> bool {
+        self.skeleton
+    }
 }
 
 impl HumanVisualObject {
@@ -436,6 +457,14 @@ impl HumanVisualObject {
                 let r = f(&mut hv, &*c);
                 c.human_visual = Some(hv);
                 Ok(r)
+            }
+            Self::Body(body) => {
+                let mut b = body.try_borrow_mut().map_err(|_| LuaError::runtime("IsoDeadBody is borrowed"))?;
+                let who = Deceased { female: b.female, zombie: b.was_zombie, skeleton: b.is_skeleton() };
+                match &mut b.visual {
+                    pz_world::save::visual::CorpseVisual::Human(hv) => Ok(f(hv, &who)),
+                    _ => Err(npe()),
+                }
             }
         }
     }
@@ -1639,6 +1668,25 @@ fn register_human_visual(thread: &mut Thread) {
             Ok(0)
         });
     }
+    b.method("setHole", |c| {
+        let part = crate::bind_item_visual::part_index(c, 1);
+        visual(c, |hv, _| hv.set_hole(part))?;
+        Ok(0)
+    });
+    // `copyFrom(other)`: all of its look; none at all without one.
+    b.method("copyFrom", |c| {
+        let from = match c.arg(1) {
+            Value::Nil => HumanVisual::new(0),
+            Value::Object(o) => o
+                .as_any()
+                .downcast_ref::<HumanVisualObject>()
+                .ok_or_else(|| LuaError::runtime("expected HumanVisual"))?
+                .with(|hv, _| hv.clone())?,
+            _ => return Err(LuaError::runtime("expected HumanVisual")),
+        };
+        visual(c, |hv, _| *hv = from)?;
+        Ok(0)
+    });
     b.method("removeBlood", |c| {
         visual(c, |hv, _| hv.remove_blood())?;
         Ok(0)

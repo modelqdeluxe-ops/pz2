@@ -424,6 +424,11 @@ fn index_error(i: i32, n: usize) -> LuaError {
 
 fn register_model_script(thread: &mut Thread) {
     let b = expose_class(thread, "zombie.scripting.objects.ModelScript", Some(super::BASE_SCRIPT_OBJECT_CLASS));
+    // For `ScriptManager.addModelScript`.
+    b.ctor(|c| {
+        let new = super::script_value(Some(&pz_scripts::ScriptRef::new(ModelScript::new())));
+        Ok(c.push(new))
+    });
     get(&b, "getName", |m: &ModelScript| m.name().map(str::to_string));
     method(&b, "getFullType", |_, h| {
         h.read(|m: &ModelScript| m.base.module_name().map(|module| format!("{module}.{}", m.name().unwrap_or("null"))))?

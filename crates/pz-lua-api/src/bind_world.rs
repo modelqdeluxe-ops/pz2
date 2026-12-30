@@ -776,6 +776,7 @@ fn room_dispose(r: &mut RoomDef) {
 fn register_room_def(thread: &mut Thread) {
     let b = expose_class(thread, "zombie.iso.RoomDef", Some("java.lang.Object"));
     room_get(&b, "getID", |r| long(r.id));
+    room_get(&b, "isShop", |r| crate::stories::is_shop(&r.name).into());
     room_get(&b, "getIDString", |r| Value::from(r.id.to_string()));
     room_get(&b, "isExplored", |r| r.explored.into());
     room_get(&b, "getName", |r| Value::from(r.name.as_str()));
@@ -1083,6 +1084,10 @@ fn register_building_def(thread: &mut Thread) {
     building_get(&b, "getRoomsNumber", |d| (d.rooms.len() as i32).into());
     building_get(&b, "isEntirelyEmptyOutside", |d| {
         (d.rooms.is_empty() && !d.emptyoutside.is_empty()).into()
+    });
+    get(&b, "isShop", |c| {
+        let i = self_building(c)?;
+        grid(|g| Ok(g.building_defs[i].rooms.iter().any(|r| crate::stories::is_shop(&g.room_defs[r.0 as usize].name)).into()))
     });
     building_get(&b, "getRooms", |d| {
         list(d.rooms.iter().map(|r| obj(Key::Room(r.0))))

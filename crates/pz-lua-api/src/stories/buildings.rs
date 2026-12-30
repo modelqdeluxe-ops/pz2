@@ -123,7 +123,7 @@ fn sells(room: &str) -> bool {
     SHOPS.split_whitespace().any(|s| s == room) || is_shop(room)
 }
 
-fn is_shop(room: &str) -> bool {
+pub(crate) fn is_shop(room: &str) -> bool {
     crate::item_picker::shared().rooms.get(room).is_some_and(|r| r.is_shop)
 }
 

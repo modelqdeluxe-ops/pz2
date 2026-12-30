@@ -258,7 +258,7 @@ pub fn vehicle_draws(
             }
             _ => {
                 // A part model with another shader (basicEffect).
-                out.push(DrawCmd::Model(Box::new(base)));
+                out.push(DrawCmd::Model(Box::new(ModelDraw { hue: inst.model.snow, ..base })));
             }
         }
     }

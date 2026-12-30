@@ -8,10 +8,13 @@ mod cars;
 mod choose;
 mod dead;
 mod ground;
+mod maker;
 mod rats;
 mod roads;
 mod rooms;
 mod stage;
+pub(crate) use buildings::is_shop;
+pub(crate) use maker::register as register_maker;
 pub(crate) use stage::{is_for_kids, MANY_ROOMS};
 mod stash;
 mod tables;
@@ -106,6 +109,12 @@ pub(crate) fn on_top_of(
         Some(thing) => s.rests(kind, &thing, turned, used),
         None => Ok(None),
     }
+}
+
+/// The name of a direction by chance.
+pub(crate) fn any_direction() -> &'static str {
+    const NAMES: [&str; 8] = ["N", "NW", "W", "SW", "S", "SE", "E", "NE"];
+    NAMES[stage::any_way() as usize]
 }
 
 /// The same hands, for what is not a story.

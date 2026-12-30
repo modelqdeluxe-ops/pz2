@@ -775,9 +775,14 @@ impl<'t> Stage<'t> {
         if !there(at) {
             return Ok(None);
         }
+        self.body_as(at, body.dir.is_none(), body)
+    }
+
+    /// The same, lying as the walls allow only if `fitted`.
+    pub fn body_as(&mut self, at: At, fitted: bool, body: &Body<'_>) -> LuaResult<Option<DeadBodyRef>> {
         let within = |c: i32| c as f32 + float(0.05, 0.95);
         let spot = (within(at.0), within(at.1), body.dir.map_or_else(|| angle(any_way()), angle));
-        self.body_at(at, spot, body.dir.is_none(), body)
+        self.body_at(at, spot, fitted, body)
     }
 
     /// Somebody dead at a place, lying one way, or as the walls allow

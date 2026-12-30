@@ -626,17 +626,19 @@ fn cheats(b: &ClassBuilder, p: &ClassBuilder) {
             }
         }
     }
-    // `setCheat(CheatType, value)`.
-    b.method("setCheat", |c| {
-        let cheat = match c.arg(1) {
-            Value::Object(o) => o.as_any().downcast_ref::<JavaEnum>().map(|e| e.name),
-            _ => None,
-        }
-        .ok_or_else(npe)?;
-        let on = bool_arg(c, 2);
-        set_cheat(&chr_of(c)?, cheat, on);
-        Ok(0)
-    });
+    // `setCheat(CheatType, value)`, and the same whoever they are.
+    for name in ["setCheat", "setExtraInfoFlag"] {
+        b.method(name, |c| {
+            let cheat = match c.arg(1) {
+                Value::Object(o) => o.as_any().downcast_ref::<JavaEnum>().map(|e| e.name),
+                _ => None,
+            }
+            .ok_or_else(npe)?;
+            let on = bool_arg(c, 2);
+            set_cheat(&chr_of(c)?, cheat, on);
+            Ok(0)
+        });
+    }
     // Single player has no roles: nobody shows an admin tag.
     b.method("isShowAdminTag", |c| Ok(c.push(false)));
     b.method("setShowAdminTag", |_| Ok(0));

@@ -1327,6 +1327,7 @@ impl IsoWorld {
         // local players' equipped radio items.
         self.update_radio_devices(lua);
         self.process_static_updaters(lua, sim);
+        self.heat_sources.sync_scripts(&pz_lua_api::bind_loose_ends::warmth());
         // Corpses change over game hours, and looking for them visits every
         // loaded square: once a game minute is enough.
         let minutes = sim.world_age_hours * 60.0;
@@ -5405,6 +5406,7 @@ impl IsoWorld {
         self.object_sounds.stop();
         self.fire_sounds.stop_all();
         self.heat_sources.clear();
+        pz_lua_api::bind_loose_ends::forget_warmth();
         if !self.flies_emitters.is_empty() {
             let emitters: Vec<_> = self.flies_emitters.drain().map(|(_, e)| e).collect();
             pz_lua_api::bind_audio::sound_system()

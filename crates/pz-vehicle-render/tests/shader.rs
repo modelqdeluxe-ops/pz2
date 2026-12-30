@@ -174,3 +174,33 @@ fn wheel_shader_lit_texture() {
         "{p:?}"
     );
 }
+
+/// The cars of the Workshop keep their paint, and take rust, dents and lamps.
+#[test]
+fn workshop_cars_wear_out() {
+    let Ok(mut gpu) = pz_gpu::Gpu::new_headless(16, 16) else {
+        return;
+    };
+    let mut tm = TextureManager::new();
+    let mut t: [Option<Texture>; 10] = Default::default();
+    // A see-through skin is not filled with the paint of the car.
+    t[0] = Some(solid(&mut tm, "skin_w", [128, 128, 128, 0]));
+    t[2] = Some(solid(&mut tm, "mask_w", [64, 0, 0, 255]));
+    t[3] = Some(solid(&mut tm, "lights_w", [255, 255, 0, 255]));
+    t[1] = Some(solid(&mut tm, "rust_w", [100, 100, 100, 255]));
+    let mut u = VehicleUniforms::default();
+    u.paint_color = [0.0, 1.0, 1.0, 1.0];
+    let mut look = |t: &[Option<Texture>; 10], u: &VehicleUniforms| {
+        render(&mut gpu, &mut tm, draw(VehicleShader::Workshop, t.clone(), u.clone()))
+    };
+    let plain = look(&t, &u);
+    assert!(plain[0] == plain[1] && plain[1] == plain[2] && plain[0] > 90, "plain {plain:?}");
+    let mut lit = u.clone();
+    lit.texture_lights_enables[1][4] = 1.0;
+    let on = look(&t, &lit);
+    assert!(on[0] > 200 && on[1] > 200 && on[2] < 40, "lamp {on:?}");
+    let mut old = u.clone();
+    old.texture_rust_a = 1.0;
+    let rusty = look(&t, &old);
+    assert!(rusty[0] > rusty[1] && rusty[1] > rusty[2], "rust {rusty:?}");
+}

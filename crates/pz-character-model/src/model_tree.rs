@@ -104,7 +104,7 @@ impl ModelInstance {
                 .map(|t| TextureSource::File(t.to_string()))
                 .unwrap_or(TextureSource::None),
             tint: [1.0; 3],
-            hue: 0.0,
+            hue: pz_render::model::snow(shader),
             depth_bias: 0.0,
             parent: None,
             parent_bone: 0,

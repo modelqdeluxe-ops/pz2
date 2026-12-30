@@ -20,10 +20,12 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod asked_by_mods;
 mod benches;
 mod map_things;
 mod latecomers;
 mod odds;
+pub use asked_by_mods::{forget_warmth, warmth};
 pub(crate) use odds::point;
 pub(crate) use benches::{bench_makes, part_value};
 
@@ -621,5 +623,6 @@ pub(crate) fn register(t: &mut Thread) {
     map_things::register(t);
     odds::register(t);
     latecomers::register(t);
+    asked_by_mods::register(t);
     others(t);
 }
