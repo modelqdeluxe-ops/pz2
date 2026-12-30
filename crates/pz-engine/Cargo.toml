@@ -10,6 +10,7 @@ dlss = ["pz-gpu/dlss"]
 
 [dependencies]
 pz-network.workspace = true
+pz-keeper.workspace = true
 miniz_oxide.workspace = true
 rustc-hash.workspace = true
 pz-core.workspace = true

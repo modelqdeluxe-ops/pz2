@@ -9,6 +9,7 @@ use crate::served::Order;
 /// Everybody who has come: their name and what tells that it is them.
 const KNOWN: &str = "conocidos.txt";
 
+#[derive(Clone)]
 pub struct House {
     folder: PathBuf,
     room: usize,

@@ -11,7 +11,7 @@ const WAIT: Duration = Duration::from_secs(3);
 /// More than any router says of itself.
 const MOST: u64 = 1 << 20;
 /// What the router calls the opening.
-const LABEL: &str = "Cuarentena";
+const LABEL: &str = "Majestic Z";
 /// How long the router keeps it, in seconds, if the computer dies.
 const LEASE: u32 = 6 * 3600;
 
@@ -62,7 +62,7 @@ impl Opening {
         let state = Arc::new(Mutex::new((Door::Asking, None)));
         let shared = state.clone();
         let _ = std::thread::Builder::new().name("router".into()).spawn(move || {
-            let done = open(port);
+            let done = open(port, LEASE);
             let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
             *state = match done {
                 Some((router, outside)) => {
@@ -114,11 +114,23 @@ struct Router {
     service: String,
 }
 
-fn open(port: u16) -> Option<(Router, Option<Ipv4Addr>)> {
+/// Asks the router to let others in for `lease` seconds, waiting for it to
+/// answer. Gives the address it says it has.
+pub(crate) fn keep_open(port: u16, lease: u32) -> Option<Option<Ipv4Addr>> {
+    open(port, lease).map(|(_, outside)| outside)
+}
+
+/// Whatever router there is lets nobody in by `port` any more.
+pub(crate) fn shut(port: u16) {
+    let Some(here) = address_here() else { return };
+    find(here).iter().filter_map(Place::describe).for_each(|router| router.close(port));
+}
+
+fn open(port: u16, lease: u32) -> Option<(Router, Option<Ipv4Addr>)> {
     let here = address_here()?;
     for place in find(here) {
         let Some(router) = place.describe() else { continue };
-        for lease in [LEASE, 0] {
+        for lease in [lease, 0] {
             let (port, lease) = (port.to_string(), lease.to_string());
             let here = here.to_string();
             let args = [

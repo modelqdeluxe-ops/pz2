@@ -23,7 +23,7 @@ pub mod wire;
 pub mod wounds;
 
 use std::cell::RefCell;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pz_lua_api::bind_players;
 
@@ -169,12 +169,32 @@ pub(crate) fn game_begins() {
     if ROLE.with(|r| r.borrow().is_some()) {
         return;
     }
-    match host::Host::open(port, &password, name, crate::served::house()) {
+    let opened = if pz_lua_api::shared_world::is_dedicated() {
+        opens_the_port_of_a_server(port, &password)
+    } else {
+        host::Host::open(port, &password, name, None)
+    };
+    match opened {
         Ok(h) => {
             println!("Partida abierta a otros en el puerto {}", h.port());
             ROLE.with(|r| *r.borrow_mut() = Some(Role::Host(h)));
         }
         Err(e) => eprintln!("No se pudo abrir la partida a otros en el puerto {port}: {e}"),
+    }
+}
+
+/// Until now who watches over the server has answered in it: it is asked to
+/// leave, which takes it a moment.
+fn opens_the_port_of_a_server(port: u16, password: &str) -> std::io::Result<host::Host> {
+    crate::served::say("fase", &["puerto"]);
+    let start = Instant::now();
+    loop {
+        match host::Host::open(port, password, String::new(), crate::served::house()) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && start.elapsed() < Duration::from_secs(10) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
     }
 }
 

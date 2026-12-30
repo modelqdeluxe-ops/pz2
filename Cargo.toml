@@ -33,6 +33,7 @@ pz-joml = { path = "crates/pz-joml" }
 pz-clipper = { path = "crates/pz-clipper" }
 pz-sqlite = { path = "crates/pz-sqlite" }
 pz-network = { path = "crates/pz-network" }
+pz-keeper = { path = "crates/pz-keeper" }
 pz-core = { path = "crates/pz-core" }
 pz-inventory = { path = "crates/pz-inventory" }
 pz-worldgen = { path = "crates/pz-worldgen" }

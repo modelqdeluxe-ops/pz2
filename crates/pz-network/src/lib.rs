@@ -21,6 +21,7 @@ pub mod door;
 pub mod host;
 pub mod link;
 pub mod packet_types;
+pub mod outside;
 pub mod packets;
 pub mod raknet;
 pub mod server;

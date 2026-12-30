@@ -3,10 +3,10 @@
 //!
 //! It is the same world with the same host ([`crate::net::host`]); there is
 //! no window, no card, no sound and no player here. Who watches over it
-//! ([`crate::keeper`]) writes orders to it, one in each line, and reads what
+//! (`pz-keeper`) writes orders to it, one in each line, and reads what
 //! it says in the lines that begin with `@`.
 
-pub mod plan;
+pub use pz_keeper::plan;
 
 use std::cell::RefCell;
 use std::io::BufRead;
@@ -20,6 +20,9 @@ use crate::net::house::House;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Order {
     Save,
+    /// Saves, and leaves its databases as they are then where they can be
+    /// copied while the world goes on.
+    Copy,
     Stop,
     /// To all who play.
     Say(String),
@@ -39,6 +42,7 @@ impl Order {
         let two = || what.split_once('\t').map_or((what, ""), |two| two);
         Some(match order {
             "guarda" => Self::Save,
+            "copia" => Self::Copy,
             "apaga" => Self::Stop,
             "di" if !what.is_empty() => Self::Say(what.into()),
             "echa" if !what.is_empty() => Self::Kick { name: two().0.into(), why: two().1.into() },
@@ -108,7 +112,7 @@ pub(crate) fn set_house(house: House) {
 }
 
 pub(crate) fn house() -> Option<House> {
-    HOUSE.with(|h| h.borrow_mut().take())
+    HOUSE.with(|h| h.borrow().clone())
 }
 
 /// The rules the world is to go by, over those it was saved with.

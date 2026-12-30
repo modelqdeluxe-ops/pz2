@@ -468,7 +468,9 @@ impl App {
                 // The main menu normally registers the shipped/default
                 // and saved key bindings through MainOptions.loadKeys.
                 // Development game entry bypasses that screen.
-                crate::boot::load_key_bindings(self.lua.as_mut().ok_or("no Lua")?)?;
+                if !pz_lua_api::shared_world::is_dedicated() {
+                    crate::boot::load_key_bindings(self.lua.as_mut().ok_or("no Lua")?)?;
+                }
                 {
                     let mut c = self.core.borrow_mut();
                     c.set_game_mode(&g.game_mode)

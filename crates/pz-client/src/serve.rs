@@ -6,6 +6,19 @@ use std::path::Path;
 use pz_engine::game_window::{DevGame, Launch, Start};
 use pz_engine::served::plan::{self, Plan};
 
+/// Keeps the server in `folder` on, with this same program for its world:
+/// `--serve FOLDER` ([`pz_keeper`]).
+pub fn keep(folder: &Path, at_rest: bool) -> i32 {
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    pz_keeper::keep::keep(folder, at_rest, pz_keeper::keep::Opens { program, args: vec!["--serve-world".into()] })
+}
+
 /// Keeps the world of the server in `folder` until it is told to stop.
 pub fn world(folder: &Path) -> i32 {
     let plan = match Plan::read(folder) {
@@ -25,6 +38,7 @@ pub fn world(folder: &Path) -> i32 {
         eprintln!("{}: {e}", cache_dir.display());
         return 1;
     }
+    pz_keeper::computer::ends_after_the_rest();
     pz_engine::majestic::open(&cache_dir);
     pz_fs::set_workshop_dirs(plan.workshop.clone());
     pz_fs::keep_listing();

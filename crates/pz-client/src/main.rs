@@ -100,6 +100,8 @@ fn main() {
     if let [what, folder] = told.as_slice() {
         match what.as_str() {
             "--serve-world" => std::process::exit(serve::world(Path::new(folder))),
+            "--serve" => std::process::exit(serve::keep(Path::new(folder), false)),
+            "--serve-at-rest" => std::process::exit(serve::keep(Path::new(folder), true)),
             _ => {}
         }
     }

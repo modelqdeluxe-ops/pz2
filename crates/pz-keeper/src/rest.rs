@@ -1,0 +1,105 @@
+//! The port of a server whose world is not open: whoever asks how it is hears
+//! that it is there, and whoever wants to come in is told to wait, and gets
+//! it up.
+
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use pz_network::raknet::offline::OfflineMessage;
+use pz_network::raknet::{id, PROTOCOL_VERSION};
+
+/// The same caller gets up a server once in this time.
+const AGAIN: Duration = Duration::from_secs(5);
+
+pub struct Porter {
+    port: u16,
+    ends: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Porter {
+    /// `knock` is called when somebody wants to come in.
+    pub fn stand(port: u16, knock: impl Fn(SocketAddr) + Send + 'static) -> io::Result<Self> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+        // Only if the one who calls to stop is not heard.
+        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let port = socket.local_addr()?.port();
+        let ends = Arc::new(AtomicBool::new(false));
+        let over = ends.clone();
+        let thread = std::thread::Builder::new().name("portero".into()).stack_size(64 << 10).spawn(move || {
+            let guid = u64::from_ne_bytes(pz_network::chance());
+            let mut told: Option<Instant> = None;
+            let mut room = [0; 2048];
+            while !over.load(Ordering::Acquire) {
+                let Ok((n, from)) = socket.recv_from(&mut room) else {
+                    // Windows says so of one who is gone; the rest is no news.
+                    continue;
+                };
+                let answer = match OfflineMessage::decode(&room[..n]) {
+                    Ok(Some(OfflineMessage::UnconnectedPing { time, .. })) => OfflineMessage::UnconnectedPong { time, server_guid: guid, data: Vec::new() },
+                    Ok(Some(OfflineMessage::OpenConnectionRequest1 { protocol: PROTOCOL_VERSION, .. })) => {
+                        if told.is_none_or(|t| t.elapsed() > AGAIN) {
+                            told = Some(Instant::now());
+                            knock(from);
+                        }
+                        OfflineMessage::Refused { id: id::GETTING_UP, server_guid: guid }
+                    }
+                    _ => continue,
+                };
+                let _ = socket.send_to(&answer.encode(), from);
+            }
+        })?;
+        Ok(Self { port, ends, thread: Some(thread) })
+    }
+}
+
+impl Drop for Porter {
+    /// The port is free once it is gone.
+    fn drop(&mut self) {
+        self.ends.store(true, Ordering::Release);
+        if let Ok(socket) = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)) {
+            let _ = socket.send_to(&[0xff], (Ipv4Addr::LOCALHOST, self.port));
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pz_network::client::RakClient;
+    use pz_network::link::Table;
+
+    #[test]
+    fn who_calls_gets_it_up() {
+        let (tell, knocks) = std::sync::mpsc::channel();
+        let porter = Porter::stand(0, move |_| {
+            let _ = tell.send(());
+        }).unwrap();
+        let port = porter.port;
+        let at: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
+        assert!(pz_network::outside::answers(at));
+        assert!(knocks.try_recv().is_err());
+        let guest = std::thread::spawn(move || {
+            let mut times = 0;
+            let line = RakClient::connect_when_up(at, b"clave", 1, &mut || {
+                times += 1;
+                true
+            });
+            (line.is_ok(), times)
+        });
+        knocks.recv_timeout(Duration::from_secs(5)).unwrap();
+        let start = Instant::now();
+        drop(porter);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        let _table = Table::open(port, b"clave", 4).unwrap();
+        let (is_in, times) = guest.join().unwrap();
+        assert!(is_in && times > 0);
+    }
+}

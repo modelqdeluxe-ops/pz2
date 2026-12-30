@@ -84,6 +84,9 @@ impl Turns {
             }
             let playing = app.current_state() == Some("zombie.gameStates.IngameState");
             if playing && !self.open {
+                if net::with_host(|_| ()).is_none() {
+                    return Err(format!("El puerto {} está ocupado por otro programa", self.plan.port).into());
+                }
                 self.open = true;
                 self.saved = Instant::now();
                 served::say("fase", &["abierto"]);
@@ -116,6 +119,14 @@ impl Turns {
             let Some(lua) = app.lua.as_mut() else { return };
             match order {
                 Order::Save => self.save(app),
+                Order::Copy => {
+                    self.save(app);
+                    let apart = self.folder.join(plan::APART);
+                    if let Some(Err(e)) = app.world.as_mut().map(|w| w.puts_databases_in(&apart)) {
+                        eprintln!("Las bases de datos no se han podido apartar para la copia: {e}");
+                    }
+                    served::say("copiable", &[]);
+                }
                 Order::Stop => self.stops = true,
                 Order::Say(text) => {
                     net::with_host(|h| h.announces(&text));

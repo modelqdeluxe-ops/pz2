@@ -40,6 +40,8 @@ const TRACKS_IN: u32 = 50;
 
 struct Visitor {
     peer: PeerId,
+    /// Where they call from.
+    from: std::net::IpAddr,
     name: String,
     /// Their place among the players, from 1 on, once they have said hello.
     place: Option<usize>,
@@ -184,8 +186,9 @@ impl Host {
         }
         for news in self.table.news() {
             match news {
-                HostEvent::Joined(peer, _) => self.visitors.push(Visitor {
+                HostEvent::Joined(peer, from) => self.visitors.push(Visitor {
                     peer,
+                    from: from.ip(),
                     name: String::new(),
                     place: None,
                     wanted: VecDeque::new(),
@@ -439,7 +442,7 @@ impl Host {
         let v = &mut self.visitors[i];
         println!("{name} entra en la partida");
         if self.house.is_some() {
-            crate::served::say("entra", &[&name]);
+            crate::served::say("entra", &[&name, &v.from.to_string()]);
         }
         (v.name, v.place) = (name.clone(), Some(place));
         let peer = v.peer;

@@ -218,7 +218,8 @@ impl OfflineMessage {
             id::ALREADY_CONNECTED
             | id::NO_FREE_INCOMING_CONNECTIONS
             | id::CONNECTION_BANNED
-            | id::IP_RECENTLY_CONNECTED => {
+            | id::IP_RECENTLY_CONNECTED
+            | id::GETTING_UP => {
                 r.expect_magic()?;
                 Self::Refused {
                     id: first,

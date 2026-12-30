@@ -28,6 +28,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const ATTEMPTS_PER_MTU: u32 = 4;
 const ATTEMPT_WAIT: Duration = Duration::from_millis(500);
 
+/// What a server at rest may take to get up in a slow computer.
+const GETS_UP_IN: Duration = Duration::from_secs(240);
+
 /// Why a connection attempt failed, in terms of the RakNet message the game
 /// would have seen.
 #[derive(Debug)]
@@ -102,6 +105,17 @@ impl RakClient {
         password: &[u8],
         client_guid: u64,
     ) -> Result<Self, ConnectError> {
+        Self::connect_when_up(server, password, client_guid, &mut || true)
+    }
+
+    /// The same with a server that may be at rest: it is waited for while it
+    /// gets up, as long as `waits` says so.
+    pub fn connect_when_up(
+        server: SocketAddr,
+        password: &[u8],
+        client_guid: u64,
+        waits: &mut dyn FnMut() -> bool,
+    ) -> Result<Self, ConnectError> {
         let bind: SocketAddr = if server.is_ipv4() {
             "0.0.0.0:0"
         } else {
@@ -113,7 +127,20 @@ impl RakClient {
         socket.connect(server)?;
         let start = Instant::now();
 
-        let (server_guid, mtu) = Self::open_connection(&socket, server, client_guid)?;
+        let mut called = false;
+        let (server_guid, mtu) = loop {
+            match Self::open_connection(&socket, server, client_guid) {
+                Err(ConnectError::Refused(id::GETTING_UP)) => called = true,
+                // Between one who answers for it and itself there may be nobody.
+                Err(ConnectError::NoResponse) if called => {}
+                done => break done?,
+            }
+            if start.elapsed() > GETS_UP_IN || !waits() {
+                return Err(ConnectError::NoResponse);
+            }
+            std::thread::sleep(ATTEMPT_WAIT);
+        };
+        let start = Instant::now();
         let mut session = Session::new(mtu, Self::now_ms(start));
         let request = ControlMessage::ConnectionRequest {
             client_guid,

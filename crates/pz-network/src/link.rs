@@ -27,6 +27,8 @@ pub enum Way {
 
 /// How often the thread looks for something to send.
 const TURN: Duration = Duration::from_millis(4);
+/// The same with nobody there: whoever calls is heard at once all the same.
+const ALONE: Duration = Duration::from_millis(100);
 
 fn framed(data: &[u8]) -> Vec<u8> {
     let mut all = Vec::with_capacity(data.len() + 1);
@@ -92,7 +94,7 @@ impl Table {
                 }
                 // A socket that fails once is asked again: only the end of
                 // the game closes it.
-                let Ok(news) = host.poll(TURN) else {
+                let Ok(news) = host.poll(if here.is_empty() { ALONE } else { TURN }) else {
                     std::thread::sleep(TURN);
                     continue;
                 };
@@ -168,6 +170,8 @@ impl Drop for Table {
 pub enum SeatEvent {
     /// The host has let us in.
     Joined,
+    /// The server was at rest, and is getting up for us.
+    GettingUp,
     /// It could not be.
     Failed(ConnectError),
     Message(Vec<u8>),
@@ -193,7 +197,8 @@ impl Seat {
         let ping = Arc::new(Mutex::new(None));
         let shown = ping.clone();
         let thread = std::thread::Builder::new().name("red".into()).spawn(move || {
-            let mut line = match RakClient::connect(host, &password, guid()) {
+            let mut waits = || tell.send(SeatEvent::GettingUp).is_ok();
+            let mut line = match RakClient::connect_when_up(host, &password, guid(), &mut waits) {
                 Ok(l) => l,
                 Err(e) => {
                     let _ = tell.send(SeatEvent::Failed(e));

@@ -107,10 +107,30 @@ impl IsoWorld {
     /// needs.
     pub(super) fn files_for_a_visitor(&mut self, lua: &mut LuaManager, not: &[&str], not_folders: &[&str]) -> Result<Vec<(String, Vec<u8>)>, String> {
         self.save_during_play(lua).map_err(|e| e.to_string())?;
+        self.settles_files()?;
+        files_in(&self.save_dir, not, not_folders).map_err(|e| e.to_string())
+    }
+
+    /// What was being written while the world went on is in its files.
+    fn settles_files(&mut self) -> Result<(), String> {
         if let Some(files) = &self.files {
             files.flush();
         }
-        files_in(&self.save_dir, not, not_folders).map_err(|e| e.to_string())
+        let players = self.player_db.as_mut().and_then(|db| db.store.conn.as_mut());
+        for conn in self.vehicles.conn.as_mut().into_iter().chain(players) {
+            conn.flush().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Copies the databases of the save, which has just been made, to `folder`.
+    pub(crate) fn puts_databases_in(&mut self, folder: &Path) -> std::io::Result<()> {
+        self.settles_files().map_err(std::io::Error::other)?;
+        std::fs::create_dir_all(folder)?;
+        for file in std::fs::read_dir(&self.save_dir)?.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "db")) {
+            std::fs::copy(file.path(), folder.join(file.file_name()))?;
+        }
+        Ok(())
     }
 
     /// The game's mode, its name, and a number that tells it from others

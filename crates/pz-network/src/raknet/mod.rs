@@ -64,6 +64,9 @@ pub mod id {
     pub const IP_RECENTLY_CONNECTED: u8 = 0x1a;
     pub const TIMESTAMP: u8 = 0x1b;
     pub const UNCONNECTED_PONG: u8 = 0x1c;
+    /// Ours, not RakNet's: the server was at rest and is getting up; it is to
+    /// be asked again in a moment.
+    pub const GETTING_UP: u8 = 0x7e;
     /// `ID_USER_PACKET_ENUM`; game packets start here.
     pub const USER_PACKET_ENUM: u8 = 0x86;
 }

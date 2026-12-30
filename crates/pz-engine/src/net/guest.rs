@@ -23,6 +23,8 @@ const PATIENCE: Duration = Duration::from_secs(40);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stage {
     Connecting,
+    /// The server was at rest, with nobody in it, and opens its world for us.
+    GettingUp,
     /// The world comes: bytes so far and all of them.
     Fetching(u32, u32),
     /// The save is in the disk, under `Saves/<mode>/<name>`.
@@ -97,6 +99,8 @@ impl Guest {
     /// `saves` is the folder `Saves` of this computer.
     pub fn join(address: &str, password: &str, name: String, saves: PathBuf) -> Result<Self, String> {
         let address = address.trim();
+        let written = pz_network::outside::from_code(address).map(|a| a.to_string());
+        let address = written.as_deref().unwrap_or(address);
         let with_port = if address.contains(':') { address.to_string() } else { format!("{address}:{PORT}") };
         let host = with_port
             .to_socket_addrs()
@@ -169,6 +173,10 @@ impl Guest {
         for news in self.seat.news() {
             match news {
                 SeatEvent::Joined => self.say(Way::Sure, &ToHost::Hello { version: VERSION, name: self.name.clone(), key: self.key.clone() }),
+                SeatEvent::GettingUp => {
+                    self.fed = Instant::now();
+                    self.stage = Stage::GettingUp;
+                }
                 SeatEvent::Failed(e) => self.stage = Stage::Over(failure(&e)),
                 SeatEvent::Left(said) => {
                     let how = if said { "Quien hospeda ha cerrado la partida." } else { "Se ha perdido la conexión con quien hospeda." };

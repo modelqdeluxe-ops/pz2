@@ -16,6 +16,8 @@ pub const CONTROL: &str = "control.txt";
 pub const DATA: &str = "datos";
 pub const COPIES: &str = "copias";
 pub const LOGS: &str = "registros";
+/// The databases of an open world, as they are in the copy that is made.
+pub const APART: &str = "aparte";
 /// Those who may come when only they may, those who may not, and those who
 /// rule: a name in each line.
 pub const ALLOWED: &str = "permitidos.txt";
