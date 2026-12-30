@@ -8,6 +8,8 @@ pub struct Tarjeta {
     pub nombre: String,
     /// La serie, si es una NVIDIA RTX: 20, 30, 40, 50…; si no, 0.
     pub rtx: u32,
+    /// Tiene memoria propia: no es la que va dentro del procesador.
+    pub dedicada: bool,
     pub dlss: bool,
     pub fsr: bool,
     /// Los fotogramas que se enseñan como mucho por cada uno dibujado.
@@ -25,6 +27,7 @@ fn leer(dicho: &str) -> Option<Tarjeta> {
     Some(Tarjeta {
         nombre: limpio(de("card")?),
         rtx: de("rtx").and_then(|n| n.parse().ok()).unwrap_or(0),
+        dedicada: de("discrete") == Some("yes"),
         dlss: de("dlss") == Some("yes"),
         fsr: de("fsr") == Some("yes"),
         imagenes: de("images").and_then(|n| n.parse().ok()).unwrap_or(1).clamp(1, crate::ajustes::IMAGENES_MAX),
@@ -51,7 +54,7 @@ mod tests {
     #[test]
     fn se_entiende_lo_que_dice_el_motor() {
         let t = leer("card: NVIDIA GeForce RTX 4070 Laptop GPU\ndiscrete: yes\nrtx: 40\ndlss: yes\nfsr: yes\nimages: 2\n").unwrap();
-        assert_eq!(t, Tarjeta { nombre: "NVIDIA GeForce RTX 4070".into(), rtx: 40, dlss: true, fsr: true, imagenes: 2 });
+        assert_eq!(t, Tarjeta { nombre: "NVIDIA GeForce RTX 4070".into(), rtx: 40, dedicada: true, dlss: true, fsr: true, imagenes: 2 });
         let t = leer("card: Intel(R) HD Graphics 2500\ndlss: no\nfsr: no\nimages: 2\n").unwrap();
         assert_eq!((t.nombre.as_str(), t.dlss, t.fsr, t.imagenes), ("Intel HD Graphics 2500", false, false, 2));
         assert_eq!(leer("card: AMD Radeon RX 6600 (RADV NAVI23)\nimages: 99").unwrap(), Tarjeta { nombre: "AMD Radeon RX 6600".into(), imagenes: 4, ..Default::default() });

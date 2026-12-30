@@ -227,7 +227,7 @@ fn plain(source: &str) -> String {
     source.bytes().map(|b| if b.is_ascii() { char::from(b).to_string() } else { format!("\\{b:03}") }).collect()
 }
 
-fn run(lua: &mut LuaManager, source: &str, args: &[Value]) -> Result<(), String> {
+pub(crate) fn run(lua: &mut LuaManager, source: &str, args: &[Value]) -> Result<(), String> {
     let f = pz_kahlua::stdlib::load_string(&plain(source), Some("cuarentena"), lua.thread.globals().clone()).map_err(|e| e.to_string())?;
     lua.thread.pcall_ex(&f, args).map(|_| ()).map_err(|(_, _, e)| e.to_string())
 }

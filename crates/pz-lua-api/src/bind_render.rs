@@ -132,6 +132,10 @@ pub fn install_texture_capture(fs: Rc<RefCell<GameFs>>) {
     retired.push_payload(Box::new((old_fs, old_provider)));
     pz_inventory::component_host::retire_components(retired);
 }
+/// Where the game is.
+pub(crate) fn game_folder() -> Option<std::path::PathBuf> {
+    FS.with(|fs| Some(fs.try_borrow().ok()?.as_ref()?.try_borrow().ok()?.base.clone()))
+}
 /// The pixels of an image of the game, for who has to look at them: those of
 /// a texture go to the card and are gone.
 pub fn read_image(path: &str) -> Option<pz_render::ImageData> {

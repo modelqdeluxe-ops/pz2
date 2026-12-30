@@ -613,6 +613,11 @@ fn register_trait_definition(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         };
         Ok(c.push(crate::bind_render::texture_value_ref(texture.as_ref())))
     });
+    b.method("setTexture", |c| {
+        let name = crate::bind_ui::tex_arg(c, 1).map(|t| t.name.to_string()).unwrap_or_default();
+        tdef(c)?.borrow_mut().texture_name = name;
+        Ok(0)
+    });
     let s = sm.clone();
     b.static_fn("getTraits", move |c| {
         let list = defs::character_trait_definitions(&s).iter().map(|d| trait_def_value(Some(d))).collect();
@@ -1631,6 +1636,8 @@ fn register_human_visual(thread: &mut Thread) {
         visual(c, |hv, _| hv.remove_blood())?;
         Ok(0)
     });
+    // What it was dressed as is kept with the character, not with the look.
+    b.method("setOutfit", |_| Ok(0));
     b.method("removeDirt", |c| {
         visual(c, |hv, _| hv.remove_dirt())?;
         Ok(0)

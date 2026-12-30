@@ -1,0 +1,648 @@
+-- The options screen in sections: what the original's has and what is the
+-- engine's own, each in its place. The original makes its options as always;
+-- here they only change where they are.
+
+local CHICA, MEDIA = UIFont.Small, UIFont.Medium
+local LETRA = getTextManager():getFontHeight(CHICA)
+local TITULO = getTextManager():getFontHeight(MEDIA)
+local BOTON = LETRA + 6
+local MARGEN, HUECO = 24, 6
+local MANDO = math.max(230, LETRA * 13)
+local ROJO = {r = 0.80, g = 0.15, b = 0.16}
+
+local ficha = majesticCard()
+local ES = ficha.spanish
+local function t(es, en) return ES and es or en end
+
+-- Each option's name and what it is for. Without a name it keeps the
+-- original's, that is translated to more languages.
+local QUE = {
+    ["majestic.profile"] = {nil, t("Un clic y todo queda ajustado para ese tipo de PC. Puedes cambiar después lo que quieras.", "One click sets everything for that kind of PC. You can still change anything afterwards.")},
+    ["majestic.max_fps"] = {t("Límite de fotogramas", "Frame rate limit"), t("«Tu pantalla» sigue los hercios de tu monitor. Un límite más bajo calienta menos el PC.", "\"Your screen\" follows your monitor. A lower limit keeps the PC cooler.")},
+    ["majestic.idle_fps"] = {t("Límite con otra ventana delante", "Limit while in the background"), t("Descansa cuando sales del juego sin cerrarlo.", "Rests while you are in another window.")},
+    ["majestic.vsync"] = {t("Sincronización vertical", "Vertical sync"), t("Solo si ves cortes en la imagen: añade algo de retraso al ratón.", "Only if you see tearing: it adds a little mouse delay.")},
+    ["majestic.show_fps"] = {t("Mostrar los fotogramas por segundo", "Show frames per second"), t("En la esquina de arriba a la izquierda.", "In the top left corner.")},
+    ["majestic.images"] = {t("Generación de fotogramas", "Frame generation"), t("Muestra más imágenes de las que dibuja: el movimiento se ve más suave.", "Shows more images than it draws: movement looks smoother.")},
+    ["majestic.upscale"] = {t("Reescalado", "Upscaling"), nil},
+    ["majestic.world_scale"] = {t("Detalle del mundo", "World resolution"), t("Dibuja el mundo con menos puntos. Lo que más ayuda a una gráfica débil; los menús siguen nítidos.", "Draws the world with fewer pixels. What helps a weak card most; menus stay sharp.")},
+    ["majestic.dynamic_scale"] = {t("Bajar el detalle solo cuando haga falta", "Lower it only when needed"), t("En los momentos difíciles baja el detalle un instante para no dar tirones.", "In hard moments it lowers the resolution for an instant instead of stuttering.")},
+    ["majestic.smoothing"] = {t("Suavizado de bordes", "Edge smoothing"), nil},
+    ["majestic.horde"] = {t("Aguante con hordas grandes", "Endurance with big hordes"), t("Los zombis más lejanos gastan menos procesador. Los que tienes cerca no cambian.", "The farthest zombies take less processor. Those near you do not change.")},
+    ["majestic.shadows"] = {t("Sombras de personajes y zombis", "Character and zombie shadows"), t("Quitarlas alivia mucho a la gráfica cuando hay cientos en pantalla.", "Without them the card rests a lot with hundreds on the screen.")},
+    ["majestic.fullscreen"] = {t("Pantalla completa", "Full screen"), t("Sin bordes: puedes pasar a otra ventana al instante.", "Borderless: you can switch to another window at once.")},
+    ["majestic.size"] = {t("Tamaño de la ventana", "Window size"), t("Cuando no está a pantalla completa.", "When it is not full screen.")},
+    ["majestic.view"] = {t("Lo que ve tu personaje", "What your character sees"), t("El juego original solo enseña lo que tienes delante.", "The original game only shows what is in front of you.")},
+
+    lightingFPS = {t("Refresco de la luz", "Light updates"), t("Veces por segundo que se calculan luces y sombras. Más bajo, menos procesador.", "How many times a second lights are worked out. Lower takes less processor.")},
+    UIRenderFPS = {t("Refresco de los menús", "Menu updates"), t("Veces por segundo que se redibujan inventario y paneles.", "How many times a second the inventory and panels are drawn again.")},
+    maxActiveRagdolls = {t("Cuerpos con física a la vez", "Bodies with physics at once"), t("Los que caen de forma realista al mismo tiempo.", "How many fall realistically at the same time.")},
+    usePhysicsHitReaction = {t("Física al recibir golpes", "Physics when hit"), t("Los zombis reaccionan al golpe según dónde les das.", "Zombies react to where you hit them.")},
+    maxTextureSize = {t("Tamaño de las texturas", "Texture size"), t("Ropa y personajes. Más bajo, menos memoria. Se aplica al volver a abrir el juego.", "Clothes and characters. Lower takes less memory. Applied the next time the game opens.")},
+    maxVehicleTextureSize = {t("Tamaño de las texturas de vehículos", "Vehicle texture size"), t("Importa mucho con mods de coches. Se aplica al volver a abrir el juego.", "It matters a lot with car mods. Applied the next time the game opens.")},
+    simpleClothingTex = {t("Ropa simplificada", "Simple clothes"), t("Sin manchas, agujeros ni sangre en la ropa de quien elijas.", "No dirt, holes or blood on the clothes of whom you choose.")},
+    simpleWeaponTex = {t("Armas simplificadas", "Simple weapons"), t("Sin sangre en las armas.", "No blood on weapons.")},
+    highResPlacedItems = {t("Objetos del suelo en alta resolución", "Sharp items on the ground"), nil},
+    perf_3Ditems = {t("Objetos del suelo en 3D", "3D items on the ground"), t("Si lo quitas se ven como iconos planos: ayuda en casas llenas de cosas.", "Without it they are flat icons: it helps in houses full of things.")},
+    waterQuality = {t("Agua", "Water"), t("Ríos y lagos.", "Rivers and lakes.")},
+    perf_puddles = {t("Dónde hay charcos", "Where there are puddles"), nil},
+    puddlesQuality = {t("Calidad de los charcos", "Puddle quality"), nil},
+    fogQuality = {t("Niebla", "Fog"), nil},
+    perf_skybox = {t("Cielo reflejado", "Reflected sky"), t("El cielo que se ve en el agua y en los cristales.", "The sky seen in water and windows.")},
+    precipOption = {t("Dónde se ve la lluvia y la nieve", "Where rain and snow are seen"), nil},
+    precipitationSpeedMultiplier = {t("Velocidad de la lluvia y la nieve", "Rain and snow speed"), nil},
+    bloodDecals = {t("Manchas de sangre", "Blood stains"), t("Cuántas quedan en el suelo.", "How many stay on the ground.")},
+    corpseShadows = {t("Sombras de los cadáveres", "Corpse shadows"), nil},
+    doWindSpriteEffects = {t("Árboles y plantas movidos por el viento", "Trees and plants moved by the wind"), nil},
+    doDoorSpriteEffects = {t("Puertas que tiemblan al golpearlas", "Doors shake when hit"), nil},
+    viewConeOpacity = {t("Oscuridad de lo que no ves", "Darkness of what you do not see"), nil},
+    focusloss = {t("Pausar al cambiar de ventana", "Pause when switching windows"), nil},
+    searchModeOverlayEffect = {t("Efecto al buscar por el suelo", "Foraging effect"), nil},
+    doContainerOutline = {t("Marcar el contenedor señalado", "Outline the pointed container"), nil},
+    objHighColor = {t("Color del contenedor señalado", "Pointed container colour"), nil},
+    worldItemHighlightColor = {t("Color de los objetos señalados", "Pointed item colour"), nil},
+}
+
+-- What takes the place of the original's, and what does nothing here.
+local FUERA = {"fullscreen", "borderless", "displayMode", "resolution", "framerate", "vsync"}
+local SOBRA = {}
+for _, n in ipairs({"UIFBO", "perf_reflections", "screenFilter", "zombieUpdateOpt", "texcompress", "voiceEnable", "voiceRecordDevice", "voiceMode", "voiceVADMode", "voiceAGCMode", "voiceVolumeMic", "voiceVolumePlayers"}) do
+    SOBRA[n] = true
+end
+
+-- Those a profile sets.
+local DEL_PERFIL = {}
+for _, n in ipairs({"majestic.world_scale", "majestic.dynamic_scale", "majestic.smoothing", "majestic.max_fps", "majestic.horde", "majestic.shadows", "lightingFPS", "waterQuality", "perf_puddles", "puddlesQuality", "fogQuality", "perf_skybox", "bloodDecals", "precipOption", "simpleClothingTex", "simpleWeaponTex", "doWindSpriteEffects", "doDoorSpriteEffects", "highResPlacedItems", "perf_3Ditems", "corpseShadows", "maxTextureSize", "maxVehicleTextureSize", "maxActiveRagdolls", "usePhysicsHitReaction", "UIRenderFPS"}) do
+    DEL_PERFIL[n] = true
+end
+
+-- The sections: a name, and inside headings ("# ...") and options.
+local APARTADOS = {
+    {t("Rendimiento", "Performance"), {
+        t("# Perfil", "# Profile"), "majestic.profile",
+        t("# Fluidez", "# Smoothness"), "majestic.max_fps", "majestic.idle_fps", "majestic.images", "majestic.show_fps",
+        t("# Alivio para la gráfica", "# Relief for the graphics card"), "majestic.world_scale", "majestic.dynamic_scale", "majestic.upscale", "majestic.smoothing", "majestic.shadows",
+        t("# Alivio para el procesador", "# Relief for the processor"), "majestic.horde", "lightingFPS", "UIRenderFPS", "maxActiveRagdolls", "usePhysicsHitReaction",
+    }},
+    {getText("UI_optionscreen_display"), {
+        t("# Ventana", "# Window"), "majestic.fullscreen", "majestic.size", "majestic.vsync", "focusloss", "lockCursorToWindow",
+    }},
+    {t("Gráficos", "Graphics"), {
+        t("# Texturas y objetos", "# Textures and items"), "maxTextureSize", "maxVehicleTextureSize", "simpleClothingTex", "simpleWeaponTex", "highResPlacedItems", "perf_3Ditems",
+        t("# Agua, cielo y tiempo", "# Water, sky and weather"), "waterQuality", "perf_puddles", "puddlesQuality", "fogQuality", "perf_skybox", "precipOption", "precipitationSpeedMultiplier",
+        t("# Detalles", "# Details"), "bloodDecals", "corpseShadows", "doWindSpriteEffects", "doDoorSpriteEffects", "searchModeOverlayEffect",
+    }},
+    {t("Cámara y puntería", "Camera and aiming"), {
+        t("# Visión", "# View"), "majestic.view", "viewConeOpacity",
+        t("# Cámara", "# Camera"), "zoom", "zoomLevels", "autoZoom", "panCameraWhileAiming", "panCameraWhileDriving", "reticleCameraZoom",
+        t("# Cursor", "# Cursor"), "iso_cursor", "showCursorWhileAiming", "meleeOutline",
+        t("# Mira de las armas de fuego", "# Firearm reticle"), "reticleMode", "showAimTexture", "aimTexture", "showReticleTexture", "reticleTexture", "showValidTargetReticleTexture", "validTargetReticleTexture", "crosshairTexture", "maxCrosshairOffset", "targetColor", "noTargetColor",
+    }},
+    {getText("UI_optionscreen_UI"), {
+        t("# Tamaños", "# Sizes"), "fontSize", "contextMenuFont", "inventoryFont", "tooltipFont", "moodleSize", "sidebarSize", "inventoryContainerSize", "actionProgressBarSize",
+        t("# Qué se muestra", "# What is shown"), "showItemModInfo", "showSurvivalGuide", "showCraftingXP", "doContainerOutline", "objHighColor", "worldItemHighlightColor",
+        t("# Reloj y temperatura", "# Clock and temperature"), "clockFormat", "clockSize", "clock24hour", "temperatureDisplay",
+        t("# Idioma", "# Language"), "comlang", "language",
+    }},
+    {getText("UI_optionscreen_audio"), {
+        t("# Volumen", "# Volume"), "soundVolume", "musicVolume", "jumpscareVolume", "vehicleEngineVolume",
+        t("# Música", "# Music"), "musicLibrary", "musicActionStyle", "streamerMode", "?",
+    }},
+    {getText("UI_optionscreen_keybinding")},
+    {getText("UI_optionscreen_controller")},
+    {t("Jugabilidad", "Gameplay"), {
+        t("# Ayudas", "# Helpers"), "autoDrink", "autoWalkContainer", "keyInIgnition", "autoRevealPrintMediaMapLocations", "dropItemsOnSquareCenter",
+        t("# Tiempo", "# Time"), "timedActionGameSpeedReset", "mapViewPause",
+        t("# Menús", "# Menus"), "radialMenuKeyToggle", "reloadRadialInstant", "cycleContainerKey", "shoulderButtonContainerSwitch", "enableLeftJoystickRadialMenu", "singleContextMenu",
+    }},
+    {getText("UI_optionscreen_accessibility"), {
+        t("# Lectura", "# Reading"), "enableDyslexicFont",
+        t("# Colores", "# Colours"), "colorblindPatterns", "goodHighColor", "badHighColor",
+        t("# Destellos", "# Flashes"), "disableLightningDuringStorms",
+        "ignoreMouseWheelAcceleration", "mapHorizontalMouseWheelToVertical",
+    }},
+    {getText("UI_optionscreen_multiplayer"), {
+        t("# Tu nombre", "# Your name"), "showUsername", "mpTextColor",
+    }},
+}
+
+-- A row: the name and what it is for on the left, its control on the right.
+local Fila = ISPanel:derive("MajesticFila")
+
+function Fila:prerender()
+    local x, y = self:getMouseX(), self:getMouseY()
+    local encima = x >= 0 and y >= 0 and x < self.width and y < self.height
+    self:drawRect(0, 0, self.width, self.height, encima and 0.10 or 0.045, 1, 1, 1)
+    if encima then self:drawRect(0, 0, 2, self.height, 0.9, ROJO.r, ROJO.g, ROJO.b) end
+    local claro = self.apagado and 0.5 or 1
+    self:drawText(self.nombre, 12, self.arriba, claro, claro, claro, 1, CHICA)
+    if self.marca then
+        local dx = 12 + getTextManager():MeasureStringX(CHICA, self.nombre) + 10
+        local w = getTextManager():MeasureStringX(CHICA, self.marca) + 10
+        self:drawRectBorder(dx, self.arriba - 1, w, LETRA + 2, 0.9, 0.93, 0.65, 0.2)
+        self:drawText(self.marca, dx + 5, self.arriba, 0.93, 0.65, 0.2, 1, CHICA)
+    end
+    if self.ayuda then
+        self:drawText(self.ayuda, 12, self.arriba + LETRA + 2, 0.62, 0.62, 0.62, 1, CHICA)
+    end
+end
+
+function Fila:render() end
+
+local Titulo = ISPanel:derive("MajesticTitulo")
+
+function Titulo:prerender()
+    self:drawText(self.nombre, 0, 0, 1, 1, 1, 1, MEDIA)
+    self:drawRect(0, TITULO + 3, self.width, 1, 0.35, 1, 1, 1)
+    self:drawRect(0, TITULO + 3, 46, 1, 1, ROJO.r, ROJO.g, ROJO.b)
+end
+
+function Titulo:render() end
+
+-- The sections, one below the other.
+local Lado = ISPanel:derive("MajesticLado")
+
+function Lado:alto() return math.min(LETRA + 18, math.floor(self.height / math.max(1, #self.tabs.viewList))) end
+
+function Lado:prerender()
+    self:drawRect(0, 0, self.width, self.height, 0.35, 0, 0, 0)
+    self:drawRect(self.width - 1, 0, 1, self.height, 0.25, 1, 1, 1)
+    local alto = self:alto()
+    local x, y = self:getMouseX(), self:getMouseY()
+    for i, v in ipairs(self.tabs.viewList) do
+        local arriba = (i - 1) * alto
+        local activa = v == self.tabs.activeView
+        if activa then
+            self:drawRect(0, arriba, self.width - 1, alto, 0.22, ROJO.r, ROJO.g, ROJO.b)
+            self:drawRect(0, arriba, 3, alto, 1, ROJO.r, ROJO.g, ROJO.b)
+        elseif x >= 0 and x < self.width and y >= arriba and y < arriba + alto then
+            self:drawRect(0, arriba, self.width - 1, alto, 0.08, 1, 1, 1)
+        end
+        local c = activa and 1 or 0.78
+        self:drawText(v.name, 18, arriba + math.floor((alto - LETRA) / 2), c, c, c, 1, CHICA)
+    end
+end
+
+function Lado:render() end
+
+function Lado:onMouseDown(x, y)
+    local v = self.tabs.viewList[math.floor(y / self:alto()) + 1]
+    if v and v ~= self.tabs.activeView then
+        getSoundManager():playUISound("UIActivateTab")
+        self.tabs:activateViewById(v.id)
+    end
+    return true
+end
+
+local function envuelve(texto, ancho)
+    if not texto then return nil end
+    return getTextManager():WrapText(CHICA, texto, ancho)
+end
+
+-- Puts each thing of a page in its place for the width there is.
+local function coloca(pagina)
+    local ancho = pagina:getWidth() - 13 - MARGEN * 2
+    local w = math.min(ancho, 1100)
+    local y = 14
+    for _, cosa in ipairs(pagina.majestic) do
+        local e = cosa.caja
+        if cosa.titulo then
+            if y > 14 then y = y + 12 end
+            e:setX(MARGEN); e:setY(y); e:setWidth(w); e:setHeight(TITULO + 6)
+            y = y + TITULO + 12
+        elseif cosa.texto then
+            e:setX(MARGEN); e:setY(y); e:setWidth(w)
+            e:paginate()
+            y = y + e:getHeight() + HUECO
+        elseif cosa.botones then
+            e:setX(MARGEN); e:setY(y); e:setWidth(w)
+            local uno = math.floor((w - 24 - (#cosa.botones - 1) * HUECO) / #cosa.botones)
+            e.ayuda = envuelve(cosa.ayuda, w - 24)
+            local bajo = e.ayuda and getTextManager():MeasureStringY(CHICA, e.ayuda) or 0
+            e.arriba = 8 + BOTON + 8 + 6 - LETRA
+            for i, b in ipairs(cosa.botones) do
+                b:setX(MARGEN + 12 + (i - 1) * (uno + HUECO)); b:setY(y + 8); b:setWidth(uno); b:setHeight(BOTON + 8)
+            end
+            e:setHeight(8 + BOTON + 8 + 8 + bajo + 8)
+            y = y + e:getHeight() + HUECO
+        else
+            local c = cosa.control
+            if cosa.estira then
+                c:setWidth(MANDO)
+                if cosa.barra then cosa.barra:setWidth(MANDO - cosa.barra:getX()) end
+            end
+            local hueco = w - MANDO - 12 - 24
+            e.ayuda = envuelve(cosa.ayuda, hueco)
+            local texto = LETRA
+            if e.ayuda then texto = texto + 2 + getTextManager():MeasureStringY(CHICA, e.ayuda) end
+            local alto = math.max(texto, c:getHeight()) + 12
+            e.arriba = math.floor((alto - texto) / 2)
+            e:setX(MARGEN); e:setY(y); e:setWidth(w); e:setHeight(alto)
+            c:setX(MARGEN + w - 12 - MANDO); c:setY(y + math.floor((alto - c:getHeight()) / 2))
+            y = y + alto + 2
+        end
+    end
+    if pagina.majesticPie then
+        local p = pagina.majesticPie
+        p:setX(MARGEN + w - 12 - MANDO); p:setY(y + 4); p:setWidth(MANDO)
+        y = y + p:getHeight() + 8
+    end
+    pagina:setScrollHeight(y + 20)
+end
+
+local function pon_todo(self)
+    local tabs, lado = self.tabs, self.majesticLado
+    local arriba = lado:getY()
+    local alto = self.height - arriba - (self.height - self.backButton:getY()) - 7
+    lado:setHeight(alto)
+    tabs:setX(lado.width); tabs:setY(arriba)
+    tabs:setWidth(self.width - lado.width); tabs:setHeight(alto)
+    for _, v in ipairs(tabs.viewList) do
+        local p = v.view
+        p:setX(0); p:setY(0); p:setWidth(tabs.width); p:setHeight(alto)
+        if p.majestic then
+            coloca(p)
+        else
+            for _, hijo in pairs(p:getChildren()) do
+                if hijo.Type == "HorizontalLine" then hijo:setWidth(tabs.width - hijo:getX() * 2 - 13) end
+            end
+        end
+    end
+end
+
+-- What a page of the original has, from top to bottom: headings, texts and
+-- options, each with its name.
+local function recoge(self, pagina)
+    local de = {}
+    for _, o in ipairs(self.gameOptions.options) do
+        local c = o.control
+        if c then
+            de[c] = o
+            if c.parent and c.parent ~= pagina and c.parent.parent == pagina then de[c.parent] = o end
+        end
+    end
+    local hijos, nombres = {}, {}
+    for _, hijo in pairs(pagina:getChildren()) do
+        if hijo ~= pagina.vscroll and hijo ~= pagina.hscroll and hijo.Type ~= "HorizontalLine" then
+            if hijo.Type == "ISLabel" and hijo.font == CHICA then
+                table.insert(nombres, hijo)
+            else
+                table.insert(hijos, hijo)
+            end
+        end
+    end
+    table.sort(hijos, function(a, b)
+        if a:getY() ~= b:getY() then return a:getY() < b:getY() end
+        return a.ID < b.ID
+    end)
+    local cosas = {}
+    for _, hijo in ipairs(hijos) do
+        local cosa = {}
+        if hijo.Type == "ISLabel" then
+            cosa.titulo = hijo.translation or hijo.name
+        elseif hijo.Type == "ISRichTextPanel" then
+            cosa.texto = hijo
+        else
+            cosa.control, cosa.opcion = hijo, de[hijo]
+            cosa.nombre = ""
+            for _, n in ipairs(nombres) do
+                if math.abs(n:getY() - hijo:getY()) <= 2 then cosa.nombre = n.translation or n.name end
+            end
+            local dentro = cosa.opcion and cosa.opcion.control
+            cosa.estira = hijo.isCombobox or hijo.isSlider or hijo.Type == "ISTextEntryBox" or (dentro ~= hijo and dentro ~= nil)
+            if dentro ~= hijo then cosa.barra = dentro end
+        end
+        table.insert(cosas, cosa)
+    end
+    return cosas
+end
+
+local function anade(pagina, cosa)
+    local caja
+    if cosa.titulo then
+        caja = Titulo:new(0, 0, 10, 10)
+        caja.nombre = cosa.titulo
+    elseif cosa.texto then
+        caja = cosa.texto
+    else
+        caja = Fila:new(0, 0, 10, 10)
+        local nombre = cosa.opcion and cosa.opcion.name
+        local que = nombre and QUE[nombre]
+        caja.nombre = que and que[1] or cosa.nombre
+        cosa.ayuda = cosa.ayuda or (que and que[2])
+        caja.marca, caja.apagado = cosa.marca, cosa.apagado
+        caja.arriba = 6
+    end
+    cosa.caja = caja
+    if caja.parent then caja.parent:removeChild(caja) end
+    if caja ~= cosa.texto then
+        caja:initialise()
+        caja:noBackground()
+    end
+    pagina:addChild(caja)
+    local foco = {}
+    if cosa.botones then
+        for _, b in ipairs(cosa.botones) do pagina:addChild(b) end
+        pagina:insertNewListOfButtons(cosa.botones)
+    elseif cosa.control then
+        if cosa.control.parent then cosa.control.parent:removeChild(cosa.control) end
+        pagina:addChild(cosa.control)
+        pagina:insertNewLineOfButtons(cosa.barra or cosa.control)
+    end
+    table.insert(pagina.majestic, cosa)
+end
+
+-- The engine's own options, made as the original makes its own.
+local function propias(self)
+    local en_marcha = {}
+    local function opcion(clave, control, valor, pon)
+        local o = GameOption:new("majestic." .. clave, control)
+        function o.toUI(o) pon(o.control, majesticGet(clave)) end
+        function o.apply(o)
+            local v = valor(o.control)
+            if v then majesticSet(clave, v) end
+        end
+        self.gameOptions:add(o)
+        en_marcha[clave] = o
+        return o
+    end
+    local function si_no(clave)
+        local c = self:addYesNo(0, 0, BOTON, BOTON, clave)
+        opcion(clave, c, function(c) return c:isSelected(1) and "on" or "off" end, function(c, v) c:setSelected(1, v == "on") end)
+    end
+    local function lista(clave, valores, nombres)
+        local c = self:addCombo(0, 0, MANDO, 20, clave, nombres, 1)
+        opcion(clave, c, function(c) return valores[c.selected] end, function(c, v)
+            for i, uno in ipairs(valores) do
+                if uno == v then c.selected = i end
+            end
+        end)
+        return c
+    end
+    lista("max_fps", {"screen", "30", "45", "60", "75", "90", "120", "144", "165", "240", "none"}, {t("Tu pantalla", "Your screen"), "30", "45", "60", "75", "90", "120", "144", "165", "240", t("Sin límite", "No limit")})
+    lista("idle_fps", {"none", "60", "30", "15", "5"}, {t("El mismo", "The same"), "60", "30", "15", "5"})
+    si_no("show_fps")
+    si_no("vsync")
+    lista("world_scale", {"100", "83", "67", "50"}, {t("Completo", "Full"), "83 %", "67 %", "50 %"})
+    si_no("dynamic_scale")
+    lista("horde", {"auto", "high", "most"}, {t("Automático", "Automatic"), t("Alto", "High"), t("Máximo", "Highest")})
+    lista("shadows", {"off", "near", "all"}, {t("Ninguna", "None"), t("Solo las cercanas", "Only near ones"), t("Todas", "All")})
+    si_no("fullscreen")
+    lista("size", {"1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"}, {"1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160"})
+    lista("view", {"cone", "all"}, {t("Solo lo que tiene delante", "Only what is in front"), t("Todo alrededor", "Everything around")})
+    local valores, nombres = {"off", "fxaa"}, {t("Ninguno", "None"), t("Rápido (FXAA)", "Fast (FXAA)")}
+    if ficha.dlss or ficha.fsr then
+        table.insert(valores, "taa")
+        table.insert(nombres, ficha.dlss and t("Máximo (DLAA)", "Best (DLAA)") or t("Máximo (TAA)", "Best (TAA)"))
+    end
+    lista("smoothing", valores, nombres)
+    if ficha.dlss or ficha.fsr then
+        lista("upscale", {"off", "quality", "balanced", "performance", "ultra"}, {t("Desactivado", "Off"), t("Calidad", "Quality"), t("Equilibrado", "Balanced"), t("Rendimiento", "Performance"), t("Ultra rendimiento", "Ultra performance")})
+    end
+    if ficha.images > 1 then
+        valores, nombres = {"1"}, {t("Desactivada", "Off")}
+        for n = 2, ficha.images do
+            table.insert(valores, tostring(n))
+            table.insert(nombres, "x" .. n)
+        end
+        lista("images", valores, nombres)
+    end
+    return en_marcha
+end
+
+local PERFILES = {"low", "smooth", "balanced", "quality", "ultra"}
+local NOMBRES = {t("PC modesto", "Modest PC"), t("Fluido", "Smooth"), t("Equilibrado", "Balanced"), t("Calidad", "Quality"), "Ultra"}
+local PARA = {
+    custom = t("Personalizado: lo has ajustado a tu gusto. Elige uno para dejarlo todo listo con un clic.", "Custom: set to your taste. Choose one to have everything ready in a click."),
+    low = t("Para PCs con años o sin tarjeta gráfica: todo lo que pesa, fuera. Máxima fluidez incluso con hordas.", "For old PCs or without a graphics card: everything heavy is out. As smooth as it gets, even with hordes."),
+    smooth = t("Para portátiles y gráficas sencillas: fluidez primero, sin que el juego pierda su aspecto.", "For laptops and simple cards: smoothness first, and the game keeps its looks."),
+    balanced = t("Buen aspecto y buena fluidez. El recomendado para la mayoría.", "Good looks and good smoothness. Recommended for most."),
+    quality = t("Para una tarjeta gráfica dedicada: detalle alto en todo.", "For a dedicated graphics card: high detail everywhere."),
+    ultra = t("Lo mejor que puede verse, para equipos potentes.", "The best it can look, for powerful computers."),
+}
+
+local function muestra_perfil(self)
+    local p = self.majesticPerfil
+    for i, b in ipairs(p.cosa.botones) do
+        local este = PERFILES[i] == p.valor
+        b.backgroundColor = este and {r = ROJO.r, g = ROJO.g, b = ROJO.b, a = 0.85} or {r = 0.12, g = 0.12, b = 0.12, a = 0.9}
+        b.backgroundColorMouseOver = este and {r = 0.9, g = 0.2, b = 0.2, a = 0.9} or {r = 0.28, g = 0.28, b = 0.28, a = 1}
+        b.borderColor = {r = 1, g = 1, b = 1, a = este and 0.7 or 0.25}
+    end
+    p.cosa.ayuda = PARA[p.valor]
+    if p.cosa.caja and p.cosa.caja.parent then coloca(p.cosa.caja.parent) end
+end
+
+-- What the profile would leave, shown in the options it sets; it is not so
+-- until the player accepts.
+local function elige(self, nombre)
+    majesticTry(nombre)
+    for _, o in ipairs(self.gameOptions.options) do
+        if DEL_PERFIL[o.name] then o:toUI() end
+    end
+    majesticBack()
+    self.majesticPerfil.valor = nombre
+    self.gameOptions.changed = true
+    muestra_perfil(self)
+end
+
+local function perfiles(self)
+    local cosa = {botones = {}, nombre = ""}
+    for i, nombre in ipairs(NOMBRES) do
+        local b = ISButton:new(0, 0, 10, BOTON, nombre, self, function(self, b) elige(self, PERFILES[b.majestic]) end)
+        b.majestic = i
+        b:initialise()
+        b:instantiate()
+        table.insert(cosa.botones, b)
+    end
+    local p = GameOption:new("majestic.profile", {})
+    p.cosa, p.valor = cosa, "custom"
+    self.majesticPerfil = p
+    function p.toUI(p)
+        p.valor = majesticGet("profile")
+        muestra_perfil(self)
+    end
+    function p.apply(p) majesticSet("profile", p.valor) end
+    self.gameOptions:add(p)
+    cosa.opcion = p
+    return cosa
+end
+
+local function rehaz(self)
+    ficha = majesticCard()
+    local viejas = {}
+    for _, clave in ipairs({"display", "UI", "audio", "accessibility", "multiplayer"}) do
+        local p = self.tabs:getView(getText("UI_optionscreen_" .. clave))
+        if p then table.insert(viejas, p) end
+    end
+    local banco = self:addPage("Majestic Z")
+    self.addY = 0
+    propias(self)
+    table.insert(viejas, banco)
+
+    local sitio, sueltas, resto = {}, {}, {}
+    for _, p in ipairs(viejas) do
+        for _, cosa in ipairs(recoge(self, p)) do
+            if cosa.opcion then
+                sitio[cosa.opcion.name] = cosa
+                table.insert(resto, cosa)
+            elseif cosa.control then
+                table.insert(sueltas, cosa)
+            end
+        end
+    end
+    sitio["majestic.profile"] = perfiles(self)
+    local traductores = MainOptions.translatorPane
+    if traductores and traductores.parent then traductores.parent:removeChild(traductores) end
+
+    if sitio["majestic.upscale"] then
+        sitio["majestic.upscale"].marca = t("EXPERIMENTAL", "EXPERIMENTAL")
+        sitio["majestic.upscale"].ayuda = ficha.dlss
+            and t("DLSS de NVIDIA: dibuja con menos puntos y reconstruye la imagen. Si estaba apagado, empieza al volver a abrir el juego.", "NVIDIA DLSS: draws with fewer pixels and rebuilds the image. If it was off, it starts the next time the game opens.")
+            or t("AMD FSR 3.1: dibuja con menos puntos y reconstruye la imagen. Más fluidez en gráficas justas.", "AMD FSR 3.1: draws with fewer pixels and rebuilds the image. Smoother on modest cards.")
+    end
+    if sitio["majestic.images"] then sitio["majestic.images"].marca = t("EXPERIMENTAL", "EXPERIMENTAL") end
+    sitio["majestic.smoothing"].ayuda = (ficha.dlss or ficha.fsr)
+        and t("Quita los dientes de sierra. El máximo es el más limpio; el rápido casi no cuesta.", "Removes jagged edges. The best is the cleanest; the fast one costs almost nothing.")
+        or t("Quita los dientes de sierra casi sin coste.", "Removes jagged edges at almost no cost.")
+
+    local quedan = {}
+    for _, v in ipairs(self.tabs.viewList) do quedan[v.name] = v end
+    local orden, puesta = {}, {}
+    for _, p in ipairs(viejas) do
+        for _, v in ipairs(self.tabs.viewList) do
+            if v.view == p then quedan[v.name] = nil end
+        end
+    end
+    local usadas = {}
+    for _, a in ipairs(APARTADOS) do
+        local nombre, que = a[1], a[2]
+        if not que then
+            if quedan[nombre] then
+                table.insert(orden, quedan[nombre])
+                quedan[nombre] = nil
+            end
+        else
+            local pagina = self:addPage(nombre)
+            local v = self.tabs.viewList[#self.tabs.viewList]
+            pagina.majestic = {}
+            local titulo
+            for _, cosa in ipairs(que) do
+                if luautils.stringStarts(cosa, "# ") then
+                    titulo = cosa:sub(3)
+                elseif cosa == "?" then
+                    for _, s in ipairs(sueltas) do anade(pagina, s) end
+                elseif sitio[cosa] then
+                    if titulo then anade(pagina, {titulo = titulo}) end
+                    titulo = nil
+                    anade(pagina, sitio[cosa])
+                    usadas[cosa] = true
+                end
+            end
+            if traductores and nombre == getText("UI_optionscreen_UI") then
+                pagina:addChild(traductores)
+                pagina.majesticPie = traductores
+            end
+            if #pagina.majestic > 0 then table.insert(orden, v) end
+        end
+    end
+
+    -- The mods' own: the page the original makes for them, and what they add
+    -- to the pages that are no more.
+    local mods = quedan[getText("UI_mainscreen_mods")]
+    local suyas = {}
+    if mods then
+        quedan[mods.name] = nil
+        suyas = recoge(self, mods.view)
+    end
+    for _, cosa in ipairs(resto) do
+        local n = cosa.opcion.name
+        if not usadas[n] and not SOBRA[n] and luautils.indexOf(FUERA, n) == -1 then table.insert(suyas, cosa) end
+    end
+    if #suyas > 0 then
+        local pagina = self:addPage(getText("UI_mainscreen_mods"))
+        local v = self.tabs.viewList[#self.tabs.viewList]
+        pagina.majestic = {}
+        for _, cosa in ipairs(suyas) do anade(pagina, cosa) end
+        table.insert(orden, v)
+        if mods then table.insert(viejas, mods.view) end
+    end
+    for _, v in ipairs(self.tabs.viewList) do
+        if quedan[v.name] == v then table.insert(orden, v) end
+    end
+
+    for _, p in ipairs(viejas) do self.tabs:removeView(p) end
+    for _, v in ipairs(self.tabs.viewList) do v.view:setVisible(false) end
+    self.tabs.viewList = orden
+    for i, v in ipairs(orden) do v.id = i end
+    self.tabs.activeView = orden[1]
+    orden[1].view:setVisible(true)
+
+    -- What the original has for the window is still there for whoever asks.
+    local de_antes, lista = {}, self.gameOptions
+    for _, n in ipairs(FUERA) do
+        local o = lista:get(n)
+        if o then
+            de_antes[n] = o
+            lista:remove(o)
+            o.gameOptions = lista
+        end
+    end
+    function lista.get(lista, n) return GameOptions.get(lista, n) or de_antes[n] end
+    function lista.onChange(lista, o)
+        GameOptions.onChange(lista, o)
+        if DEL_PERFIL[o.name] and self.majesticPerfil.valor ~= "custom" then
+            self.majesticPerfil.valor = "custom"
+            muestra_perfil(self)
+        end
+    end
+
+    local ancho = 0
+    for _, v in ipairs(orden) do ancho = math.max(ancho, getTextManager():MeasureStringX(CHICA, v.name)) end
+    local lado = Lado:new(1, self.tabs:getY(), ancho + 40, self.tabs:getHeight())
+    lado.tabs = self.tabs
+    lado:initialise()
+    lado:noBackground()
+    self:addChild(lado)
+    self.majesticLado = lado
+    self.tabs.tabHeight = 0
+    self.tabs.prerender = function() end
+    self.tabs.render = function() end
+    pon_todo(self)
+end
+
+local crear, centrar_teclas, centrar, colocar, aplicar = MainOptions.create, MainOptions.centerKeybindings, MainOptions.centerTabChildrenX, MainOptions.doLayout, MainOptions.apply
+
+function MainOptions:create()
+    crear(self)
+    local bien, por_que = pcall(rehaz, self)
+    if not bien then
+        self.majesticLado = nil
+        print("ERROR: Majestic Z: " .. tostring(por_que))
+        return
+    end
+    self:centerKeybindings()
+end
+
+function MainOptions:centerKeybindings()
+    if not self.majesticLado then return centrar_teclas(self) end
+    local ancho = self.width
+    self.width = self.tabs.width
+    centrar_teclas(self)
+    self.width = ancho
+end
+
+function MainOptions:centerTabChildrenX(nombre)
+    if not self.majesticLado then return centrar(self, nombre) end
+end
+
+function MainOptions:doLayout()
+    if self.majesticLado then pon_todo(self) end
+    return colocar(self)
+end
+
+function MainOptions:apply(cerrar)
+    local r = aplicar(self, cerrar)
+    majesticDone()
+    if self.majesticPerfil then self.majesticPerfil:toUI() end
+    return r
+end

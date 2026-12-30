@@ -334,6 +334,15 @@ fn register_item_keys(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     }
 }
 
+/// What a mod's file registers and is there from the first time it was run.
+fn already(sm: &ScriptManager, registry: &str, id: &str) -> Option<Rc<RegistryKey>> {
+    if !crate::mod_registries::running() {
+        return None;
+    }
+    let location = ResourceLocation::of(id).ok()?;
+    sm.registries.get(registry)?.borrow().get(&location)
+}
+
 /// Register `ResourceLocation`, the key classes of [`KEY_CLASSES`] and
 /// `ItemKey`.
 pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>) {
@@ -400,6 +409,9 @@ pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>) {
         let s = sm.clone();
         if class == AMMO_TYPE_CLASS {
             b.static_fn("register", move |c| {
+                if let Some(key) = already(&s, registry, &str_or_empty(c, 0)) {
+                    return Ok(c.push(key_value(class, Some(&key))));
+                }
                 let key = AmmoType::register_with_item(&s, &str_or_empty(c, 0), &str_or_empty(c, 1));
                 Ok(c.push(key_value(class, Some(&key.map_err(java_error)?))))
             });
@@ -411,6 +423,9 @@ pub fn register(thread: &mut Thread, sm: Rc<ScriptManager>) {
         } else {
             b.static_fn("register", move |c| {
                 let id = str_or_empty(c, 0);
+                if let Some(key) = already(&s, registry, &id) {
+                    return Ok(c.push(key_value(class, Some(&key))));
+                }
                 let key = s.registries.get(registry).expect("known registry").borrow_mut().register_id(&id, false);
                 Ok(c.push(key_value(class, Some(&key.map_err(java_error)?))))
             });

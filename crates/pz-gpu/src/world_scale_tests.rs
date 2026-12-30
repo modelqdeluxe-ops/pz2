@@ -279,3 +279,59 @@ fn the_scale_follows_how_long_the_card_takes() {
     g.set_world_scale(1.0);
     assert_eq!(show(&mut g, &mut tm), whole);
 }
+
+/// Edges are softened, and what has none is as it was.
+#[test]
+fn soft_edges_change_only_edges() {
+    let Some(mut g) = gpu() else { return };
+    let mut tm = TextureManager::new();
+    let slanted = Sprite { texture: None, x: [60.0, 260.0, 300.0, 100.0], y: [40.0, 75.0, 200.0, 170.0], u: [0.0; 4], v: [0.0; 4], color: [0xFFC0_C0C0; 4], flipped: false };
+    let dl = frame(vec![DrawCmd::WorldSprite(slanted, WorldShader::Default { z: 0.5 })], &[]);
+    for scale in [1.0, 0.67] {
+        g.set_soft_edges(false);
+        let hard = draw(&mut g, &mut tm, scale, &dl);
+        g.set_soft_edges(true);
+        let soft = draw(&mut g, &mut tm, scale, &dl);
+        // How far from a straight line the slanted side is, in pixels.
+        let uneven = |image: &[u8]| {
+            let at = |x: u32, y: u32| f32::from(image[((y * W + x) * 4) as usize]);
+            let (white, ground) = (at(180, 120), at(180, 10));
+            let off: Vec<f32> = (100..240)
+                .map(|x| (30..120).map(|y| (white - at(x, y)) / (white - ground)).sum::<f32>() - x as f32 * 35.0 / 200.0)
+                .collect();
+            let mean = off.iter().sum::<f32>() / off.len() as f32;
+            (off.iter().map(|o| (o - mean).powi(2)).sum::<f32>() / off.len() as f32).sqrt()
+        };
+        assert!(uneven(&soft) < uneven(&hard) * 0.75, "{scale}: {:.3} and {:.3}", uneven(&soft), uneven(&hard));
+        let changed = hard.chunks(4).zip(soft.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 2)).count();
+        assert!(changed > 100 && changed < (W * H / 40) as usize, "{scale}: {changed} pixels");
+    }
+}
+
+/// The player turns the upscaling on, changes it and turns it off while
+/// playing.
+#[test]
+fn upscaling_comes_and_goes() {
+    let Some(mut g) = gpu() else { return };
+    let mut tm = TextureManager::new();
+    let mut world = DrawList::default();
+    world.render_rect(150, 30, 90, 60, Rgba(1.0, 0.0, 0.0, 1.0));
+    world.cmds.insert(0, DrawCmd::WorldCamera { offset: [0.0; 2], zoom: 1.0 });
+    let dl = frame(world.cmds, &[]);
+    let before = draw(&mut g, &mut tm, 1.0, &dl);
+    for quality in [Some(UpscaleQuality::Performance), Some(UpscaleQuality::Native), None, Some(UpscaleQuality::Quality)] {
+        g.set_upscaling(quality);
+        let mut image = Vec::new();
+        for _ in 0..8 {
+            image = draw(&mut g, &mut tm, 1.0, &dl);
+        }
+        if g.refused.iter().any(|(name, _)| *name == "FSR") {
+            return eprintln!("skipping: no FSR on this card");
+        }
+        assert_eq!(g.upscaled, quality.is_some(), "{quality:?}");
+        assert!(decibels(&before, &image) > 25.0, "{quality:?}: {:.1}", decibels(&before, &image));
+        if quality.is_none() {
+            assert!(before == image);
+        }
+    }
+}

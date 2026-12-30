@@ -66,7 +66,7 @@ fn clamp(v: f32, lo: f32, hi: f32) -> f32 {
 
 /// The texture-local UVs of the sub-rectangle `(sx, sy, sw, sh)` (pixels),
 /// clamped to the texture like `DrawSubTextureRGBA`.
-fn sub_uv(t: &Texture, sx: f64, sy: f64, sw: f64, sh: f64) -> [f32; 4] {
+pub fn sub_uv(t: &Texture, sx: f64, sy: f64, sw: f64, sh: f64) -> [f32; 4] {
     let (w, h) = ((t.width as i32) as f32, (t.height as i32) as f32);
     let fx = clamp(sx as f32, 0.0, w);
     let fy = clamp(sy as f32, 0.0, h);

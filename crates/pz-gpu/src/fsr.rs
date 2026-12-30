@@ -77,6 +77,17 @@ pub struct Fsr {
     targets: Option<Targets>,
 }
 
+/// The screen's pixels for each one drawn, a side.
+fn ratio(quality: UpscaleQuality) -> f32 {
+    match quality {
+        UpscaleQuality::Native => 1.0,
+        UpscaleQuality::Quality => 1.5,
+        UpscaleQuality::Balanced => 1.7,
+        UpscaleQuality::Performance => 2.0,
+        UpscaleQuality::UltraPerformance => 3.0,
+    }
+}
+
 impl Fsr {
     /// `None` on a card without compute shaders.
     pub fn new(device: &wgpu::Device, quality: UpscaleQuality) -> Option<Self> {
@@ -100,13 +111,7 @@ impl Fsr {
             })
         };
         Some(Fsr {
-            ratio: match quality {
-                UpscaleQuality::Native => 1.0,
-                UpscaleQuality::Quality => 1.5,
-                UpscaleQuality::Balanced => 1.7,
-                UpscaleQuality::Performance => 2.0,
-                UpscaleQuality::UltraPerformance => 3.0,
-            },
+            ratio: ratio(quality),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { label: Some("fsr"), min_filter: wgpu::FilterMode::Linear, mag_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             scatter: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("cs_scatter"),
@@ -130,6 +135,10 @@ impl Fsr {
 }
 
 impl Upscaler for Fsr {
+    fn set_quality(&mut self, quality: UpscaleQuality) {
+        self.ratio = ratio(quality);
+    }
+
     fn prepare(&mut self, device: &wgpu::Device, _: &wgpu::Queue, screen: [u32; 2]) -> Result<[u32; 2], String> {
         self.targets = None;
         let render = screen.map(|s| ((s as f32 / self.ratio) as u32).max(1));

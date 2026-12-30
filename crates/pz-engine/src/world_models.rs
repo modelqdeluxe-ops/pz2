@@ -149,6 +149,8 @@ pub struct WorldModels {
     animal_defs: HashMap<String, pz_animals::AnimalDefinitions>,
     animal_defs_loaded: bool,
     world_items: world_items::WorldItems,
+    /// What lies on the ground is drawn as its picture, not its model.
+    pub flat_items: bool,
     retired_textures: Vec<Texture>,
 }
 
@@ -193,6 +195,7 @@ impl WorldModels {
             animal_defs: HashMap::new(),
             animal_defs_loaded: false,
             world_items: world_items::WorldItems::default(),
+            flat_items: false,
             retired_textures: Vec::new(),
         }
     }

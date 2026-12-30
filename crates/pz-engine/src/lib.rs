@@ -6,6 +6,8 @@
 #[global_allocator]
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+pub use pz_core::majestic;
+
 pub mod again;
 mod by_id;
 pub mod boot;
@@ -30,6 +32,7 @@ mod reticle;
 pub mod save_thumbnail;
 mod screenshot;
 pub mod sim;
+pub(crate) mod settings_menu;
 pub mod sound;
 pub mod ui_models;
 mod world_activation;

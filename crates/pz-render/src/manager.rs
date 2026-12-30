@@ -99,6 +99,10 @@ pub struct TextureManager {
     /// The card reads compressed textures: pages with `COMPRESS` arrive as
     /// such.
     pub card_compression: bool,
+    /// The longest side of the pictures of characters and of vehicles
+    /// (`Core.getMaxTextureSize`, `getMaxVehicleTextureSize`): bigger ones
+    /// are halved until they fit.
+    pub size_limits: [i32; 2],
     data: Vec<TextureData>,
     /// The images other threads load, in the order they were asked for.
     loading: VecDeque<(u32, Weak<Page>)>,
@@ -134,6 +138,7 @@ impl TextureManager {
         TextureManager {
             use_compression: true,
             card_compression: false,
+            size_limits: [i32::MAX; 2],
             data: Vec::new(),
             loading: VecDeque::new(),
             destroyed: Vec::new(),
@@ -547,15 +552,30 @@ impl TextureManager {
                 return self.add_data(Self::data_from_image(path, None, flags));
             }
         };
+        // `TextureID.limitMaxSize`.
+        let most = self.most_pixels(flags);
+        let halve = (0..).find(|n| width.max(height) >> n <= most.max(1)).unwrap_or(0);
+        let (width, height) = ((width >> halve).max(1), (height >> halve).max(1));
         let mut d = Self::data_from_image(path, None, flags);
         (d.width, d.height, d.width_hw, d.height_hw, d.ready) = (width, height, pow2(width), pow2(height), true);
         let compress = self.card_compression && flags & flags::COMPRESS != 0;
-        let page = Rc::new(Page::load(path.to_string(), input, Finish { mask, mipmaps: d.mipmaps(), compress }));
+        let page = Rc::new(Page::load(path.to_string(), input, Finish { mask, mipmaps: d.mipmaps(), compress, halve }));
         d.page = Some(page.clone());
         d.pending = true;
         let id = self.add_data(d);
         self.loading.push_back((id, Rc::downgrade(&page)));
         id
+    }
+
+    /// `Core.getMaxTextureSizeFromFlags`.
+    fn most_pixels(&self, flags: i32) -> i32 {
+        if flags & flags::LIMIT_TEXTURE_SIZE_1 != 0 {
+            self.size_limits[0]
+        } else if flags & flags::LIMIT_TEXTURE_SIZE_2 != 0 {
+            self.size_limits[1]
+        } else {
+            i32::MAX
+        }
     }
 
     /// An image that another thread has finished and nobody has uploaded:

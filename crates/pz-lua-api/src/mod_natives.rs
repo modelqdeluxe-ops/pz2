@@ -54,11 +54,12 @@ mod tests {
 
     #[test]
     fn the_bridge_is_there_with_its_mod() {
-        let mut t = Thread::new();
+        let mut t = Thread::new(pz_kahlua::TableRef::new());
+        pz_kahlua::stdlib::install(&mut t, None).unwrap();
         register(&mut t, &["\\Other".into()]);
         assert!(t.globals().get_str("EPRBridge").is_nil() && !supply::in_use());
         register(&mut t, &["\\ExhaustivePowerRework".into()]);
-        let run = t.load("EPRBridge.setPowerGrid(true) EPRBridge.setFumeFree(10.0, 20.0, true) EPRAmbientDip.setScale(0.5)", "t").unwrap();
+        let run = pz_kahlua::stdlib::load_string("EPRBridge.setPowerGrid(true) EPRBridge.setFumeFree(10.0, 20.0, true) EPRAmbientDip.setScale(0.5)", Some("t"), t.globals().clone()).unwrap();
         t.call(&run, &[]).unwrap();
         assert!(supply::grid() && supply::is_fume_free(10, 20));
         assert_eq!(supply::dimmed(1.0), 0.5);

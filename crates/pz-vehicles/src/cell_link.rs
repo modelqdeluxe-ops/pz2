@@ -24,12 +24,15 @@ pub fn chunk_vehicles(cell: &IsoCell, wx: i32, wy: i32) -> Option<Vec<VehicleRef
 }
 
 /// `if (!chunk.vehicles.contains(this)) chunk.vehicles.add(this)`
-/// (`addToWorld`).
+/// (`addToWorld`). Whoever is in the list knows its chunk (the end of
+/// `doLoadGridsquare`): a car that has not had its first `update` when the
+/// player leaves is saved too.
 pub fn add_to_chunk(cell: &mut IsoCell, v: &VehicleRef, chunk: (i32, i32)) -> bool {
     let h = handle(v);
     match cell.chunks.get_mut(&chunk) {
         Some(c) if !c.vehicles.contains(&h) => {
             c.vehicles.add(h);
+            v.st_mut().chunk = Some(chunk);
             true
         }
         _ => false,
@@ -79,6 +82,7 @@ pub fn adopt_loaded(
                     st.sql_id = sql_id;
                 }
             }
+            crate::spawn::add_from_checked_vehicles(&v);
             c.vehicles.replace(i, handle(&v));
             out.push(v);
         }
@@ -101,6 +105,7 @@ mod tests {
         assert!(add_to_chunk(&mut cell, &v, (1, 1)));
         assert!(!add_to_chunk(&mut cell, &v, (1, 1)));
         assert_eq!(chunk_vehicles(&cell, 1, 1).unwrap().len(), 1);
+        assert_eq!(v.st().chunk, Some((1, 1)));
         assert!(update_chunk(&mut cell, &v, (1, 1), (2, 1)));
         assert!(chunk_vehicles(&cell, 1, 1).unwrap().is_empty());
         let in_2 = chunk_vehicles(&cell, 2, 1).unwrap();

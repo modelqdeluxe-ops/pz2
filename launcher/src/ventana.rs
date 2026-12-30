@@ -5,14 +5,14 @@ mod jugar;
 mod marco;
 mod mods;
 
-use crate::ajustes::{Ajustes, Inicio};
+use crate::ajustes::{elegir_perfil, recomendado, Ajustes, Inicio};
 use crate::estilo::*;
 use crate::motor::{self, Aviso};
 use crate::novedades::{self, Novedad};
 use crate::partidas::{self, Partida};
 use crate::precarga;
 use crate::tarjeta::{self, Tarjeta};
-use crate::{rutas, steam};
+use crate::{majestic, rutas, steam};
 use gpui::{
     div, ease_out_quint, img, prelude::*, px, Animation, AnimationExt, ClipboardItem, Context, Div, FocusHandle, FontWeight, ObjectFit,
     PathPromptOptions, ScrollHandle, SharedString, Stateful, Window,
@@ -73,6 +73,8 @@ enum Precarga {
 pub struct Launcher {
     pagina: Pagina,
     ajustes: Ajustes,
+    /// Nadie ha elegido aún cómo se ve el juego: se le pone lo que le va a su tarjeta.
+    sin_elegir: bool,
     juego: Option<PathBuf>,
     build: Option<String>,
     partidas: Vec<Partida>,
@@ -105,6 +107,7 @@ impl Launcher {
         let mut yo = Self {
             pagina: Pagina::primera(),
             ajustes: Ajustes::cargar(),
+            sin_elegir: !majestic::chosen(&rutas::datos()),
             juego: None,
             build: None,
             partidas: Vec::new(),
@@ -122,6 +125,7 @@ impl Launcher {
             mods: mods::Mods::default(),
             raiz: cx.focus_handle(),
         };
+        majestic::open(&rutas::datos());
         yo.buscar_juego();
         yo.releer();
         yo.mods.releer();
@@ -245,6 +249,13 @@ impl Launcher {
         cx.notify();
     }
 
+    /// Algo de cómo se ve el juego.
+    fn elegir(&mut self, cx: &mut Context<Self>, f: impl FnOnce()) {
+        f();
+        self.sin_elegir = false;
+        cx.notify();
+    }
+
     fn elegir_carpeta(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pedida = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -282,10 +293,9 @@ impl Launcher {
         self.error = None;
         self.consola.clear();
         let (a, listo) = channel();
-        let (ajustes, tarjeta) = (self.ajustes.clone(), self.tarjeta.clone());
         self.escalado = None;
         std::thread::spawn(move || {
-            let _ = a.send(motor::preparar().and_then(|m| motor::arrancar(&m, &juego, &ajustes, &inicio, tarjeta.as_ref())));
+            let _ = a.send(motor::preparar().and_then(|m| motor::arrancar(&m, &juego, &inicio)));
         });
         self.estado = Juego::Preparando(listo);
         self.pagina = Pagina::Inicio;
@@ -299,6 +309,10 @@ impl Launcher {
                 Ok(t) => {
                     self.tarjeta = t;
                     self.mirando = None;
+                    if let Some(t) = self.tarjeta.as_ref().filter(|_| self.sin_elegir) {
+                        elegir_perfil(recomendado(t));
+                        self.sin_elegir = false;
+                    }
                     algo = true;
                 }
                 Err(TryRecvError::Empty) => {}
@@ -346,6 +360,8 @@ impl Launcher {
         }
         if let Some((bien, codigo)) = fin {
             self.estado = Juego::Parado;
+            // Lo que se haya cambiado en el menú del juego.
+            majestic::open(&rutas::datos());
             if !bien {
                 self.error = Some(motor::motivo(&self.consola, codigo));
             }

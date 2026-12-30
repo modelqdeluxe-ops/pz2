@@ -87,6 +87,8 @@ impl Plain {
 }
 
 impl Upscaler for Plain {
+    fn set_quality(&mut self, _: crate::UpscaleQuality) {}
+
     fn prepare(&mut self, device: &wgpu::Device, _: &wgpu::Queue, size: [u32; 2]) -> Result<[u32; 2], String> {
         self.kept = (0..2)
             .map(|_| {

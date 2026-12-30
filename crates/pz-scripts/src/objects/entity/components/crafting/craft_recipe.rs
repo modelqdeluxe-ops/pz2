@@ -404,6 +404,32 @@ impl CraftRecipe {
         self.tool_right
     }
 
+    /// What a mod empties before it loads the recipe again: its lines are
+    /// the same list seen three ways.
+    pub fn clear_inputs(&mut self) {
+        self.inputs.clear();
+    }
+
+    pub fn clear_outputs(&mut self) {
+        self.outputs.clear();
+    }
+
+    pub fn clear_io_lines(&mut self) {
+        self.inputs.clear();
+        self.outputs.clear();
+        self.io_lines.clear();
+        (self.prop1, self.prop2, self.tool_left, self.tool_right) = (None, None, None, None);
+    }
+
+    pub fn clear_tags(&mut self) {
+        self.category_tags.clear();
+    }
+
+    /// `setProp1(null)` and `setProp2(null)`.
+    pub fn clear_prop(&mut self, second: bool) {
+        *(if second { &mut self.prop2 } else { &mut self.prop1 }) = None;
+    }
+
     pub fn prop1_index(&self) -> Option<usize> {
         self.prop1
     }

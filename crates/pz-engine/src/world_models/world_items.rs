@@ -150,7 +150,7 @@ impl WorldModels {
             let i = item_ref.try_borrow().map_err(|_| "world inventory item is already borrowed")?;
             (i.id, [i.world_x_rotation, i.world_y_rotation, i.world_z_rotation], max_zoom_is_one)
         };
-        if let Some(tex) = self.world_items.known(slot, of) {
+        if let Some(tex) = self.world_items.known(slot, of).filter(|_| !self.flat_items) {
             return Ok(item_world_draw(tex, cam, at));
         }
         // `Item.isWorldRender()`.
@@ -175,7 +175,7 @@ impl WorldModels {
             .get_fluid_container(entity_ctx)
             .or_else(|| object_fluid(obj_components, entity_ctx));
         let sm = pz_lua_api::bind_registry::shared_script_manager();
-        let params = if let Some(a) = self.assets.as_ref() {
+        let params = if let Some(a) = self.assets.as_ref().filter(|_| !self.flat_items) {
             let params = a.res.if_all_here(|| {
                 try_item_params_with_fluid(
                     &item,

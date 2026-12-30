@@ -65,6 +65,8 @@ pub enum Upscaling {
     Dlss(UpscaleQuality),
     /// AMD FSR 3.1, on any card with compute shaders.
     Fsr(UpscaleQuality),
+    /// The one for the card there is.
+    Best(UpscaleQuality),
 }
 
 pub use frame_gen::{WorldView, MAX_MULTIPLIER};
@@ -493,6 +495,8 @@ pub struct Gpu {
     offscreen: Option<OffscreenTarget>,
     /// Pixels a side drawn of the world for each one of the screen.
     world_scale: f32,
+    /// Softens edges as the world is put on the screen.
+    soft_edges: bool,
     /// Changes `world_scale` by how long the card takes.
     dynamic: Option<(dynamic::Clock, dynamic::Governor)>,
     /// `WeatherFxMask.fboMask` and `fboParticles`.
@@ -507,6 +511,8 @@ pub struct Gpu {
     crowd: Option<crowd::Crowd>,
     /// Draws the world small and enlarges it with the images before.
     temporal: Option<temporal::Temporal>,
+    /// It, while the player wants the world as it is.
+    resting: Option<temporal::Temporal>,
     /// Whether the last world was, and how much sharper than it asks for
     /// the mip levels are for it.
     upscaled: bool,
@@ -599,12 +605,16 @@ impl Gpu {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
     {
+        let how = match how {
+            Upscaling::Best(quality) if card::Card::find().is_ok_and(|c| c.dlss()) => Upscaling::Dlss(quality),
+            how => how,
+        };
         let (quality, refused) = match how {
             Upscaling::Dlss(quality) => match Self::with_dlss(window.clone(), width, height, quality) {
                 Ok(gpu) => return Ok(gpu),
                 Err(why) => (quality, Some(("DLSS", why))),
             },
-            Upscaling::Fsr(quality) => (quality, None),
+            Upscaling::Fsr(quality) | Upscaling::Best(quality) => (quality, None),
         };
         let mut gpu = Self::new(window, width, height)?;
         gpu.refused.extend(refused);
@@ -626,6 +636,42 @@ impl Gpu {
         gpu.temporal = Some(temporal::Temporal::new(&gpu.device, Box::new(dlss)));
         gpu.upscaler = "DLSS";
         Ok(gpu)
+    }
+
+    /// From the next image on the world is enlarged as `quality` says, or
+    /// not. DLSS has to be there from the start ([`Gpu::with_upscaling`]):
+    /// if it is not, FSR does it.
+    pub fn set_upscaling(&mut self, quality: Option<UpscaleQuality>) {
+        // It may be drawing with what is about to go.
+        self.queue.wait();
+        self.upscaled = false;
+        self.refused.clear();
+        self.sharpen(0.0);
+        self.resting = self.temporal.take().or(self.resting.take());
+        let Some(quality) = quality else {
+            if let Some(t) = &mut self.resting {
+                t.rest();
+            }
+            return;
+        };
+        match self.resting.take() {
+            Some(mut t) => {
+                t.set_quality(quality);
+                self.temporal = Some(t);
+            }
+            None => self.start_fsr(quality),
+        }
+    }
+
+    /// Whether DLSS is what enlarges the world, or would.
+    pub fn has_dlss(&self) -> bool {
+        self.upscaler == "DLSS" && (self.temporal.is_some() || self.resting.is_some())
+    }
+
+    /// Softens the edges of the world (FXAA), where it is not enlarged with
+    /// the images before, which does it better.
+    pub fn set_soft_edges(&mut self, on: bool) {
+        self.soft_edges = on;
     }
 
     fn start_fsr(&mut self, quality: UpscaleQuality) {
@@ -891,6 +937,8 @@ impl Gpu {
             sampled: Default::default(),
             offscreen: None,
             world_scale: 1.0,
+            soft_edges: false,
+            resting: None,
             dynamic: None,
             weather: [None, None],
             textures: Default::default(),
@@ -2640,7 +2688,7 @@ impl Gpu {
                 g.extra = if f.target == PassTarget::Main { self.height as f32 } else { 0.0 };
                 g.screen = [[u.desaturation_val, u.timer, u.bgl_rendered_texture_width, u.bgl_rendered_texture_height], [u.texture_size[0], u.texture_size[1], u.timer_wrap, u.night_value]];
                 g.surface = [u.search_mode, u.screen_info, u.param_info, u.var_info, [u.night_vision_goggles, u.drunk_factor, u.blur_factor, u.zoom]];
-                g.screen_ext = [[u.light[0], u.light[1], u.light[2], u.light_intensity], [u.exterior, enlarged, 0.0, 0.0]];
+                g.screen_ext = [[u.light[0], u.light[1], u.light[2], u.light_intensity], [u.exterior, enlarged, if self.soft_edges && f.plan.is_none() { 1.0 } else { 0.0 }, 0.0]];
                 let gi = f.push_globals(g);
                 let corner = |px: f32, py: f32, u: f32, v: f32| Vertex { pos: [px, py], uv: [u, v], color: 0xFFFF_FFFF, uv1: [0.0; 2], uv2: [0.0; 2], depth: [0.0; 2] };
                 let v = [corner(*x, *y, u0, v_top), corner(x + w, *y, u1, v_top), corner(x + w, y + h, u1, v_bottom), corner(*x, y + h, u0, v_bottom)];

@@ -5,6 +5,7 @@
 use crate::bind_item_visual::{ImmutableColor, IMMUTABLE_COLOR_CLASS};
 use crate::expose::{bool_arg, expose_class, expose_enum, num_arg, str_arg, with_this};
 use pz_kahlua::value::LuaObject;
+use crate::bind_scripts::models::VecView;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -1545,13 +1546,27 @@ impl Vector3f {
 }
 
 fn vec3_arg(c: &NativeCall<'_>, i: usize) -> Option<[f32; 3]> {
-    match c.arg(i) {
-        Value::Object(o) => o.as_any().downcast_ref::<Vector3f>().map(Vector3f::get),
-        _ => None,
+    let Value::Object(o) = c.arg(i) else { return None };
+    match o.as_any().downcast_ref::<VecView>() {
+        Some(field) => field.now().ok(),
+        None => o.as_any().downcast_ref::<Vector3f>().map(Vector3f::get),
     }
 }
 
+/// The receiver: a vector, or the field of a script that is one, that takes
+/// what is done to it.
 fn this_vec3<R>(c: &NativeCall<'_>, f: impl FnOnce(&Vector3f) -> R) -> LuaResult<R> {
+    if let Value::Object(o) = c.arg(0) {
+        if let Some(field) = o.as_any().downcast_ref::<VecView>() {
+            let (v, was) = (Vector3f::default(), field.now()?);
+            v.set(was);
+            let r = f(&v);
+            if v.get() != was {
+                field.put(v.get())?;
+            }
+            return Ok(r);
+        }
+    }
     with_this::<Vector3f, _>(c, f)
 }
 

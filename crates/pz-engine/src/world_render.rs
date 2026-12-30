@@ -43,6 +43,24 @@ use pz_world_render::{
 use std::cell::RefCell;
 use std::time::Instant;
 
+/// Leaves the shadows the player wants: all of them, those near `at`, or none.
+fn leave_shadows(at: (f32, f32), which: Option<&str>, objects: &mut FrameObjects) {
+    /// In squares.
+    const NEAR: f32 = 12.0;
+    let near = match which {
+        Some("off") => 0.0,
+        Some("near") => NEAR,
+        _ => return,
+    };
+    for object in objects.players.iter_mut().chain(&mut objects.moving) {
+        let far = object.pos.is_none_or(|[x, y, _]| (x - at.0).hypot(y - at.1) >= near);
+        // Under a car it is what holds it to the ground.
+        if far && !matches!(object.shadow, Some(pz_iso_render::objects::ShadowRequest::Quad { vehicle: true, .. })) {
+            object.shadow = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod city_tests;
 #[cfg(test)]
@@ -880,6 +898,7 @@ impl WorldRender {
         objects: &mut FrameObjects,
         jobs: &mut Vec<DrawCmd>,
     ) {
+        let with_shadows = pz_lua_api::bind_core::shared_core().try_borrow().map_or(true, |c| c.get_option_corpse_shadows());
         let p = v.player as i32;
         let world_age_days = (pz_lua_api::bind_climate::shared_game_time()
             .borrow()
@@ -929,7 +948,9 @@ impl WorldRender {
                 match models.render_corpse(&mut body, &input, cam, jobs) {
                     Ok(Some(d)) => {
                         objects.corpses.extend(d.draws);
-                        objects.corpse_shadows.push(d.shadow);
+                        if with_shadows {
+                            objects.corpse_shadows.push(d.shadow);
+                        }
                     }
                     Ok(None) => {}
                     Err(e) => {
@@ -1155,6 +1176,7 @@ impl WorldRender {
         let high_res = pz_lua_api::bind_core::shared_core()
             .try_borrow()
             .map_or(true, |c| c.get_option_high_res_placed_items());
+        models.flat_items = pz_lua_api::bind_core::shared_core().try_borrow().is_ok_and(|c| !c.is_option3_d_ground_item());
         let max_zoom_is_one = pz_iso_render::item_atlas::max_zoom_is_one(high_res, v.zoom);
         // Bombs on the ground, and what has been thrown and is in the air.
         let mut loose = pz_lua_api::live_objects::in_the_air();
@@ -1527,6 +1549,7 @@ impl WorldRender {
                 }
             });
             objects.moving.extend(animals.iter().filter_map(|a| draw(&a.borrow())));
+            leave_shadows((v.x, v.y), pz_core::majestic::get("shadows"), &mut objects);
             crate::gore::draw_bits(&cam, &mut objects.items);
             // Port extension: the 3D view draws no corpses, and its frame
             // does not carry the atlas jobs, so it must not make atlas

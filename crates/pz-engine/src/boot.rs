@@ -270,6 +270,10 @@ fn load_session_scripts(game_dir: &Path, fs: &Rc<RefCell<pz_fs::GameFs>>, initia
             .map_err(|e| format!("character statics: {e}"))?;
     }
     pz_lua_api::bind_characters::install_characters(Rc::new(RefCell::new(chars)));
+    // ModRegistries.init: before the scripts, that use them.
+    let sm = Rc::new(sm);
+    pz_lua_api::bind_registry::install_script_manager(sm.clone());
+    pz_lua_api::mod_registries::declare(fs).map_err(|e| format!("ModRegistries.init: {e}"))?;
     let attributes = native_attribute_types(&jar)?;
     pz_lua_api::attribute_templates::install(attributes.clone());
     let mods = {
@@ -291,7 +295,7 @@ fn load_session_scripts(game_dir: &Path, fs: &Rc<RefCell<pz_fs::GameFs>>, initia
             .map_err(|error| format!("item fluid registry: {error}"))?),
         ..Default::default()
     });
-    pz_lua_api::bind_registry::install_script_manager(Rc::new(sm));
+    pz_lua_api::bind_registry::install_script_manager(sm);
     let mut pop = pz_characters::population::Population::default();
     {
         let mut fs = fs.try_borrow_mut().map_err(|_| "population file system is borrowed")?;

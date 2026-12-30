@@ -31,6 +31,9 @@ mod with {
     }
 
     impl crate::temporal::Upscaler for Dlss {
+        fn set_quality(&mut self, _: UpscaleQuality) {
+            match *self {}
+        }
         fn prepare(&mut self, _: &wgpu::Device, _: &wgpu::Queue, _: [u32; 2]) -> Result<[u32; 2], String> {
             match *self {}
         }
@@ -89,18 +92,26 @@ mod with {
     impl Dlss {
         pub fn new(adapter: &wgpu::Adapter, device: &wgpu::Device, quality: UpscaleQuality) -> Result<Self, Unavailable> {
             let sdk = DlssSdk::new(PROJECT, device.clone()).map_err(|e| e.to_string())?;
-            let quality = match quality {
-                UpscaleQuality::Native => DlssPerfQualityMode::Dlaa,
-                UpscaleQuality::Quality => DlssPerfQualityMode::Quality,
-                UpscaleQuality::Balanced => DlssPerfQualityMode::Balanced,
-                UpscaleQuality::Performance => DlssPerfQualityMode::Performance,
-                UpscaleQuality::UltraPerformance => DlssPerfQualityMode::UltraPerformance,
-            };
-            Ok(Dlss { context: None, sdk, adapter: adapter.clone(), quality })
+            Ok(Dlss { context: None, sdk, adapter: adapter.clone(), quality: mode(quality) })
+        }
+    }
+
+    fn mode(quality: UpscaleQuality) -> DlssPerfQualityMode {
+        match quality {
+            UpscaleQuality::Native => DlssPerfQualityMode::Dlaa,
+            UpscaleQuality::Quality => DlssPerfQualityMode::Quality,
+            UpscaleQuality::Balanced => DlssPerfQualityMode::Balanced,
+            UpscaleQuality::Performance => DlssPerfQualityMode::Performance,
+            UpscaleQuality::UltraPerformance => DlssPerfQualityMode::UltraPerformance,
         }
     }
 
     impl Upscaler for Dlss {
+        fn set_quality(&mut self, quality: UpscaleQuality) {
+            self.context = None;
+            self.quality = mode(quality);
+        }
+
         fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2]) -> Result<[u32; 2], String> {
             self.context = None;
             // The motion has the size of the image. The colours are those of

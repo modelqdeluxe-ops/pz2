@@ -25,7 +25,7 @@ pub(crate) mod crafting;
 pub(crate) mod item;
 mod item_recipes;
 pub(crate) use item_recipes::RecipeKnowledge;
-mod models;
+pub(crate) mod models;
 pub(crate) mod recipes;
 pub(crate) mod vehicles;
 

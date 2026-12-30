@@ -7,6 +7,10 @@
 
 mod ajustes;
 mod estilo;
+// Los ajustes que el launcher y el menú del juego comparten: es el mismo archivo del motor.
+#[allow(dead_code)]
+#[path = "../../crates/pz-core/src/majestic/settings.rs"]
+mod majestic;
 mod mods;
 mod motor;
 mod novedades;

@@ -2356,6 +2356,7 @@ dependencies = [
  "pz-classfile",
  "pz-core",
  "pz-kahlua",
+ "pz-script-parser",
  "pz-text",
 ]
 

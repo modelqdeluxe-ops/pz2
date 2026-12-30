@@ -40,8 +40,14 @@ pub fn frame(work: Duration, budget: Duration) {
 }
 
 /// From 0, frames have time to spare, to 1: for a good while they have not.
+/// The player may want them to take less without waiting for that.
 pub fn short_of_time() -> f32 {
-    NOW.get().short
+    let least = match pz_core::majestic::get("horde") {
+        Some("most") => 1.0,
+        Some("high") => 0.5,
+        _ => 0.0,
+    };
+    NOW.get().short.max(least)
 }
 
 #[cfg(test)]

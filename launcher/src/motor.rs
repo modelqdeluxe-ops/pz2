@@ -1,6 +1,5 @@
 //! El motor: encontrarlo, arrancarlo y seguir lo que dice.
-use crate::ajustes::{Ajustes, Inicio};
-use crate::tarjeta::Tarjeta;
+use crate::ajustes::{argumentos, Inicio};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -115,7 +114,7 @@ impl Repetidas {
 }
 
 /// Arranca el motor. Todo lo que diga llega por `avisos` y queda en `registros/ultimo.log`.
-pub fn arrancar(motor: &Path, juego: &Path, ajustes: &Ajustes, inicio: &Inicio, tarjeta: Option<&Tarjeta>) -> Result<Partida, String> {
+pub fn arrancar(motor: &Path, juego: &Path, inicio: &Inicio) -> Result<Partida, String> {
     let datos = crate::rutas::datos();
     std::fs::create_dir_all(&datos).map_err(|e| format!("No se pudo crear {}: {e}", datos.display()))?;
     let registros = crate::rutas::launcher().join("registros");
@@ -123,7 +122,7 @@ pub fn arrancar(motor: &Path, juego: &Path, ajustes: &Ajustes, inicio: &Inicio, 
     let _ = std::fs::rename(registros.join("ultimo.log"), registros.join("anterior.log"));
     let mut orden = Command::new(motor);
     orden
-        .args(ajustes.argumentos(juego, &datos, inicio, tarjeta))
+        .args(argumentos(juego, &datos, inicio))
         .args(crate::mods::taller::carpetas().into_iter().flat_map(|c| ["--workshop".into(), c.into_os_string()]))
         .current_dir(juego)
         .stdin(Stdio::null())
@@ -274,14 +273,14 @@ mod tests {
         let motor = base.join("falso.sh");
         std::fs::write(&motor, "#!/bin/sh\necho \"graphics: GPU / Vulkan\"\necho \"$@\"\necho mal >&2\nexit 3\n").unwrap();
         std::fs::set_permissions(&motor, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let p = arrancar(&motor, &base, &Ajustes::default(), &Inicio::Menu, None).unwrap();
+        let p = arrancar(&motor, &base, &Inicio::Menu).unwrap();
         let todo: Vec<Aviso> = p.avisos.iter().collect();
         assert_eq!(todo.last(), Some(&Aviso::Fin { bien: false, codigo: Some(3) }));
         assert!(todo.contains(&Aviso::Linea("mal".into())));
         assert!(todo.iter().any(|a| matches!(a, Aviso::Linea(l) if l.contains("--frame-gen 1"))));
         let registro = std::fs::read_to_string(base.join("launcher/registros/ultimo.log")).unwrap();
         assert!(registro.contains("graphics: GPU / Vulkan") && registro.contains("mal"));
-        assert!(arrancar(&base.join("no esta"), &base, &Ajustes::default(), &Inicio::Menu, None).is_err());
+        assert!(arrancar(&base.join("no esta"), &base, &Inicio::Menu).is_err());
     }
 
     #[test]

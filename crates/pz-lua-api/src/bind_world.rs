@@ -1160,6 +1160,12 @@ fn register_building_def(thread: &mut Thread) {
                 .into())
         })
     });
+    get(&b, "isShop", |c| {
+        let i = self_building(c)?;
+        let names: Vec<_> = grid(|g| Ok(g.building_defs[i].rooms.iter().map(|r| g.room_defs[r.0 as usize].name.clone()).collect()))?;
+        let known = crate::item_picker::shared();
+        Ok(names.iter().any(|name| known.rooms.get(&**name).is_some_and(|r| r.is_shop)).into())
+    });
     get(&b, "isResidential", |c| {
         let i = self_building(c)?;
         grid(|g| {

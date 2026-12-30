@@ -766,6 +766,14 @@ pub fn register(thread: &mut Thread) {
         Ok(c.push(shop))
     });
     let b = expose_class(thread, CLASS, Some("java.lang.Object"));
+    // `Parse()`: what a mod added to the tables of what is found where.
+    b.static_fn("Parse", |c| {
+        // Before there is a world it is read when there is one.
+        if let Some(sb) = SANDBOX.with(|s| s.borrow().clone()) {
+            parse(c.thread, sb);
+        }
+        Ok(0)
+    });
     b.static_fn("fillContainer", |c| {
         let Some(container) = container_of_value(&c.arg(0)) else {
             return Err(LuaError::runtime("ItemPickerJava.fillContainer: container is null"));

@@ -106,6 +106,8 @@ pub mod bind_fixing;
 pub mod bind_halo_text;
 pub mod stand_ins;
 mod mod_natives;
+pub mod mod_registries;
+mod nine_patch;
 pub mod world_actions;
 mod world_menu_logic;
 pub mod bind_players;
@@ -440,6 +442,7 @@ pub fn register_all(mgr: &mut LuaManager) {
     bind_monitors::set_recipe_monitor_save_dir(mgr.fs.borrow().cache_dir().join("RecipeMonitor"));
     bind_monitors::register(&mut mgr.thread);
     bind_ui::register(&mut mgr.thread);
+    nine_patch::register(&mut mgr.thread);
     bind_tutorial_manager::register(&mut mgr.thread);
     hud::register(&mut mgr.thread);
     worldmap::register(&mut mgr.thread);

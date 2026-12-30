@@ -7,9 +7,7 @@
 //!
 //! Characters are referred to by id inside the simulation; the Lua objects
 //! of attackers are remembered here when Lua passes them
-//! (`setAttackedBy`, `Kill`) so `getAttackedBy` can return them.
-//! `Hit(weapon, ...)` is not bound: it takes an `InventoryItem` Lua object,
-//! which is not exposed yet. TODO(InventoryItem Lua objects).
+//! (`setAttackedBy`, `Kill`, `Hit`) so `getAttackedBy` can return them.
 
 use crate::bind_character_sim::{character_value, chr_of, CharacterObject, LuaGameCharacter, LuaGameCharacterRef};
 use crate::bind_characters::shared_characters;
@@ -20,6 +18,8 @@ use pz_kahlua::{NativeCall, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+
+use pz_characters::character::CharacterKind;
 
 thread_local! {
     static BY_ID: RefCell<HashMap<i32, Weak<RefCell<LuaGameCharacter>>>> = RefCell::new(HashMap::new());
@@ -205,6 +205,38 @@ pub fn register_character_methods(b: &ClassBuilder) {
         let killer = character_arg(c, 1).map(|a| remember(&a));
         with_state_cx(c, |chr, cx| chr.kill_by(killer, cx))?;
         Ok(0)
+    });
+    b.method("setAvoidDamage", |c| {
+        let avoid = bool_arg(c, 1);
+        chr_of(c)?.borrow_mut().vars.avoid_damage = avoid;
+        Ok(0)
+    });
+    b.method("isPersistentOutfitInit", |c| {
+        let v = chr_of(c)?.borrow().zombie.persistent_outfit_init;
+        Ok(c.push(v))
+    });
+    // `Hit(weapon, wielder, damageSplit, ignoreDamage, modDelta[, remote])`.
+    b.method("Hit", |c| {
+        let Some(weapon) = pz_vehicles::lua::item_from_value(&c.arg(1)) else { return Ok(c.push(0.0)) };
+        let Some(wielder) = character_arg(c, 2) else { return Ok(c.push(0.0)) };
+        let number = |v: Value| match v {
+            Value::Num(n) => n as f32,
+            _ => 0.0,
+        };
+        let (damage, ignored, times) = (number(c.arg(3)), matches!(c.arg(4), Value::Bool(true)), number(c.arg(5)));
+        remember(&wielder);
+        // The weapon as it is now: what the blow calls may use it.
+        let weapon = weapon.borrow().clone();
+        let done = with_state_cx(c, |chr, cx| match wielder.try_borrow_mut() {
+            Ok(mut wielder) => chr.hit(&weapon, &mut wielder, damage, ignored, times, cx),
+            // Whoever hits themself.
+            Err(_) => {
+                let mut nobody = LuaGameCharacter::new(cx.sm, CharacterKind::Zombie);
+                (nobody.vars.x, nobody.vars.y, nobody.vars.z) = (chr.vars.x, chr.vars.y, chr.vars.z);
+                chr.hit(&weapon, &mut nobody, damage, ignored, times, cx)
+            }
+        })?;
+        Ok(c.push(float(done.map_err(crate::bind_character_sim::script_error)?)))
     });
     // `die()`: killed if nobody had, and a corpse from this frame on.
     b.method("die", |c| {

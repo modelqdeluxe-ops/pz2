@@ -1,0 +1,29 @@
+# What each profile sets: the engine reads it, and the launcher too.
+# The ones that begin with "game." are options of the game's own menu.
+setting              low   smooth balanced quality ultra
+world_scale          67    83     100      100     100
+dynamic_scale        on    on     on       on      off
+smoothing            off   off    fxaa     fxaa    taa
+max_fps              60    screen screen   screen  screen
+horde                most  high   auto     auto    auto
+shadows              off   near   all      all     all
+game.lighting        10    10     15       15      30
+game.water           2     1      1        0       0
+game.puddles         3     1      0        0       0
+game.puddle_detail   2     2      1        0       0
+game.fog             2     1      1        0       0
+game.sky             2     2      1        1       0
+game.blood           3     7      10       10      10
+game.rain            2     1      1        1       1
+game.simple_clothes  3     2      1        1       1
+game.simple_weapons  on    off    off      off     off
+game.wind            off   off    off      on      on
+game.doors           off   on     on       on      on
+game.sharp_items     off   off    on       on      on
+game.items_3d        off   on     on       on      on
+game.body_shadows    off   on     on       on      on
+game.textures        1     1      1        2       4
+game.car_textures    1     1      2        3       4
+game.ragdolls        5     10     20       20      45
+game.hit_physics     off   on     on       on      on
+game.interface       20    30     60       60      60

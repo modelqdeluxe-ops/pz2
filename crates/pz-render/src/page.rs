@@ -59,6 +59,8 @@ pub(crate) struct Finish {
     pub mask: bool,
     pub mipmaps: bool,
     pub compress: bool,
+    /// How many times it is halved first (`TextureID.limitMaxSize`).
+    pub halve: usize,
 }
 
 #[derive(Default)]
@@ -96,7 +98,10 @@ impl Page {
                 }
             };
             let mask = image.mask.take();
-            let levels = if finish.mipmaps { image.into_mip_maps() } else { vec![image.data] };
+            image.preserve_transparent_color |= finish.halve > 0;
+            let mut levels = if finish.mipmaps || finish.halve > 0 { image.into_mip_maps() } else { vec![image.data] };
+            levels.drain(..finish.halve.min(levels.len() - 1));
+            if !finish.mipmaps { levels.truncate(1); }
             let upload = if finish.compress { Upload::compress(levels, &hurry2) } else { Upload::plain(levels) };
             Loaded { mask, upload }
         });

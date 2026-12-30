@@ -92,7 +92,12 @@ fn parse_size(value: &str) -> Option<(u32, u32)> {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
+    // What was chosen in the launcher and in the game's menu goes first, and
+    // over it what is asked here.
+    let told: Vec<String> = std::env::args().skip(1).collect();
+    let cache_told = told.iter().rposition(|a| a == "--cache-dir").and_then(|at| told.get(at + 1));
+    pz_engine::majestic::open(&cache_told.map_or_else(|| install::home_dir().join("Zomboid-rs"), PathBuf::from));
+    let mut args = told.into_iter();
     let mut game_dir = None;
     let mut headless_frames = None;
     let mut only_prepare = false;
@@ -106,7 +111,7 @@ fn main() {
     let mut spawn = None;
     let mut choose_mode = None;
     let mut seed = String::new();
-    let mut display = pz_engine::game_window::Display::default();
+    let mut display = pz_engine::game_window::Display::chosen();
     let (mut host, mut join) = (None, None);
     let (mut password, mut name) = (String::new(), "Superviviente".to_string());
     while let Some(a) = args.next() {
@@ -184,6 +189,7 @@ fn main() {
                     display.follow_monitor = true;
                     continue;
                 }
+                display.follow_monitor = false;
                 display.max_fps = Some(value.parse().ok().filter(|n| *n == 0 || (24..=244).contains(n))
                     .unwrap_or_else(|| usage_error("--max-fps takes monitor, a number from 24 to 244, or 0 for no limit")));
             }

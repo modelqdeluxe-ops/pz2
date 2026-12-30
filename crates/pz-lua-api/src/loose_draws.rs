@@ -131,9 +131,10 @@ mod tests {
 
     #[test]
     fn a_polygon_waits_for_the_next_frame() {
-        let mut t = Thread::new();
+        let mut t = Thread::new(pz_kahlua::TableRef::new());
+        pz_kahlua::stdlib::install(&mut t, None).unwrap();
         register(&mut t);
-        let f = t.load("getRenderer():renderPoly(nil, 1,2, 3,4, 5,6, 7,8, 0.1,0.2,0.3,0.4) IndieGL.glDepthMask(false)", "t").unwrap();
+        let f = pz_kahlua::stdlib::load_string("getRenderer():renderPoly(nil, 1,2, 3,4, 5,6, 7,8, 0.1,0.2,0.3,0.4) IndieGL.glDepthMask(false)", Some("t"), t.globals().clone()).unwrap();
         t.call(&f, &[]).unwrap();
         let all = take();
         let [LooseDraw::Flat { texture: None, x, y, rgba, uv: None }] = &all[..] else { panic!("{all:?}") };

@@ -152,6 +152,7 @@ impl LuaManager {
         mgr.register_reload_lua_file();
         let mut mgr = mgr;
         crate::register_all(&mut mgr);
+        crate::mod_registries::run(&mut mgr);
         Ok(mgr)
     }
 

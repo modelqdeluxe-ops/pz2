@@ -17,7 +17,7 @@ pub mod people;
 pub mod sky;
 pub mod sounds;
 pub mod squares;
-mod talk;
+pub(crate) mod talk;
 pub mod wire;
 pub mod wounds;
 

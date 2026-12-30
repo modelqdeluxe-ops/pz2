@@ -167,8 +167,10 @@ pub(crate) fn construct(thread: &mut Thread) -> LuaResult<Shared> {
         ))
     })?;
     let opts = Rc::new(RefCell::new(SandboxOptions::new(&defs)));
-    // CustomSandboxOptions.instance.initInstance(this): mod options are added
-    // by the mod-loading port.
+    // CustomSandboxOptions.instance.initInstance(this).
+    for custom in of_the_mods(thread, &mut fs.borrow_mut()) {
+        opts.borrow_mut().new_custom_option(&custom.def, custom.page.as_deref());
+    }
     let defines = media_file(&fs.borrow(), "lua/shared/defines.lua");
     run_lua(thread, &loader, &defines.to_string_lossy());
     let preset = preset_table(thread, &fs, &loader, "Apocalypse");
@@ -181,6 +183,22 @@ pub(crate) fn construct(thread: &mut Thread) -> LuaResult<Shared> {
     }
     opts.borrow_mut().set_defaults_to_current_values();
     Ok(opts)
+}
+
+/// `CustomSandboxOptions.init()`: what the mods that are on add, in their
+/// order. Of the two folders of a mod, the one for this version first.
+fn of_the_mods(thread: &mut Thread, fs: &mut GameFs) -> Vec<pz_sandbox::custom::Custom> {
+    let mut out = Vec::new();
+    for folders in fs.mod_roots().chunks(2) {
+        let files = folders.iter().rev().map(|f| f.join("media/sandbox-options.txt"));
+        let Some((file, text)) = files.filter(|f| f.is_file()).find_map(|f| Some((f.clone(), std::fs::read(&f).ok()?))) else { continue };
+        let mut problems = Vec::new();
+        out.extend(pz_sandbox::custom::read(&String::from_utf8_lossy(&text), &mut problems));
+        for what in problems {
+            (thread.log)(&format!("{}: {what}", file.display()));
+        }
+    }
+    out
 }
 
 /// How many values an enum option has, by the texts that name them.

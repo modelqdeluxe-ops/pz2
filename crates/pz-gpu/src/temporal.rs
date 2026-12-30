@@ -33,6 +33,9 @@ pub enum UpscaleQuality {
 
 /// What draws the image at the screen's size.
 pub trait Upscaler {
+    /// How small to draw from the next [`Self::prepare`] on.
+    fn set_quality(&mut self, quality: UpscaleQuality);
+
     /// Prepares for images of `size` and returns the size to draw at.
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2]) -> Result<[u32; 2], String>;
 
@@ -217,6 +220,17 @@ impl Temporal {
     /// Forgets the last image: the next one has nothing before it.
     pub fn forget(&mut self) {
         self.last_view = None;
+    }
+
+    /// Lets go of its images: it is not used for now.
+    pub fn rest(&mut self) {
+        self.targets = None;
+        self.forget();
+    }
+
+    pub fn set_quality(&mut self, quality: UpscaleQuality) {
+        self.rest();
+        self.upscaler.set_quality(quality);
     }
 
     /// Starts a frame for a screen of `size`; `bind` makes what the screen

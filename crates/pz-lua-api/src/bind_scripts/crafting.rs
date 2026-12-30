@@ -226,6 +226,34 @@ fn enum_once(thread: &mut Thread, class: &'static str, names: Vec<&'static str>)
     }
 }
 
+fn lines(h: &ScriptHandle, which: fn(&CraftRecipe) -> Vec<usize>) -> LuaResult<Vec<Value>> {
+    h.read(which)?.into_iter().map(|i| io_value(h, i)).collect()
+}
+
+/// A list of a recipe's: it can be read and, as the mods that load a recipe
+/// again do, emptied.
+fn emptied(h: &ScriptHandle, read: impl Fn(&ScriptHandle) -> LuaResult<Vec<Value>> + 'static, clear: fn(&mut CraftRecipe)) -> Value {
+    let (of, to) = (h.clone(), h.clone());
+    let gone = Rc::new(std::cell::Cell::new(false));
+    let is_gone = gone.clone();
+    let write = move |left: Vec<Value>| {
+        if !left.is_empty() {
+            return Err(pz_kahlua::LuaError::runtime("a recipe's lines come from its script"));
+        }
+        gone.set(true);
+        to.write(clear)
+    };
+    let read = move || if is_gone.get() { Vec::new() } else { read(&of).unwrap_or_default() };
+    Value::Object(Rc::new(crate::bind_java_util::JavaList::live(read, Some(Box::new(write)))))
+}
+
+fn without_prop(c: &mut NativeCall<'_>, h: &ScriptHandle, second: bool) -> LuaResult<()> {
+    if !c.arg(1).is_nil() {
+        return Err(pz_kahlua::LuaError::runtime("a recipe's props come from its script"));
+    }
+    h.write(|r: &mut CraftRecipe| r.clear_prop(second))
+}
+
 pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     enum_once(thread, INPUT_FLAG_CLASS, InputFlag::ALL.iter().map(|v| v.name()).collect());
     enum_once(thread, OUTPUT_FLAG_CLASS, OutputFlag::ALL.iter().map(|v| v.name()).collect());
@@ -251,6 +279,13 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         h.read(|r: &CraftRecipe| r.has_tag(&t).into_lua())
     });
     get(&b, "getTags", |r: &CraftRecipe| string_list(r.tags()));
+    // The live list behind `getTags()`.
+    method(&b, "getModTags", |_, h| {
+        let tags = h.read(|r: &CraftRecipe| r.tags().iter().map(|t| Value::str(t)).collect::<Vec<_>>())?;
+        Ok(emptied(h, move |_| Ok(tags.clone()), CraftRecipe::clear_tags))
+    });
+    void(&b, "setProp1", |c, h| without_prop(c, h, false));
+    void(&b, "setProp2", |c, h| without_prop(c, h, true));
     get(&b, "getCategory", |r: &CraftRecipe| r.category().to_string());
     get(&b, "getTooltip", |r: &CraftRecipe| r.tooltip().map(str::to_string));
     get(&b, "isCanWalk", |r: &CraftRecipe| r.is_can_walk());
@@ -351,12 +386,10 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
     get(&b, "getInputCount", |r: &CraftRecipe| r.input_count());
     get(&b, "getOutputCount", |r: &CraftRecipe| r.output_count());
     method(&b, "getInputs", |_, h| {
-        let idx = h.read(|r: &CraftRecipe| r.input_indices().to_vec())?;
-        Ok(list(idx.into_iter().map(|i| io_value(h, i)).collect::<LuaResult<_>>()?))
+        Ok(emptied(h, |h| lines(h, |r| r.input_indices().to_vec()), CraftRecipe::clear_inputs))
     });
     method(&b, "getOutputs", |_, h| {
-        let idx = h.read(|r: &CraftRecipe| r.output_indices().to_vec())?;
-        Ok(list(idx.into_iter().map(|i| io_value(h, i)).collect::<LuaResult<_>>()?))
+        Ok(emptied(h, |h| lines(h, |r| r.output_indices().to_vec()), CraftRecipe::clear_outputs))
     });
     // `canOutputItem(item)`: of an item, or of its script.
     method(&b, "canOutputItem", |c, h| {
@@ -364,8 +397,7 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         h.read(|r: &CraftRecipe| r.outputs().any(|o| makes(r, o, &item)).into_lua())
     });
     method(&b, "getIoLines", |_, h| {
-        let n = h.read(|r: &CraftRecipe| r.io_lines().len())?;
-        Ok(list((0..n).map(|i| io_value(h, i)).collect::<LuaResult<_>>()?))
+        Ok(emptied(h, |h| lines(h, |r| (0..r.io_lines().len()).collect()), CraftRecipe::clear_io_lines))
     });
     method(&b, "getIOForIndex", |c, h| {
         let i = int_arg(c, 1);

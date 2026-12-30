@@ -25,7 +25,8 @@ struct Globals {
     // Light, LightIntensity (the live shader reads neither).
     light: vec4<f32>,
     // Exterior (not read), whether the buffer has fewer pixels than the
-    // screen it fills (`Gpu::set_world_scale`).
+    // screen it fills (`Gpu::set_world_scale`), whether edges are softened
+    // (`Gpu::set_soft_edges`).
     screen3: vec4<f32>,
 };
 
@@ -207,6 +208,56 @@ fn texture_bicubic(tc_in: vec2<f32>) -> vec4<f32> {
     return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
 }
 
+fn brightness(c: vec4<f32>) -> f32 {
+    return dot(c.rgb, vec3<f32>(0.299, 0.587, 0.114));
+}
+
+// The buffer between its pixels: its own sampler, as the original's, takes
+// the nearest one.
+fn sample_between(tc: vec2<f32>) -> vec4<f32> {
+    let p = tc * g.screen1.xy - 0.5;
+    let f = fract(p);
+    let at = vec2<i32>(floor(p));
+    let most = vec2<i32>(textureDimensions(diffuse)) - 1;
+    let a = textureLoad(diffuse, clamp(at, vec2<i32>(0), most), 0);
+    let b = textureLoad(diffuse, clamp(at + vec2<i32>(1, 0), vec2<i32>(0), most), 0);
+    let c = textureLoad(diffuse, clamp(at + vec2<i32>(0, 1), vec2<i32>(0), most), 0);
+    let d = textureLoad(diffuse, clamp(at + vec2<i32>(1, 1), vec2<i32>(0), most), 0);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// FXAA: where the brightness jumps, the pixel is what there is along the
+// edge that jump makes, not across it. `c` is the image at `tc`.
+fn soft_edges(c: vec4<f32>, tc: vec2<f32>) -> vec4<f32> {
+    let step = 1.0 / g.screen1.xy;
+    let m = brightness(sample(tc));
+    let n = brightness(sample(tc - vec2<f32>(0.0, step.y)));
+    let s = brightness(sample(tc + vec2<f32>(0.0, step.y)));
+    let w = brightness(sample(tc - vec2<f32>(step.x, 0.0)));
+    let e = brightness(sample(tc + vec2<f32>(step.x, 0.0)));
+    let least = min(m, min(min(n, s), min(w, e)));
+    let most = max(m, max(max(n, s), max(w, e)));
+    // The small jumps are the picture's own grain.
+    if most - least < max(0.04, most * 0.12) {
+        return c;
+    }
+    let nw = (m + n + w + brightness(sample(tc - step))) * 0.25;
+    let ne = (m + n + e + brightness(sample(tc + vec2<f32>(step.x, -step.y)))) * 0.25;
+    let sw = (m + s + w + brightness(sample(tc + vec2<f32>(-step.x, step.y)))) * 0.25;
+    let se = (m + s + e + brightness(sample(tc + step))) * 0.25;
+    var along = vec2<f32>((sw + se) - (nw + ne), (nw + sw) - (ne + se));
+    let flat = max((nw + ne + sw + se) * 0.03, 0.008);
+    along = clamp(along / (min(abs(along.x), abs(along.y)) + flat), vec2<f32>(-8.0), vec2<f32>(8.0)) * step;
+    let near = 0.5 * (sample_between(tc - along / 6.0) + sample_between(tc + along / 6.0));
+    let far = 0.5 * near + 0.25 * (sample_between(tc - along * 0.5) + sample_between(tc + along * 0.5));
+    let b = brightness(far);
+    // Too far: it met something else.
+    if b < least || b > most {
+        return near;
+    }
+    return far;
+}
+
 // The circle's centre in screen fractions, moved by the right-click view
 // offset.
 fn view_centre() -> vec2<f32> {
@@ -342,7 +393,11 @@ fn fs_screen(in: VsOut) -> @location(0) vec4<f32> {
     let frag = vec2<f32>(in.pos.x, select(in.pos.y, g.flip - in.pos.y, g.flip > 0.0));
     let width = g.screen0.z;
     let height = g.screen0.w;
-    let pixel = texture_bicubic(in.uv).xyz;
+    var image = texture_bicubic(in.uv);
+    if g.screen3.z > 0.0 {
+        image = soft_edges(image, in.uv);
+    }
+    let pixel = image.xyz;
     var col = pixel;
     if g.screen2.y > 0.0 {
         col = drunken_deform(pixel, frag, in.uv);

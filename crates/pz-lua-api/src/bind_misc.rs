@@ -862,6 +862,7 @@ fn register_pz_math(thread: &mut Thread) {
             v
         }))
     });
+    m.static_fn("floor", |c| Ok(c.push(num_arg(c, 0).floor())));
     m.static_fn("clampFloat", |c| {
         let (v, lo, hi) = (
             num_arg(c, 0) as f32,

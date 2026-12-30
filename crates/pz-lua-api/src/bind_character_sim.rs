@@ -984,6 +984,13 @@ fn register_vision(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         let v = id.and_then(pz_vehicles::manager::vehicle_by_id);
         Ok(c.push(v.map_or(Value::Nil, |v| pz_vehicles::lua::vehicle_value(&v))))
     });
+    b.method("setVehicle", |c| {
+        let id = pz_vehicles::lua::vehicle_from_value(&c.arg(1)).map(|v| v.id());
+        chr_of(c)?.borrow_mut().path.vehicle = id;
+        Ok(0)
+    });
+    // `IsoObject.transmitModData()`: what a mod keeps in it is saved with it.
+    b.method("transmitModData", |_| Ok(0));
     let p = expose_class(thread, ISO_PLAYER_CLASS, Some(ISO_GAME_CHARACTER_CLASS));
     // getPlayers(): a new list with all four player slots, empty ones
     // included.
@@ -4002,6 +4009,9 @@ pub(crate) mod tests {
             player:setDoShove(true)
             assert(player:isDoShove() and player:getVariableBoolean("bDoShove"))
             player:reportEvent("EventX")
+            assert(player:Hit(nil, nil, 1, false, 1) == 0)
+            player:setVehicle(nil)
+            assert(player:getVehicle() == nil)
             player:Kill(nil)
             assert(player:getVariableBoolean("bdead"))
             "#,

@@ -47,6 +47,19 @@ pub fn manager() -> LuaResult<Rc<RefCell<IsoSpriteManager>>> {
         .ok_or_else(|| LuaError::runtime("IsoSpriteManager: tile definitions are not loaded"))
 }
 
+/// Before there is a world there are sprites too, with nothing on them: a
+/// mod may ask for one as it loads. The world brings its own.
+fn have_some() -> LuaResult<()> {
+    if SPRITES.with_borrow(Option::is_some) {
+        return Ok(());
+    }
+    let jar = crate::bind_render::game_folder().map(|base| base.join("projectzomboid.jar"));
+    let jar = jar.ok_or_else(|| LuaError::runtime("IsoSpriteManager: tile definitions are not loaded"))?;
+    let tables = pz_world::sprite::SpriteTables::from_game_jar(&jar).map_err(|e| LuaError::runtime(format!("IsoSpriteManager: {e}")))?;
+    install_sprite_manager(Some(Rc::new(RefCell::new(IsoSpriteManager::new(tables)))));
+    Ok(())
+}
+
 fn with_manager<R>(f: impl FnOnce(&mut IsoSpriteManager) -> LuaResult<R>) -> LuaResult<R> {
     let _collection_deferral = pz_kahlua::gc::defer_collection();
     let m = manager()?;
@@ -334,6 +347,7 @@ pub fn register(thread: &mut Thread) {
     // `getSprite(int)`.
     b.method("getSprite", |c| {
         crate::expose::this::<ManagerObj>(c)?;
+        have_some()?;
         let arg = c.arg(1);
         let idx = with_manager(|m| {
             Ok(match &arg {

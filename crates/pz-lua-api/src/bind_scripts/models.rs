@@ -64,6 +64,19 @@ pub struct VecView {
     set: Option<VecSet>,
 }
 
+impl VecView {
+    pub(crate) fn now(&self) -> LuaResult<[f32; 3]> {
+        (self.get)()
+    }
+
+    pub(crate) fn put(&self, v: [f32; 3]) -> LuaResult<()> {
+        match &self.set {
+            Some(set) => set(v),
+            None => Err(LuaError::runtime("vector is read-only here")),
+        }
+    }
+}
+
 impl LuaObject for VecView {
     fn class_name(&self) -> &str {
         if self.dims == 3 {

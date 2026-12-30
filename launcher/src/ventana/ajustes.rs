@@ -1,7 +1,8 @@
 //! Los ajustes: rendimiento, pantalla y lo demás.
 use super::{con_icono, Launcher};
-use crate::ajustes::{Ajustes, ESCALA, PANTALLA, RESOLUCIONES, TAMANOS, TOPES};
+use crate::ajustes::{elegir, elegir_perfil, recomendado, Ajustes, PERFILES};
 use crate::estilo::*;
+use crate::majestic;
 use gpui::{div, prelude::*, px, Context, Div, FontWeight, SharedString, Stateful};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -142,103 +143,126 @@ impl Launcher {
                     .child(titular(21.).pb(px(18.)).child(titulo))
                     .children(filas),
             );
-        Self::hoja("ajustes", "Ajustes", "Ya viene a punto para tu equipo. Lo que cambies se nota la próxima vez que entres al juego.", contenido)
+        Self::hoja("ajustes", "Ajustes", "Ya viene a punto para tu equipo. También puedes cambiarlo dentro del juego, en Opciones.", contenido)
     }
 
     fn interruptor_de(&self, id: &'static str, si: bool, f: fn(&mut Ajustes), cx: &mut Context<Self>) -> Stateful<Div> {
         interruptor(id, si).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, f)))
     }
 
-    fn ajustes_de_rendimiento(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let a = &self.ajustes;
-        let tope = opciones().children(TOPES.iter().map(|&n| {
-            let nombre = match n {
-                PANTALLA => "Toda la de tu pantalla".to_string(),
-                0 => "Sin límite".to_string(),
-                n => n.to_string(),
-            };
-            opcion(("tope", n as usize), nombre, a.tope == n).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.tope = n)))
+    /// El interruptor de un ajuste que también está en el menú del juego.
+    fn si_o_no(&self, clave: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let si = majestic::is_on(clave);
+        interruptor(clave, si).on_click(cx.listener(move |yo, _, _, cx| yo.elegir(cx, || elegir(clave, if si { "off" } else { "on" }))))
+    }
+
+    /// Las opciones de uno de esos, con el nombre que ve el jugador.
+    fn entre(&self, clave: &'static str, valores: &[(&'static str, &'static str)], cx: &mut Context<Self>) -> Div {
+        let ahora = majestic::get(clave);
+        opciones().children(valores.iter().enumerate().map(|(i, &(valor, nombre))| {
+            opcion((clave, i), nombre, ahora == Some(valor)).on_click(cx.listener(move |yo, _, _, cx| yo.elegir(cx, || elegir(clave, valor))))
+        }))
+    }
+
+    fn perfiles(&self, cx: &mut Context<Self>) -> Div {
+        let ahora = majestic::get("profile").unwrap_or_default();
+        let botones = opciones().children(PERFILES.iter().enumerate().map(|(i, &(perfil, nombre, _))| {
+            opcion(("perfil", i), nombre, ahora == perfil).on_click(cx.listener(move |yo, _, _, cx| yo.elegir(cx, || elegir_perfil(perfil))))
         }));
-        let mut filas = vec![fila_de_opciones(
-            "Fluidez",
-            "Majestic se ajusta a lo que tu pantalla puede mostrar. Bájala si quieres que tu equipo trabaje menos.",
-            tope,
-        )];
-        // Solo lo que la tarjeta puede hacer: lo demás ni se enseña.
+        let que = PERFILES.iter().find(|p| p.0 == ahora).map_or("A tu gusto: has cambiado algo a mano. Elige uno y todo queda listo con un clic.", |p| p.2);
+        let suyo = self.tarjeta.as_ref().map(recomendado).filter(|r| *r != ahora).and_then(|r| PERFILES.iter().find(|p| p.0 == r));
+        let que = suyo.map_or(que.to_string(), |s| format!("{que} Para tu tarjeta recomendamos «{}».", s.1));
+        fila_de_opciones("Perfil", que, botones).border_t_0().pt_0()
+    }
+
+    fn ajustes_de_rendimiento(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let t = self.tarjeta.as_ref();
-        if let Some(t) = t.filter(|t| t.fsr && t.imagenes > 1) {
-            let elegida = a.imagenes.min(t.imagenes);
-            let extra = opciones().children([1, 0].into_iter().chain(2..=t.imagenes).map(|n| {
-                let nombre = match n {
-                    0 => "Automático".to_string(),
-                    1 => "Apagado".to_string(),
-                    n => format!("× {n}"),
-                };
-                opcion(("extra", n as usize), nombre, elegida == n).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.imagenes = n)))
-            }));
-            let ayuda = format!("Crea fotogramas entre los que dibuja tu tarjeta para que todo se mueva más suave. La tuya llega hasta × {}.", t.imagenes);
-            filas.push(con_opciones(que_es_a_prueba("Generación de fotogramas", ayuda), extra));
+        let (dlss, fsr) = (t.is_some_and(|t| t.dlss), t.is_some_and(|t| t.fsr));
+        let mut filas = vec![
+            self.perfiles(cx),
+            fila_de_opciones(
+                "Fluidez",
+                "Majestic se ajusta a lo que tu pantalla puede mostrar. Bájala si quieres que tu equipo trabaje menos.",
+                self.entre(
+                    "max_fps",
+                    &[("screen", "Toda la de tu pantalla"), ("30", "30"), ("60", "60"), ("90", "90"), ("120", "120"), ("144", "144"), ("165", "165"), ("240", "240"), ("none", "Sin límite")],
+                    cx,
+                ),
+            ),
+        ];
+        // Con DLSS o FSR el tamaño lo ponen ellos.
+        let ampliada = majestic::get("upscale") != Some("off") && (dlss || fsr);
+        if !ampliada {
+            filas.push(fila_de_opciones(
+                "Nitidez del mundo",
+                "¿Equipo modesto? Baja un punto: ganas mucha fluidez y casi no se nota.",
+                self.entre("world_scale", &[("100", "Máxima"), ("83", "Alta"), ("67", "Media"), ("50", "Baja")], cx),
+            ));
         }
-        if let Some(t) = t.filter(|t| t.dlss || t.fsr) {
-            let escala = opciones().children(ESCALA.iter().enumerate().map(|(i, &(clave, nombre))| {
-                opcion(("escala", i), nombre, a.escala == clave).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.escala = clave.into())))
-            }));
-            let (titulo, que_hace) = if t.dlss {
+        let mut suavizado = vec![("off", "Ninguno"), ("fxaa", "Rápido")];
+        if dlss || fsr {
+            suavizado.push(("taa", if dlss { "Máximo (DLAA)" } else { "Máximo (TAA)" }));
+        }
+        filas.push(fila_de_opciones("Bordes suaves", "Quita los dientes de sierra de la imagen. El rápido sirve hasta en gráficas antiguas.", self.entre("smoothing", &suavizado, cx)));
+        // Solo lo que la tarjeta puede hacer: lo demás ni se enseña.
+        if let Some(t) = t.filter(|t| t.fsr && t.imagenes > 1) {
+            let extra = [("1", "Apagado"), ("2", "× 2"), ("3", "× 3"), ("4", "× 4")];
+            let ayuda = format!("Crea fotogramas entre los que dibuja tu tarjeta para que todo se mueva más suave. La tuya llega hasta × {}.", t.imagenes);
+            filas.push(con_opciones(que_es_a_prueba("Generación de fotogramas", ayuda), self.entre("images", &extra[..t.imagenes as usize], cx)));
+        }
+        if dlss || fsr {
+            let (titulo, que_hace) = if dlss {
                 ("NVIDIA DLSS", "La inteligencia artificial de tu RTX reconstruye la imagen: más fotogramas y bordes más limpios.")
             } else {
                 ("AMD FSR 3.1", "Dibuja menos y reconstruye la imagen con lo que ya se vio: más fotogramas sin perder el detalle.")
             };
             let que_hace = match &self.escalado {
-                Some(como) if a.escala != "off" => format!("{que_hace} {como}"),
+                Some(como) if ampliada => format!("{que_hace} {como}"),
                 _ => que_hace.to_string(),
             };
-            filas.push(con_opciones(que_es_a_prueba(titulo, que_hace), escala));
+            let escala = [("off", "Apagado"), ("quality", "Calidad"), ("balanced", "Equilibrado"), ("performance", "Rendimiento"), ("ultra", "Ultra rendimiento")];
+            filas.push(con_opciones(que_es_a_prueba(titulo, que_hace), self.entre("upscale", &escala, cx)));
         }
-        // Con DLSS o FSR el tamaño lo ponen ellos.
-        if !a.ampliada(t) || t.is_none() {
-            let nitidez = opciones().children(RESOLUCIONES.iter().map(|&(n, nombre)| {
-                opcion(("nitidez", n as usize), nombre, a.resolucion == n)
-                    .on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.resolucion = n)))
-            }));
-            filas.push(fila_de_opciones("Nitidez del mundo", "¿Equipo modesto? Baja un punto: ganas mucha fluidez y casi no se nota.", nitidez));
-            filas.push(fila(
+        filas.extend([
+            fila_de_opciones(
                 "Aguante en las hordas",
+                "Los zombis lejanos gastan menos procesador. Los que tienes encima no cambian.",
+                self.entre("horde", &[("auto", "Automático"), ("high", "Alto"), ("most", "Máximo")], cx),
+            ),
+            fila_de_opciones(
+                "Sombras de los personajes",
+                "Con cientos de zombis en pantalla, quitarlas le da un respiro a tu gráfica.",
+                self.entre("shadows", &[("off", "Ninguna"), ("near", "Solo las cercanas"), ("all", "Todas")], cx),
+            ),
+        ]);
+        if !ampliada {
+            filas.push(fila(
+                "Sin tirones en los momentos difíciles",
                 "Cuando se te echan encima, la imagen se aligera un momento para que nada se trabe.",
-                self.interruptor_de("dinamica", a.dinamica, |a| a.dinamica = !a.dinamica, cx),
+                self.si_o_no("dynamic_scale", cx),
             ));
         }
         filas
     }
 
     fn ajustes_de_pantalla(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let a = &self.ajustes;
-        let mut filas = vec![fila(
-            "Pantalla completa",
-            "El juego ocupa todo tu monitor.",
-            self.interruptor_de("completa", a.completa, |a| a.completa = !a.completa, cx),
-        )];
-        if !a.completa {
-            let tamano = opciones().children(TAMANOS.iter().enumerate().map(|(i, &t)| {
-                opcion(("tamano", i), format!("{} × {}", t.0, t.1), a.tamano == t)
-                    .on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.tamano = t)))
-            }));
-            filas.push(fila_de_opciones("Tamaño de la ventana", "Elige cuánto ocupa el juego.", tamano));
-            filas.push(fila(
-                "Mostrar los FPS",
-                "Arriba, en el título de la ventana del juego.",
-                self.interruptor_de("ver-fps", a.ver_fps, |a| a.ver_fps = !a.ver_fps, cx),
-            ));
+        let mut filas = vec![fila("Pantalla completa", "El juego ocupa todo tu monitor.", self.si_o_no("fullscreen", cx))];
+        if !majestic::is_on("fullscreen") {
+            let tamanos = [("1280x720", "1280 × 720"), ("1600x900", "1600 × 900"), ("1920x1080", "1920 × 1080"), ("2560x1440", "2560 × 1440"), ("3840x2160", "3840 × 2160")];
+            filas.push(fila_de_opciones("Tamaño de la ventana", "Elige cuánto ocupa el juego.", self.entre("size", &tamanos, cx)));
         }
         filas.extend([
-            fila(
-                "Imagen sin cortes",
-                "Actívalo si ves la imagen partirse al moverte rápido.",
-                self.interruptor_de("vsync", a.vsync, |a| a.vsync = !a.vsync, cx),
+            fila("Mostrar los FPS", "En la esquina de arriba, mientras juegas.", self.si_o_no("show_fps", cx)),
+            fila("Imagen sin cortes", "Actívalo si ves la imagen partirse al moverte rápido.", self.si_o_no("vsync", cx)),
+            fila_de_opciones(
+                "Lo que ve tu personaje",
+                "Como el original, lo que tengas detrás no lo ves venir. Con todo alrededor, ves también tu espalda.",
+                self.entre("view", &[("cone", "Como el original"), ("all", "Todo alrededor")], cx),
             ),
-            fila(
-                "Ver todo alrededor",
-                "Apagado es como el original: lo que tengas detrás no lo ves venir. Encendido, ves también tu espalda.",
-                self.interruptor_de("vista", a.vista, |a| a.vista = !a.vista, cx),
+            fila_de_opciones(
+                "Descanso en segundo plano",
+                "Fotogramas por segundo cuando pasas a otra ventana sin cerrar el juego.",
+                self.entre("idle_fps", &[("none", "Los mismos"), ("60", "60"), ("30", "30"), ("15", "15"), ("5", "5")], cx),
             ),
         ]);
         filas

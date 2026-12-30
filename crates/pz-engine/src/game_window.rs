@@ -1,6 +1,7 @@
 //! `zombie.GameWindow`: window, event loop and the per-frame
 //! logic/render sequence, rendering through `pz-gpu`.
 
+mod chosen;
 mod frame_pacer;
 mod frame_stats;
 use frame_pacer::FramePacer;
@@ -56,7 +57,9 @@ pub struct Display {
     /// Draw the world small and enlarge it with DLSS or FSR 3.1, instead of
     /// with `world_scale`, where the card can.
     pub upscaling: Option<Upscaling>,
-    /// Frames per second in the window title.
+    /// Soften the edges of the world ([`pz_gpu::Gpu::set_soft_edges`]).
+    pub soft_edges: bool,
+    /// Frames per second on the screen and in the window's title.
     pub show_fps: bool,
     /// Borderless over the whole monitor.
     pub fullscreen: bool,
@@ -69,6 +72,8 @@ pub struct Display {
     pub max_fps: Option<u32>,
     /// As many images as the monitor shows, instead of `max_fps`.
     pub follow_monitor: bool,
+    /// Frames per second at most while another window has the keyboard.
+    pub idle_fps: Option<u32>,
     /// Show everything around ([`pz_world_render::lighting::set_full_view`])
     /// instead of what the character sees, as the game does.
     pub full_view: bool,
@@ -76,7 +81,7 @@ pub struct Display {
 
 impl Default for Display {
     fn default() -> Self {
-        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, upscaling: None, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, follow_monitor: false, full_view: false }
+        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, upscaling: None, soft_edges: false, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, follow_monitor: false, idle_fps: None, full_view: false }
     }
 }
 
@@ -178,6 +183,12 @@ struct App {
     last_frame: Instant,
     frame_pacer: FramePacer,
     stats: FrameStats,
+    /// What the last second's were, to be read on the screen.
+    rates: Option<String>,
+    /// The window has the keyboard.
+    focused: bool,
+    /// [`pz_core::majestic::changes`] followed so far.
+    seen_changes: u32,
     /// `Controllers` backend (gilrs); `None` when unavailable.
     gamepads: Option<pz_input::gamepads::Gamepads>,
     /// The audio device stream (windowed runs only).
@@ -202,6 +213,7 @@ fn launch_core(launch: &Launch) -> crate::failure::EngineResult<Rc<RefCell<Core>
         let _ = c.load_options();
         // The levels of the zoom come from the options.
         c.init_fbos();
+        chosen::limit_pictures(&c);
     }
     Ok(core)
 }
@@ -259,6 +271,7 @@ pub fn run(launch: Launch, display: Display) -> crate::failure::EngineResult<()>
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let core = launch_core(&launch)?;
+    chosen::follow_pending_profile(&mut core.borrow_mut());
     display.apply(&mut core.borrow_mut());
     let mut app = App {
         launch,
@@ -275,6 +288,9 @@ pub fn run(launch: Launch, display: Display) -> crate::failure::EngineResult<()>
         last_frame: Instant::now(),
         frame_pacer: FramePacer::new(Instant::now()),
         stats: FrameStats::new(Instant::now()),
+        rates: None,
+        focused: true,
+        seen_changes: pz_core::majestic::changes(),
         gamepads: None,
         audio: None,
         recording: None,
@@ -427,6 +443,7 @@ impl App {
         pz_lua_api::hud::init_ui(&mut lua.thread);
         progress::step("lua");
         lua.load_all_client();
+        crate::settings_menu::install(&mut lua);
         progress::step("menus");
         pz_lua_api::bind_character_sim::load_zomboid_globals(lua.thread.globals());
         lua.trigger_event("OnGameBoot", &[]);
@@ -482,7 +499,7 @@ impl App {
     }
 
     fn schedule_window_frame(&mut self, el: &ActiveEventLoop, redraw: bool) {
-        let wake = self.frame_pacer.step(Instant::now(), &self.core.borrow().performance, redraw);
+        let wake = self.frame_pacer.step(Instant::now(), &self.pace(), redraw);
         match wake {
             Err(error) => {
                 crate::failure::record_first(&mut self.error, error.into());
@@ -533,6 +550,7 @@ impl App {
             return;
         }
         keep_files(self.states.current_name());
+        self.follow_choices();
         let Some(lua) = self.lua.as_mut() else { return };
         // While playing an error stops what was being done, as in the
         // original; the menus and what is made on loading go on.
@@ -548,7 +566,9 @@ impl App {
         if let (Some(window), Some(gpu)) = (&self.window, &self.gpu) {
             if let Some(rates) = self.stats.frame(now, elapsed, gpu.images_shown()) {
                 if self.display.show_fps {
+                    let rates = rates.to_string();
                     window.set_title(&format!("{WINDOW_TITLE} - {rates}"));
+                    self.rates = Some(rates);
                 }
             }
         }
@@ -750,6 +770,8 @@ impl App {
             crate::guard::times::count("us de envio", sending.as_micros() as usize);
             crate::effort::frame(now.elapsed().max(sending), frame_budget(&self.core.borrow().performance));
         }
+        chosen::draw_rates(self.rates.as_deref(), &mut dl);
+        chosen::limit_pictures(&self.core.borrow());
         let vsync_changes = self.core.borrow_mut().take_vsync_requests();
         if let Some(gpu) = self.gpu.as_mut() {
             for enabled in vsync_changes {
@@ -880,21 +902,6 @@ impl ApplicationHandler for App {
                     }
                 }
                 g.set_vsync(self.core.borrow().get_option_v_sync());
-                let card = g.card();
-                let usual = if card.discrete { 2 } else { 1 };
-                let asked = self.display.images_per_frame.map(|n| n.min(card.most_images()));
-                let mut images = asked.unwrap_or(usual);
-                if self.display.follow_monitor {
-                    let monitor = window.current_monitor().or_else(|| window.primary_monitor());
-                    let hertz = monitor.and_then(|m| m.refresh_rate_millihertz()).map_or(60, |m| (m + 500) / 1000).max(24);
-                    let frames;
-                    (images, frames) = for_monitor(hertz, asked, usual);
-                    println!("monitor: {hertz} Hz, {frames} frames drawn");
-                    self.core.borrow_mut().limit_frame_rate(frames);
-                }
-                println!("images per frame: {images}");
-                g.set_frame_generation(images);
-                g.set_world_scale(self.display.world_scale);
                 // Those of the other times are built while the menu loads.
                 g.remember_pipelines(self.launch.cache_dir.join("pipelines.txt"));
                 pz_lua_api::bind_render::textures().borrow_mut().card_compression = g.has_compression();
@@ -903,6 +910,7 @@ impl ApplicationHandler for App {
             Err(e) => eprintln!("graphics: {e}"),
         }
         self.window = Some(window.clone());
+        self.draw_as_chosen();
         let screen = self.gpu.as_mut().and_then(|gpu| {
             let textures = pz_lua_api::bind_render::textures();
             let mut textures = textures.borrow_mut();
@@ -937,6 +945,7 @@ impl ApplicationHandler for App {
                 self.close();
                 el.exit();
             }
+            WindowEvent::Focused(focused) => self.focus(focused),
             WindowEvent::Resized(size) => {
                 if let Some(g) = self.gpu.as_mut() {
                     g.resize(size.width.max(1), size.height.max(1));
@@ -1026,6 +1035,7 @@ pub fn render_headless(launch: Launch, frames: u32) -> crate::failure::EngineRes
     let mut app = headless_app(launch)?;
     let (w, h) = app.screen_size();
     let mut gpu = pz_gpu::Gpu::new_headless(w as u32, h as u32).map_err(|e| e.to_string())?;
+    crate::settings_menu::drawn_with(&gpu.card());
     // Which pipelines the run uses, for `usual_pipelines.txt`.
     if let Some(file) = std::env::var_os("PZ_HEADLESS_PIPELINES") {
         gpu.remember_pipelines(file.into());
@@ -1117,6 +1127,9 @@ fn headless_app(launch: Launch) -> crate::failure::EngineResult<App> {
         last_frame: Instant::now(),
         frame_pacer: FramePacer::new(Instant::now()),
         stats: FrameStats::new(Instant::now()),
+        rates: None,
+        focused: true,
+        seen_changes: pz_core::majestic::changes(),
         gamepads: None,
         audio: None,
         recording: None,
