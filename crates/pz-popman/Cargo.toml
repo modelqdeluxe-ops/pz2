@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 pz-sandbox.workspace = true
+pz-jobs.workspace = true
 pz-world.workspace = true
 
 [dev-dependencies]

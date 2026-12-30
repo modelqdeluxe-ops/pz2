@@ -44,18 +44,20 @@ pub struct TileDepthTextures {
 /// Files being read before anybody asks ([`read_ahead`]).
 static AHEAD: Mutex<Option<HashMap<PathBuf, Job<std::io::Result<ReadSheet>>>>> = Mutex::new(None);
 
-/// Begins to read the depth of all the game's tiles, which takes longer than
-/// anything else of a world's drawing, on the threads that have nothing to
-/// do while the main one makes the world.
-pub fn read_ahead(game_media: &Path) {
-    let Ok(entries) = std::fs::read_dir(game_media.join("depthmaps")) else { return };
-    let mut files: Vec<_> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_str()?.strip_prefix("DEPTH_")?.strip_suffix(".png")?.to_string();
-            Some((e.metadata().ok()?.len(), Sheet::whole(e.path(), &name)))
-        })
-        .collect();
+/// Begins to read the depth of all the tiles of the game and its mods, which
+/// takes longer than anything else of a world's drawing, on the threads that
+/// have nothing to do while the main one makes the world.
+pub fn read_ahead(roots: &[PathBuf]) {
+    let mut files = Vec::new();
+    for root in roots {
+        let known = pz_fs::media_files(root);
+        files.extend(known.iter().filter(|(rel, _)| rel.starts_with("media/depthmaps/depth_")).filter_map(|(_, path)| {
+            let name = path.file_name()?.to_str()?.strip_prefix("DEPTH_")?.strip_suffix(".png")?.to_string();
+            // Named as [`TilesetDepthTexture::new`] does.
+            let path = root.join("media/depthmaps").join(path.file_name()?);
+            Some((path.metadata().ok()?.len(), Sheet::whole(path, &name)))
+        }));
+    }
     files.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
     let jobs = files.into_iter().map(|(_, sheet)| (sheet.path().to_path_buf(), pz_jobs::background(move || sheet.read(false)))).collect();
     *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);

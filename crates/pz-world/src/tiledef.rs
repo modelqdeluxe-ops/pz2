@@ -77,26 +77,25 @@ pub(crate) fn read_int<R: Read>(r: &mut R) -> io::Result<i32> {
 /// end of stream as Latin-1; a `\r` is an error.
 pub(crate) fn read_string<R: BufRead>(r: &mut R) -> io::Result<Option<String>> {
     let mut out = String::new();
-    let mut c: i32;
     loop {
         let buf = r.fill_buf()?;
         if buf.is_empty() {
-            c = -1;
-            break;
+            return Ok(Some(out).filter(|out| !out.is_empty()));
         }
-        let b = buf[0];
-        r.consume(1);
-        c = b as i32;
-        match b {
-            b'\n' => break,
-            b'\r' => return Err(io::Error::other("\r\n unsupported")),
-            _ => out.push(b as char),
+        let end = buf.iter().position(|b| matches!(b, b'\n' | b'\r'));
+        let piece = &buf[..end.unwrap_or(buf.len())];
+        match std::str::from_utf8(piece) {
+            Ok(piece) if piece.is_ascii() => out.push_str(piece),
+            _ => out.extend(piece.iter().map(|&b| b as char)),
+        }
+        let (used, last) = (piece.len(), end.map(|end| buf[end]));
+        r.consume(used + usize::from(last.is_some()));
+        match last {
+            Some(b'\n') => return Ok(Some(out)),
+            Some(_) => return Err(io::Error::other("\r\n unsupported")),
+            None => {}
         }
     }
-    if c == -1 && out.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(out))
 }
 
 fn trimmed(s: Option<String>) -> String {

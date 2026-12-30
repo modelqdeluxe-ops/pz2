@@ -118,11 +118,10 @@ fn enter_menu(lua: &mut LuaManager) -> Vec<String> {
     if said.fatal { std::mem::take(&mut said.first) } else { Vec::new() }
 }
 
-/// Names once, in the log, what the installed game's Lua uses and is not
+/// Names, in the log, what the installed game's Lua uses and is not
 /// here yet.
 fn report_missing(lua: &mut LuaManager) {
-    thread_local!(static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-    if !lua.thread.forgive.name_missing || DONE.replace(true) {
+    if !pz_lua_api::lua_census::is_ready() {
         return;
     }
     let jar = pz_classfile::Jar::open(lua.fs.borrow().base.join("projectzomboid.jar")).ok();
@@ -148,7 +147,10 @@ impl MainScreenState {
         self.menu_failure = enter_menu(lua);
         crate::again::goes_on(lua);
         crate::net::lobby::opens(lua);
-        report_missing(lua);
+        thread_local!(static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        if lua.thread.forgive.name_missing && !DONE.replace(true) {
+            pz_lua_api::lua_census::begin();
+        }
         if !self.menu_failure.is_empty() {
             println!("menu: {}", self.menu_failure.join(" "));
         }
@@ -157,6 +159,7 @@ impl MainScreenState {
 
     /// `update()`.
     pub fn update(&mut self, lua: &mut LuaManager, multiplier: f32) {
+        report_missing(lua);
         // `Core.CheckDelayResetLua`: the options ask for it so.
         pz_lua_api::bind_core::shared_core().borrow_mut().check_delay_reset_lua();
         lua.trigger_event("OnFETick", &[0.0.into()]);

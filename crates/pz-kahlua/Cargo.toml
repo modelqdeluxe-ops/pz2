@@ -8,4 +8,5 @@ license.workspace = true
 foldhash = "0.2"
 indexmap.workspace = true
 libm = "0.2"
+pz-jobs.workspace = true
 regex.workspace = true

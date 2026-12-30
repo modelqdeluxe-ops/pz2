@@ -449,6 +449,13 @@ impl EventManager {
     }
 }
 
+/// `PZ_HEADLESS_EVENTS=<ms>`: the functions of an event that take that long
+/// are told of.
+fn slow() -> Option<std::time::Duration> {
+    static MOST: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| std::env::var("PZ_HEADLESS_EVENTS").ok()?.parse().ok().map(std::time::Duration::from_millis))
+}
+
 /// Trigger an already registered event without capturing its entire registry
 /// in a native binding. The caller can trace this event's actual owning slot.
 pub(crate) fn trigger_registered_event(
@@ -472,12 +479,17 @@ pub(crate) fn trigger_registered_event(
             n += 1;
             continue;
         }
+        let began = slow().map(|most| (most, std::time::Instant::now()));
         if let Err((msg, trace)) = thread.pcall(&Value::Closure(cb.clone()), params) {
             (thread.log)(&format!(
                 "{}\n{}",
                 pz_kahlua::exec::java_value_of(&msg),
                 trace
             ));
+        }
+        if let Some((_, took)) = began.map(|(most, at)| (most, at.elapsed())).filter(|(most, took)| took >= most) {
+            let (file, line) = (cb.prototype.filename.as_deref().unwrap_or("?"), cb.prototype.lines.first().copied().unwrap_or(0));
+            println!("{} took {} ms in {file}:{line}", e.borrow().name, took.as_millis());
         }
         if !e.borrow().callbacks.iter().any(|x| Rc::ptr_eq(x, &cb)) {
             continue;

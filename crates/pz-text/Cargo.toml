@@ -8,3 +8,4 @@ license.workspace = true
 pz-script-parser.workspace = true
 pz-render.workspace = true
 pz-fs.workspace = true
+pz-jobs.workspace = true

@@ -42,8 +42,7 @@ impl MediaIndex {
             let mut index = Self::scan(game_root)?;
             MODS.with(|mods| {
                 for root in &*mods.borrow() {
-                    // Not every mod has a `media`.
-                    let _ = index.add(root);
+                    index.files.extend(pz_fs::media_files(root).iter().cloned());
                 }
             });
             let index = Rc::new(index);
@@ -65,27 +64,8 @@ impl MediaIndex {
 
     /// Indexes `<game_root>/media` recursively.
     pub fn scan(game_root: &Path) -> std::io::Result<MediaIndex> {
-        let mut idx = MediaIndex::default();
-        idx.add(game_root)?;
-        Ok(idx)
-    }
-
-    fn add(&mut self, game_root: &Path) -> std::io::Result<()> {
-        let media = game_root.join("media");
-        let mut stack = vec![media];
-        while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d)? {
-                let e = e?;
-                let p = e.path();
-                if e.file_type()?.is_dir() {
-                    stack.push(p);
-                } else if let Ok(rel) = p.strip_prefix(game_root) {
-                    let key = rel.to_string_lossy().replace('\\', "/").to_lowercase();
-                    self.files.insert(key, p);
-                }
-            }
-        }
-        Ok(())
+        std::fs::read_dir(game_root.join("media"))?;
+        Ok(MediaIndex { files: pz_fs::media_files(game_root).iter().cloned().collect(), ..Default::default() })
     }
 
     pub fn from_files(files: impl IntoIterator<Item = (String, PathBuf)>) -> MediaIndex {

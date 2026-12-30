@@ -156,6 +156,24 @@ pub fn java_len(s: &str) -> usize {
     }
 }
 
+/// [`java_len`] of a string of the script. One that goes through a long text
+/// a letter at a time asks each time whether it is over: the length of the
+/// last long one is kept.
+fn script_len(s: &Rc<str>) -> usize {
+    thread_local!(static LAST: std::cell::RefCell<Option<(Rc<str>, usize)>> = const { std::cell::RefCell::new(None) });
+    if s.len() < 256 {
+        return java_len(s);
+    }
+    LAST.with_borrow_mut(|last| match last {
+        Some((of, len)) if Rc::ptr_eq(of, s) => *len,
+        _ => {
+            let len = java_len(s);
+            *last = Some((s.clone(), len));
+            len
+        }
+    })
+}
+
 enum Flow {
     /// The same frame goes on.
     Next,
@@ -1008,7 +1026,7 @@ impl Thread {
                     let o = self.stack[base + b9(op)].clone();
                     let r = match &o {
                         Value::Table(t) => Value::Num(table_length(t)? as f64),
-                        Value::Str(s) => Value::Num(java_len(s) as f64),
+                        Value::Str(s) => Value::Num(script_len(s) as f64),
                         _ => {
                             let f = self.get_meta_op(&o, "__len")?;
                             if f.is_nil() {

@@ -53,8 +53,7 @@ impl IsoLot {
     pub fn info<'a>(&self, map_files: &'a [MapFiles]) -> Option<&'a LotHeader> {
         map_files
             .get(self.map_files)?
-            .info_headers
-            .get(self.info.as_deref()?)
+            .header(self.info.as_deref()?)
     }
 
     /// Tile indices for a square, or `None` if the square is empty.
@@ -90,7 +89,7 @@ impl IsoLot {
             .then_some(header.clone());
         self.wx = w_x;
         self.wy = w_y;
-        let Some(info) = files.info_headers.get(&header) else {
+        let Some(info) = files.header(&header) else {
             // NPE on `this.info.minLevel` upstream, caught by the same handler.
             self.fail(io::Error::other("NullPointerException"));
             return;

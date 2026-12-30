@@ -3,7 +3,7 @@
 mod debug_catalog;
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use pz_core::core::GameVersion;
@@ -144,7 +144,53 @@ pub fn load_default_mods(fs: &mut pz_fs::GameFs, mods_enabled: bool) {
         let ids = crate::again::mods_to_load(fs).unwrap_or(usual);
         fs.load_mods(&ids);
     }
+    gather_mods(fs);
+    begin_ahead(fs);
     load_mod_pack_files(fs);
+}
+
+/// Reads ahead the small files of the mods that no start has read yet.
+fn gather_mods(fs: &mut pz_fs::GameFs) {
+    /// The texts are read by who knows the language.
+    fn all(path: &Path) -> bool {
+        !path.components().any(|c| c.as_os_str() == "Translate")
+    }
+    // Whether a file of it is kept does not tell: there are mods whose files
+    // are never asked for, because another has their place.
+    let is_new = |root: &&PathBuf| {
+        let files = pz_fs::media_files(root);
+        let first = files.iter().find(|(name, _)| ["media/scripts/", "media/lua/"].iter().any(|folder| name.starts_with(folder)));
+        first.is_some_and(|(_, file)| {
+            let is_new = pz_jobs::kept::made(file, "gathered").is_none();
+            if is_new {
+                pz_jobs::kept::keep_made(file, "gathered", vec![1]);
+            }
+            is_new
+        })
+    };
+    let roots = fs.mod_roots();
+    let roots = roots.iter().filter(is_new);
+    let folders = roots.flat_map(|root| ["scripts", "lua", "clothing", "AnimSets", "actiongroups"].map(|name| (root.join("media").join(name), all as fn(&Path) -> bool)));
+    let folders: Vec<_> = folders.collect();
+    if !folders.is_empty() {
+        pz_jobs::kept::gather(folders);
+    }
+}
+
+/// Begins, on the threads that have nothing to do, with what there is to do
+/// until a world is entered: open the packs of images and compile all the
+/// Lua, but for what another start did.
+fn begin_ahead(fs: &mut pz_fs::GameFs) {
+    let begin_packs = |names: &[&str]| names.iter().for_each(|name| pz_fs::pack::TexturePackDevice::begin(&fs.get_string(&format!("media/texturepacks/{name}.pack"))));
+    begin_packs(&pz_render::UI_PACKS);
+    let mut files: Vec<_> = ["shared", "client", "server"].iter().flat_map(|folder| fs.lua_files(folder)).collect();
+    // The ones of the maps are the largest.
+    files.extend(fs.active_file_map.keys().filter(|f| f.starts_with("media/maps/") && f.ends_with(".lua")).cloned());
+    pz_kahlua::pack::begin(files.iter().filter_map(|f| fs.absolute_path(f)).map(Into::into));
+    begin_packs(&crate::world_render::TILE_PACKS.map(|(name, _)| name));
+    pz_render::tile_depth::TileGeometryProperties::begin(&fs.media_file(""));
+    let tiles = fs.mod_tile_definitions();
+    pz_world::sprite::IsoSpriteManager::begin_tile_definitions(&fs.base.join("media"), &tiles);
 }
 
 /// `ZomboidFileSystem.loadModPackFiles()`: each loaded mod's texture packs

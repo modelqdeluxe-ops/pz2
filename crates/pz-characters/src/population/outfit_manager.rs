@@ -99,7 +99,7 @@ impl OutfitManager {
     }
 
     fn parse_inner(path: &str, mod_id: &str, immutable: bool) -> Option<Self> {
-        if !Path::new(path).exists() {
+        if !pz_fs::is_file(Path::new(path)) {
             return None;
         }
         parse_file(path, |b| Self::from_xml_inner(b, mod_id, immutable))

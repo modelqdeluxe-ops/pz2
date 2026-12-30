@@ -187,6 +187,10 @@ impl LotHeader {
     pub fn set_zombie_intensity(&mut self, i: usize, v: u8) {
         self.zombie_intensity[i] = v;
     }
+
+    pub(crate) fn set_zombie_intensities(&mut self, all: [u8; 1024]) {
+        *self.zombie_intensity = all;
+    }
 }
 
 /// `MapFiles`: one map directory's lot files.
@@ -203,12 +207,15 @@ pub struct MapFiles {
     pub min_y: i32,
     pub max_x: i32,
     pub max_y: i32,
-    pub info_headers: HashMap<String, LotHeader>,
+    headers: Vec<LotHeader>,
+    /// `infoHeaders`: by file name, its place in `headers`.
+    pub info_headers: HashMap<String, usize>,
     /// Header file names in directory-listing order (`infoHeaderNames`).
     pub info_header_names: Vec<String>,
     pub info_file_names: HashMap<String, PathBuf>,
     pub info_file_modded: HashMap<String, bool>,
-    bg_has_cell: Vec<bool>,
+    /// `bgHasCell`: the header of each cell, one more than its place.
+    bg_has_cell: Vec<u32>,
     pub min_cell300_x: i32,
     pub min_cell300_y: i32,
     pub max_cell300_x: i32,
@@ -227,6 +234,7 @@ impl MapFiles {
             min_y: i32::MAX,
             max_x: i32::MIN,
             max_y: i32::MIN,
+            headers: Vec::new(),
             info_headers: HashMap::new(),
             info_header_names: Vec::new(),
             info_file_names: HashMap::new(),
@@ -286,7 +294,8 @@ impl MapFiles {
                 self.info_file_names
                     .insert(file_name.clone(), info.absolute_file_path.clone());
                 self.info_file_modded.insert(file_name.clone(), modded);
-                self.info_headers.insert(file_name.clone(), info);
+                self.info_headers.insert(file_name.clone(), self.headers.len());
+                self.headers.push(info);
                 self.info_header_names.push(file_name);
             } else if file_name.ends_with(".lotpack") || file_name.starts_with("chunkdata_") {
                 self.info_file_names.insert(
@@ -307,11 +316,11 @@ impl MapFiles {
             self.min_y = 0;
         }
         let (w, h) = (self.get_width_in_cells(), self.get_height_in_cells());
-        self.bg_has_cell = vec![false; (w * h) as usize];
+        self.bg_has_cell = vec![0; (w * h) as usize];
         for y in 0..h {
             for x in 0..w {
                 let key = format!("{}_{}.lotheader", self.min_x + x, self.min_y + y);
-                self.bg_has_cell[(x + y * w) as usize] = self.info_headers.contains_key(&key);
+                self.bg_has_cell[(x + y * w) as usize] = self.info_headers.get(&key).map_or(0, |&at| at as u32 + 1);
             }
         }
         self.min_cell300_x = (self.min_x as f32 * 256.0 / 300.0).floor() as i32;
@@ -341,14 +350,25 @@ impl MapFiles {
     }
 
     pub fn has_cell(&self, cell_x: i32, cell_y: i32) -> bool {
+        self.header_at(cell_x, cell_y).is_some()
+    }
+
+    fn header_at(&self, cell_x: i32, cell_y: i32) -> Option<usize> {
         if !self.is_valid_cell_pos(cell_x, cell_y) {
-            return false;
+            return None;
         }
         let w = self.get_width_in_cells();
-        self.bg_has_cell
-            .get(((cell_x - self.min_x) + (cell_y - self.min_y) * w) as usize)
-            .copied()
-            .unwrap_or(false)
+        let at = *self.bg_has_cell.get(((cell_x - self.min_x) + (cell_y - self.min_y) * w) as usize)?;
+        (at as usize).checked_sub(1)
+    }
+
+    /// `infoHeaders.get(name)`.
+    pub fn header(&self, name: &str) -> Option<&LotHeader> {
+        self.info_headers.get(name).map(|&at| &self.headers[at])
+    }
+
+    pub fn header_mut(&mut self, name: &str) -> Option<&mut LotHeader> {
+        self.info_headers.get(name).map(|&at| &mut self.headers[at])
     }
 
     pub fn has_cell300(&self, cx: i32, cy: i32) -> bool {
@@ -362,17 +382,11 @@ impl MapFiles {
     }
 
     pub fn get_lot_header(&self, cell_x: i32, cell_y: i32) -> Option<&LotHeader> {
-        if !self.has_cell(cell_x, cell_y) {
-            return None;
-        }
-        self.info_headers.get(&header_name(cell_x, cell_y))
+        self.header_at(cell_x, cell_y).map(|at| &self.headers[at])
     }
 
     pub fn get_lot_header_mut(&mut self, cell_x: i32, cell_y: i32) -> Option<&mut LotHeader> {
-        if !self.has_cell(cell_x, cell_y) {
-            return None;
-        }
-        self.info_headers.get_mut(&header_name(cell_x, cell_y))
+        self.header_at(cell_x, cell_y).map(|at| &mut self.headers[at])
     }
 }
 

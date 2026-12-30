@@ -10,9 +10,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use rustc_hash::FxHashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use pz_jobs::ahead::Ahead;
 
 use crate::interp::{Interpolator, LerpType};
 use crate::math::pzmath;
@@ -1131,15 +1133,13 @@ impl AnimState {
 }
 
 fn walk_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    let mut entries = pz_fs::entries(dir);
     entries.sort();
-    for p in entries {
-        if p.is_file() && p.extension().is_some_and(|e| e == "xml") {
-            out.push(p.clone());
-        }
-        if p.is_dir() {
+    for (p, folder) in entries {
+        if folder {
             walk_files(&p, out);
+        } else if p.extension().is_some_and(|e| e == "xml") {
+            out.push(p);
         }
     }
 }
@@ -1152,16 +1152,38 @@ pub struct AnimationSet {
     pub states: FxHashMap<String, Rc<AnimState>>,
 }
 
+/// A set on its way from the thread that read it to the one that uses it.
+struct Moved(AnimationSet);
+
+// SAFETY: a set shares nothing with anybody: `read_all` makes every `Rc` in
+// it, and of none of them does the thread that ran it keep another.
+unsafe impl Send for Moved {}
+
+static AHEAD: Ahead<Moved> = Ahead::new();
+
 impl AnimationSet {
+    /// Begins to read one that is going to be asked for with [`Self::load`],
+    /// where [`xml::set_roots`] says.
+    pub fn begin(name: &str, dir: &Path, roots: Vec<PathBuf>) {
+        let (name, of) = (name.to_string(), dir.to_path_buf());
+        AHEAD.begin(dir.to_path_buf(), move || {
+            xml::set_roots(roots);
+            Moved(Self::read_all(&name, &of))
+        });
+    }
+
     /// `AnimationSet.Load`: one state per sub-directory of `dir`.
     pub fn load(name: &str, dir: &Path) -> AnimationSet {
+        AHEAD.take(dir).map(|Moved(set)| set).filter(|set| set.name == name).unwrap_or_else(|| Self::read_all(name, dir))
+    }
+
+    fn read_all(name: &str, dir: &Path) -> AnimationSet {
         let mut set = AnimationSet { name: name.to_string(), states: FxHashMap::default() };
         // The game's folder, and what the mods have of it.
         let all = xml::everywhere(dir);
         let _files: Vec<_> = all.iter().map(|d| xml::at_hand(d)).collect();
         for d in &all {
-            let Ok(rd) = std::fs::read_dir(d) else { continue };
-            let mut dirs: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            let mut dirs: Vec<_> = pz_fs::entries(d).into_iter().filter(|(_, folder)| *folder).map(|(path, _)| path).collect();
             dirs.sort();
             for d in dirs {
                 let state_name = d.file_name().unwrap().to_string_lossy().into_owned();

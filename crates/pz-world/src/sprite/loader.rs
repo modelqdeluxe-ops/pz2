@@ -9,10 +9,11 @@
 //! abandons the rest of that file while keeping what was already applied.
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 
 use pz_core::debug::{self, JulLevel, StackElement};
+use pz_jobs::ahead::Ahead;
 
 use super::manager::{GridIdx, IsoSpriteGrid, IsoSpriteManager, SpriteConfigInfo, SpriteIdx};
 use super::properties::{PropertyValueMap, TilePropertyAliasMap};
@@ -243,7 +244,48 @@ impl EntitySpriteConfig {
     }
 }
 
+type Files = Vec<(PathBuf, i32)>;
+
+fn files_of(media_dir: &Path, of_mods: &[(PathBuf, i32)]) -> Files {
+    let tile_dir = tile_definition_dir(media_dir);
+    let of_the_game = TILE_DEFINITION_FILES.iter().map(|&(name, number)| (tile_dir.join(name), number));
+    of_the_game.chain(of_mods.iter().cloned()).collect()
+}
+
+/// `IsoWorld.LoadTileDefinitionsPropertyStrings` of every file, that any
+/// thread can do, and the files, that are gone through again.
+struct First {
+    files: Vec<(PathBuf, i32, io::Result<Vec<u8>>)>,
+    map: PropertyValueMap,
+    errors: Vec<io::Error>,
+}
+
+impl First {
+    fn read(files: Files) -> First {
+        let mut first = First { files: Vec::new(), map: PropertyValueMap::default(), errors: Vec::new() };
+        for (path, number) in files {
+            let data = std::fs::read(&path);
+            let done = match &data {
+                Ok(data) => load_property_strings(&mut first.map, &mut &data[..], &path.to_string_lossy(), number),
+                Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
+            };
+            first.errors.extend(done.err());
+            first.files.push((path, number, data));
+        }
+        first
+    }
+}
+
+static AHEAD: Ahead<First> = Ahead::new();
+
 impl IsoSpriteManager {
+    /// Begins with what [`Self::load_tile_definitions_and`] is going to be
+    /// asked for.
+    pub fn begin_tile_definitions(media_dir: &Path, of_mods: &[(PathBuf, i32)]) {
+        let files = files_of(media_dir, of_mods);
+        AHEAD.begin(media_dir.to_path_buf(), move || First::read(files));
+    }
+
     /// The full load in `IsoWorld.init` order for the base game files in
     /// `media_dir` (no mods). Per-file errors are logged and skipped as
     /// upstream; only a failing `SetCustomPropertyValues` is fatal.
@@ -267,42 +309,28 @@ impl IsoSpriteManager {
         entity_script_names: &[String],
         of_mods: &[(PathBuf, i32)],
     ) -> Result<IsoSpriteManager, String> {
-        let tile_dir = tile_definition_dir(media_dir);
-        let mut map = PropertyValueMap::default();
-        let of_the_game: Vec<_> = TILE_DEFINITION_FILES.iter().map(|&(name, number)| (tile_dir.join(name), number)).collect();
-        for (path, number) in of_the_game.iter().chain(of_mods) {
-            let number = *number;
-            let res = std::fs::File::open(path).and_then(|f| {
-                load_property_strings(
-                    &mut map,
-                    &mut BufReader::new(f),
-                    &path.to_string_lossy(),
-                    number,
-                )
-            });
-            if let Err(e) = res {
-                // `Logger.getLogger(GameWindow.class.getName()).log(Level.SEVERE, null, ex)`.
-                debug::game_window_logger(
-                    JulLevel::Severe,
-                    Some(&StackElement::new(
-                        "zombie.iso.IsoWorld",
-                        "LoadTileDefinitionsPropertyStrings",
-                    )),
-                    None,
-                    Some(&io_throwable(&e)),
-                );
-            }
+        let files = files_of(media_dir, of_mods);
+        let ahead = AHEAD.take(media_dir).filter(|ahead| ahead.files.iter().map(|(path, number, _)| (path, number)).eq(files.iter().map(|(path, number)| (path, number))));
+        let First { files, map, errors } = ahead.unwrap_or_else(|| First::read(files));
+        for e in errors {
+            // `Logger.getLogger(GameWindow.class.getName()).log(Level.SEVERE, null, ex)`.
+            debug::game_window_logger(
+                JulLevel::Severe,
+                Some(&StackElement::new(
+                    "zombie.iso.IsoWorld",
+                    "LoadTileDefinitionsPropertyStrings",
+                )),
+                None,
+                Some(&io_throwable(&e)),
+            );
         }
         let mut mgr = IsoSpriteManager::new(tables);
         mgr.generate_alias_map(map, entity_script_names)?;
-        for (index, (path, number)) in of_the_game.iter().chain(of_mods).enumerate() {
-            if index == of_the_game.len() {
+        for (index, (path, number, data)) in files.into_iter().enumerate() {
+            if index == TILE_DEFINITION_FILES.len() {
                 mgr.register_fake_jumbo_tree(7);
             }
-            let number = *number;
-            let res = std::fs::File::open(path).and_then(|f| {
-                mgr.load_tile_definitions(&mut BufReader::new(f), &path.to_string_lossy(), number)
-            });
+            let res = data.and_then(|data| mgr.load_tile_definitions(&mut &data[..], &path.to_string_lossy(), number));
             if let Err(e) = res {
                 // `ExceptionLogger.logException(ex)`.
                 debug::log_exception(

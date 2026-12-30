@@ -282,7 +282,7 @@ pub fn gather(folders: Vec<Folder>) {
                 }
             };
             let name = key(&path);
-            if kept().as_ref().is_none_or(|k| k.asked.contains(&name)) {
+            if kept().as_ref().is_none_or(|k| k.asked.contains(&name) || k.entries.contains_key(&name)) {
                 continue;
             }
             let Ok(data) = std::fs::read(&path) else { continue };
@@ -349,6 +349,13 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// [`read`], of a file that is not going to be asked for again: what matters
+/// is what is made of it.
+pub fn read_once(path: &Path) -> io::Result<Vec<u8>> {
+    let gathered = || kept_mut().as_mut()?.ahead.remove(&key(path)).map(|(_, data)| data.to_vec());
+    find(path).or_else(gathered).map_or_else(|| std::fs::read(path), Ok)
+}
+
 /// What [`gather`] read of `path`, which is kept from now on.
 fn gathered(path: &Path) -> Option<Vec<u8>> {
     let name = key(path);
@@ -373,6 +380,11 @@ fn made_name(path: &Path, form: &str) -> String {
 /// still the same. `form`: what it is, and all else it depends on.
 pub fn made(path: &Path, form: &str) -> Option<Vec<u8>> {
     find_named(&made_name(path, form), path)
+}
+
+/// Whether there is something [`made`] of `path`, if it is still the same.
+pub fn has_made(path: &Path, form: &str) -> bool {
+    kept().as_ref().is_some_and(|k| k.entries.contains_key(&made_name(path, form)))
 }
 
 /// Keeps `data`, made of `path` as it is now, for the next starts.

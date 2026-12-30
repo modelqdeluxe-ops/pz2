@@ -11,6 +11,7 @@ pub mod gc;
 pub mod java_io;
 pub mod native_list;
 pub mod number;
+pub mod pack;
 pub mod stdlib;
 pub mod table;
 pub mod table_save;

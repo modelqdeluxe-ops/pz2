@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::jfmt::{self, FormatError, JavaArg};
-use crate::json;
+use crate::json::{self, JsonObject};
 
 /// `zombie.core.Language`. Compared by identity (`Rc::ptr_eq`) where the
 /// original compares references.
@@ -375,6 +375,9 @@ impl std::error::Error for TranslatorError {}
 
 type Map = HashMap<String, String>;
 
+/// What was read ahead, by its path: `None` for a file that is not there.
+type Read = HashMap<PathBuf, Option<Result<JsonObject, json::JsonError>>>;
+
 /// `zombie.core.Translator`.
 pub struct Translator {
     pub env: TranslatorEnv,
@@ -386,6 +389,8 @@ pub struct Translator {
     missing: RefCell<HashSet<String>>,
     br_replacements: RefCell<Map>,
     temp_map: Map,
+    /// Files of [`Translator::load_files`] that are read already.
+    ahead: RefCell<Option<Read>>,
     azerty_languages: Option<Vec<String>>,
     /// `Translator.debug`: log missing names to `translationProblems.txt`.
     pub debug: bool,
@@ -409,6 +414,7 @@ impl Translator {
             missing: RefCell::default(),
             br_replacements: RefCell::default(),
             temp_map: Map::new(),
+            ahead: RefCell::default(),
             azerty_languages: None,
             debug: false,
             debug_file: RefCell::new(None),
@@ -459,6 +465,7 @@ impl Translator {
         }
         let base = self.env.base_dir.clone();
         let strict = self.env.is_dev;
+        self.read_ahead();
         for (name, t) in BY_NAME {
             for lang in self.language_stack() {
                 let mut map = std::mem::take(self.table_mut(t));
@@ -475,6 +482,7 @@ impl Translator {
             .fill_from_file(&base, "Recorded_Media", &mut map, &en, true, strict)
             .and_then(|_| self.fill_from_mods("Recorded_Media", &mut map, &en, strict));
         self.recorded_media_en = map;
+        *self.ahead.borrow_mut() = None;
         r?;
         if self.debug {
             self.debug_item_evolved_recipe_name.clear();
@@ -587,6 +595,37 @@ impl Translator {
     }
 
     /// `Translator.tryFillMapFromFile`: `<root>/media/lua/shared/Translate/<LANG>/<file>.json`.
+    /// Reads all the files of the languages in use with every thread; what
+    /// they say is put together later, in order.
+    fn read_ahead(&self) {
+        let (is_dev, mods) = (self.env.is_dev, &self.env.mods);
+        let of_mods = mods.iter().flat_map(|m| [&m.common, &m.version]).flatten();
+        let roots: Vec<_> = std::iter::once(&self.env.base_dir).chain(of_mods).collect();
+        let mut langs: Vec<_> = self.language_stack();
+        langs.push(self.default_language());
+        let mut files = HashMap::new();
+        for lang in langs {
+            for root in &roots {
+                let folder = format!("{}/media/lua/shared/Translate/{}/", root.display(), lang.name);
+                // Most mods are in few languages.
+                let there = pz_fs::entries(Path::new(&folder));
+                let names: HashSet<_> = there.iter().filter_map(|(path, _)| Some(path.file_name()?.to_string_lossy().to_lowercase())).collect();
+                for name in BY_NAME.iter().map(|(name, _)| *name).chain(["Recorded_Media"]) {
+                    if names.contains(&format!("{name}.json").to_lowercase()) {
+                        files.insert(PathBuf::from(format!("{folder}{name}.json")), None);
+                    }
+                }
+            }
+        }
+        let mut read: Vec<_> = files.into_iter().collect();
+        pz_jobs::for_each(&mut read, 1, |(file, read)| {
+            // One that is not there or cannot be read is told of by who asks
+            // for it.
+            *read = pz_fs::kept::read_to_string(file).ok().filter(|_| !is_dev).map(|text| json::parse_object(&text, false));
+        });
+        *self.ahead.borrow_mut() = Some(read.into_iter().collect());
+    }
+
     fn fill_from_file(
         &self,
         root: &Path,
@@ -602,31 +641,27 @@ impl Translator {
             language.name,
             file_name
         ));
-        if !file.exists() {
+        // This one is asked for twice.
+        let ahead = match (&mut *self.ahead.borrow_mut(), file_name) {
+            (Some(ahead), "Recorded_Media") => Some(ahead.get(&file).cloned()),
+            (Some(ahead), _) => Some(ahead.remove(&file)),
+            (None, _) => None,
+        };
+        // Asking for each of the thirty of each language in each mod, most of
+        // which have none, is thousands of questions to the disk.
+        if ahead.as_ref().map_or_else(|| !file.exists(), Option::is_none) {
             return Ok(());
         }
+        let ahead = ahead.flatten().flatten();
         let err = |cause: String| TranslatorError::Json {
             file: file.clone(),
             cause,
         };
-        let content = pz_fs::kept::read_to_string(Path::new(&file)).map_err(|e| err(e.to_string()))?;
-        if self.env.is_dev && language.name == "EN" && file_name != "Mod" {
-            let found: Vec<String> = self
-                .env
-                .lookalike_chars
-                .iter()
-                .filter(|c| content.contains(**c))
-                .map(|c| format!("'{c}'"))
-                .collect();
-            if !found.is_empty() {
-                return Err(err(format!(
-                    "Found look-a-like unicode char: {} in EN translation: {}",
-                    found.join(","),
-                    file.display()
-                )));
-            }
-        }
-        let obj = json::parse_object(&content, strict).map_err(|e| err(e.0))?;
+        let obj = match ahead {
+            Some(read) => read,
+            None => self.read_file(&file, file_name, language, strict)?,
+        };
+        let obj = obj.map_err(|e| err(e.0))?;
         // `toMap().forEach(...)` casts every value to String: anything else
         // (numbers, booleans, null, nested values) is a ClassCastException
         // or NullPointerException, reported as a JSON error.
@@ -644,6 +679,28 @@ impl Translator {
             }
         }
         Ok(())
+    }
+
+    fn read_file(&self, file: &Path, file_name: &str, language: &Language, strict: bool) -> Result<Result<JsonObject, json::JsonError>, TranslatorError> {
+        let err = |cause: String| TranslatorError::Json { file: file.into(), cause };
+        let content = pz_fs::kept::read_to_string(file).map_err(|e| err(e.to_string()))?;
+        if self.env.is_dev && language.name == "EN" && file_name != "Mod" {
+            let found: Vec<String> = self
+                .env
+                .lookalike_chars
+                .iter()
+                .filter(|c| content.contains(**c))
+                .map(|c| format!("'{c}'"))
+                .collect();
+            if !found.is_empty() {
+                return Err(err(format!(
+                    "Found look-a-like unicode char: {} in EN translation: {}",
+                    found.join(","),
+                    file.display()
+                )));
+            }
+        }
+        Ok(json::parse_object(&content, strict))
     }
 
     fn fill_from_mods(

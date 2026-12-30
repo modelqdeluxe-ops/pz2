@@ -4,8 +4,12 @@
 //! (`OpaquePixelsOnly` = 4, `Translucent` = 2, `UseObjectDepthTexture` = 1).
 //! The geometry itself is only used by the editor and is not read.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use pz_jobs::ahead::Ahead;
 
 use pz_script_parser as script_parser;
 
@@ -21,6 +25,12 @@ pub fn try_parse_boolean(s: &str) -> bool {
     let s = s.trim();
     s.eq_ignore_ascii_case("true") || s == "1" || s == "1.0"
 }
+
+type Known = BTreeMap<PathBuf, ((u64, Option<SystemTime>), Arc<TileGeometryProperties>)>;
+
+/// The files read so far, and what they were like then.
+static KNOWN: Mutex<Known> = Mutex::new(BTreeMap::new());
+static AHEAD: Ahead<Option<TileGeometryProperties>> = Ahead::new();
 
 /// The tile properties of one `tileGeometry.txt`, by sprite name.
 #[derive(Clone, Debug, Default)]
@@ -56,9 +66,33 @@ impl TileGeometryProperties {
         out
     }
 
-    /// Reads `<media>/tileGeometry.txt`.
-    pub fn read(media: &Path) -> Option<Self> {
-        std::fs::read_to_string(media.join("tileGeometry.txt")).ok().map(|t| Self::parse(&t))
+    /// Reads `<media>/tileGeometry.txt`. Both the Lua and the renderer ask
+    /// for the game's, that has thousands of tiles: it is parsed once.
+    pub fn read(media: &Path) -> Option<Arc<Self>> {
+        let path = media.join("tileGeometry.txt");
+        let about = std::fs::metadata(&path).ok()?;
+        let as_of = (about.len(), about.modified().ok());
+        let ahead = AHEAD.take(&path);
+        let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((of, read)) = known().get(&path) {
+            if *of == as_of {
+                return Some(read.clone());
+            }
+        }
+        let read = Arc::new(ahead.flatten().or_else(|| Self::parsed(&path))?);
+        known().insert(path, (as_of, read.clone()));
+        Some(read)
+    }
+
+    /// Begins to read one that is going to be asked for.
+    pub fn begin(media: &Path) {
+        let path = media.join("tileGeometry.txt");
+        let of = path.clone();
+        AHEAD.begin(path, move || Self::parsed(&of));
+    }
+
+    fn parsed(path: &Path) -> Option<Self> {
+        std::fs::read_to_string(path).ok().map(|t| Self::parse(&t))
     }
 
     /// The depth flags this file gives `sprite`.
@@ -72,7 +106,7 @@ impl TileGeometryProperties {
 /// `TileGeometryManager`: the game's file, then each mod's, in that order.
 #[derive(Clone, Debug, Default)]
 pub struct TileGeometryManager {
-    pub files: Vec<TileGeometryProperties>,
+    pub files: Vec<Arc<TileGeometryProperties>>,
 }
 
 impl TileGeometryManager {

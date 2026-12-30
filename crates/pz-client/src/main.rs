@@ -237,6 +237,7 @@ fn main() {
         eprintln!("Cannot find the Project Zomboid install (a directory containing media/) in the Steam libraries. Use --game-dir or PZ_GAME_DIR.");
         std::process::exit(2);
     };
+    let dir = pz_fs::canonical_dir(&dir);
     // Development cache dir: ~/Zomboid-rs unless --cache-dir is given. The
     // original game's ~/Zomboid is never written.
     let cache_dir = cache_dir.unwrap_or_else(|| {

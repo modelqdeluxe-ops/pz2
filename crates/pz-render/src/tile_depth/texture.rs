@@ -131,6 +131,7 @@ impl TileDepthTexture {
 }
 
 /// A tile read from its sheet by any thread.
+#[derive(Debug)]
 struct ReadTile {
     pixels: Option<Box<[f32]>>,
     plane: Option<DepthPlane>,
@@ -156,6 +157,7 @@ impl ReadTile {
 }
 
 /// The tiles of a sheet's file by their place in it, `None` the empty ones.
+#[derive(Debug)]
 pub(super) struct ReadSheet(Vec<(usize, Option<ReadTile>)>);
 
 impl ReadSheet {
@@ -164,7 +166,59 @@ impl ReadSheet {
         self.0.retain(|(i, _)| *i < tiles as usize);
         self
     }
+
+    /// As bytes, without the pixels nobody asked to keep.
+    pub(super) fn pack(&self) -> Vec<u8> {
+        let mut out = (self.0.len() as u32).to_le_bytes().to_vec();
+        for (i, tile) in &self.0 {
+            out.extend((*i as u32).to_le_bytes());
+            let Some(tile) = tile else {
+                out.extend(u32::MAX.to_le_bytes());
+                continue;
+            };
+            out.extend((tile.red.runs().len() as u32).to_le_bytes());
+            out.push(u8::from(tile.plane.is_some()));
+            out.extend(tile.plane.iter().flat_map(|p| p.corners).flat_map(f32::to_le_bytes));
+            out.extend(tile.red.runs());
+        }
+        miniz_oxide::deflate::compress_to_vec(&out, 3)
+    }
+
+    /// The sheet of `width` by `height` tiles that [`Self::pack`] put in `data`.
+    pub(super) fn unpack(data: &[u8], (width, height): (i32, i32)) -> Option<Self> {
+        let data = miniz_oxide::inflate::decompress_to_vec(data).ok()?;
+        let mut left = &data[..];
+        let mut take = |n: usize| {
+            let (now, rest) = left.split_at_checked(n)?;
+            left = rest;
+            Some(now)
+        };
+        let number = |b: &[u8]| Some(u32::from_le_bytes(b.try_into().ok()?));
+        let count = number(take(4)?)?;
+        let mut tiles = Vec::new();
+        for _ in 0..count {
+            let (i, len) = (number(take(4)?)? as usize, number(take(4)?)?);
+            if len == u32::MAX {
+                tiles.push((i, None));
+                continue;
+            }
+            let plane = match take(1)?[0] {
+                0 => None,
+                _ => {
+                    let corners = take(16)?.as_chunks::<4>().0;
+                    Some(DepthPlane { corners: std::array::from_fn(|n| f32::from_le_bytes(corners[n])) })
+                }
+            };
+            let red = RedImage::from_runs(width, height, take(len as usize)?)?;
+            tiles.push((i, Some(ReadTile { pixels: None, plane, red })));
+        }
+        left.is_empty().then_some(ReadSheet(tiles))
+    }
 }
+
+/// The form [`Sheet::read`] keeps a file in: another number when what is
+/// worked out of it changes.
+const FORM: &str = "depth1";
 
 /// What to read, for the thread that does it.
 pub(super) struct Sheet {
@@ -186,12 +240,26 @@ impl Sheet {
     }
 
     pub(super) fn tiles(&self) -> i32 {
-        self.columns * self.rows
+        self.columns.saturating_mul(self.rows)
     }
 
     /// Decodes the file and reads every tile it covers.
     pub(super) fn read(&self, keep_pixels: bool) -> std::io::Result<ReadSheet> {
-        let img = ImageData::from_png(std::io::Cursor::new(pz_jobs::kept::read(&self.path)?), false)?;
+        let whole = Sheet::whole(self.path.clone(), &self.name);
+        if keep_pixels || (whole.columns, whole.tile) != (self.columns, self.tile) {
+            return self.decode(keep_pixels);
+        }
+        // All the game's take a processor three seconds, each time.
+        if let Some(read) = pz_jobs::kept::made(&self.path, FORM).and_then(|data| ReadSheet::unpack(&data, self.tile)) {
+            return Ok(read.first(self.tiles()));
+        }
+        let read = whole.decode(false)?;
+        pz_jobs::kept::keep_made(&self.path, FORM, read.pack());
+        Ok(read.first(self.tiles()))
+    }
+
+    fn decode(&self, keep_pixels: bool) -> std::io::Result<ReadSheet> {
+        let img = ImageData::from_png(std::io::Cursor::new(pz_jobs::kept::read_once(&self.path)?), false)?;
         Ok(self.cut(&img, keep_pixels))
     }
 

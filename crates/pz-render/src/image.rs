@@ -194,6 +194,22 @@ impl RedImage {
         RedImage { width, height, runs: runs.into_boxed_slice() }
     }
 
+    /// What it is made of, to write it down.
+    pub(crate) fn runs(&self) -> &[u8] {
+        &self.runs
+    }
+
+    /// The image of [`Self::runs`], if they are of one of that size.
+    pub(crate) fn from_runs(width: i32, height: i32, runs: &[u8]) -> Option<Self> {
+        let (mut left, mut size) = (runs, 0);
+        while let [a, b, c, d, rest @ ..] = left {
+            let some = usize::from(u16::from_le_bytes([*c, *d]));
+            size += usize::from(u16::from_le_bytes([*a, *b])) + some;
+            left = rest.get(some..)?;
+        }
+        (left.is_empty() && size <= (width * height) as usize).then(|| RedImage { width, height, runs: runs.into() })
+    }
+
     /// Every pixel.
     pub fn values(&self) -> Vec<u8> {
         let mut out = vec![0; (self.width * self.height) as usize];

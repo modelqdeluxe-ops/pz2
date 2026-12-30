@@ -38,30 +38,18 @@ pub struct MetaInit {
 
 /// Collects the `n_initMetaGrid/Cell/Chunk` arguments from a meta grid.
 pub fn meta_init(grid: &IsoMetaGrid) -> MetaInit {
-    let mut cells = Vec::new();
-    for cy in grid.min_y..grid.min_y + grid.height {
-        for cx in grid.min_x..grid.min_x + grid.width {
-            let name = format!("chunkdata_{cx}_{cy}.bin");
-            let chunkdata = grid
-                .map_files
-                .iter()
-                .map(|mf| mf.info_file_names.get(&name).cloned())
-                .collect();
-            let intensity = grid.get_cell_data(cx, cy).map(|cell| {
-                let header = cell
-                    .info
-                    .as_ref()
-                    .and_then(|(mf, n)| grid.map_files[*mf].info_headers.get(n));
-                zombie_intensities(&grid.map_files, header).into_iter().map(|i| i.max(0) as u8).collect()
-            });
-            cells.push(MetaCellInit {
-                cx,
-                cy,
-                chunkdata,
-                intensity,
-            });
-        }
-    }
+    let all = |from: i32, len: i32| from..from + len;
+    let mut cells: Vec<_> = all(grid.min_y, grid.height)
+        .flat_map(|cy| all(grid.min_x, grid.width).map(move |cx| MetaCellInit { cx, cy, chunkdata: Vec::new(), intensity: None }))
+        .collect();
+    let map_files = &grid.map_files;
+    let infos: Vec<_> = cells.iter().map(|c| grid.get_cell_data(c.cx, c.cy).map(|cell| cell.info.as_ref().and_then(|(mf, n)| map_files[*mf].header(n)))).collect();
+    let mut both: Vec<_> = cells.iter_mut().zip(infos).collect();
+    pz_jobs::for_each(&mut both, 16, |(cell, header)| {
+        let name = format!("chunkdata_{}_{}.bin", cell.cx, cell.cy);
+        cell.chunkdata = map_files.iter().map(|mf| mf.info_file_names.get(&name).cloned()).collect();
+        cell.intensity = header.map(|header| zombie_intensities(map_files, header).into_iter().map(|i| i.max(0) as u8).collect());
+    });
     MetaInit {
         min_x: grid.min_x,
         min_y: grid.min_y,

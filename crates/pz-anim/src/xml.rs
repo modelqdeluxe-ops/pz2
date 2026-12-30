@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
@@ -309,14 +310,40 @@ struct Files {
 
 thread_local! {
     static FILES: RefCell<Files> = RefCell::new(Files::default());
-    /// The game's folder and those of the mods.
-    static ROOTS: RefCell<Vec<PathBuf>> = RefCell::default();
+    static ROOTS: RefCell<Arc<Roots>> = RefCell::default();
+}
+
+/// The game's folder and those of the mods.
+#[derive(Default)]
+struct Roots {
+    all: Vec<PathBuf>,
+    /// What the mods have, in their order: asking each one for each file is
+    /// tens of thousands of questions to the disk.
+    mods: HashMap<String, Vec<PathBuf>>,
 }
 
 /// Where the animations are: in the game's folder, and in those of the mods
 /// after it. The file of a later one takes the place of the same one before.
 pub fn set_roots(roots: Vec<PathBuf>) {
-    ROOTS.with(|r| *r.borrow_mut() = roots);
+    /// The last ones: every thread that reads animations asks for the same.
+    static KNOWN: Mutex<Option<Arc<Roots>>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let these = known.take().filter(|k| k.all == roots).unwrap_or_else(|| Arc::new(Roots::of(roots)));
+    *known = Some(these.clone());
+    ROOTS.with(|r| *r.borrow_mut() = these);
+}
+
+impl Roots {
+    fn of(roots: Vec<PathBuf>) -> Roots {
+        let mut mods: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for root in roots.iter().skip(1) {
+            let files = pz_fs::media_files(root);
+            for (rel, path) in files.iter().filter(|(rel, _)| rel.ends_with(".xml")).cloned().chain(pz_fs::media_folders(root)) {
+                mods.entry(rel).or_default().push(path);
+            }
+        }
+        Roots { all: roots, mods }
+    }
 }
 
 /// `path` in each of the folders there are, first the game's; alone when it
@@ -324,7 +351,7 @@ pub fn set_roots(roots: Vec<PathBuf>) {
 pub fn everywhere(path: &Path) -> Vec<PathBuf> {
     let found = ROOTS.with(|r| {
         let roots = r.borrow();
-        if roots.len() < 2 {
+        if roots.all.len() < 2 {
             return Vec::new();
         }
         let mut whole = PathBuf::new();
@@ -334,8 +361,10 @@ pub fn everywhere(path: &Path) -> Vec<PathBuf> {
                 part => whole.push(part),
             }
         }
-        let Some(rel) = roots.iter().find_map(|r| whole.strip_prefix(r).ok()) else { return Vec::new() };
-        roots.iter().filter_map(|r| resolve_case_insensitive(&r.join(rel))).filter(|p| p.exists()).collect()
+        let Some(rel) = roots.all.iter().find_map(|r| whole.strip_prefix(r).ok()) else { return Vec::new() };
+        let key = rel.to_string_lossy().replace('\\', "/").to_lowercase();
+        let game = resolve_case_insensitive(&roots.all[0].join(rel));
+        game.into_iter().chain(roots.mods.get(&key).into_iter().flatten().cloned()).collect()
     });
     if found.is_empty() { vec![path.to_path_buf()] } else { found }
 }
@@ -362,10 +391,8 @@ pub fn at_hand(dir: &Path) -> AtHand {
     let mut paths = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let path = e.path();
-            // The kind comes with the listing, except for links.
-            if e.file_type().is_ok_and(|t| t.is_dir()) || e.file_type().is_ok_and(|t| t.is_symlink()) && path.is_dir() {
+        for (path, is_folder) in pz_fs::entries(&dir) {
+            if is_folder {
                 dirs.push(path);
             } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml")) {
                 paths.push((path, None));
@@ -534,6 +561,10 @@ impl TagTable {
 pub fn resolve_case_insensitive(path: &Path) -> Option<PathBuf> {
     if path.exists() {
         return Some(path.to_path_buf());
+    }
+    if cfg!(windows) {
+        // It would have found it.
+        return None;
     }
     let mut cur = PathBuf::new();
     for comp in path.components() {

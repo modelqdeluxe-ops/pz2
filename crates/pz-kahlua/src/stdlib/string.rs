@@ -239,7 +239,14 @@ fn string_byte(c: &mut NativeCall<'_>) -> LuaResult<usize> {
     let s = string_arg(c, 1, "byte")?;
     let mut i = opt_number_arg(c, 2).map(|v| v as i32).unwrap_or(1);
     let mut j = opt_number_arg(c, 3).map(|v| v as i32).unwrap_or(i);
-    let us = units(&s);
+    // One letter of a short text is what is asked for most.
+    let short = s.len() < 256 && s.is_ascii();
+    if let (true, true, Some(&b)) = (short, i > 0 && i == j, s.as_bytes().get((i - 1).max(0) as usize)) {
+        c.set_top(1)?;
+        c.set(0, Value::Num(f64::from(b)));
+        return Ok(1);
+    }
+    let us = units_kept(&s);
     let len = us.len() as i32;
     if i < 0 {
         i = i.wrapping_add(len.wrapping_add(1));
@@ -1678,6 +1685,9 @@ mod tests {
                  return t == s, s:sub(-3), s:sub(199, 201), (s:find('Q', 290, true))"
             );
             assert_eq!(show(&lua), format!("true|zzz|{first}ax|401"));
+            let lua = format!("local s = '' for i = 1, 300 do s = s .. {letter} end s = s .. 'Qz' local n, i = 0, 1 while i <= #s do n = n + s:byte(i) i = i + 1 end return n, s:byte(-2, -1)");
+            let of = |c: char| 300 * u32::from(c) + 81 + 122;
+            assert_eq!(show(&lua), format!("{}|81|122", of(first.chars().next().unwrap())));
         }
     }
 

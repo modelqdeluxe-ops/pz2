@@ -246,15 +246,14 @@ pub fn run_lua(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename: &str
 }
 
 fn run_lua_internal(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename: &str) -> Value {
-    let base = filename.rsplit('/').next().unwrap_or(filename).to_string();
-    let src = match pz_jobs::kept::read(std::path::Path::new(filename)) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+    let compiled = match pz_kahlua::pack::compiled(filename) {
+        Ok(compiled) => compiled,
         Err(e) => {
             loader.borrow_mut().errors.push(format!("{filename}: {e}"));
             return Value::Nil;
         }
     };
-    let proto = match pz_kahlua::compiler::compile(&src, Some(&base), Some(&base), Some(filename)) {
+    let (proto, packed) = match compiled {
         Ok(p) => p,
         Err(e) => {
             let msg = format!("Error found in LUA file: {filename}: {e}");
@@ -264,7 +263,7 @@ fn run_lua_internal(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename:
         }
     };
     if thread.forgive.name_missing {
-        crate::lua_census::note(&proto);
+        crate::lua_census::note(packed);
     }
     let f = Value::Closure(LuaClosure::new(Rc::new(proto), thread.globals().clone()));
     // `AttachedWeaponDefinitions.instance.dirty = true; DefaultClothing.instance.dirty = true;

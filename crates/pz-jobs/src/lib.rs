@@ -10,6 +10,7 @@
 //!   caller works too, so with every helper busy, or on a computer with one
 //!   core, it is a plain loop.
 
+pub mod ahead;
 pub mod files;
 pub mod kept;
 pub mod progress;

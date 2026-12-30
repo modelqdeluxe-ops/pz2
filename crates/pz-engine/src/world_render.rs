@@ -244,6 +244,19 @@ pub struct WorldRender {
     view3d_cursor_free: bool,
 }
 
+/// The packs of [`load_tile_packs`], and whether the option to compress goes
+/// for them.
+pub(crate) const TILE_PACKS: [(&str, bool); 8] = [
+    ("Tiles2x", true),
+    ("Overlays2x", true),
+    ("JumboTrees2x", true),
+    ("JumboTreesBigs2x", true),
+    ("Tiles2x.floor", false),
+    ("B42ChunkCaching2x", true),
+    ("B42ChunkCaching2x.floor", false),
+    ("Clock2x", true),
+];
+
 /// `GameWindow.enter`'s tile packs at `Core.tileScale` 2. The original
 /// loads them before any world. The port loads them when a game starts
 /// loading, so that the menu does not pay for them; square loading
@@ -253,17 +266,8 @@ pub fn load_tile_packs(fs: &GameFs, tm: &mut TextureManager) {
         return;
     }
     let flags = if tm.use_compression { 4 } else { 0 } | 0x40;
-    for (pack, f) in [
-        ("Tiles2x", flags),
-        ("Overlays2x", flags),
-        ("JumboTrees2x", flags),
-        ("JumboTreesBigs2x", flags),
-        ("Tiles2x.floor", flags & !4),
-        ("B42ChunkCaching2x", flags),
-        ("B42ChunkCaching2x.floor", flags & !4),
-        ("Clock2x", flags),
-    ] {
-        tm.load_texture_pack(fs, pack, f, None);
+    for (pack, compressed) in TILE_PACKS {
+        tm.load_texture_pack(fs, pack, if compressed { flags } else { flags & !4 }, None);
     }
     for pack in crate::boot::new_packs(fs, true) {
         let f = if pack.ends_with(".floor") { flags & !4 } else { flags };

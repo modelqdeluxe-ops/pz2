@@ -32,7 +32,7 @@ pub use lua::{
     warn_fail_find_texture, set_warn_fail_find_texture, take_retired_texture_loaders,
 };
 pub use page::{Layout, Upload};
-pub use manager::{SharedTextures, TextureData, TextureManager};
+pub use manager::{SharedTextures, TextureData, TextureManager, UI_PACKS};
 pub use screen::{ScreenParams, ScreenTimer, ScreenUniforms, SearchModeShader};
 
 /// `TextureFlags`.

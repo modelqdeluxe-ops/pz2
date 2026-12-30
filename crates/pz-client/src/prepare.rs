@@ -44,9 +44,17 @@ pub fn run(game_dir: PathBuf, cache_dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(rehearsal.join("mods")).map_err(|e| format!("{}: {e}", rehearsal.display()))?;
     // What a start depends on: the options, the language among them, and the
     // mods that are on.
-    for file in ["options.ini", "mods/default.txt"] {
-        let _ = std::fs::copy(cache_dir.join(file), rehearsal.join(file));
+    let lists = std::fs::read_dir(cache_dir.join("mods")).into_iter().flatten().flatten();
+    // One of the lists says that this version already asked for the mods to
+    // be looked at again: without it they are all put away.
+    let lists = lists.map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "txt"));
+    for file in lists.chain([cache_dir.join("options.ini")]) {
+        if let Ok(name) = file.strip_prefix(cache_dir) {
+            let _ = std::fs::copy(&file, rehearsal.join(name));
+        }
     }
+    // The mods themselves are the ones of the player.
+    pz_fs::set_mods_of(cache_dir.to_path_buf());
     let shaders = {
         let cache_dir = cache_dir.to_path_buf();
         std::thread::spawn(move || pz_engine::game_window::prepare_shaders(&cache_dir))

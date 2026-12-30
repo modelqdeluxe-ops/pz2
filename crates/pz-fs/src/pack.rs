@@ -9,7 +9,17 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::Arc;
+
+use pz_jobs::ahead::Ahead;
+use pz_jobs::kept;
+
+/// What [`TexturePackDevice::index`] writes: another number when it changes.
+const FORM: &str = "pack1";
+
+/// Packs being opened before anybody asks.
+static AHEAD: Ahead<io::Result<TexturePackDevice>> = Ahead::new();
 
 /// `TexturePackPage.SubTextureInfo`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,9 +157,14 @@ impl<R: Read> PackReader<R> {
         Ok(s)
     }
 
-    fn skip(&mut self, n: u64) -> io::Result<()> {
-        let copied = io::copy(&mut (&mut self.input).take(n), &mut io::sink())?;
-        self.pos += copied;
+}
+
+impl<R: Read + Seek> PackReader<BufReader<R>> {
+    /// Without reading it: the images are nearly all of the file, hundreds
+    /// of megabytes.
+    fn skip(&mut self, n: u32) -> io::Result<()> {
+        self.input.seek_relative(i64::from(n))?;
+        self.pos += u64::from(n);
         Ok(())
     }
 }
@@ -160,17 +175,49 @@ impl TexturePackDevice {
     /// `new TexturePackDevice(name, flags)` + `initMetaData()`. `filename`
     /// is `getString("media/texturepacks/<name>.pack")`.
     pub fn open(name: &str, filename: &str, flags: i32) -> io::Result<Self> {
-        let file = Arc::new(File::open(filename)?);
-        let mut dev = TexturePackDevice {
-            name: name.to_string(),
+        let mut dev = AHEAD.take(Path::new(filename)).unwrap_or_else(|| Self::open_kept(filename))?;
+        dev.name = name.to_string();
+        dev.texture_flags = flags;
+        Ok(dev)
+    }
+
+    /// Begins to open one that is going to be asked for.
+    pub fn begin(filename: &str) {
+        let of = filename.to_string();
+        AHEAD.begin(filename.into(), move || Self::open_kept(&of));
+    }
+
+    /// The index of the pack is all over the file, between the images: it is
+    /// kept apart for the next time.
+    fn open_kept(filename: &str) -> io::Result<Self> {
+        let path = Path::new(filename);
+        if let Some((version, pages)) = kept::made(path, FORM).and_then(|data| pages_of(&data)) {
+            let mut dev = Self::empty(filename, Arc::new(File::open(filename)?));
+            dev.version = version;
+            pages.into_iter().for_each(|page| dev.add_page(page));
+            return Ok(dev);
+        }
+        let dev = Self::read(filename)?;
+        kept::keep_made(path, FORM, dev.index());
+        Ok(dev)
+    }
+
+    fn empty(filename: &str, file: Arc<File>) -> Self {
+        TexturePackDevice {
+            name: String::new(),
             filename: filename.to_string(),
             version: -1,
             pages: Vec::new(),
             page_map: HashMap::new(),
             sub_map: HashMap::new(),
-            texture_flags: flags,
-            file: file.clone(),
-        };
+            texture_flags: 0,
+            file,
+        }
+    }
+
+    fn read(filename: &str) -> io::Result<Self> {
+        let file = Arc::new(File::open(filename)?);
+        let mut dev = Self::empty(filename, file.clone());
         let mut r = PackReader { input: BufReader::new(At { file, pos: 0 }), pos: 0, chl: [0; 4] };
         let mut magic = [0u8; 4];
         let n = read_up_to(&mut r.input, &mut magic)?;
@@ -187,17 +234,41 @@ impl TexturePackDevice {
         let count = r.read_int()?;
         for _ in 0..count.max(0) {
             let page = dev.read_page(&mut r)?;
-            let idx = dev.pages.len();
-            dev.page_map.insert(page.name.clone(), idx);
-            for (j, sub) in page.sub.iter().enumerate() {
-                dev.sub_map.insert(sub.name.clone(), (idx, j));
-            }
-            dev.pages.push(page);
+            dev.add_page(page);
         }
         Ok(dev)
     }
 
-    fn read_page<R: Read>(&self, r: &mut PackReader<R>) -> io::Result<Page> {
+    fn add_page(&mut self, page: Page) {
+        let idx = self.pages.len();
+        self.page_map.insert(page.name.clone(), idx);
+        for (j, sub) in page.sub.iter().enumerate() {
+            self.sub_map.insert(sub.name.clone(), (idx, j));
+        }
+        self.pages.push(page);
+    }
+
+    /// The version and the pages, as bytes.
+    fn index(&self) -> Vec<u8> {
+        let mut out = self.version.to_le_bytes().to_vec();
+        let text = |out: &mut Vec<u8>, s: &str| {
+            out.extend((s.len() as u32).to_le_bytes());
+            out.extend(s.as_bytes());
+        };
+        for page in &self.pages {
+            text(&mut out, &page.name);
+            out.push(u8::from(page.has_alpha));
+            out.extend(page.png_start.to_le_bytes());
+            out.extend((page.sub.len() as u32).to_le_bytes());
+            for s in &page.sub {
+                text(&mut out, &s.name);
+                out.extend([s.x, s.y, s.w, s.h, s.ox, s.oy, s.fx, s.fy].into_iter().flat_map(i32::to_le_bytes));
+            }
+        }
+        out
+    }
+
+    fn read_page<R: Read + Seek>(&self, r: &mut PackReader<BufReader<R>>) -> io::Result<Page> {
         let name = r.read_string()?;
         let entries = r.read_int()?;
         let has_alpha = r.read_int()? != 0;
@@ -212,7 +283,7 @@ impl TexturePackDevice {
             while r.read_int_byte()? != DEADBEEF {}
         } else {
             let len = r.read_int()?;
-            r.skip(u64::try_from(len).unwrap_or(0))?;
+            r.skip(u32::try_from(len).unwrap_or(0))?;
         }
         Ok(Page { name, has_alpha, png_start, sub })
     }
@@ -249,6 +320,43 @@ impl TexturePackDevice {
         }
         Ok(r)
     }
+}
+
+/// What [`TexturePackDevice::index`] wrote; nothing when it is not whole.
+fn pages_of(data: &[u8]) -> Option<(i32, Vec<Page>)> {
+    struct Left<'a>(&'a [u8]);
+    impl Left<'_> {
+        fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+            let (now, left) = self.0.split_first_chunk()?;
+            self.0 = left;
+            Some(*now)
+        }
+        fn int(&mut self) -> Option<i32> {
+            self.take().map(i32::from_le_bytes)
+        }
+        fn text(&mut self) -> Option<String> {
+            let (now, left) = self.0.split_at_checked(self.0.first_chunk().map(|n| u32::from_le_bytes(*n) as usize + 4)?)?;
+            self.0 = left;
+            String::from_utf8(now[4..].to_vec()).ok()
+        }
+    }
+    let mut left = Left(data);
+    let version = left.int()?;
+    let mut pages = Vec::new();
+    while !left.0.is_empty() {
+        let (name, has_alpha, png_start) = (left.text()?, left.take::<1>()?[0] != 0, u64::from_le_bytes(left.take()?));
+        let sub = (0..left.int()?).map(|_| {
+            let name = left.text()?;
+            let mut v = [0; 8];
+            for v in &mut v {
+                *v = left.int()?;
+            }
+            Some(SubTextureInfo { x: v[0], y: v[1], w: v[2], h: v[3], ox: v[4], oy: v[5], fx: v[6], fy: v[7], name })
+        });
+        let sub = sub.collect::<Option<_>>()?;
+        pages.push(Page { name, has_alpha, png_start, sub });
+    }
+    Some((version, pages))
 }
 
 fn read_up_to(r: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
@@ -321,6 +429,13 @@ mod tests {
             let mut img = [0u8; 9];
             dev.open_page("page0").unwrap().read_exact(&mut img).unwrap();
             assert_eq!(&img, b"IMAGEDATA");
+            let index = dev.index();
+            let (version, pages) = pages_of(&index).unwrap();
+            assert_eq!((version, format!("{pages:?}")), (dev.version, format!("{:?}", dev.pages)));
+            assert!(pages_of(&index[..index.len() - 1]).is_none());
+            TexturePackDevice::begin(&path.to_string_lossy());
+            let ahead = TexturePackDevice::open("U", &path.to_string_lossy(), 3).unwrap();
+            assert_eq!((&*ahead.name, ahead.texture_flags, ahead.sub_textures().len()), ("U", 3, 2));
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

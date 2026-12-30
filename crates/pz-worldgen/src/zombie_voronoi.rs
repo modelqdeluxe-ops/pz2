@@ -193,31 +193,36 @@ impl ZombieVoronoi {
     /// `wx + wy * 32` for `wx, wy in 0..32`, cached per cell until released.
     pub fn evaluate_cell_noise(&mut self, cell_x: i32, cell_y: i32) -> &[f64] {
         if !self.cell_cache.contains_key(&(cell_x, cell_y)) {
-            let mut out = vec![0.0; 1024];
-            let mut points = Vec::with_capacity((self.number_points as usize) * 9);
-            let mut rnd = JavaRandom::new(0);
-            // `evaluateNoise` at each chunk; those in the same square of the
-            // noise have the same points around, and are done together.
-            let at = |cell: i32| -> [f64; 32] { std::array::from_fn(|w| (w as i32 + cell.wrapping_mul(32)) as f64 / self.scale) };
-            let (xs, ys) = (at(cell_x), at(cell_y));
-            let square = |v: &f64| v.floor() as i32;
-            let mut x0 = 0;
-            for of_x in xs.chunk_by(|a, b| square(a) == square(b)) {
-                let mut y0 = 0;
-                for of_y in ys.chunk_by(|a, b| square(a) == square(b)) {
-                    self.points_around(square(&of_x[0]), square(&of_y[0]), &mut rnd, &mut points);
-                    for (wy, &y) in (y0..).zip(of_y) {
-                        for (wx, &x) in (x0..).zip(of_x) {
-                            out[wx + wy * 32] = self.closest_point.get_closest(x, y, &points);
-                        }
-                    }
-                    y0 += of_y.len();
-                }
-                x0 += of_x.len();
-            }
+            let out = self.cell_noise(cell_x, cell_y);
             self.cell_cache.insert((cell_x, cell_y), out);
         }
         self.cell_cache.get(&(cell_x, cell_y)).unwrap()
+    }
+
+    fn cell_noise(&self, cell_x: i32, cell_y: i32) -> Vec<f64> {
+        let mut out = vec![0.0; 1024];
+        let mut points = Vec::with_capacity((self.number_points as usize) * 9);
+        let mut rnd = JavaRandom::new(0);
+        // `evaluateNoise` at each chunk; those in the same square of the
+        // noise have the same points around, and are done together.
+        let at = |cell: i32| -> [f64; 32] { std::array::from_fn(|w| (w as i32 + cell.wrapping_mul(32)) as f64 / self.scale) };
+        let (xs, ys) = (at(cell_x), at(cell_y));
+        let square = |v: &f64| v.floor() as i32;
+        let mut x0 = 0;
+        for of_x in xs.chunk_by(|a, b| square(a) == square(b)) {
+            let mut y0 = 0;
+            for of_y in ys.chunk_by(|a, b| square(a) == square(b)) {
+                self.points_around(square(&of_x[0]), square(&of_y[0]), &mut rnd, &mut points);
+                for (wy, &y) in (y0..).zip(of_y) {
+                    for (wx, &x) in (x0..).zip(of_x) {
+                        out[wx + wy * 32] = self.closest_point.get_closest(x, y, &points);
+                    }
+                }
+                y0 += of_y.len();
+            }
+            x0 += of_x.len();
+        }
+        out
     }
 
     /// `ZombieVoronoi.evaluateCellCutoff(cellX, cellY, cutoff)`.
@@ -238,6 +243,13 @@ impl MetaGridZombieVoronoi for ZombieVoronoi {
     fn evaluate_cell_cutoff(&mut self, cell_x: i32, cell_y: i32) -> Vec<f64> {
         let cutoff = if self.noise_enabled { self.cutoff } else { 0.0 };
         self.evaluate_cell_cutoff_with(cell_x, cell_y, cutoff)
+    }
+
+    fn prepare(&mut self, cells: &[(i32, i32)]) {
+        let missing = cells.iter().filter(|c| !self.cell_cache.contains_key(c));
+        let mut made: Vec<_> = missing.map(|&c| (c, Vec::new())).collect();
+        pz_jobs::for_each(&mut made, 4, |((x, y), noise)| *noise = self.cell_noise(*x, *y));
+        self.cell_cache.extend(made);
     }
 
     fn release_cell(&mut self, cell_x: i32, cell_y: i32) {

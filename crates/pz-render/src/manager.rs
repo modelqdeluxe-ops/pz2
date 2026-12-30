@@ -18,6 +18,9 @@ use crate::image::{pow2, BooleanGrid, ImageData, Mask, MipLevel, RedImage};
 use crate::page::{png_size, Finish, Page, Upload};
 use crate::{Texture, TextureLoader};
 
+/// The packs of [`TextureManager::load_ui_packs`].
+pub const UI_PACKS: [&str; 7] = ["UI", "UI2", "IconsMoveables", "RadioIcons", "ApComUI", "Mechanics", "WeatherFx"];
+
 /// `TextureID`: one decoded image, shared by every texture cut from it.
 #[derive(Debug)]
 pub struct TextureData {
@@ -221,7 +224,7 @@ impl TextureManager {
 
     /// `GameWindow.init`'s UI packs, then the lookup.
     pub fn load_ui_packs(&mut self, fs: &GameFs) {
-        for p in ["UI", "UI2", "IconsMoveables", "RadioIcons", "ApComUI", "Mechanics", "WeatherFx"] {
+        for p in UI_PACKS {
             self.load_texture_pack(fs, p, flags::FILTER_MAG_NEAREST, None);
         }
         self.set_texture_pack_lookup(fs.mod_ids());

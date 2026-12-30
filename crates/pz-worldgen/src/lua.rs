@@ -220,16 +220,15 @@ fn run_file(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, path: &Path) -> V
     if !loader.borrow_mut().loaded.insert(key.to_lowercase()) {
         return Value::Nil;
     }
-    let src = match pz_fs::kept::read(path) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+    let compiled = match pz_kahlua::pack::compiled(&key) {
+        Ok(compiled) => compiled,
         Err(e) => {
             loader.borrow_mut().errors.push(format!("{key}: {e}"));
             return Value::Nil;
         }
     };
-    let base = key.rsplit('/').next().unwrap_or(&key).to_string();
-    let proto = match pz_kahlua::compiler::compile(&src, Some(&base), Some(&base), Some(&key)) {
-        Ok(p) => p,
+    let proto = match compiled {
+        Ok((p, _)) => p,
         Err(e) => {
             loader.borrow_mut().errors.push(format!("{key}: {e}"));
             return Value::Nil;
@@ -249,14 +248,12 @@ fn run_file(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, path: &Path) -> V
 /// Runs a data-only Lua file (such as a map's `objects.lua`) in a fresh
 /// environment and returns the global `name` it defines.
 pub fn load_data_table(path: &Path, name: &str) -> Result<Option<TableRef>, String> {
-    let src = pz_fs::kept::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let src = String::from_utf8_lossy(&src);
+    let proto = pz_kahlua::pack::compiled(&path.to_string_lossy().replace('\\', "/")).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (proto, _) = proto.map_err(|e| e.to_string())?;
     let mut thread = Thread::new(TableRef::new());
     thread.out = Box::new(|_| {});
     thread.log = Box::new(|_| {});
     stdlib::install(&mut thread, None).map_err(|e| e.to_string())?;
-    let proto = pz_kahlua::compiler::compile(&src, Some("objects.lua"), Some("objects.lua"), None)
-        .map_err(|e| e.to_string())?;
     let f = Value::Closure(LuaClosure::new(Rc::new(proto), thread.globals().clone()));
     thread
         .pcall(&f, &[])

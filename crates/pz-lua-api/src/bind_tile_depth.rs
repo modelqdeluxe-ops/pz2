@@ -6,7 +6,9 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use pz_fs::GameFs;
 use pz_kahlua::{LuaObject, Thread, Value};
@@ -27,22 +29,30 @@ pub const SEAM_MANAGER_CLASS: &str = "zombie.seams.SeamManager";
 #[derive(Default)]
 struct TileGeometryRegistry {
     mod_order: Vec<String>,
-    mod_files: HashMap<String, TileGeometryProperties>,
+    mod_files: HashMap<String, Arc<TileGeometryProperties>>,
+    /// The game's folder, until somebody asks for what it says: only the
+    /// editors do.
+    waiting: Option<PathBuf>,
 }
 
 impl TileGeometryRegistry {
     fn reset(&mut self) {
         self.mod_order.clear();
         self.mod_files.clear();
+        self.waiting = None;
     }
 
     fn init_from_fs(&mut self, fs: &GameFs) {
         self.reset();
-        let media = fs.media_file("");
-        if let Some(props) = TileGeometryProperties::read(&media) {
+        self.waiting = Some(fs.media_file(""));
+    }
+
+    fn loaded(&mut self) -> &mut Self {
+        if let Some(props) = self.waiting.take().and_then(|media| TileGeometryProperties::read(&media)) {
             self.mod_order.push("game".to_string());
             self.mod_files.insert("game".to_string(), props);
         }
+        self
     }
 
     fn load_mod_text(&mut self, mod_id: &str, text: &str) {
@@ -50,7 +60,7 @@ impl TileGeometryRegistry {
         if !self.mod_order.iter().any(|m| m == mod_id) {
             self.mod_order.push(mod_id.to_string());
         }
-        self.mod_files.insert(mod_id.to_string(), props);
+        self.mod_files.insert(mod_id.to_string(), Arc::new(props));
     }
 
     fn sprite_key(tileset: &str, col: i32, row: i32) -> String {
@@ -87,7 +97,7 @@ impl TileGeometryRegistry {
             self.mod_order.push(mod_id.to_string());
         }
         let sprite = Self::sprite_key(tileset, col, row);
-        let props = self.mod_files.entry(mod_id.to_string()).or_default();
+        let props = Arc::make_mut(self.mod_files.entry(mod_id.to_string()).or_default());
         match val {
             Some(v) if !v.is_empty() => {
                 props
@@ -279,20 +289,27 @@ impl SeamModData {
 pub struct SeamRegistry {
     mod_order: Vec<String>,
     mod_data: HashMap<String, SeamModData>,
+    /// The game's file, until somebody asks for what it says.
+    waiting: Option<PathBuf>,
 }
 
 impl SeamRegistry {
     pub fn reset(&mut self) {
         self.mod_order.clear();
         self.mod_data.clear();
+        self.waiting = None;
     }
 
     pub fn init_from_fs(&mut self, fs: &GameFs) {
         self.reset();
-        let path = fs.media_file("seams.txt");
-        if let Ok(text) = std::fs::read_to_string(path) {
+        self.waiting = Some(fs.media_file("seams.txt"));
+    }
+
+    fn loaded(&mut self) -> &mut Self {
+        if let Some(text) = self.waiting.take().and_then(|path| std::fs::read_to_string(path).ok()) {
             self.load_mod_text("game", &text);
         }
+        self
     }
 
     pub fn load_mod_text(&mut self, mod_id: &str, text: &str) {
@@ -374,7 +391,8 @@ fn register_tile_geometry_manager(thread: &mut Thread) {
     });
     b.method("getModIDs", |c| {
         let ids: Vec<Value> = TILE_GEOMETRY_MGR.with(|m| {
-            m.borrow()
+            m.borrow_mut()
+                .loaded()
                 .mod_order
                 .iter()
                 .map(|s| Value::str(s))
@@ -387,7 +405,7 @@ fn register_tile_geometry_manager(thread: &mut Thread) {
         let ts_s = str_arg(c, 2);
         let key_s = str_arg(c, 5);
         let val = TILE_GEOMETRY_MGR.with(|m| {
-            m.borrow().get_tile_property(
+            m.borrow_mut().loaded().get_tile_property(
                 mod_s.as_deref().unwrap_or("game"),
                 ts_s.as_deref().unwrap_or(""),
                 int_arg(c, 3),
@@ -403,7 +421,7 @@ fn register_tile_geometry_manager(thread: &mut Thread) {
         let key_s = str_arg(c, 5);
         let val_s = str_arg(c, 6);
         TILE_GEOMETRY_MGR.with(|m| {
-            m.borrow_mut().set_tile_property(
+            m.borrow_mut().loaded().set_tile_property(
                 mod_s.as_deref().unwrap_or("game"),
                 ts_s.as_deref().unwrap_or(""),
                 int_arg(c, 3),
@@ -487,7 +505,8 @@ fn register_seam_manager(thread: &mut Thread) {
     });
     b.method("getModIDs", |c| {
         let ids: Vec<Value> = SEAM_MGR.with(|m| {
-            m.borrow()
+            m.borrow_mut()
+                .loaded()
                 .mod_order
                 .iter()
                 .map(|s| Value::str(s))
@@ -500,7 +519,8 @@ fn register_seam_manager(thread: &mut Thread) {
         let ts_s = str_arg(c, 2);
         let key_s = str_arg(c, 5);
         let val = SEAM_MGR.with(|m| {
-            m.borrow()
+            m.borrow_mut()
+                .loaded()
                 .mod_data
                 .get(mod_s.as_deref().unwrap_or("game"))?
                 .get_tile(ts_s.as_deref().unwrap_or(""), int_arg(c, 3), int_arg(c, 4))?
@@ -519,6 +539,7 @@ fn register_seam_manager(thread: &mut Thread) {
         let val_s = str_arg(c, 6);
         SEAM_MGR.with(|m| {
             let mut mgr = m.borrow_mut();
+            let mgr = mgr.loaded();
             let tile = mgr
                 .data_mut(mod_s.as_deref().unwrap_or("game"))
                 .get_or_create_tile(ts_s.as_deref().unwrap_or(""), col, row);
@@ -553,7 +574,7 @@ fn register_seam_manager(thread: &mut Thread) {
             let row = int_arg(c, 4);
             let create = bool_arg(c, 5);
             let res = SEAM_MGR.with(|m| {
-                m.borrow_mut().tile_join(
+                m.borrow_mut().loaded().tile_join(
                     mod_s.as_deref().unwrap_or("game"),
                     ts_s.as_deref().unwrap_or(""),
                     col,
@@ -575,7 +596,7 @@ fn register_seam_manager(thread: &mut Thread) {
         let mod_s = str_arg(c, 1);
         let ts_s = str_arg(c, 2);
         let res = SEAM_MGR.with(|m| {
-            m.borrow().master_tile_name(
+            m.borrow_mut().loaded().master_tile_name(
                 mod_s.as_deref().unwrap_or("game"),
                 ts_s.as_deref().unwrap_or(""),
                 int_arg(c, 3),
@@ -588,7 +609,7 @@ fn register_seam_manager(thread: &mut Thread) {
         let mod_s = str_arg(c, 1);
         let ts_s = str_arg(c, 2);
         let res = SEAM_MGR.with(|m| {
-            m.borrow().is_master_tile(
+            m.borrow_mut().loaded().is_master_tile(
                 mod_s.as_deref().unwrap_or("game"),
                 ts_s.as_deref().unwrap_or(""),
                 int_arg(c, 3),

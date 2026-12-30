@@ -394,3 +394,50 @@ fn installed_game_depth_textures() {
     );
     assert!(mgr.errors.is_empty());
 }
+
+#[test]
+fn a_sheet_kept_worked_out_is_the_same_sheet() {
+    use super::texture::Sheet;
+    let dir = std::env::temp_dir().join(format!("pz-depth-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["roofs_01", "walls_01"] {
+        // Two rows of tiles: some empty, some whole, some with a slope.
+        let (w, h) = (8 * 128u32, 2 * 256u32);
+        let mut data = vec![0u8; (w * h * 4) as usize];
+        for (i, p) in data.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            if (x / 128 + y / 256) % 3 > 0 && (x / 128 % 2 == 0 || x % 7 < 4) {
+                p.copy_from_slice(&[0, 0, (x % 128 + y % 256 / 4) as u8, 255]);
+            }
+        }
+        let path = dir.join(format!("DEPTH_{name}.png"));
+        write_png(&path, w, h, &data);
+        let sheet = Sheet::whole(path, name);
+        let read = sheet.read(false).unwrap();
+        let again = super::texture::ReadSheet::unpack(&read.pack(), (128, 256)).unwrap();
+        assert_eq!(format!("{read:?}"), format!("{again:?}"));
+        assert!(super::texture::ReadSheet::unpack(&read.pack(), (64, 128)).is_none());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `PZ_GAME=<folder>`: how much all the sheets of a real game take.
+#[test]
+fn the_sheets_of_a_whole_game() {
+    use super::texture::{ReadSheet, Sheet};
+    let Some(game) = std::env::var_os("PZ_GAME") else { return };
+    let (mut read, mut again, mut size) = (0.0, 0.0, 0);
+    for e in std::fs::read_dir(Path::new(&game).join("media/depthmaps")).unwrap().flatten() {
+        let Some(name) = e.file_name().to_string_lossy().strip_prefix("DEPTH_").map(|n| n.replace(".png", "")) else { continue };
+        let began = std::time::Instant::now();
+        let sheet = Sheet::whole(e.path(), &name).read(false).unwrap();
+        read += began.elapsed().as_secs_f64();
+        let packed = sheet.pack();
+        size += packed.len();
+        let began = std::time::Instant::now();
+        let back = ReadSheet::unpack(&packed, (128, 256)).unwrap();
+        again += began.elapsed().as_secs_f64();
+        assert!(format!("{sheet:?}") == format!("{back:?}"), "{name}");
+    }
+    println!("{read:.2} s read, {again:.2} s again, {} KB", size >> 10);
+}

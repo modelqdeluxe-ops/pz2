@@ -425,6 +425,10 @@ impl UiModels {
     }
 }
 
+fn sets_dir(game_dir: &Path) -> PathBuf {
+    game_dir.join("media").join("AnimSets")
+}
+
 impl Assets {
     pub(crate) fn load(
         game_dir: &Path,
@@ -492,7 +496,7 @@ impl Assets {
 
     /// `AnimationSet.GetAnimationSet(name)`: `media/AnimSets/<name>`.
     pub(crate) fn anim_set(&mut self, name: &str) -> Rc<AnimationSet> {
-        let dir = self.game_dir.join("media").join("AnimSets").join(name);
+        let dir = sets_dir(&self.game_dir).join(name);
         self.sets
             .entry(name.to_lowercase())
             .or_insert_with(|| Rc::new(AnimationSet::load(name, &dir)))
@@ -838,6 +842,10 @@ impl UIModelRenderer for SharedUiModels {
 
 /// Install the UI model renderer; the frame calls `prepare` on the result.
 pub fn install(game_dir: &Path, fs: Rc<RefCell<GameFs>>) -> Rc<RefCell<UiModels>> {
+    let roots: Vec<_> = std::iter::once(game_dir.to_path_buf()).chain(fs.borrow_mut().mod_roots()).collect();
+    for set in ["player", "zombie", "player-vehicle"] {
+        AnimationSet::begin(set, &sets_dir(game_dir).join(set), roots.clone());
+    }
     let tm = pz_lua_api::bind_render::textures();
     let u = Rc::new(RefCell::new(UiModels::new(game_dir, fs, tm)));
     pz_lua_api::bind_ui3d::install_renderer(Some(Box::new(SharedUiModels(u.clone()))));

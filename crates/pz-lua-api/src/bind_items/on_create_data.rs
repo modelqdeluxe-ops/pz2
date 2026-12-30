@@ -238,9 +238,12 @@ const MORE_TAGS: [&str; 3] = ["HOLLOW_BOOK", "FANCY_BOOK", "SOFTCOVER"];
 /// Reads the tables from the jar. A table that cannot be read leaves the
 /// callbacks that need it reporting a host capability error.
 pub(crate) fn register_from_jar(jar: Option<&Jar>) {
+    // The game's program does not change while it runs, and with mods the
+    // Lua side is made twice.
+    thread_local!(static READ: std::cell::OnceCell<Rc<Tables>> = const { std::cell::OnceCell::new() });
     let Some(jar) = jar else { return };
-    let tables = load(jar);
-    TABLES.with(|t| *t.borrow_mut() = Some(Rc::new(tables)));
+    let tables = READ.with(|read| read.get_or_init(|| Rc::new(load(jar))).clone());
+    TABLES.with(|t| *t.borrow_mut() = Some(tables));
 }
 
 fn log(message: &str) {

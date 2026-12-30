@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use pz_classfile::class::Constant;
 use pz_classfile::Jar;
+use pz_jobs::Job;
 use pz_kahlua::compiler::{OP_CALL, OP_GETGLOBAL, OP_GETTABLE, OP_SELF, OP_SETTABLE};
 use pz_kahlua::vm::Prototype;
 use pz_kahlua::{Thread, Value};
@@ -29,12 +30,31 @@ struct Used {
 }
 
 thread_local! {
-    static USED: RefCell<Used> = RefCell::default();
+    /// The files so far, compiled ([`pz_kahlua::pack`]).
+    static FILES: RefCell<Vec<Vec<u8>>> = RefCell::default();
+    static READING: RefCell<Option<Job<Used>>> = RefCell::default();
 }
 
-/// Adds what a file of the game uses.
-pub fn note(p: &Prototype) {
-    USED.with(|u| read(p, &mut u.borrow_mut()));
+/// Adds a file of the game, compiled.
+pub fn note(packed: Vec<u8>) {
+    FILES.with(|f| f.borrow_mut().push(packed));
+}
+
+/// Begins to look at what there is, on another thread: a start does not
+/// wait for this.
+pub fn begin() {
+    let files = FILES.take();
+    let work = move || {
+        let mut used = Used::default();
+        files.iter().filter_map(|f| pz_kahlua::pack::unpack(f, None, None)).for_each(|p| read(&p, &mut used));
+        used
+    };
+    READING.set(Some(pz_jobs::background(work)));
+}
+
+/// Whether [`report`] has something to say, and would not wait for it.
+pub fn is_ready() -> bool {
+    READING.with(|r| r.borrow().as_ref().is_some_and(Job::is_done))
 }
 
 fn read(p: &Prototype, used: &mut Used) {
@@ -93,12 +113,12 @@ pub struct Missing {
     pub library: Vec<String>,
 }
 
-/// Compares what has been read with what `thread` has now.
+/// Compares what the files of [`begin`] use with what `thread` has now.
 pub fn missing(thread: &Thread, jar: Option<&Jar>) -> Missing {
     let env = thread.globals();
     let has = |name: &str| !env.get_own(&Value::str(name)).is_nil();
-    USED.with(|u| {
-        let u = u.borrow();
+    let u = READING.take().and_then(Job::wait).unwrap_or_default();
+    {
         let mut exposed = crate::expose::exposed_method_names();
         if let Value::Table(string) = env.get_str("string") {
             exposed.extend(string.entries().into_iter().filter_map(|(k, _)| match k {
@@ -118,7 +138,7 @@ pub fn missing(thread: &Thread, jar: Option<&Jar>) -> Missing {
             methods: u.methods.iter().filter(|m| !exposed.contains(*m) && !u.given.contains(*m)).cloned().collect(),
             library: jar.map(library).unwrap_or_default().into_iter().filter(|n| !in_library(thread, n)).collect(),
         }
-    })
+    }
 }
 
 fn in_library(thread: &Thread, name: &str) -> bool {
@@ -178,7 +198,8 @@ mod tests {
                    local list = ArrayList.new()\nlocal function f(o)\n o:draw() o:go() list:size() o:fly() (\"x\"):trim()\n\
                    for _ in walk(o) do print(ArrayList.of(1)) end\n local n = later; tostring(n) end\n";
         let p = pz_kahlua::compiler::compile(src, Some("t"), Some("t"), None).unwrap();
-        note(&p);
+        note(pz_kahlua::pack::pack(&p));
+        begin();
         let m = missing(&t, None);
         assert_eq!(m.functions, ["walk"]);
         assert_eq!(m.members, ["ArrayList.of"]);

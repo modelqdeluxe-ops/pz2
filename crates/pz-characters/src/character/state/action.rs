@@ -575,19 +575,12 @@ impl ActionGroup {
             root.normalize();
             g.load_group_data(&root);
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else { return g };
-        let mut folders: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        let mut folders: Vec<PathBuf> = pz_fs::entries(&dir).into_iter().filter(|(_, folder)| *folder).map(|(path, _)| path).collect();
         folders.sort();
         for folder in folders {
             let fname = folder.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
-                .map(|rd| {
-                    rd.flatten()
-                        .map(|e| e.path())
-                        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_lowercase().ends_with(".xml")))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let files = pz_fs::entries(&folder).into_iter().map(|(path, _)| path);
+            let mut files: Vec<PathBuf> = files.filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_lowercase().ends_with(".xml"))).collect();
             files.sort_by(|a, b| {
                 collator_compare(
                     a.file_name().and_then(|n| n.to_str()).unwrap_or(""),

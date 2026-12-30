@@ -86,16 +86,15 @@ impl DefinitionsLua {
     /// `RunLua(path)`.
     pub fn run(&mut self, path: &Path) {
         let key = path.to_string_lossy().replace('\\', "/");
-        let src = match pz_fs::kept::read(path) {
-            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        let compiled = match pz_kahlua::pack::compiled(&key) {
+            Ok(compiled) => compiled,
             Err(e) => {
                 self.errors.push(format!("{key}: {e}"));
                 return;
             }
         };
-        let base = key.rsplit('/').next().unwrap_or(&key).to_string();
-        let proto = match pz_kahlua::compiler::compile(&src, Some(&base), Some(&base), Some(&key)) {
-            Ok(p) => p,
+        let proto = match compiled {
+            Ok((p, _)) => p,
             Err(e) => {
                 self.errors.push(format!("{key}: {e}"));
                 return;

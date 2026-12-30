@@ -602,7 +602,11 @@ impl GameState for GameLoadingState {
         let new_game = Self::current_save_dir(cx).is_ok_and(|dir| !dir.join("map_ver.bin").exists());
         progress::begin(if new_game { "mundo nuevo" } else { "mundo" }, &WORLD);
         progress::step("mosaicos");
-        pz_render::tile_depth::read_ahead(cx.lua.fs.borrow().media_root().as_ref());
+        let roots: Vec<_> = {
+            let mut fs = cx.lua.fs.borrow_mut();
+            std::iter::once(fs.base.clone()).chain(fs.mod_roots()).collect()
+        };
+        pz_render::tile_depth::read_ahead(&roots);
         self.behind_the_screen(cx, new_game, Self::begin);
     }
 

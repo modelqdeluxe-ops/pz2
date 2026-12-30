@@ -346,8 +346,11 @@ pub struct ScriptManager {
     has_load_errors: Cell<bool>,
     checksum: RefCell<String>,
     temp_file_to_mod_map: RefCell<HashMap<String, String>>,
-    /// Game, then mod roots, each indexed once (`activeFileMap` sources).
-    roots: RefCell<Vec<GameFs>>,
+    /// The game's folder, for what is not in its `media`.
+    base: RefCell<Option<GameFs>>,
+    /// What there is in the `media` of the game and then of each mod
+    /// (`activeFileMap`): a later one takes the place of an earlier one.
+    active: RefCell<HashMap<String, PathBuf>>,
     current_load_file_mod: RefCell<Option<String>>,
     current_load_file_abs_path: RefCell<Option<String>>,
     current_load_file_name: RefCell<Option<String>>,
@@ -392,7 +395,8 @@ impl ScriptManager {
             has_load_errors: Cell::new(false),
             checksum: RefCell::default(),
             temp_file_to_mod_map: RefCell::default(),
-            roots: RefCell::default(),
+            base: RefCell::default(),
+            active: RefCell::default(),
             current_load_file_mod: RefCell::default(),
             current_load_file_abs_path: RefCell::default(),
             current_load_file_name: RefCell::default(),
@@ -814,32 +818,23 @@ impl ScriptManager {
         module.load(self, mode, &name, actual)
     }
 
-    /// `searchFolders`: every `.txt` file below `dir`, as a lower-cased path
-    /// relative to `base`.
-    fn search_folders(base: &Path, dir: &Path, out: &mut Vec<String>) {
-        if dir.is_dir() {
-            if dir.to_string_lossy().contains("tempNotWorking") {
-                return;
-            }
-            let Ok(rd) = std::fs::read_dir(dir) else { return };
-            for e in rd.flatten() {
-                Self::search_folders(base, &e.path(), out);
-            }
-        } else if dir.to_string_lossy().to_lowercase().ends_with(".txt") {
-            let abs = dir.to_string_lossy().to_lowercase();
-            let base_l = base.to_string_lossy().to_lowercase();
-            let rel = abs.strip_prefix(&base_l).map(|r| r.trim_start_matches(['/', '\\'])).unwrap_or(&abs);
-            out.push(rel.replace('\\', "/"));
-        }
+    /// `searchFolders`: every `.txt` file in the `media/scripts` of `root`, as
+    /// a lower-cased path relative to it.
+    fn script_files(root: &Path) -> Vec<String> {
+        let files = pz_fs::media_files(root);
+        let scripts = files.iter().filter(|(rel, path)| {
+            rel.starts_with("media/scripts/") && rel.ends_with(".txt") && !path.to_string_lossy().contains("tempNotWorking")
+        });
+        scripts.map(|(rel, _)| rel.clone()).collect()
     }
 
     /// `ZomboidFileSystem.getString`: the active file for a relative path,
     /// where later roots (mods, then their versioned folders) override.
     fn resolve_active_file(&self, rel: &str) -> Option<PathBuf> {
-        self.roots.borrow().iter().rev().find_map(|root| {
-            let p = root.resolve(rel)?;
-            p.is_file().then_some(p)
-        })
+        let active = self.active.borrow();
+        let base = self.base.borrow();
+        let known = active.get(rel).or_else(|| active.get(&base.as_ref()?.relative_file(rel).to_lowercase()));
+        known.cloned().or_else(|| base.as_ref()?.resolve(rel).filter(|p| p.is_file()))
     }
 
     /// Whether `rel` (a lower-case game path) resolves to a file in the game
@@ -860,7 +855,8 @@ impl ScriptManager {
             roots.extend(m.common_dir.iter().cloned());
             roots.extend(m.version_dir.iter().cloned());
         }
-        *self.roots.borrow_mut() = roots.into_iter().map(GameFs::new).collect();
+        *self.active.borrow_mut() = roots.iter().flat_map(|root| pz_fs::media_files(root).to_vec()).collect();
+        *self.base.borrow_mut() = Some(GameFs::new(fs.base.clone()));
         if let Err(e) = self.load_files(fs, mods) {
             self.log_exception(&e);
         }
@@ -875,9 +871,7 @@ impl ScriptManager {
     }
 
     fn load_files(&self, fs: &GameFs, mods: &[ModScriptDirs]) -> ScriptResult {
-        let mut game_files = Vec::new();
-        let scripts_dir = fs.resolve("media/scripts").unwrap_or_else(|| fs.base.join("media").join("scripts"));
-        Self::search_folders(&fs.base, &scripts_dir, &mut game_files);
+        let mut game_files = Self::script_files(&fs.base);
         for f in &game_files {
             if let Some(abs) = self.resolve_active_file(f) {
                 self.temp_file_to_mod_map.borrow_mut().insert(abs.to_string_lossy().into_owned(), VANILLA_ID.to_string());
@@ -890,10 +884,7 @@ impl ScriptManager {
             }
             for dir in [&m.common_dir, &m.version_dir].into_iter().flatten() {
                 let first = mod_files.len();
-                let scripts = GameFs::new(dir.clone())
-                    .resolve("media/scripts")
-                    .unwrap_or_else(|| dir.join("media").join("scripts"));
-                Self::search_folders(dir, &scripts, &mut mod_files);
+                mod_files.extend(Self::script_files(dir));
                 for f in &mod_files[first..] {
                     if let Some(abs) = self.resolve_active_file(f) {
                         self.temp_file_to_mod_map.borrow_mut().insert(abs.to_string_lossy().into_owned(), m.id.clone());

@@ -35,6 +35,8 @@ pub mod dir {
 pub trait ZombieVoronoi {
     fn evaluate_cell_cutoff(&mut self, cell_x: i32, cell_y: i32) -> Vec<f64>;
     fn release_cell(&mut self, _cell_x: i32, _cell_y: i32) {}
+    /// These are going to be asked for: a chance to work them out together.
+    fn prepare(&mut self, _cells: &[(i32, i32)]) {}
 }
 
 /// `IsoMetaChunk` (rooms, zones and zombie intensity). Zone methods are in
@@ -436,6 +438,119 @@ pub struct CreateParams<'a> {
     pub voronois: Vec<Box<dyn ZombieVoronoi + 'a>>,
 }
 
+/// How far a `.lotheader` could be read: which part of it was being read when
+/// the error came, if one did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Part {
+    #[default]
+    Nothing,
+    Head,
+    Rooms,
+    Buildings,
+    Zombies,
+}
+
+/// What a `.lotheader` says, up to where it could be read. Taking it into the
+/// grid is another matter: one cell after another, with their random draws.
+#[derive(Default)]
+struct HeaderFile {
+    part: Part,
+    error: Option<io::Error>,
+    version: i32,
+    tiles: Vec<String>,
+    width: i32,
+    height: i32,
+    min_level: i32,
+    max_level: i32,
+    rooms: Vec<RoomDef>,
+    /// The rooms of each building, by their place in `rooms`.
+    buildings: Vec<Vec<i32>>,
+    zombies: Vec<u8>,
+}
+
+impl HeaderFile {
+    fn read(file: io::Result<Vec<u8>>, w_x: i32, w_y: i32) -> Self {
+        let mut out = HeaderFile::default();
+        out.error = file.and_then(|data| out.fill(data, w_x, w_y)).err();
+        out
+    }
+
+    fn fill(&mut self, data: Vec<u8>, w_x: i32, w_y: i32) -> io::Result<()> {
+        let mut f = BufferedRandomAccessFile::new(io::Cursor::new(data), 4096)?;
+        self.part = Part::Head;
+        let mut magic = [0u8; 4];
+        f.read_into(&mut magic)?;
+        if magic != LOTHEADER_MAGIC {
+            f.seek(0)?;
+        }
+        self.version = f.read_int_le()?;
+        if !(0..=1).contains(&self.version) {
+            return Err(io::Error::other(format!("Unsupported version {}", self.version)));
+        }
+        let tilecount = f.read_int_le()?;
+        for _ in 0..tilecount {
+            let s = f.get_next_line()?;
+            // NPE on a null line upstream.
+            let s = s.ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+            self.tiles.push(java_trim(&s).to_string());
+        }
+        if self.version == 0 {
+            f.read()?;
+        }
+        self.width = f.read_int_le()?;
+        self.height = f.read_int_le()?;
+        if self.width != 8 || self.height != self.width {
+            return Err(io::Error::other(format!("invalid chunk width {}x{} : {}", self.width, self.height, header_name(w_x, w_y))));
+        }
+        if self.version == 0 {
+            self.max_level = f.read_int_le()? - 1;
+        } else {
+            self.min_level = f.read_int_le()?;
+            self.max_level = f.read_int_le()?;
+        }
+        self.part = Part::Rooms;
+        let num_rooms = f.read_int_le()?;
+        for _ in 0..num_rooms {
+            let s = f.get_next_line()?.ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+            let mut room = RoomDef::new(0, s);
+            room.level = f.read_int_le()?;
+            let rects = f.read_int_le()?;
+            for _ in 0..rects {
+                let [rx, ry, rw, rh] = [f.read_int_le()?, f.read_int_le()?, f.read_int_le()?, f.read_int_le()?];
+                room.rects.push(RoomRect::new(rx + w_x * 256, ry + w_y * 256, rw, rh));
+            }
+            room.CalculateBounds();
+            let n_objects = f.read_int_le()?;
+            for _ in 0..n_objects {
+                let [kind, x, y] = [f.read_int_le()?, f.read_int_le()?, f.read_int_le()?];
+                room.objects.push(MetaObject { kind, x: x + w_x * 256 - room.x, y: y + w_y * 256 - room.y, used: false });
+            }
+            room.meta_id = room.calculate_meta_id(w_x, w_y);
+            self.rooms.push(room);
+        }
+        self.part = Part::Buildings;
+        let num_buildings = f.read_int_le()?;
+        for _ in 0..num_buildings {
+            self.buildings.push(Vec::new());
+            let numb_rooms = f.read_int_le()?;
+            for _ in 0..numb_rooms {
+                let room = f.read_int_le()?;
+                self.buildings.last_mut().expect("one").push(room);
+            }
+        }
+        self.part = Part::Zombies;
+        self.zombies = vec![0; 1024];
+        let n_bytes = f.read_into(&mut self.zombies)?;
+        if n_bytes != self.zombies.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("wx={w_x}, wy={w_y}, nBytes={n_bytes}, this.zombieIntensity.length=1024"),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl IsoMetaGrid {
     /// A grid with no map files, cells, rooms or buildings.
     pub fn empty() -> Self {
@@ -543,10 +658,11 @@ impl IsoMetaGrid {
     ) -> Option<&mut IsoMetaChunk> {
         let exists = self.get_cell_data(cell_x, cell_y)?.chunk_map[i].is_some();
         if !exists {
-            let info = self.get_cell_data(cell_x, cell_y)?.info.clone();
-            let header = info
+            let header = self
+                .get_cell_data(cell_x, cell_y)?
+                .info
                 .as_ref()
-                .and_then(|(mf, name)| self.map_files[*mf].info_headers.get(name));
+                .and_then(|(mf, name)| self.map_files[*mf].header(name));
             let intensity = zombie_intensity_for_chunk(
                 &self.map_files,
                 header,
@@ -988,7 +1104,16 @@ impl IsoMetaGrid {
         for cells in cells.chunks(512) {
             let paths = cells.iter().map(|&(mf, w_x, w_y)| self.map_files[mf].info_file_names[&header_name(w_x, w_y)].clone());
             let files = pz_jobs::files::read_all(paths);
-            for (&(mf, w_x, w_y), file) in cells.iter().zip(files) {
+            // And are looked into by every thread.
+            let mut files: Vec<_> = cells.iter().zip(files).map(|(&at, file)| (at, Some(file), HeaderFile::default())).collect();
+            pz_jobs::for_each(&mut files, 4, |((_, w_x, w_y), file, read)| {
+                *read = HeaderFile::read(file.take().expect("once"), *w_x, *w_y);
+            });
+            let mut places: Vec<_> = cells.iter().map(|&(_, w_x, w_y)| (w_x, w_y)).collect();
+            places.sort_unstable();
+            places.dedup();
+            voronois.iter_mut().for_each(|v| v.prepare(&places));
+            for ((mf, w_x, w_y), _, file) in files {
                 self.load_cell(mf, w_x, w_y, file, rand, voronois);
             }
         }
@@ -1000,7 +1125,7 @@ impl IsoMetaGrid {
         mf: usize,
         w_x: i32,
         w_y: i32,
-        file: io::Result<Vec<u8>>,
+        file: HeaderFile,
         rand: &mut dyn GameRand,
         voronois: &mut [Box<dyn ZombieVoronoi + '_>],
     ) {
@@ -1008,7 +1133,7 @@ impl IsoMetaGrid {
         let Some(path) = self.map_files[mf].info_file_names.get(&name).cloned() else {
             return;
         };
-        if !self.map_files[mf].info_headers.contains_key(&name) || file.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        if !self.map_files[mf].info_headers.contains_key(&name) || (file.part == Part::Nothing && file.error.as_ref().is_some_and(|e| e.kind() == io::ErrorKind::NotFound)) {
             return;
         }
         let (gx, gy) = (w_x - self.min_x, w_y - self.min_y);
@@ -1032,95 +1157,34 @@ impl IsoMetaGrid {
         mf: usize,
         name: &str,
         path: &std::path::Path,
-        file: io::Result<Vec<u8>>,
+        mut file: HeaderFile,
         w_x: i32,
         w_y: i32,
         rand: &mut dyn GameRand,
         voronois: &mut [Box<dyn ZombieVoronoi + '_>],
     ) -> io::Result<()> {
-        let mut f = BufferedRandomAccessFile::new(io::Cursor::new(file?), 4096)?;
-        let mut magic = [0u8; 4];
-        f.read_into(&mut magic)?;
-        if magic != LOTHEADER_MAGIC {
-            f.seek(0)?;
-        }
         let priority = self.map_files[mf].priority;
-        let version = f.read_int_le()?;
-        {
-            let info = self.map_files[mf].info_headers.get_mut(name).unwrap();
-            info.version = version;
-            if !(0..=1).contains(&version) {
-                return Err(io::Error::other(format!("Unsupported version {version}")));
-            }
-            let tilecount = f.read_int_le()?;
-            for _ in 0..tilecount {
-                let s = f.get_next_line()?;
-                // NPE on a null line upstream.
-                let s = s.ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
-                info.tiles_used.push(java_trim(&s).to_string());
-            }
-            if version == 0 {
-                f.read()?;
-            }
-            info.width = f.read_int_le()?;
-            info.height = f.read_int_le()?;
-            if info.width != 8 || info.height != info.width {
-                return Err(io::Error::other(format!(
-                    "invalid chunk width {}x{} : {}",
-                    info.width,
-                    info.height,
-                    path.display()
-                )));
-            }
-            if version == 0 {
-                info.min_level = 0;
-                info.max_level = f.read_int_le()? - 1;
-            } else {
-                info.min_level = f.read_int_le()?;
-                info.max_level = f.read_int_le()?;
-            }
-        }
-        let mut room_list: Vec<RoomIdx> = Vec::new();
-        let num_rooms = f.read_int_le()?;
-        for _ in 0..num_rooms {
-            let s = f
-                .get_next_line()?
-                .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
-            let mut room = RoomDef::new(0, s);
-            room.level = f.read_int_le()?;
-            let rects = f.read_int_le()?;
-            for _ in 0..rects {
-                let rx = f.read_int_le()?;
-                let ry = f.read_int_le()?;
-                let rw = f.read_int_le()?;
-                let rh = f.read_int_le()?;
-                room.rects
-                    .push(RoomRect::new(rx + w_x * 256, ry + w_y * 256, rw, rh));
-            }
-            room.CalculateBounds();
-            let n_objects = f.read_int_le()?;
-            for _ in 0..n_objects {
-                let e = f.read_int_le()?;
-                let x = f.read_int_le()?;
-                let y = f.read_int_le()?;
-                room.objects.push(MetaObject {
-                    kind: e,
-                    x: x + w_x * 256 - room.x,
-                    y: y + w_y * 256 - room.y,
-                    used: false,
-                });
-            }
+        let mut stopped = |at: Part| if file.part == at { file.error.take().map_or(Ok(()), Err) } else { Ok(()) };
+        let info = self.map_files[mf].header_mut(name).unwrap();
+        info.version = file.version;
+        info.tiles_used.append(&mut file.tiles);
+        (info.width, info.height) = (file.width, file.height);
+        (info.min_level, info.max_level) = (file.min_level, file.max_level);
+        stopped(Part::Nothing)?;
+        stopped(Part::Head)?;
+        let mut room_list: Vec<RoomIdx> = Vec::with_capacity(file.rooms.len());
+        for room in file.rooms {
             room.lights_active.set(rand.next(4) == 0);
             room_list.push(RoomIdx(self.room_defs.len() as u32));
             self.room_defs.push(room);
         }
+        stopped(Part::Rooms)?;
         let mut had_error = false;
         for &idx in &room_list {
             let cell = self.get_cell_data_mut(w_x, w_y).unwrap();
             let id = room_id::make_id(w_x, w_y, cell.room_list.len() as i32);
             let room = &mut self.room_defs[idx.0 as usize];
             room.id = id;
-            room.meta_id = room.calculate_meta_id(w_x, w_y);
             let (meta_id, rx, ry, level) = (room.meta_id, room.x, room.y, room.level);
             let cell = self.get_cell_data_mut(w_x, w_y).unwrap();
             cell.rooms.insert(id, idx);
@@ -1140,14 +1204,12 @@ impl IsoMetaGrid {
             cell.room_by_meta_id.insert(meta_id, idx);
             cell.room_list.push(idx);
         }
-        let num_buildings = f.read_int_le()?;
-        for n in 0..num_buildings {
+        let last = file.buildings.len();
+        for (n, rooms) in (0..).zip(&file.buildings) {
             let mut b = BuildingDef::new(rand);
             let bidx = BuildingIdx(self.building_defs.len() as u32);
-            let numb_rooms = f.read_int_le()?;
             b.id = building_id::make_id(w_x, w_y, n);
-            for _ in 0..numb_rooms {
-                let room_index = f.read_int_le()?;
+            for &room_index in rooms {
                 let ridx = *room_list
                     .get(room_index as usize)
                     .ok_or_else(|| io::Error::other("room index out of bounds"))?;
@@ -1158,6 +1220,9 @@ impl IsoMetaGrid {
                 } else {
                     b.rooms.push(ridx);
                 }
+            }
+            if n as usize + 1 == last {
+                stopped(Part::Buildings)?;
             }
             b.CalculateBounds(&self.room_defs);
             let (c300x, c300y) = (b.x / 300, b.y / 300);
@@ -1173,14 +1238,10 @@ impl IsoMetaGrid {
             cell.buildings.push(bidx);
             cell.building_by_meta_id.insert(meta_id, bidx);
         }
-        let mut zombie_intensity = [0u8; 1024];
-        let n_bytes = f.read_into(&mut zombie_intensity)?;
-        if n_bytes != zombie_intensity.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                format!("wx={w_x}, wy={w_y}, nBytes={n_bytes}, this.zombieIntensity.length=1024"),
-            ));
-        }
+        stopped(Part::Buildings)?;
+        stopped(Part::Zombies)?;
+        let zombie_intensity = &file.zombies;
+        let mut of_header = [0; 1024];
         let values: Vec<Vec<f64>> = voronois
             .iter_mut()
             .map(|v| v.evaluate_cell_cutoff(w_x, w_y))
@@ -1194,11 +1255,7 @@ impl IsoMetaGrid {
                 }
                 intensity = (intensity as f64 * v2) as i32;
                 intensity = intensity.clamp(0, 255);
-                self.map_files[mf]
-                    .info_headers
-                    .get_mut(name)
-                    .unwrap()
-                    .set_zombie_intensity((wx + wy * 32) as usize, intensity as u8);
+                of_header[(wx + wy * 32) as usize] = intensity as u8;
                 let cell = self.get_cell_data(w_x, w_y).unwrap();
                 if !cell.has_chunk(wx, wy) {
                     continue;
@@ -1218,6 +1275,7 @@ impl IsoMetaGrid {
                     .set_zombie_intensity(intensity as u8);
             }
         }
+        self.map_files[mf].header_mut(name).unwrap().set_zombie_intensities(of_header);
         for v in voronois.iter_mut() {
             v.release_cell(w_x, w_y);
         }
@@ -1237,7 +1295,7 @@ impl IsoMetaGrid {
             let ordered: Vec<(i32, i32)> = crate::java::hashmap_order(&names)
                 .into_iter()
                 .map(|n| {
-                    let h = &self.map_files[mf].info_headers[n];
+                    let h = self.map_files[mf].header(n).unwrap();
                     (h.cell_x, h.cell_y)
                 })
                 .collect();

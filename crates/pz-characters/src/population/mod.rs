@@ -75,7 +75,7 @@ pub(crate) fn parse_file<T>(
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
     let p = Path::new(path);
-    if !p.is_file() {
+    if !pz_fs::is_file(p) {
         // `FileInputStream` throws `FileNotFoundException` for missing
         // files and directories alike.
         return None;
