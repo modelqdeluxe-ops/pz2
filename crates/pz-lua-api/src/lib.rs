@@ -106,6 +106,7 @@ pub mod bind_fixing;
 pub mod bind_halo_text;
 pub mod stand_ins;
 mod mod_natives;
+mod mod_rooms;
 pub mod mod_registries;
 mod nine_patch;
 pub mod world_actions;

@@ -167,16 +167,21 @@ fn places(t: &mut Thread) {
     let room = &expose_class(t, "zombie.iso.areas.IsoRoom", None);
     room.method("getLightSwitches", |c| {
         let squares = crate::bind_world::runtime_rooms::room_squares(c)?;
-        let mut out = Vec::new();
-        for at in squares {
-            let switches: Vec<_> = crate::bind_world::with_cell_square(at.0, at.1, at.2, |square| {
-                let all = square.objects.iter();
-                all.filter(|o| o.try_borrow().is_ok_and(|o| o.kind.native_class_name() == crate::bind_world_object::appliances::ISO_LIGHT_SWITCH)).map(|o| o.ref_handle()).collect()
-            })
-            .unwrap_or_default();
-            for switch in &switches {
-                out.push(crate::bind_world::square_queries::square_object_value(switch, at)?);
+        // Mods ask it of every room around, again and again.
+        let mut found = Vec::new();
+        crate::bind_world::with_world_state_cell(|world| {
+            let Ok(world) = world.try_borrow() else { return };
+            let Some(cell) = world.cell.as_ref() else { return };
+            for at in squares {
+                let Some(square) = cell.get_grid_square(at.0, at.1, at.2) else { continue };
+                let Ok(square) = square.try_borrow() else { continue };
+                let switches = square.objects.iter().filter(|o| o.try_borrow().is_ok_and(|o| o.kind.class_name() == "IsoLightSwitch"));
+                found.extend(switches.map(|o| (o.ref_handle(), at)));
             }
+        });
+        let mut out = Vec::with_capacity(found.len());
+        for (switch, at) in &found {
+            out.push(crate::bind_world::square_queries::square_object_value(switch, *at)?);
         }
         Ok(c.push(list_value(out)))
     });

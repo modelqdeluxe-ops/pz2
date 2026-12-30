@@ -288,6 +288,7 @@ pub const HOOK_NAMES: &[&str] = &[
 
 mod paced;
 pub use paced::frame_by_frame;
+pub(crate) use paced::is_file_of_a_mod;
 
 #[derive(Default)]
 pub struct Event {

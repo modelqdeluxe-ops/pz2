@@ -76,9 +76,14 @@ pub(super) fn next_of(event: &Rc<RefCell<Event>>) -> Option<Rc<LuaClosure>> {
     event.borrow_mut().later.pop_front()
 }
 
+/// By its whole path, whichever the system's bars are.
+pub(crate) fn is_file_of_a_mod(filename: &str) -> bool {
+    filename.contains("/mods/") || filename.contains("\\mods\\")
+}
+
 pub(super) fn is_of_a_mod(callback: &LuaClosure) -> bool {
     // `file` is only its name; the whole path is the other.
-    callback.prototype.filename.as_deref().is_some_and(|f| f.contains("/mods/"))
+    callback.prototype.filename.as_deref().is_some_and(is_file_of_a_mod)
 }
 
 impl EventManager {

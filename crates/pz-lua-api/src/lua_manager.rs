@@ -253,7 +253,7 @@ fn run_lua_internal(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename:
             return Value::Nil;
         }
     };
-    let (proto, packed) = match compiled {
+    let (mut proto, packed) = match compiled {
         Ok(p) => p,
         Err(e) => {
             let msg = format!("Error found in LUA file: {filename}: {e}");
@@ -264,6 +264,9 @@ fn run_lua_internal(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename:
     };
     if thread.forgive.name_missing {
         crate::lua_census::note(packed);
+    }
+    if crate::events::is_file_of_a_mod(filename) {
+        crate::mod_rooms::remember(&mut proto);
     }
     let f = Value::Closure(LuaClosure::new(Rc::new(proto), thread.globals().clone()));
     // `AttachedWeaponDefinitions.instance.dirty = true; DefaultClothing.instance.dirty = true;
