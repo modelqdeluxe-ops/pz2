@@ -59,6 +59,9 @@ impl Pace {
         self.busy.push(busy as f32);
         let jerks = self.usual > 0.0 && total > self.usual * JERK && total > self.usual + FELT;
         self.jerks += u32::from(jerks);
+        // A jerk is not what a frame usually takes; the first one is all that
+        // is known.
+        let learns = if self.usual == 0.0 { 1.0 } else if jerks { 0.01 } else { 0.05 };
         for (name, ms) in now.iter() {
             let usual = match self.parts.iter_mut().find(|p| p.0 == *name) {
                 Some(p) => &mut p.1,
@@ -73,10 +76,9 @@ impl Pace {
                     None => self.blame.push((name, ms - *usual)),
                 }
             }
-            // A jerk is not what a frame usually takes.
-            *usual += (ms - *usual) * if jerks { 0.01 } else { 0.05 };
+            *usual += (ms - *usual) * learns;
         }
-        self.usual += (total - self.usual) * if jerks { 0.01 } else { 0.05 };
+        self.usual += (total - self.usual) * learns;
     }
 
     /// Half of the frames took less than the first number, all but one of a

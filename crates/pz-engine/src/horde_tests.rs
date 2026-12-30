@@ -307,6 +307,7 @@ impl Horde {
         ));
         std::fs::create_dir_all(dir.join("media")).unwrap();
         pz_core::random::set_seed(42);
+        crate::new_bodies::AT_ONCE.set(true);
         let old_core = pz_lua_api::bind_core::shared_core();
         let old_time = pz_lua_api::bind_climate::shared_game_time();
         let old_world = with_world(std::mem::take);

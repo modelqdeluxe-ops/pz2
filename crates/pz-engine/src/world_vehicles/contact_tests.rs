@@ -115,14 +115,21 @@ fn a_parked_car_hurts_nobody() {
 fn nobody_walks_through_a_parked_car() {
     let (mut h, v) = street(1, false);
     let player = pz_lua_api::bind_players::player(0).unwrap();
+    // As when its chunk loads.
+    let known = pz_lua_api::bind_world::with_world(|w| {
+        pz_vehicles::cell_link::add_to_chunk(w.cell.as_mut().unwrap(), &v, ((CENTRE as i32 - 8) / 8, CENTRE as i32 / 8))
+    });
+    assert!(known, "the car is in its chunk");
     // It looks east: they walk north against one side of it, and past it.
     stand(&mut h, 0, v.x() - 0.6, v.y() + 4.0);
     {
         let mut p = player.borrow_mut();
         p.vars.no_clip = false;
+        p.path.collidable = true;
         (p.vars.x, p.vars.y, p.vars.next_x, p.vars.next_y) = (v.x() + 0.4, v.y() + 4.0, v.x() + 0.4, v.y() + 4.0);
         p.path.current_square = Some((p.vars.x as i32, p.vars.y as i32, 0));
     }
+    h.world.zombies[0].path.collidable = true;
     let sim = FrameSim::capture();
     let side = {
         let p = v.poly_plus_radius();
@@ -136,9 +143,9 @@ fn nobody_walks_through_a_parked_car() {
         h.world.update_pathfinding();
     }
     let (p, z) = (player.borrow().vars.y, h.world.zombies[0].vars.y);
-    for y in [p, z] {
-        assert!(y < side + 0.5, "it got to the car: {y} of {side}");
-        assert!(y > side - 0.1, "and not into it: {y} of {side}");
+    for (who, y) in [("the player", p), ("the zombie", z)] {
+        assert!(y < side + 0.5, "{who} got to the car: {y} of {side}");
+        assert!(y > side - 0.1, "and {who} not into it: {y} of {side}");
     }
     let known = h.world.pathfind.as_ref().unwrap().service().world().vehicle_count();
     assert_eq!(known, 1, "the paths go round it");

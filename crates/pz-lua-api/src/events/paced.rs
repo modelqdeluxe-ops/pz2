@@ -77,7 +77,8 @@ pub(super) fn next_of(event: &Rc<RefCell<Event>>) -> Option<Rc<LuaClosure>> {
 }
 
 pub(super) fn is_of_a_mod(callback: &LuaClosure) -> bool {
-    callback.prototype.file.as_deref().or(callback.prototype.filename.as_deref()).is_some_and(|f| f.contains("/mods/"))
+    // `file` is only its name; the whole path is the other.
+    callback.prototype.filename.as_deref().is_some_and(|f| f.contains("/mods/"))
 }
 
 impl EventManager {

@@ -6064,7 +6064,7 @@ mod quit_save_tests {
     #[test]
     fn hot_save_ancillary_writes_meta_and_time_files() {
         let (fixture, mut world, _lua) = Fixture::new(false, "Sandbox", true);
-        world.hot_save_ancillary(None);
+        world.hot_save_ancillary(Some(Default::default()));
         assert!(world.errors.is_empty(), "errors: {:?}", world.errors);
         assert!(fixture.dir.join("map_meta.bin").exists());
         assert!(fixture.dir.join("map_zone.bin").exists());

@@ -12,8 +12,15 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
 4. **Reescalado y generación de fotogramas** según la tarjeta, con la etiqueta «Experimental».
 5. **Perfiles de un clic**, más ajustes para equipos con años y el **menú de opciones del juego** reordenado.
 
-**La 21 está publicada** (30 de diciembre de 2026), desde `main`: compila en Windows, el launcher abre su ventana y Defender no
-marca nada. El trabajo sigue en la rama `rendimiento`, y a `main` solo se lleva con permiso del dueño, porque publica.
+6. **Un servidor propio** dentro del launcher: con mods, con todos los ajustes de una partida, que gaste poco y que se apague al
+   cerrar el launcher o al pulsar «Apagar». Se entra con IP y puerto. Cómo está hecho: [SERVIDOR.md](SERVIDOR.md).
+7. **Fluidez estable** corriendo, en coche, con hordas y con los 63 mods, sin depender de la generación de fotogramas.
+8. En la página de mods, **«Solicitar»**: la petición llega al repositorio (`.github/workflows/sugerencias.yml`), y cada mod se
+   revisa con el dueño antes de entrar en la lista.
+
+**La 21 está publicada** (30 de diciembre de 2026), desde `main`. El dueño la ha probado y sus fallos se corrigen en la 22: coches
+que se atravesaban, el juego congelado al minimizar, árboles cayendo cada minuto, sonidos tarde y tirones con muchos coches.
+El trabajo sigue en la rama `rendimiento`, y a `main` solo se lleva con permiso del dueño, porque publica.
 
 ## 2. La carga
 
@@ -74,6 +81,9 @@ launchers viejos miran en el repositorio de antes: la 21 se baja a mano una vez,
 
 ## 6. Lo que queda por comprobar en un equipo de verdad
 
+- Que un amigo entre al servidor desde otra casa: aquí solo se ha probado en la misma máquina.
+- Los pasos, a la vez que la animación (`PZ_SOUND_TRACE=archivo.txt` lo apunta).
+- La memoria del servidor tras un día entero con gente.
 - DLSS: nadie lo ha visto encendido. Hace falta una NVIDIA RTX.
 - Lo que cuestan FSR y la generación de fotogramas en una tarjeta de verdad.
 - El PC del amigo: carga, fluidez y el perfil «PC modesto».

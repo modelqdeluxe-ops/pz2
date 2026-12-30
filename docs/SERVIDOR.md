@@ -42,6 +42,18 @@ Mientras se crea vive en `servidores/.nuevo`: si se cancela, no queda nada.
   por su puerto.
 - Abierto y sin nadie, está en pausa: cinco vueltas por segundo. Con gente, veinte.
 - «El tiempo corre aunque no haya nadie» lo cambia: entonces no se cierra nunca.
+- **Memoria**, abierto y vacío, con el gestor de memoria que se publica: 580 MB sin mods y 754 con los 63 (al empezar eran 954
+  y 1.334). Cómo: las celdas del mapa que nadie pisa no se crean (`CellGrid`), los nombres que se repiten se tienen una vez
+  (`names.rs`), la lista de los 25.000 archivos es una para todos (`pz-fs/src/files.rs`), las piezas de los coches se comparten
+  hasta que alguien las cambia, no se decodifica ninguna imagen, de los movimientos solo queda lo que lleva el cuerpo
+  (`nobody_looks`), y lo que se libera vuelve al sistema en el acto (`keeps_no_memory`).
+- Al abrir y cuando se va el último se recogen las tablas de Lua que nadie alcanza (`tidy`). Con gente siempre dentro, solo si
+  llega a haber el triple que al abrir: se nota, así que es una vez en muchas horas.
+- **Guardar no para el mundo** (`gentle_save.rs`): se reparte entre vueltas, unos 3 ms de cada una. `guardado` lo dice al
+  acabar.
+- **Entrar tampoco**: el mapa de alrededor de quien llega se lee antes de que aparezca (`streamer/ahead.rs`), y los archivos que
+  se le mandan los empaqueta otro hilo.
+- Con los 63 mods y un jugador en coche: 20,0 vueltas por segundo, de 7 a 11 ms cada una (4 hilos de un Xeon a 2,1 GHz).
 
 ## Lo que hay que saber
 

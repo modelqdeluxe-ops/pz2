@@ -23,7 +23,7 @@ impl Mods {
         })));
         let events = EventManager::register(&env, "Events", &["OnTick", "OnPlayerUpdate", "EveryOneMinute"]);
         for (file, source) in files {
-            let p = compiler::compile(source, Some(file), None, None).unwrap();
+            let p = compiler::compile(source, Some("a.lua"), Some("a.lua"), Some(file)).unwrap();
             let chunk = Value::Closure(LuaClosure::new(Rc::new(p), env.clone()));
             thread.pcall(&chunk, &[]).unwrap();
         }

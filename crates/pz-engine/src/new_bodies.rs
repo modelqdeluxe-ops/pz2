@@ -17,10 +17,21 @@ pub(crate) struct NewBodies {
     lately: (f32, f32),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Nobody waits: what a test counts cannot depend on how fast this
+    /// machine is.
+    pub(crate) static AT_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl NewBodies {
     /// Puts in order those who wait, each with how far it is from a player,
     /// and says how many of the first ones get theirs now.
     pub fn now(&self, waiting: &mut [(f32, usize)]) -> usize {
+        #[cfg(test)]
+        if AT_ONCE.get() {
+            return waiting.len();
+        }
         // The more there are, the more time they get.
         let time = TIME.mul_f32((1.0 + waiting.len() as f32 / 40.0).min(3.0));
         self.fit(waiting, share(Work::Bodies, time))
