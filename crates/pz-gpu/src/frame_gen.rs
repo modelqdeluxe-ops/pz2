@@ -1,15 +1,22 @@
 //! Frame generation for the isometric world: images between two rendered
-//! ones, so the screen shows two to four for each the game simulates and
-//! draws. It runs on any GPU.
+//! ones, so the screen shows two to four for each the game simulates. It
+//! runs on any GPU.
 //!
-//! The world is a flat scene seen by a camera that only slides and zooms,
-//! and the engine knows where that camera was in each image. That motion is
-//! applied as it is; a search on the GPU finds the motion of what moves by
-//! itself (characters, zombies, vehicles), in the blocks where the two
-//! images differ under the camera's motion. The UI is not part of it: it is
-//! drawn on every image at its own resolution (see `Gpu::draw`).
+//! Nothing is guessed and no picture is bent: what the frame draws is drawn
+//! again as it stood in between. The world is a flat scene seen by a camera
+//! that only slides and zooms, and the engine knows where that camera was in
+//! each frame and where everything that moves by itself (characters,
+//! zombies, vehicles) stood. Between two frames each of them is part of the
+//! way, which is a viewport moved aside: the textures are as sharp as in any
+//! frame, nothing leaves a trail and nothing behind has to be made up. Only
+//! the strip at the border that this frame no longer sees comes from the
+//! image before. The UI is not part of it: it is drawn on every image as it
+//! is (see `Gpu::draw`).
 
 use bytemuck::{Pod, Zeroable};
+use rustc_hash::FxHashMap;
+
+use crate::temporal::Mover;
 
 /// The world camera of a rendered image: a world pixel `w` shows at
 /// `(w - offset) / zoom` on the screen (`IsoCamera.getOffX/getOffY` and the
@@ -23,23 +30,9 @@ pub struct WorldView {
 /// The most images shown per rendered one.
 pub const MAX_MULTIPLIER: u32 = 4;
 
-/// Pixels a side of the blocks motion is searched for (`BLOCK`).
-const BLOCK: u32 = 8;
-
-const LUMA: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
-const FLOW: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-
-/// `frame_gen.wgsl`'s uniform block.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]
-struct Params {
-    size: [f32; 2],
-    shift: [f32; 2],
-    scale: f32,
-    t: f32,
-    whole: f32,
-    pad: f32,
-}
+/// What moves further than this in one frame, in screen pixels, did not
+/// walk there.
+const JUMP: f64 = 200.0;
 
 /// The camera's motion between two views: `cur = scale * prev + shift` in
 /// screen pixels.
@@ -53,11 +46,6 @@ impl CameraMotion {
     pub fn between(prev: WorldView, cur: WorldView) -> Self {
         let shift = std::array::from_fn(|i| (prev.offset[i] - cur.offset[i]) / cur.zoom);
         CameraMotion { scale: prev.zoom / cur.zoom, shift }
-    }
-
-    /// Whether every pixel moves by the same whole number of pixels.
-    fn whole(self) -> bool {
-        self.scale == 1.0 && self.shift.iter().all(|s| (s - s.round()).abs() < 1.0e-3)
     }
 
     /// Whether the two images still show the same place: the view moved
@@ -74,243 +62,279 @@ impl CameraMotion {
     }
 }
 
-/// One world image and its luma pyramid.
-struct Image {
-    color: wgpu::Texture,
-    color_view: wgpu::TextureView,
-    luma: [wgpu::TextureView; 3],
+/// Where a mover stands in the world, in world pixels.
+pub(crate) fn place(at: [f32; 2], view: WorldView) -> [f64; 2] {
+    std::array::from_fn(|i| f64::from(at[i]) * f64::from(view.zoom) + f64::from(view.offset[i]))
 }
 
-struct Targets {
-    width: u32,
-    height: u32,
-    /// The previous and the current image; `FrameGen::cur` tells which.
-    images: [Image; 2],
-    flow: [wgpu::TextureView; 2],
-    /// Stands in for the flow where a pass writes it.
-    no_flow: wgpu::TextureView,
+/// A frame: its camera and where in the world what moves stood.
+struct Seen {
+    view: WorldView,
+    places: FxHashMap<u64, [f64; 2]>,
+}
+
+/// How the world went from the last frame to this one.
+pub struct Motion {
+    last: WorldView,
+    view: WorldView,
+    /// For each of the frame's movers, how far it was from where it is now
+    /// in the last one, in pixels of this one's screen.
+    own: Vec<[f32; 2]>,
+}
+
+/// The world some way from the last frame to this one, and how what this
+/// one draws has to be moved to show it.
+#[derive(Clone, Debug)]
+pub struct Moment {
+    pub view: WorldView,
+    /// What this frame draws at `p` belongs at `grow * p + shift`.
+    pub grow: f32,
+    pub shift: [f32; 2],
+    /// And how much further each mover, before that.
+    own: Vec<[f32; 2]>,
+}
+
+impl Motion {
+    /// The world `t` of the way. `whole`: the camera moves by whole pixels
+    /// of an image with this many for each one of the screen, so that every
+    /// pixel of the floor is one of the frame's.
+    pub fn at(&self, t: f32, whole: Option<[f32; 2]>) -> Moment {
+        let (last, cur) = (self.last, self.view);
+        let zoom = if last.zoom == cur.zoom { cur.zoom } else { last.zoom + (cur.zoom - last.zoom) * t };
+        let grow = cur.zoom / zoom;
+        let shift = std::array::from_fn(|i| {
+            let behind = (cur.offset[i] - last.offset[i]) * (1.0 - t) / zoom;
+            match whole {
+                Some(pixels) if grow == 1.0 => (behind * pixels[i]).round() / pixels[i],
+                _ => behind,
+            }
+        });
+        let offset = std::array::from_fn(|i| cur.offset[i] - shift[i] * zoom);
+        Moment { view: WorldView { offset, zoom }, grow, shift, own: self.own.iter().map(|o| o.map(|d| d * (1.0 - t))).collect() }
+    }
+}
+
+impl Moment {
+    /// [`Moment::shift`] for what the frame's `mover`th mover is made of.
+    pub fn shift_of(&self, mover: Option<u32>) -> [f32; 2] {
+        let own = mover.and_then(|n| self.own.get(n as usize)).copied().unwrap_or_default();
+        std::array::from_fn(|i| self.shift[i] + self.grow * own[i])
+    }
+
+    /// The frame's movers where they stand in it.
+    pub fn movers(&self, movers: &[Mover]) -> Vec<Mover> {
+        let stand = |(n, m): (usize, &Mover)| {
+            let shift = self.shift_of(Some(n as u32));
+            Mover { at: m.at.map(|at| std::array::from_fn(|i| self.grow * at[i] + shift[i])), ..*m }
+        };
+        movers.iter().enumerate().map(stand).collect()
+    }
+}
+
+/// `frame_gen.wgsl`'s uniform block.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]
+struct Params {
+    size: [f32; 2],
+    grow: f32,
+    pad: f32,
+    shift: [f32; 2],
+    pad2: [f32; 2],
 }
 
 pub struct FrameGen {
     format: wgpu::TextureFormat,
-    pyramid_layout: wgpu::BindGroupLayout,
-    layout: wgpu::BindGroupLayout,
-    to_luma: wgpu::RenderPipeline,
-    half: wgpu::RenderPipeline,
-    search: wgpu::RenderPipeline,
-    refine: wgpu::RenderPipeline,
-    settle: wgpu::RenderPipeline,
-    between: wgpu::RenderPipeline,
+    border: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     /// One per generated image, so a frame's passes share a submission.
     params: Vec<wgpu::Buffer>,
-    targets: Option<Targets>,
+    /// The world of the last frame and of this one; `cur` tells which.
+    images: Option<[wgpu::Texture; 2]>,
     cur: usize,
-    /// The view of the image drawn last, if it can be continued from.
-    last_view: Option<WorldView>,
-    motion: CameraMotion,
-}
-
-fn texture(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, width: u32, height: u32) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    })
-}
-
-fn full_pass(enc: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, bind: &wgpu::BindGroup, target: &wgpu::TextureView) {
-    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some(label),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, bind, &[]);
-    pass.draw(0..3, 0..1);
+    last: Option<Seen>,
 }
 
 impl FrameGen {
     /// `format` is the world images' and the outputs'.
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let module = |label: &str, src: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
-        let pyramid = module("frame gen luma", include_str!("frame_gen_luma.wgsl"));
-        let main = module("frame gen", include_str!("frame_gen.wgsl"));
-        let tex = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-            count: None,
-        };
-        let samp = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
-        let pyramid_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame gen luma"), entries: &[tex(0), samp(1)] });
-        let mut entries = vec![
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64) },
-                count: None,
-            },
-            samp(1),
-        ];
-        entries.extend((2..=10).map(tex));
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame gen"), entries: &entries });
-        let pipeline = |label: &str, module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, entry: &str, format: wgpu::TextureFormat| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(layout)], immediate_size: 0 })),
-                vertex: wgpu::VertexState { module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("frame gen"), source: wgpu::ShaderSource::Wgsl(include_str!("frame_gen.wgsl").into()) });
+        let border = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("frame gen"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
+            layout: None,
+            vertex: wgpu::VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: None,
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        FrameGen { format, border, sampler, params: Vec::new(), images: None, cur: 0, last: None }
+    }
+
+    /// The texture to draw this frame's world into.
+    pub fn next_image(&mut self, device: &wgpu::Device, width: u32, height: u32) -> &wgpu::Texture {
+        let fits = |i: &[wgpu::Texture; 2]| (i[0].width(), i[0].height()) == (width, height);
+        if !self.images.as_ref().is_some_and(fits) {
+            let texture = || {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("frame gen"),
+                    size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+            };
+            self.images = Some([texture(), texture()]);
+        }
+        self.cur ^= 1;
+        &self.images.as_ref().expect("images")[self.cur]
+    }
+
+    /// Notes what this frame sees, of `size`, and returns how the world came
+    /// to it from the last one; `None` when it is not where that one was.
+    pub fn follow(&mut self, view: WorldView, movers: &[Mover], size: [u32; 2]) -> Option<Motion> {
+        let places: FxHashMap<u64, [f64; 2]> = movers.iter().filter_map(|m| Some((m.id, place(m.at?, view)))).collect();
+        let last = self.last.replace(Seen { view, places })?;
+        let same_size = self.images.as_ref().is_some_and(|i| [i[0].width(), i[0].height()] == size);
+        if !same_size || !CameraMotion::between(last.view, view).continuous(size[0], size[1]) {
+            return None;
+        }
+        let places = &self.last.as_ref().expect("noted").places;
+        let own = |m: &Mover| {
+            let (now, then) = (places.get(&m.id)?, last.places.get(&m.id)?);
+            let own: [f64; 2] = std::array::from_fn(|i| (then[i] - now[i]) / f64::from(view.zoom));
+            // What jumps to another place does not come from the last one.
+            own.iter().all(|d| d.abs() <= JUMP).then(|| own.map(|d| d as f32))
+        };
+        Some(Motion { last: last.view, view, own: movers.iter().map(|m| own(m).unwrap_or_default()).collect() })
+    }
+
+    /// Draws into `target`, which shows `moment`, what this frame does not
+    /// see and the last one did. It is the `i`th of the images in between,
+    /// and [`FrameGen::next_image`] has not been asked for this one's yet.
+    pub fn border(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, motion: &Motion, moment: &Moment, i: usize) {
+        let Some(images) = &self.images else { return };
+        let last = &images[self.cur];
+        let size = [last.width(), last.height()];
+        let strips = strips(moment, size);
+        if strips.is_empty() {
+            return;
+        }
+        while self.params.len() <= i {
+            self.params.push(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("frame gen"),
+                size: std::mem::size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let (now, then) = (moment.view, motion.last);
+        let params = Params {
+            size: size.map(|s| s as f32),
+            grow: now.zoom / then.zoom,
+            pad: 0.0,
+            shift: std::array::from_fn(|i| (now.offset[i] - then.offset[i]) / then.zoom),
+            pad2: [0.0; 2],
+        };
+        queue.write_buffer(&self.params[i], 0, bytemuck::bytes_of(&params));
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame gen"),
+            layout: &self.border.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.params[i].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&last.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        });
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("frame gen"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
             ..Default::default()
         });
-        let params = (1..MAX_MULTIPLIER)
-            .map(|_| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("frame gen"),
-                    size: std::mem::size_of::<Params>() as u64,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })
-            .collect();
-        FrameGen {
-            to_luma: pipeline("frame gen luma", &pyramid, &pyramid_layout, "fs_luma", LUMA),
-            half: pipeline("frame gen half", &pyramid, &pyramid_layout, "fs_half", LUMA),
-            search: pipeline("frame gen search", &main, &layout, "fs_search", FLOW),
-            refine: pipeline("frame gen refine", &main, &layout, "fs_refine", FLOW),
-            settle: pipeline("frame gen settle", &main, &layout, "fs_settle", FLOW),
-            between: pipeline("frame gen between", &main, &layout, "fs_between", format),
-            format,
-            pyramid_layout,
-            layout,
-            sampler,
-            params,
-            targets: None,
-            cur: 0,
-            last_view: None,
-            motion: CameraMotion { scale: 1.0, shift: [0.0; 2] },
+        pass.set_pipeline(&self.border);
+        pass.set_bind_group(0, &bind, &[]);
+        for [x, y, w, h] in strips {
+            pass.set_scissor_rect(x, y, w, h);
+            pass.draw(0..3, 0..1);
         }
     }
 
-    /// Forgets the last image: the next one has nothing before it.
+    /// The next image has nothing before it: this one was not a world, or
+    /// was not drawn through here.
     pub fn forget(&mut self) {
-        self.last_view = None;
+        self.last = None;
+    }
+}
+
+/// The parts of a screen of `size` that show at `moment` what the frame it is
+/// drawn from does not see.
+fn strips(moment: &Moment, [w, h]: [u32; 2]) -> Vec<[u32; 4]> {
+    // The pixels the frame's view covers whole.
+    let span = |side: u32, shift: f32| {
+        let (start, end) = (shift, moment.grow * side as f32 + shift);
+        let start = (start - 1.0e-3).ceil().clamp(0.0, side as f32) as u32;
+        let end = (end + 1.0e-3).floor().clamp(0.0, side as f32) as u32;
+        // The filter of the screen pass reads two pixels further.
+        let start = if start > 0 { (start + 2).min(side) } else { 0 };
+        (start, if end < side { end.saturating_sub(2) } else { side }.max(start))
+    };
+    let ((x0, x1), (y0, y1)) = (span(w, moment.shift[0]), span(h, moment.shift[1]));
+    [[0, 0, w, y0], [0, y1, w, h - y1], [0, y0, x0, y1 - y0], [x1, y0, w - x1, y1 - y0]].into_iter().filter(|s| s[2] > 0 && s[3] > 0).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_floor_moves_by_whole_pixels_and_what_walks_on_it_with_it() {
+        let view = |x: f32, y: f32| WorldView { offset: [x, y], zoom: 1.0 };
+        let motion = Motion { last: view(100.0, 50.0), view: view(105.0, 50.0), own: vec![[-5.0, 0.0], [0.0, 3.0]] };
+        let half = motion.at(0.5, Some([1.0; 2]));
+        // Two pixels and a half behind, which is three.
+        assert_eq!(half.shift, [3.0, 0.0]);
+        assert_eq!(half.view.offset, [102.0, 50.0]);
+        // The player, whom the camera follows, does not leave the middle by
+        // more than what the floor was rounded by.
+        assert_eq!(half.shift_of(Some(0)), [0.5, 0.0]);
+        assert_eq!(half.shift_of(Some(1)), [3.0, 1.5]);
+        assert_eq!(half.shift_of(None), half.shift);
+        // An image that is enlarged takes any place.
+        assert_eq!(motion.at(0.5, None).shift, [2.5, 0.0]);
+        assert_eq!(motion.at(1.0, None).shift, [0.0; 2]);
     }
 
-    /// Starts the next world image, `width` x `height`: draw it into the
-    /// returned texture, then call [`FrameGen::analyse`].
-    pub fn next_image(&mut self, device: &wgpu::Device, width: u32, height: u32) -> &wgpu::Texture {
-        if self.targets.as_ref().is_none_or(|t| (t.width, t.height) != (width, height)) {
-            let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-            let image = || {
-                let color = texture(device, "world image", self.format, width, height);
-                Image {
-                    color_view: view(&color),
-                    color,
-                    luma: std::array::from_fn(|i| view(&texture(device, "world luma", LUMA, width.div_ceil(2 << i), height.div_ceil(2 << i)))),
-                }
-            };
-            let flow = || view(&texture(device, "world flow", FLOW, width.div_ceil(BLOCK), height.div_ceil(BLOCK)));
-            self.targets = Some(Targets { width, height, images: [image(), image()], flow: [flow(), flow()], no_flow: view(&texture(device, "no flow", FLOW, 1, 1)) });
-            self.last_view = None;
+    #[test]
+    fn the_border_is_what_the_frame_does_not_see() {
+        let moment = |grow, shift| Moment { view: WorldView { offset: [0.0; 2], zoom: 1.0 }, grow, shift, own: Vec::new() };
+        assert!(strips(&moment(1.0, [0.0; 2]), [100, 50]).is_empty());
+        assert_eq!(strips(&moment(1.0, [3.0, -2.0]), [100, 50]), [[0, 46, 100, 4], [0, 0, 5, 46]]);
+        // Zooming in, the last one saw more all around.
+        assert_eq!(strips(&moment(0.9, [5.0, 2.5]), [100, 50]).len(), 4);
+        assert!(strips(&moment(1.1, [-5.0, -2.5]), [100, 50]).is_empty());
+    }
+
+    #[test]
+    fn a_zoom_keeps_what_is_in_the_middle_there() {
+        let at = |v: WorldView, w: [f32; 2]| -> [f32; 2] { std::array::from_fn(|i| (w[i] - v.offset[i]) / v.zoom) };
+        let (last, view) = (WorldView { offset: [0.0, 0.0], zoom: 1.0 }, WorldView { offset: [-40.0, -20.0], zoom: 1.1 });
+        let motion = Motion { last, view, own: Vec::new() };
+        let m = motion.at(0.5, Some([1.0; 2]));
+        for w in [[0.0, 0.0], [400.0, 200.0], [123.0, -45.0]] {
+            let (drawn, belongs) = (at(view, w), at(m.view, w));
+            for i in 0..2 {
+                assert!((m.grow * drawn[i] + m.shift[i] - belongs[i]).abs() < 1.0e-2);
+            }
         }
-        self.cur = 1 - self.cur;
-        &self.targets.as_ref().expect("targets").images[self.cur].color
-    }
-
-    /// Takes in the image just drawn, seen from `view`. True when images
-    /// between the last one and it can be made.
-    pub fn analyse(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, view: WorldView) -> bool {
-        let Some(t) = self.targets.as_ref() else { return false };
-        let image = &t.images[self.cur];
-        for level in 0..3 {
-            let (src, pipeline) = match level {
-                0 => (&image.color_view, &self.to_luma),
-                _ => (&image.luma[level - 1], &self.half),
-            };
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("frame gen luma"),
-                layout: &self.pyramid_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                ],
-            });
-            full_pass(enc, "frame gen luma", pipeline, &bind, &image.luma[level]);
-        }
-        let Some(last) = self.last_view.replace(view) else { return false };
-        self.motion = CameraMotion::between(last, view);
-        if !self.motion.continuous(t.width, t.height) {
-            return false;
-        }
-        self.write_params(queue, 0, 0.5);
-        full_pass(enc, "frame gen search", &self.search, &self.bind(device, t, 0, &t.no_flow), &t.flow[0]);
-        full_pass(enc, "frame gen refine", &self.refine, &self.bind(device, t, 0, &t.flow[0]), &t.flow[1]);
-        full_pass(enc, "frame gen settle", &self.settle, &self.bind(device, t, 0, &t.flow[1]), &t.flow[0]);
-        true
-    }
-
-    /// Draws image `index` (from 1) of `multiplier - 1` between the last
-    /// two into `target`; only after [`FrameGen::analyse`] returned true.
-    pub fn between(&self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, index: u32, multiplier: u32) {
-        let Some(t) = self.targets.as_ref() else { return };
-        let slot = (index - 1) as usize;
-        self.write_params(queue, slot, index as f32 / multiplier as f32);
-        full_pass(enc, "frame gen between", &self.between, &self.bind(device, t, slot, &t.flow[0]), target);
-    }
-
-    fn write_params(&self, queue: &wgpu::Queue, slot: usize, t: f32) {
-        let Some(targets) = self.targets.as_ref() else { return };
-        let whole = self.motion.whole();
-        let shift = if whole { self.motion.shift.map(f32::round) } else { self.motion.shift };
-        let p = Params { size: [targets.width as f32, targets.height as f32], shift, scale: self.motion.scale, t, whole: if whole { 1.0 } else { 0.0 }, pad: 0.0 };
-        queue.write_buffer(&self.params[slot], 0, bytemuck::bytes_of(&p));
-    }
-
-    fn bind(&self, device: &wgpu::Device, t: &Targets, params: usize, flow: &wgpu::TextureView) -> wgpu::BindGroup {
-        let (prev, cur) = (&t.images[1 - self.cur], &t.images[self.cur]);
-        let views = [
-            &prev.color_view, &cur.color_view, &prev.luma[0], &cur.luma[0], &prev.luma[1], &cur.luma[1], &prev.luma[2], &cur.luma[2], flow,
-        ];
-        let mut entries = vec![
-            wgpu::BindGroupEntry { binding: 0, resource: self.params[params].as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-        ];
-        entries.extend(views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: 2 + i as u32, resource: wgpu::BindingResource::TextureView(v) }));
-        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame gen"), layout: &self.layout, entries: &entries })
     }
 }

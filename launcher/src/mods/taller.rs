@@ -3,6 +3,7 @@
 //! Los mods son de sus autores y salen siempre de su página de Steam. Los baja SteamCMD, el programa
 //! de Valve para eso, sin cuenta ni contraseña; los que ya tenga Steam por una suscripción se usan
 //! donde están.
+use super::catalogo;
 use crate::rutas;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
@@ -60,6 +61,8 @@ pub fn es_mio(id: u64) -> bool {
 /// Lo que pasa mientras baja.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paso {
+    /// Todo lo que se va a bajar, que puede ser más de lo que se pidió.
+    Lista(Vec<u64>),
     /// Bajando la herramienta de Valve, o poniéndose ella al día.
     Preparando,
     /// Cuántos van, de cuántos, y cuál está bajando.
@@ -87,20 +90,156 @@ impl Descarga {
     }
 }
 
-/// Baja (o pone al día) unos artículos, en otro hilo.
-pub fn bajar(ids: Vec<u64>) -> Descarga {
+/// Baja (o pone al día) unos artículos y lo que necesiten, en otro hilo. `ids` puede traer
+/// colecciones. Lo que diga `revisar` ya está: solo se baja lo que le falte.
+pub fn bajar(ids: Vec<u64>, revisar: Vec<u64>) -> Descarga {
     let (a, pasos) = std::sync::mpsc::channel();
     let parar = Arc::new(AtomicBool::new(false));
     let alto = parar.clone();
     std::thread::spawn(move || {
         let _ = a.send(Paso::Preparando);
         let fin = match preparar(&herramienta()) {
-            Ok(programa) => bajar_con(&programa, &raiz(), &ids, &alto, &a),
+            Ok(programa) => {
+                let instalados = || super::instalados(&carpetas());
+                con_lo_que_necesiten(ids, revisar, &instalados, &pagina, |ids| {
+                    let _ = a.send(Paso::Lista(ids.to_vec()));
+                    bajar_con(&programa, &raiz(), ids, &alto, &a)
+                })
+            }
             Err(error) => Fin { error: Some(error), ..Fin::default() },
         };
         let _ = a.send(Paso::Fin(fin));
     });
     Descarga { pasos, parar }
+}
+
+/// Cuántas veces se busca lo que necesita lo que necesita lo que se pidió.
+const VUELTAS: usize = 6;
+
+/// Baja `ids` y después, mientras a algo le falte otro mod, lo busca en su página de Steam y lo baja.
+fn con_lo_que_necesiten(
+    ids: Vec<u64>,
+    mut revisar: Vec<u64>,
+    instalados: &dyn Fn() -> BTreeMap<u64, Vec<super::Mod>>,
+    pagina: &dyn Fn(u64) -> Option<String>,
+    mut bajar: impl FnMut(&[u64]) -> Fin,
+) -> Fin {
+    let mut todo = Fin::default();
+    let mut pedidos = Vec::new();
+    let pedidas = ids.clone();
+    // Lo que no es de la lista del launcher se mira antes: así se baja todo de una vez.
+    let mut quedan = Vec::new();
+    for id in ids {
+        match catalogo::de(id) {
+            Some(_) => quedan.push(id),
+            None => match pagina(id) {
+                Some(p) if es_coleccion(&p) => quedan.extend(de_la_coleccion(&p)),
+                Some(p) => {
+                    quedan.extend(lo_que_necesita(&p));
+                    quedan.push(id);
+                }
+                None => quedan.push(id),
+            },
+        }
+    }
+    // Lo que se pide a propósito se baja aunque esté: es ponerlo al día.
+    let ya = instalados();
+    let mut quedan: Vec<u64> =
+        catalogo::con_lo_que_necesitan(&quedan).into_iter().filter(|id| pedidas.contains(id) || !ya.contains_key(id)).collect();
+    for _ in 0..VUELTAS {
+        quedan.retain(|id| !pedidos.contains(id));
+        if !quedan.is_empty() {
+            pedidos.extend(&quedan);
+            let fin = bajar(&quedan);
+            revisar.extend(&fin.bien);
+            todo.bien.extend(fin.bien);
+            todo.mal.extend(fin.mal);
+            if fin.error.is_some() {
+                todo.error = fin.error;
+                return todo;
+            }
+        }
+        let hay = instalados();
+        let mut piden = Vec::new();
+        for id in std::mem::take(&mut revisar) {
+            // Lo más pedido ya se sabe dónde está; lo demás lo dice Steam.
+            let sin: Vec<Option<u64>> = super::pide_y_no_esta(&hay, id).iter().map(|m| catalogo::el_que_trae(m)).collect();
+            piden.extend(sin.iter().flatten());
+            if sin.contains(&None) {
+                piden.extend(pagina(id).iter().flat_map(|p| lo_que_necesita(p)));
+            }
+        }
+        quedan = catalogo::con_lo_que_necesitan(&piden).into_iter().filter(|id| !hay.contains_key(id)).collect();
+        if quedan.iter().all(|id| pedidos.contains(id)) {
+            break;
+        }
+    }
+    todo
+}
+
+/// La página de un artículo en Steam.
+fn pagina(id: u64) -> Option<String> {
+    let agente = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout_read(Duration::from_secs(20))
+        .user_agent("majestic-z-launcher")
+        .build();
+    let direccion = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}&l=english");
+    let mut espera = [5, 15, 30].into_iter();
+    let respuesta = loop {
+        match agente.get(&direccion).call() {
+            Ok(r) => break r,
+            // Demasiadas seguidas: Steam pide un respiro.
+            Err(ureq::Error::Status(429, _)) => std::thread::sleep(Duration::from_secs(espera.next()?)),
+            Err(_) => return None,
+        }
+    };
+    let mut texto = Vec::new();
+    respuesta.into_reader().take(16 << 20).read_to_end(&mut texto).ok()?;
+    Some(String::from_utf8_lossy(&texto).into_owned())
+}
+
+/// Los números que van detrás de `marca` en un trozo de página, cada uno una vez.
+fn numeros(trozo: &str, marca: &str) -> Vec<u64> {
+    let mut ids = Vec::new();
+    for (en, marca) in trozo.match_indices(marca) {
+        let resto = &trozo[en + marca.len()..];
+        let fin = resto.find(|c: char| !c.is_ascii_digit()).unwrap_or(resto.len());
+        if let Some(id) = resto[..fin].parse().ok().filter(|id| !ids.contains(id)) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// Los artículos que su autor puso como necesarios.
+fn lo_que_necesita(pagina: &str) -> Vec<u64> {
+    let Some((_, resto)) = pagina.split_once("id=\"RequiredItems\"") else { return Vec::new() };
+    // Lo siguiente es quién lo ha hecho, con enlaces a otros suyos.
+    let fin = resto.find("rightSectionTopTitle").or_else(|| resto.find("class=\"panel\"")).unwrap_or(resto.len());
+    numeros(&resto[..fin], "filedetails/?id=")
+}
+
+fn es_coleccion(pagina: &str) -> bool {
+    pagina.contains("class=\"collectionChildren\"")
+}
+
+fn de_la_coleccion(pagina: &str) -> Vec<u64> {
+    let Some((_, resto)) = pagina.split_once("class=\"collectionChildren\"") else { return Vec::new() };
+    // Los enlaces no valen: también los hay en las descripciones.
+    numeros(resto, "id=\"sharedfile_")
+}
+
+/// El artículo de un enlace del Workshop (o su número a secas).
+pub fn del_enlace(texto: &str) -> Option<u64> {
+    let texto = texto.trim();
+    let numero = if texto.chars().all(|c| c.is_ascii_digit()) {
+        texto
+    } else {
+        let resto = texto.split_once("steamcommunity.com/")?.1.split_once("id=")?.1;
+        &resto[..resto.find(|c: char| !c.is_ascii_digit()).unwrap_or(resto.len())]
+    };
+    numero.parse().ok().filter(|id| *id > 100_000)
 }
 
 /// SteamCMD, de los servidores de Valve; solo la primera vez.
@@ -448,6 +587,102 @@ mod tests {
             {"publishedfileid": "33", "time_updated": 900}, {"publishedfileid": "44", "result": 9}]}}"#;
         assert_eq!(mas_nuevos(json, &fechas), [11]);
         assert!(mas_nuevos("<html>", &fechas).is_empty());
+    }
+
+    #[test]
+    fn entiende_las_paginas_de_steam() {
+        let pagina = r#"<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=9">otro</a>
+            <div class="requiredItemsContainer" id="RequiredItems">
+              <a href="https://steamcommunity.com/workshop/filedetails/?id=3814472954" target="_blank"><div class="requiredItem">Ropa</div></a>
+              <a href="https://steamcommunity.com/workshop/filedetails/?id=77">Lib</a>
+            </div>
+            <div class="panel"><div class="rightSectionTopTitle condensed">Created by</div><a href="…/filedetails/?id=5">suyo</a></div>"#;
+        assert_eq!(lo_que_necesita(pagina), [3814472954, 77]);
+        assert!(lo_que_necesita("<html>").is_empty() && !es_coleccion(pagina));
+        let coleccion = r#"<div class="collectionChildren"><div id="sharedfile_1" class="collectionItem"><a href="…/filedetails/?id=1">
+            Mejor con <a href="…/filedetails/?id=8">este</a></div><div id="sharedfile_2" class="collectionItem">"#;
+        assert!(es_coleccion(coleccion));
+        assert_eq!(de_la_coleccion(coleccion), [1, 2]);
+        assert_eq!(del_enlace(" https://steamcommunity.com/sharedfiles/filedetails/?id=3814472954&searchtext=ropa\n"), Some(3814472954));
+        assert_eq!(del_enlace("3814472954"), Some(3814472954));
+        for no in ["", "hola", "https://youtube.com/?id=3814472954", "42"] {
+            assert_eq!(del_enlace(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn baja_tambien_lo_que_necesita_lo_que_necesita() {
+        use std::cell::RefCell;
+        let base = crate::pruebas::carpeta("taller-cadena");
+        // 200001 dice en Steam que necesita el 200002; el 200002 no dice nada, pero pide el mod del 200003.
+        let info = |id: u64| match id {
+            200_001 => "id=coche\nrequire=\\motor\n",
+            200_002 => "id=motor\nrequire=\\ruedas\n",
+            200_003 => "id=ruedas\n",
+            _ => "id=suelto\n",
+        };
+        let pagina = |id: u64| {
+            let pide = match id {
+                200_001 => 200_002,
+                200_002 => 200_003,
+                200_009 => return Some("<div class=\"collectionChildren\"><div id=\"sharedfile_200004\">".to_string()),
+                _ => return Some("<html>".to_string()),
+            };
+            Some(format!("<div id=\"RequiredItems\"><a href=\"/filedetails/?id={pide}\"></a></div>"))
+        };
+        let tandas = RefCell::new(Vec::new());
+        let bajar = |ids: &[u64]| {
+            tandas.borrow_mut().push(ids.to_vec());
+            for id in ids {
+                let c = base.join(format!("{id}/mods/m/42"));
+                std::fs::create_dir_all(&c).unwrap();
+                std::fs::write(c.join("mod.info"), info(*id)).unwrap();
+            }
+            Fin { bien: ids.to_vec(), ..Fin::default() }
+        };
+        let instalados = || crate::mods::instalados(&[base.clone()]);
+        let fin = con_lo_que_necesiten(vec![200_001], Vec::new(), &instalados, &pagina, bajar);
+        assert_eq!((fin.bien, fin.mal.len()), (vec![200_002, 200_001, 200_003], 0));
+        assert_eq!(*tandas.borrow(), [vec![200_002, 200_001], vec![200_003]]);
+        // Ya está todo: pedirlo otra vez es ponerlo al día, solo a él; y una colección trae lo suyo.
+        assert_eq!(con_lo_que_necesiten(vec![200_001], Vec::new(), &instalados, &pagina, bajar).bien, [200_001]);
+        assert_eq!(con_lo_que_necesiten(vec![200_009], Vec::new(), &instalados, &pagina, bajar).bien, [200_004]);
+        // Uno que ya se tenía y al que le falta algo.
+        std::fs::remove_dir_all(base.join("200003")).unwrap();
+        assert_eq!(con_lo_que_necesiten(Vec::new(), vec![200_002], &instalados, &pagina, bajar).bien, [200_003]);
+        // Lo que piden muchos se sabe sin preguntar.
+        let c = base.join("200008/mods/m/42");
+        std::fs::create_dir_all(&c).unwrap();
+        std::fs::write(c.join("mod.info"), "id=otro_coche\nrequire=\\damnlib\n").unwrap();
+        assert_eq!(con_lo_que_necesiten(Vec::new(), vec![200_008], &instalados, &|_| None, bajar).bien, [3171167894]);
+        // Si nadie sabe dónde está lo que falta, no se queda dando vueltas.
+        std::fs::remove_dir_all(base.join("200003")).unwrap();
+        assert!(con_lo_que_necesiten(Vec::new(), vec![200_002], &instalados, &|_| None, bajar).bien.is_empty());
+    }
+
+    /// La lista contra los mods bajados de `TALLER_DE_PRUEBA` y sus páginas, guardadas en
+    /// `PAGINAS_DE_PRUEBA`: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn la_lista_con_los_mods_de_verdad() {
+        let de = |n: &str| PathBuf::from(std::env::var_os(n).expect("falta la carpeta"));
+        let hay = crate::mods::instalados(&[de("TALLER_DE_PRUEBA")]);
+        let pagina = |id: u64| std::fs::read(de("PAGINAS_DE_PRUEBA").join(format!("{id}.html"))).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        for f in catalogo::TODOS {
+            let dice = pagina(f.id).map(|p| lo_que_necesita(&p));
+            assert!(hay.contains_key(&f.id), "{} no está bajado", f.nombre);
+            assert_eq!(crate::mods::le_falta(&hay, f.id), [""; 0], "{}", f.nombre);
+            // Con solo él y lo que la lista dice que necesita tampoco le falta nada.
+            let suyos: BTreeMap<_, _> =
+                catalogo::con_lo_que_necesitan(&[f.id]).into_iter().map(|id| (id, hay[&id].clone())).collect();
+            assert_eq!(crate::mods::le_falta(&suyos, f.id), [""; 0], "{}", f.nombre);
+            let van = crate::mods::cambiar(&suyos, &[], f.id, true);
+            for m in &van {
+                let de = hay.iter().find(|(_, l)| l.iter().any(|x| x.id == *m)).map(|(a, _)| *a).unwrap();
+                assert!(de == f.id || catalogo::el_que_trae(m) == Some(de), "{m} no está en APOYOS");
+            }
+            println!("{} {}: en Steam {dice:?}, aquí {:?}, van {van:?}", f.id, f.nombre, f.necesita);
+        }
     }
 
     /// Un SteamCMD de mentira: entrega el primero, falla el segundo una vez y el tercero siempre.

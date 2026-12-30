@@ -91,13 +91,28 @@ pub fn instalados(carpetas: &[PathBuf]) -> BTreeMap<u64, Vec<Mod>> {
     hay
 }
 
+fn esta(hay: &BTreeMap<u64, Vec<Mod>>, id: &str) -> bool {
+    hay.values().flatten().any(|m| m.id == id)
+}
+
 /// Los mods de un artículo que se activan con él.
-fn los_que_se_activan(id: u64, mods: &[Mod]) -> Vec<String> {
+fn los_que_se_activan<'a>(hay: &BTreeMap<u64, Vec<Mod>>, id: u64, mods: &'a [Mod]) -> Vec<&'a Mod> {
     let elegidos = catalogo::de(id).map_or(&[][..], |f| f.activa);
-    let ids = mods.iter().map(|m| m.id.clone());
-    let quedan: Vec<String> = ids.clone().filter(|m| elegidos.contains(&m.as_str())).collect();
-    // Si el autor les cambió el nombre, mejor todos que ninguno.
-    if quedan.is_empty() { ids.collect() } else { quedan }
+    let quedan: Vec<&Mod> = mods.iter().filter(|m| elegidos.contains(&m.id.as_str())).collect();
+    if !quedan.is_empty() {
+        return quedan;
+    }
+    // Un artículo puede traer varias versiones de lo mismo que no van juntas, y añadidos para otros
+    // mods que no están: van los que se pueden cargar, y de los que chocan, el primero.
+    let completo = |m: &&Mod| m.requiere.iter().all(|r| esta(hay, r));
+    let se_puede = mods.iter().any(|m| completo(&m));
+    let mut van: Vec<&Mod> = Vec::new();
+    for m in mods.iter().filter(|m| !se_puede || completo(m)) {
+        if !van.iter().any(|v| v.incompatible.contains(&m.id) || m.incompatible.contains(&v.id)) {
+            van.push(m);
+        }
+    }
+    van
 }
 
 /// Activa un artículo y lo que sus mods necesiten, o lo desactiva junto con lo que dependa de él.
@@ -108,7 +123,7 @@ pub fn cambiar(hay: &BTreeMap<u64, Vec<Mod>>, activos: &[String], articulo: u64,
     let Some(suyos) = hay.get(&articulo) else { return activos.to_vec() };
     let mut quedan = activos.to_vec();
     if si {
-        let mut faltan = los_que_se_activan(articulo, suyos);
+        let mut faltan: Vec<String> = los_que_se_activan(hay, articulo, suyos).iter().map(|m| m.id.clone()).collect();
         while let Some(id) = faltan.pop() {
             if quedan.contains(&id) {
                 continue;
@@ -132,16 +147,16 @@ pub fn cambiar(hay: &BTreeMap<u64, Vec<Mod>>, activos: &[String], articulo: u64,
 /// Lo que le falta a un artículo instalado para funcionar.
 pub fn le_falta(hay: &BTreeMap<u64, Vec<Mod>>, articulo: u64) -> Vec<String> {
     let Some(suyos) = hay.get(&articulo) else { return Vec::new() };
-    let se_activan = los_que_se_activan(articulo, suyos);
-    let mut faltan: Vec<String> = suyos
-        .iter()
-        .filter(|m| se_activan.contains(&m.id))
-        .flat_map(|m| &m.requiere)
-        .filter(|r| !hay.values().flatten().any(|m| m.id == **r))
-        .cloned()
-        .collect();
+    let mut faltan: Vec<String> =
+        los_que_se_activan(hay, articulo, suyos).iter().flat_map(|m| &m.requiere).filter(|r| !esta(hay, r)).cloned().collect();
+    faltan.sort();
     faltan.dedup();
     faltan
+}
+
+/// Lo que piden los mods de un artículo, se activen o no, y no está.
+pub fn pide_y_no_esta(hay: &BTreeMap<u64, Vec<Mod>>, articulo: u64) -> Vec<String> {
+    hay.get(&articulo).into_iter().flatten().flat_map(|m| &m.requiere).filter(|r| !esta(hay, r)).cloned().collect()
 }
 
 /// El orden de carga: cada mod después de los que necesita y de los que pide ir detrás. Lo que da
@@ -283,6 +298,24 @@ mod tests {
         // Los incompatibles no van juntos.
         assert_eq!(cambiar(&hay, &ids(&["malo"]), 3, true), ids(&["primero"]));
         assert_eq!(cambiar(&hay, &con_dos, 99, true), con_dos);
+    }
+
+    #[test]
+    fn de_un_articulo_con_varios_van_los_que_pueden_ir_juntos() {
+        let base = crate::pruebas::carpeta("mods-varios");
+        poner(&base, 1, "Todo", "42", "id=a_todo\nincompatible=\\b_solo_menus\n");
+        poner(&base, 1, "Menus", "42", "id=b_solo_menus\nincompatible=\\a_todo\n");
+        poner(&base, 1, "Parche", "42", "id=c_parche\nrequire=\\otro\n");
+        let mut hay = instalados(&[base.clone()]);
+        assert_eq!(cambiar(&hay, &[], 1, true), ids(&["a_todo"]));
+        // No le falta nada para funcionar, pero hay más que buscar.
+        assert!(le_falta(&hay, 1).is_empty() && pide_y_no_esta(&hay, 1) == ["otro"]);
+        poner(&base, 2, "Otro", "42", "id=otro\n");
+        hay = instalados(&[base]);
+        let mut van = cambiar(&hay, &[], 1, true);
+        van.sort();
+        assert_eq!(van, ids(&["a_todo", "c_parche", "otro"]));
+        assert!(pide_y_no_esta(&hay, 1).is_empty());
     }
 
     #[test]

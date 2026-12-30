@@ -32,7 +32,7 @@ pub struct Launch {
     pub start: Start,
 }
 
-pub use pz_gpu::UpscaleQuality;
+pub use pz_gpu::{card::Card, UpscaleQuality, Upscaling};
 
 /// The most images shown for each frame drawn.
 pub const MAX_IMAGES_PER_FRAME: u32 = pz_gpu::MAX_MULTIPLIER;
@@ -44,7 +44,8 @@ pub struct Display {
     /// Images on the screen for each frame of the world the engine draws;
     /// above 1 the ones between are generated ([`pz_gpu::Gpu::set_frame_generation`]).
     /// `None` leaves it to the card: 2, or 1 for the processor's own
-    /// graphics, which have nothing to spare for them.
+    /// graphics, which have nothing to spare for them. No card gets more than
+    /// [`Card::most_images`].
     pub images_per_frame: Option<u32>,
     /// The world's pixels a side for each one of the screen, below 1 drawn
     /// small and enlarged ([`pz_gpu::Gpu::set_world_scale`]).
@@ -52,9 +53,9 @@ pub struct Display {
     /// Go below `world_scale` while the card cannot keep the frame rate
     /// ([`pz_gpu::Gpu::set_dynamic_scale`]).
     pub dynamic_scale: bool,
-    /// Draw the world small and enlarge it with DLSS, instead of with
-    /// `world_scale`, where there is an NVIDIA RTX card.
-    pub dlss: Option<pz_gpu::UpscaleQuality>,
+    /// Draw the world small and enlarge it with DLSS or FSR 3.1, instead of
+    /// with `world_scale`, where the card can.
+    pub upscaling: Option<Upscaling>,
     /// Frames per second in the window title.
     pub show_fps: bool,
     /// Borderless over the whole monitor.
@@ -75,7 +76,7 @@ pub struct Display {
 
 impl Default for Display {
     fn default() -> Self {
-        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, dlss: None, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, follow_monitor: false, full_view: false }
+        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, upscaling: None, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, follow_monitor: false, full_view: false }
     }
 }
 
@@ -865,26 +866,29 @@ impl ApplicationHandler for App {
         self.core
             .borrow_mut()
             .set_screen_size(size.width as i32, size.height as i32);
-        let graphics = match self.display.dlss {
-            Some(quality) => pz_gpu::Gpu::with_dlss(window.clone(), size.width, size.height, quality),
+        let graphics = match self.display.upscaling {
+            Some(how) => pz_gpu::Gpu::with_upscaling(window.clone(), size.width, size.height, how),
             None => pz_gpu::Gpu::new(window.clone(), size.width, size.height),
         };
         match graphics {
             Ok(mut g) => {
                 println!("graphics: {}", g.adapter());
-                match g.dlss() {
-                    Some(Ok(())) => println!("DLSS: on"),
-                    Some(Err(why)) => println!("DLSS: off, {why}"),
-                    None => {}
+                for (name, on) in g.upscaling() {
+                    match on {
+                        Ok(()) => println!("{name}: on"),
+                        Err(why) => println!("{name}: off, {why}"),
+                    }
                 }
                 g.set_vsync(self.core.borrow().get_option_v_sync());
-                let usual = if g.is_discrete() { 2 } else { 1 };
-                let mut images = self.display.images_per_frame.unwrap_or(usual);
+                let card = g.card();
+                let usual = if card.discrete { 2 } else { 1 };
+                let asked = self.display.images_per_frame.map(|n| n.min(card.most_images()));
+                let mut images = asked.unwrap_or(usual);
                 if self.display.follow_monitor {
                     let monitor = window.current_monitor().or_else(|| window.primary_monitor());
                     let hertz = monitor.and_then(|m| m.refresh_rate_millihertz()).map_or(60, |m| (m + 500) / 1000).max(24);
                     let frames;
-                    (images, frames) = for_monitor(hertz, self.display.images_per_frame, usual);
+                    (images, frames) = for_monitor(hertz, asked, usual);
                     println!("monitor: {hertz} Hz, {frames} frames drawn");
                     self.core.borrow_mut().limit_frame_rate(frames);
                 }
@@ -1027,9 +1031,14 @@ pub fn render_headless(launch: Launch, frames: u32) -> crate::failure::EngineRes
         gpu.remember_pipelines(file.into());
     }
     // Development harness: `PZ_HEADLESS_UPSCALE=<ratio>` and
-    // `PZ_HEADLESS_IMAGES=<n>` draw as with DLSS and generated images.
+    // `PZ_HEADLESS_IMAGES=<n>` draw as with DLSS and generated images, and
+    // `PZ_HEADLESS_FSR=1` with FSR at its quality mode, whatever else (2 at
+    // half the pixels a side, 0 at all of them).
     let env = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<f32>().ok());
     gpu.rehearse(env("PZ_HEADLESS_UPSCALE"), env("PZ_HEADLESS_IMAGES").map_or(1, |n| n as u32));
+    if let Some(n) = env("PZ_HEADLESS_FSR") {
+        gpu.rehearse_fsr(if n < 1.0 { UpscaleQuality::Native } else if n < 2.0 { UpscaleQuality::Quality } else { UpscaleQuality::Performance });
+    }
     if env("PZ_HEADLESS_TIMES").is_some() {
         // As on a window.
         pz_lua_api::bind_render::textures().borrow_mut().card_compression = gpu.has_compression();

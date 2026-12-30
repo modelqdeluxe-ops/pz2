@@ -52,6 +52,11 @@ partes = ["Majestic Z\n\n" + (RAIZ / "LICENSE").read_text("utf-8").strip(),
           "Letra Outfit\n\n" + (RAIZ / "launcher/assets/fuentes/OFL-Outfit.txt").read_text("utf-8").strip(),
           "Iconos del launcher: Lucide\n\n" + (RAIZ / "launcher/assets/iconos/LICENCIA.txt").read_text("utf-8").strip()]
 partes += ["\n".join(quienes) + "\n\n" + t for t, quienes in sorted(de_quien.items(), key=lambda x: x[1][0].lower())]
+# La traducción de FSR lleva el aviso de AMD al principio.
+fsr = [l[2:].strip() for l in (RAIZ / "crates/pz-gpu/src/fsr.wgsl").read_text("utf-8").splitlines() if l.startswith("//")]
+inicio = next(i for i, l in enumerate(fsr) if l.startswith("Copyright (C)"))
+fin = next(i for i, l in enumerate(fsr) if l == "THE SOFTWARE.")
+partes.append("AMD FidelityFX Super Resolution 3.1 (traducido a WGSL)\n\n" + "\n".join(fsr[inicio:fin + 1]))
 if sin_texto:
     partes.append("Estas bibliotecas indican su licencia pero no traen el texto:\n\n" + "\n".join(sin_texto))
 if os.environ.get("DLSS_SDK"):

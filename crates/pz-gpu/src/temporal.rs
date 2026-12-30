@@ -1,5 +1,6 @@
 //! The world drawn with fewer pixels than the screen and brought to its size
-//! with those of the images before it, by NVIDIA's DLSS ([`crate::dlss`]).
+//! with those of the images before it, by NVIDIA's DLSS ([`crate::dlss`]) or
+//! AMD's FSR 3.1 ([`crate::fsr`]).
 //!
 //! An upscaler of this kind needs each image drawn a fraction of a pixel
 //! aside of the last one, and to know from where each pixel comes: the
@@ -9,7 +10,7 @@
 use bytemuck::{Pod, Zeroable};
 use rustc_hash::FxHashMap;
 
-use crate::frame_gen::{CameraMotion, WorldView};
+use crate::frame_gen::{place, CameraMotion, WorldView};
 use crate::state;
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -41,7 +42,6 @@ pub trait Upscaler {
 }
 
 /// An image and what goes with it. All have their first row at the bottom.
-#[cfg_attr(not(feature = "dlss"), allow(dead_code))]
 pub struct Inputs<'a> {
     pub color: &'a wgpu::TextureView,
     pub depth: &'a wgpu::TextureView,
@@ -130,8 +130,10 @@ pub struct Temporal {
     layout: wgpu::BindGroupLayout,
     inputs: wgpu::RenderPipeline,
     movers: wgpu::RenderPipeline,
-    params: wgpu::Buffer,
-    boxes: Option<wgpu::Buffer>,
+    /// The uniforms and the movers' boxes of each image a frame is drawn
+    /// into: they are all sent at once. And how many it has so far.
+    images: Vec<(wgpu::Buffer, Option<wgpu::Buffer>)>,
+    drawn: usize,
     targets: Option<Targets>,
     frame: u32,
     /// The image before: its camera, and where in the world things stood.
@@ -147,6 +149,13 @@ fn halton(mut i: u32, base: u32) -> f32 {
         i /= base;
     }
     r
+}
+
+/// How many images are each drawn aside in its own way before the first way
+/// comes again.
+pub fn phases(screen: [u32; 2], render: [u32; 2]) -> u32 {
+    let ratio = screen[0] as f32 / render[0] as f32;
+    (8.0 * ratio * ratio).ceil() as u32
 }
 
 impl Temporal {
@@ -196,13 +205,8 @@ impl Temporal {
             inputs: pipeline("vs_full", "fs_inputs", &[], wgpu::PrimitiveTopology::TriangleList, &[DEPTH, MOTION]),
             movers: pipeline("vs_mover", "fs_mover", &[Some(boxes)], wgpu::PrimitiveTopology::TriangleStrip, &[MOTION]),
             layout,
-            params: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("temporal"),
-                size: std::mem::size_of::<Params>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            boxes: None,
+            images: Vec::new(),
+            drawn: 0,
             targets: None,
             frame: 0,
             last_view: None,
@@ -215,7 +219,7 @@ impl Temporal {
         self.last_view = None;
     }
 
-    /// Starts an image for a screen of `size`; `bind` makes what the screen
+    /// Starts a frame for a screen of `size`; `bind` makes what the screen
     /// pass reads the enlarged one with.
     pub fn begin(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], bind: impl FnOnce(&wgpu::TextureView) -> wgpu::BindGroup) -> Result<Plan, String> {
         if self.targets.as_ref().is_none_or(|t| t.plan.0 != size) {
@@ -255,13 +259,18 @@ impl Temporal {
                 output,
             });
         }
-        let (screen, render) = self.targets.as_ref().expect("targets").plan;
+        self.drawn = 0;
+        Ok(self.again().expect("targets"))
+    }
+
+    /// How the next image of the frame is drawn.
+    pub fn again(&mut self) -> Option<Plan> {
+        let (screen, render) = self.targets.as_ref()?.plan;
         self.frame = self.frame.wrapping_add(1);
         // Every pixel of the screen gets samples of its own: eight, or more
         // the fewer the image has.
-        let ratio = screen[0] as f32 / render[0] as f32;
-        let i = self.frame % (8.0 * ratio * ratio).ceil() as u32 + 1;
-        Ok(Plan { screen, render, jitter: [halton(i, 2) - 0.5, halton(i, 3) - 0.5] })
+        let i = self.frame % phases(screen, render) + 1;
+        Some(Plan { screen, render, jitter: [halton(i, 2) - 0.5, halton(i, 3) - 0.5] })
     }
 
     /// What the screen pass reads the enlarged image with.
@@ -284,13 +293,24 @@ impl Temporal {
             shift: std::array::from_fn(|i| (view.offset[i] - last.offset[i]) / last.zoom),
             jitter: plan.jitter,
         };
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        if self.images.len() <= self.drawn {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("temporal"),
+                size: std::mem::size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.images.push((buffer, None));
+        }
+        let (uniforms, kept) = &mut self.images[self.drawn];
+        self.drawn += 1;
+        queue.write_buffer(uniforms, 0, bytemuck::bytes_of(&params));
         let aspect = |aspect| depth_stencil.create_view(&wgpu::TextureViewDescriptor { aspect, ..Default::default() });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("temporal"),
             layout: &self.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&aspect(wgpu::TextureAspect::DepthOnly)) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&aspect(wgpu::TextureAspect::StencilOnly)) },
             ],
@@ -309,7 +329,7 @@ impl Temporal {
         if !boxes.is_empty() {
             let bytes: &[u8] = bytemuck::cast_slice(&boxes);
             let size = bytes.len() as u64;
-            let buffer = match self.boxes.take().filter(|b| b.size() >= size) {
+            let buffer = match kept.take().filter(|b| b.size() >= size) {
                 Some(b) => b,
                 None => device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("movers"),
@@ -323,7 +343,7 @@ impl Temporal {
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(0..4, 0..boxes.len() as u32);
             drop(pass);
-            self.boxes = Some(buffer);
+            *kept = Some(buffer);
         }
         let inputs = Inputs { color, depth: &t.depth, motion: &t.motion, output: &t.output, jitter: plan.jitter, reset: before.is_none() };
         self.upscaler.upscale(device, enc, inputs)
@@ -336,7 +356,7 @@ impl Temporal {
         let mut boxes = Vec::new();
         for (n, m) in movers.iter().enumerate() {
             let Some(at) = m.at else { continue };
-            let place: [f64; 2] = std::array::from_fn(|i| f64::from(at[i]) * f64::from(view.zoom) + f64::from(view.offset[i]));
+            let place = place(at, view);
             places.insert(m.id, place);
             let (Some(before), Some(last)) = (before, self.last_places.get(&m.id)) else { continue };
             let own: [f32; 2] = std::array::from_fn(|i| (last[i] - place[i]) as f32 / before.zoom);

@@ -11,6 +11,7 @@ use crate::motor::{self, Aviso};
 use crate::novedades::{self, Novedad};
 use crate::partidas::{self, Partida};
 use crate::precarga;
+use crate::tarjeta::{self, Tarjeta};
 use crate::{rutas, steam};
 use gpui::{
     div, ease_out_quint, img, prelude::*, px, Animation, AnimationExt, ClipboardItem, Context, Div, FocusHandle, FontWeight, ObjectFit,
@@ -84,8 +85,11 @@ pub struct Launcher {
     consola_scroll: ScrollHandle,
     /// Lo que pasó y hay que contar.
     error: Option<String>,
-    /// Cómo le fue a DLSS en la última partida.
-    dlss: Option<String>,
+    /// Cómo les fue a DLSS o a FSR en la última partida.
+    escalado: Option<String>,
+    /// La que usará el juego, cuando el motor lo ha dicho.
+    tarjeta: Option<Tarjeta>,
+    mirando: Option<Receiver<Option<Tarjeta>>>,
     /// La partida que se ha pedido borrar y falta confirmar.
     por_borrar: Option<String>,
     mods: mods::Mods,
@@ -111,7 +115,9 @@ impl Launcher {
             consola: Vec::new(),
             consola_scroll: ScrollHandle::new(),
             error: None,
-            dlss: None,
+            escalado: None,
+            tarjeta: None,
+            mirando: None,
             por_borrar: None,
             mods: mods::Mods::default(),
             raiz: cx.focus_handle(),
@@ -120,6 +126,7 @@ impl Launcher {
         yo.releer();
         yo.mods.releer();
         yo.mirar_precarga();
+        yo.mirar_tarjeta();
         window.focus(&yo.raiz, cx);
         // Diez veces por segundo se miran los avisos del motor y de las descargas. Solo se vuelve a
         // dibujar si hay algo nuevo, así que con el juego abierto el launcher no gasta nada.
@@ -136,6 +143,17 @@ impl Launcher {
     fn buscar_juego(&mut self) {
         self.juego = self.ajustes.juego.as_deref().and_then(steam::carpeta_del_juego).or_else(steam::buscar);
         self.build = self.juego.as_deref().and_then(steam::build_de_steam);
+    }
+
+    /// Pregunta al motor qué tarjeta hay; sin él, o a medio actualizar, no hay a quién.
+    fn mirar_tarjeta(&mut self) {
+        if self.tarjeta.is_none() && self.mirando.is_none() && !motor::falta() {
+            let (a, dicho) = channel();
+            std::thread::spawn(move || {
+                let _ = a.send(motor::preparar().ok().and_then(|m| tarjeta::mirar(&m)));
+            });
+            self.mirando = Some(dicho);
+        }
     }
 
     /// De qué depende lo precargado, con lo que hay ahora.
@@ -264,9 +282,10 @@ impl Launcher {
         self.error = None;
         self.consola.clear();
         let (a, listo) = channel();
-        let ajustes = self.ajustes.clone();
+        let (ajustes, tarjeta) = (self.ajustes.clone(), self.tarjeta.clone());
+        self.escalado = None;
         std::thread::spawn(move || {
-            let _ = a.send(motor::preparar().and_then(|m| motor::arrancar(&m, &juego, &ajustes, &inicio)));
+            let _ = a.send(motor::preparar().and_then(|m| motor::arrancar(&m, &juego, &ajustes, &inicio, tarjeta.as_ref())));
         });
         self.estado = Juego::Preparando(listo);
         self.pagina = Pagina::Inicio;
@@ -275,6 +294,17 @@ impl Launcher {
 
     fn atender(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut algo = false;
+        if let Some(dicho) = &self.mirando {
+            match dicho.try_recv() {
+                Ok(t) => {
+                    self.tarjeta = t;
+                    self.mirando = None;
+                    algo = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.mirando = None,
+            }
+        }
         if let Juego::Preparando(listo) = &self.estado {
             match listo.try_recv() {
                 Ok(Ok(partida)) => {
@@ -301,8 +331,9 @@ impl Launcher {
                 algo = true;
                 match aviso {
                     Aviso::Linea(l) => {
-                        if let Some(d) = l.strip_prefix("DLSS: ") {
-                            self.dlss = Some(motor::dlss(d));
+                        if let Some(como) = motor::escalado(&l) {
+                            // Si DLSS no pudo, el motor sigue con FSR: se cuentan los dos.
+                            self.escalado = Some(self.escalado.take().map_or(como.clone(), |antes| format!("{antes} {como}")));
                         }
                         self.consola.push(l);
                     }
@@ -320,6 +351,7 @@ impl Launcher {
             }
             self.releer();
             self.mirar_precarga();
+            self.mirar_tarjeta();
             if self.ajustes.minimizar {
                 window.activate_window();
             }

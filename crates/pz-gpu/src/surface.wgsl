@@ -18,10 +18,12 @@ struct Globals {
     clip_z: f32,
     extra: f32,
     screen: array<vec4<f32>, 2>,
-    // [0] = (WTime, WReflectionParam, flip height, pixel scale), [1] = WOffset,
+    // [0] = (WTime, WReflectionParam, flip height, -), [1] = WOffset,
     // [2] = WViewport, [3] and [4] = the water parameters or PuddlesParams[0]
     // and [1].
     surface: array<vec4<f32>, 5>,
+    // [0] = the viewport in the target: its first column and row, its size.
+    screen_ext: array<vec4<f32>, 2>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -33,6 +35,15 @@ struct Globals {
 @group(3) @binding(0) var refl_b: texture_2d<f32>;
 @group(3) @binding(1) var refl_b_sampler: sampler;
 
+// The pixel of the target `clip` falls on, wherever the image being drawn has
+// moved the viewport to (`frame_gen.rs`): what is painted by its place on the
+// screen moves with the rest of the world.
+fn target_pixel(clip: vec4<f32>) -> vec2<f32> {
+    let window = g.screen_ext[0];
+    let p = clip.xy / clip.w;
+    return window.xy + vec2<f32>(p.x + 1.0, 1.0 - p.y) * 0.5 * window.zw;
+}
+
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) col: vec4<f32>,
@@ -41,6 +52,7 @@ struct VsOut {
     // water_hq: the interpolated flow vector.
     @location(2) flow2: vec2<f32>,
     @location(3) frag_depth: f32,
+    @location(4) frag: vec2<f32>,
 };
 
 @vertex
@@ -53,16 +65,13 @@ fn vs_surface(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location
     // water_hq.vert: waterFlow = vec2(sin(isExternal * aFlow), cos(...)).
     o.flow2 = vec2<f32>(sin(uv1.y * uv.y), cos(uv1.y * uv.y));
     o.frag_depth = depth.x;
+    o.frag = target_pixel(p);
     return o;
 }
 
-fn gl_frag_coord(p: vec4<f32>) -> vec2<f32> {
+fn gl_frag_coord(p: vec2<f32>) -> vec2<f32> {
     let h = g.surface[0].z;
-    if (h > 0.0) {
-        return vec2<f32>(p.x, h - p.y);
-    }
-    // A texture target, with w pixels for each one of the screen.
-    return p.xy / g.surface[0].w;
+    return vec2<f32>(p.x, select(p.y, h - p.y, h > 0.0));
 }
 
 fn w_time() -> f32 { return g.surface[0].x; }
@@ -296,7 +305,7 @@ struct SurfaceOut {
 };
 
 fn water_main(in: VsOut, hq: bool) -> SurfaceOut {
-    let gl = gl_frag_coord(in.pos);
+    let gl = gl_frag_coord(in.frag);
     let vp = w_viewport();
     var o: SurfaceOut;
     o.color = water_image(vec2<f32>(gl.x / vp.z, 1.0 - gl.y / vp.w), gl, in, hq);
@@ -479,7 +488,7 @@ fn puddles_frag_coord(gl: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fs_puddles_hq(in: VsOut) -> SurfaceOut {
-    let gl = gl_frag_coord(in.pos);
+    let gl = gl_frag_coord(in.frag);
     var o: SurfaceOut;
     o.color = puddles_image(puddles_frag_coord(gl), gl, in.attr, true) * in.col;
     o.depth = in.frag_depth;
@@ -488,7 +497,7 @@ fn fs_puddles_hq(in: VsOut) -> SurfaceOut {
 
 @fragment
 fn fs_puddles_mq(in: VsOut) -> SurfaceOut {
-    let gl = gl_frag_coord(in.pos);
+    let gl = gl_frag_coord(in.frag);
     var o: SurfaceOut;
     o.color = puddles_image(puddles_frag_coord(gl), gl, in.attr, false) * in.col;
     o.depth = in.frag_depth;
@@ -497,7 +506,7 @@ fn fs_puddles_mq(in: VsOut) -> SurfaceOut {
 
 @fragment
 fn fs_puddles_lq(in: VsOut) -> SurfaceOut {
-    let gl = gl_frag_coord(in.pos);
+    let gl = gl_frag_coord(in.frag);
     var o: SurfaceOut;
     o.color = puddles_image_lq(puddles_frag_coord(gl), in.attr) * in.col;
     o.depth = in.frag_depth;

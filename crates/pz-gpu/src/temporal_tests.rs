@@ -12,8 +12,8 @@ use super::*;
 use crate::rehearsal::{Plain, Wrong};
 use crate::temporal::Temporal;
 
-const W: u32 = 384;
-const H: u32 = 256;
+pub(super) const W: u32 = 384;
+pub(super) const H: u32 = 256;
 
 fn gpu(upscaler: Option<(f32, Wrong)>) -> Option<Gpu> {
     let mut g = Gpu::new_headless(W, H).map_err(|e| eprintln!("skipping: {e}")).ok()?;
@@ -29,14 +29,14 @@ fn gpu(upscaler: Option<(f32, Wrong)>) -> Option<Gpu> {
     Some(g)
 }
 
-fn hash(x: i32, y: i32, n: i32) -> f32 {
+pub(super) fn hash(x: i32, y: i32, n: i32) -> f32 {
     let h = (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ n.wrapping_mul(1_274_126_177)) as u32;
     let h = (h ^ (h >> 13)).wrapping_mul(1_103_515_245);
     ((h ^ (h >> 16)) & 0xFF) as f32 / 255.0
 }
 
 /// A character: a body and its clothes, of stripes three pixels wide.
-fn body() -> [Rc<MeshData>; 2] {
+pub(super) fn body() -> [Rc<MeshData>; 2] {
     [stripes(1, 1, 1.0), stripes(2, 8, 0.5)]
 }
 
@@ -55,15 +55,15 @@ fn stripes(id: u64, n: usize, wide: f32) -> Rc<MeshData> {
     Rc::new(MeshData { id: (1 << 60) + id, kind: MeshKind::Static, vertices, indices })
 }
 
-struct World {
+pub(super) struct World {
     /// The world pixel at the screen's corner.
-    camera: [f32; 2],
-    zoom: f32,
+    pub camera: [f32; 2],
+    pub zoom: f32,
     /// Characters, in world pixels.
-    movers: Vec<(u64, [f32; 2])>,
+    pub movers: Vec<(u64, [f32; 2])>,
 }
 
-fn frame(w: &World, body: &[Rc<MeshData>; 2]) -> DrawList {
+pub(super) fn frame(w: &World, body: &[Rc<MeshData>; 2]) -> DrawList {
     let mut dl = DrawList::default();
     // Powers of two, as the engine's: the screen is a part of it.
     dl.cmds.push(DrawCmd::OffscreenBegin { width: 512, height: 512 });
@@ -248,7 +248,7 @@ fn a_thumbnail_is_of_the_same_place() {
     let (Some(mut g), Some(mut whole)) = (gpu(Some((1.5, Wrong::Nothing))), gpu(None)) else { return };
     let body = body();
     let world = World { camera: [1000.0, 700.0], zoom: 1.0, movers: vec![(7, [1192.0, 828.0])] };
-    let mut take = |g: &mut Gpu| {
+    let take = |g: &mut Gpu| {
         draw(g, &world, &body);
         g.read_offscreen_thumbnail(64, 0, ScreenParams::default()).unwrap().expect("a world")
     };
@@ -258,6 +258,92 @@ fn a_thumbnail_is_of_the_same_place() {
     let (here, elsewhere) = (mean(&small, &full), mean(&small, &moved));
     println!("thumbnail: {here:.2}, twelve pixels away {elsewhere:.2}");
     assert!(here < elsewhere * 0.6);
+}
+
+/// How much more of each colour `a` has than `b` over a rectangle, whatever
+/// each pixel says.
+fn tint(a: &[u8], b: &[u8], [x0, y0, x1, y1]: [u32; 4]) -> [f64; 3] {
+    std::array::from_fn(|c| {
+        let at = (y0..y1).flat_map(|y| (x0..x1).map(move |x| ((y * W + x) * 4) as usize + c));
+        at.map(|i| f64::from(a[i]) - f64::from(b[i])).sum::<f64>() / f64::from((y1 - y0) * (x1 - x0))
+    })
+}
+
+/// The images `world` gives with FSR 3.1: how far the last is from the one
+/// drawn whole, over the rectangle, and how far the one that only enlarges
+/// the small one is.
+fn with_fsr(quality: UpscaleQuality, world: &dyn Fn(f32) -> World, over: [u32; 4]) -> Option<(f64, f64)> {
+    let (mut g, mut whole, mut small) = (gpu(None)?, gpu(None)?, gpu(None)?);
+    g.start_fsr(quality);
+    assert_eq!(g.upscaling(), [("FSR", Ok(()))]);
+    let body = body();
+    let mut last = Vec::new();
+    for i in 0..40 {
+        last = draw(&mut g, &world(i as f32), &body);
+        assert!(g.upscaled, "drawn whole");
+    }
+    small.set_world_scale(g.offscreen.as_ref().expect("a world").scale[0]);
+    let truth = draw(&mut whole, &world(39.0), &body);
+    let blurred = draw(&mut small, &world(39.0), &body);
+    assert_eq!(off(&last, &truth, [302, 12, 358, 28]), 0.0, "the UI went through it");
+    if let Ok(dir) = std::env::var("PZ_FRAME_GEN_OUT") {
+        for (name, image) in [("fsr", &last), ("entera", &truth), ("agrandada", &blurred)] {
+            let _ = std::fs::write(format!("{dir}/fsr-{quality:?}-{}-{name}.rgba", over[0]), image);
+        }
+    }
+    Some((off(&last, &truth, over), off(&blurred, &truth, over)))
+}
+
+#[test]
+fn fsr_gets_the_detail_of_the_whole_one() {
+    use UpscaleQuality::*;
+    let still = |_| World { camera: [1000.0, 700.0], zoom: 1.0, movers: vec![(7, [1150.0, 820.0])] };
+    let pans = |t: f32| World { camera: [1000.0 + walked(3.3, t), 700.0 - walked(1.7, t)], zoom: 1.0, movers: Vec::new() };
+    let mut failed = Vec::new();
+    for quality in [Native, Quality, Balanced, Performance, UltraPerformance] {
+        for (what, world) in [("still", &still as &dyn Fn(f32) -> World), ("pan", &pans)] {
+            let Some((fsr, enlarged)) = with_fsr(quality, world, GROUND) else { return };
+            println!("{what}, {quality:?}: {fsr:.2}, only enlarged {enlarged:.2}");
+            // None is enlarged from less than half: that is what the last
+            // one, of a third, is held against.
+            let most = match quality {
+                Native => 4.0,
+                UltraPerformance => enlarged * 1.15,
+                _ => enlarged * 0.8,
+            };
+            if fsr > most {
+                failed.push((what, quality));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// Someone who walks leaves nothing behind, nor is mixed with the ground.
+#[test]
+fn fsr_leaves_no_trail() {
+    let world = |t: f32| World {
+        camera: [1000.0 + walked(1.3, t), 700.0 + walked(0.7, t)],
+        zoom: 1.0,
+        movers: vec![(7, [1100.0 + walked(4.6, t), 830.0 + walked(2.4, t)])],
+    };
+    let end = world(39.0);
+    let at: [u32; 2] = std::array::from_fn(|i| (end.movers[0].1[i] - end.camera[i]) as u32);
+    let them = [at[0] - 22, at[1] - 36, at[0] + 20, at[1] + 36];
+    let behind = [at[0] - 70, at[1] - 60, at[0] - 32, at[1] + 20];
+    let Some((fsr, enlarged)) = with_fsr(UpscaleQuality::Performance, &world, them) else { return };
+    println!("walker: {fsr:.2}, only enlarged {enlarged:.2}");
+    assert!(fsr < enlarged, "{fsr} against {enlarged}");
+    let body = body();
+    let last = |world: &dyn Fn(f32) -> World| {
+        let mut g = gpu(None).unwrap();
+        g.start_fsr(UpscaleQuality::Performance);
+        (0..40).map(|i| draw(&mut g, &world(i as f32), &body)).last().unwrap()
+    };
+    // The colour behind them is the ground's: theirs is another.
+    let tint = tint(&last(&world), &last(&|t| World { movers: Vec::new(), ..world(t) }), behind);
+    println!("behind: {tint:?}");
+    assert!(tint.iter().all(|t| t.abs() < 2.5), "more than one in a hundred: {tint:?}");
 }
 
 /// Where there is no DLSS the reason is known, and nothing else changes.

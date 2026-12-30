@@ -46,6 +46,7 @@ const SIMPLE_UI: u64 = 3418143319;
 const PERROS: u64 = 3740052292;
 const NEAT_FABRICAR: u64 = 3502080466;
 const NEAT_CONSTRUIR: u64 = 3536052310;
+const ROPA_1993: u64 = 3814472954;
 
 impl Ficha {
     const fn con(mut self, necesita: &'static [u64]) -> Self {
@@ -86,8 +87,8 @@ pub const TODOS: [Ficha; 63] = [
     ficha(3687353319, "Hardwood’s Swat Pack", Ropa, 9, "El equipo táctico de la policía SWAT."),
     ficha(3783094058, "Vanilla Outfits Expanded", Ropa, 21, "Más colores y variantes para la ropa del juego."),
     ficha(3822813865, "Knox Packs: Upgradable Backpacks", Ropa, 43, "26 mochilas nuevas que se mejoran con sastrería."),
-    ficha(3824394933, "Off the Rack: The 1993 Bags", Ropa, 72, "Las mochilas y bolsos del juego, rehechos al estilo de 1993."),
-    ficha(3814472954, "Surplus & Thrift: The 1993 Wardrobe", Ropa, 344, "Ropa de los 90 con modelos 3D por capas."),
+    ficha(3824394933, "Off the Rack: The 1993 Bags", Ropa, 72, "Las mochilas y bolsos del juego, rehechos al estilo de 1993.").con(&[ROPA_1993]),
+    ficha(ROPA_1993, "Surplus & Thrift: The 1993 Wardrobe", Ropa, 344, "Ropa de los 90 con modelos 3D por capas.").activa(&["DesertCargo"]),
     ficha(2447729538, "Fluffy Hair", Ropa, 9, "El pelo no se aplasta ni cambia de peinado al ponerte gorros o cascos."),
     ficha(PERROS, "Companion Dogs [BETA]", Animales, 35, "Perros callejeros que adoptas: te siguen, te avisan y atacan."),
     ficha(3775657408, "Companion Dogs – Pomeranian", Animales, 12, "La raza pomerania para el mod de perros.").con(&[PERROS]),
@@ -130,6 +131,24 @@ pub const TODOS: [Ficha; 63] = [
     ficha(NEAT_UI, "NeatUI Framework", Librerias, 2, "Los menús de la serie Neat y de Modern Status."),
     ficha(SIMPLE_UI, "Simple UI API", Librerias, 1, "Ventanas para otros mods."),
 ];
+
+/// Los mods en los que se apoyan otros, por el nombre con el que se los pide, y su artículo.
+const APOYOS: [(&str, u64); 9] = [
+    ("damnlib", DAMN),
+    ("KATTAJ1_ClothesCore", KATTAJ1),
+    ("MoodleFramework", ESTADOS),
+    ("NeatUI_Framework", NEAT_UI),
+    ("42UIAPI", SIMPLE_UI),
+    ("CompanionDogs", PERROS),
+    ("Neat_Crafting", NEAT_FABRICAR),
+    ("Neat_Building", NEAT_CONSTRUIR),
+    ("DesertCargo", ROPA_1993),
+];
+
+/// El artículo que trae el mod `id`, si es de los que otros piden.
+pub fn el_que_trae(id: &str) -> Option<u64> {
+    APOYOS.iter().find(|(m, _)| *m == id).map(|(_, a)| *a)
+}
 
 /// La ficha del artículo `id`.
 pub fn de(id: u64) -> Option<&'static Ficha> {

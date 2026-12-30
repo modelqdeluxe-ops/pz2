@@ -111,7 +111,7 @@ impl OutlinePipelines {
                 label: Some("outline pass"),
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: true,
@@ -264,7 +264,7 @@ impl OutlinePipelines {
             layout: Some(&self.pass_layout),
             vertex: wgpu::VertexState {
                 module: &self.pass_module,
-                entry_point: Some("vs_full"),
+                entry_point: Some(if fs == "fs_blit" { "vs_blit" } else { "vs_full" }),
                 compilation_options: Default::default(),
                 buffers: &[],
             },

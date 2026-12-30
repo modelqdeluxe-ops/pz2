@@ -24,6 +24,8 @@ pub struct Mods {
     buscado: bool,
     /// El que se ha pedido quitar y falta confirmar.
     por_quitar: Option<u64>,
+    /// Hay que explicar cómo se añade uno de Steam.
+    pista: bool,
 }
 
 struct EnMarcha {
@@ -62,6 +64,11 @@ impl Mods {
         &self.activos.mods
     }
 
+    /// Cómo se llama un mod, para el jugador.
+    fn nombre<'a>(&'a self, id: &'a str) -> &'a str {
+        self.hay.values().flatten().find(|m| m.id == id && !m.nombre.is_empty()).map_or(id, |m| &m.nombre)
+    }
+
     fn activo(&self, articulo: u64) -> bool {
         self.hay.get(&articulo).is_some_and(|l| l.iter().any(|m| self.activos.mods.contains(&m.id)))
     }
@@ -87,6 +94,7 @@ impl Launcher {
         for p in pasos {
             match p {
                 Paso::Fin(f) => fin = Some(f),
+                Paso::Lista(ids) => m.ids = ids,
                 p => m.paso = p,
             }
         }
@@ -113,7 +121,14 @@ impl Launcher {
     }
 
     fn cambiar_mod(&mut self, articulo: u64, si: bool) {
-        self.mods.activos.mods = mods::cambiar(&self.mods.hay, &self.mods.activos.mods, articulo, si);
+        let antes = std::mem::take(&mut self.mods.activos.mods);
+        self.mods.activos.mods = mods::cambiar(&self.mods.hay, &antes, articulo, si);
+        if si {
+            let apagados: Vec<&str> = antes.iter().filter(|a| !self.mods.activos.mods.contains(a)).map(|a| self.mods.nombre(a)).collect();
+            if !apagados.is_empty() {
+                self.error = Some(format!("Se ha apagado {}: no puede ir junto al que acabas de encender.", apagados.join(", ")));
+            }
+        }
         if let Err(e) = self.mods.activos.guardar(&rutas::datos()) {
             self.error = Some(format!("No se pudo guardar la lista de mods: {e}"));
         }
@@ -124,8 +139,34 @@ impl Launcher {
             return;
         }
         self.error = None;
-        self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone()), ids, paso: Paso::Preparando });
+        self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), Vec::new()), ids, paso: Paso::Preparando });
         cx.notify();
+    }
+
+    /// Lo que le falte a uno ya instalado.
+    fn completar_mod(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.mods.descarga.is_none() {
+            self.error = None;
+            let ids = self.con_lo_que_falta(&[id]);
+            self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), vec![id]), ids, paso: Paso::Preparando });
+            cx.notify();
+        }
+    }
+
+    /// Instala el mod cuyo enlace se haya copiado; sin ninguno, abre el Workshop para elegirlo.
+    fn anadir_de_steam(&mut self, cx: &mut Context<Self>) {
+        let copiado = cx.read_from_clipboard().and_then(|c| c.text()).and_then(|t| taller::del_enlace(&t));
+        match copiado {
+            Some(id) => {
+                self.mods.pista = false;
+                self.bajar_mods(vec![id], cx);
+            }
+            None => {
+                self.mods.pista = true;
+                cx.open_url("https://steamcommunity.com/app/108600/workshop/");
+                cx.notify();
+            }
+        }
     }
 
     fn quitar_mod(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -154,7 +195,11 @@ impl Launcher {
             .filter(|n| !m.hay.contains_key(n))
             .filter_map(|n| catalogo::de(*n).map(|f| f.nombre))
             .collect();
-        let nota = if !falta.is_empty() {
+        // El que cambia el programa original no tiene aquí qué cambiar.
+        let del_original = falta.iter().any(|f| f == "ZombieBuddy");
+        let nota = if del_original {
+            Some((SOBRE_ROJO, "Está hecho para el motor original: con Majestic no hace nada.".to_string()))
+        } else if !falta.is_empty() {
             // Por su nombre, si está en la lista; si no, como lo llama el mod.
             let cuales = if necesita.is_empty() { falta.join(", ") } else { necesita.join(", ") };
             Some((SOBRE_ROJO, format!("Necesita {cuales}")))
@@ -198,11 +243,11 @@ impl Launcher {
                     .on_click(move |_, _, cx| cx.open_url(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"))),
             )
             .child(div().flex_1())
-            .when(instalado && bajando.is_none() && !falta.is_empty() && !necesita.is_empty() && m.descarga.is_none(), |d| {
+            .when(instalado && !falta.is_empty() && !del_original && m.descarga.is_none(), |d| {
                 d.child(
                     boton(("lo-que-falta", id as usize), Tono::Principal, 30.)
                         .child("Añadirlo")
-                        .on_click(cx.listener(move |yo, _, _, cx| yo.bajar_mods(yo.con_lo_que_falta(&[id]), cx))),
+                        .on_click(cx.listener(move |yo, _, _, cx| yo.completar_mod(id, cx))),
                 )
             })
             .when(instalado && bajando.is_none() && m.nuevos.contains(&id), |d| {
@@ -310,6 +355,10 @@ impl Launcher {
                     cx.notify();
                 })))
             })
+            .child(
+                con_icono(boton("de-steam", Tono::Normal, 40.), "mas", Tono::Normal, "Añadir desde Steam")
+                    .on_click(cx.listener(|yo, _, _, cx| yo.anadir_de_steam(cx))),
+            )
             .when(!m.hay.is_empty() && m.cuantos() == 0, |d| {
                 d.child(boton("todos", Tono::Normal, 40.).child("Encender todos").on_click(cx.listener(|yo, _, _, cx| {
                     let ids: Vec<u64> = yo.mods.hay.keys().copied().collect();
@@ -317,7 +366,9 @@ impl Launcher {
                     cx.notify();
                 })))
             });
-        botones
+        div().flex().flex_col().gap(px(10.)).child(botones).when(m.pista, |d| {
+            d.child(parrafo("Copia el enlace del mod o de la colección que quieras en Steam y vuelve a pulsar «Añadir desde Steam». Se instala con todo lo que necesite."))
+        })
     }
 
     pub(super) fn pagina_mods(&self, cx: &mut Context<Self>) -> Div {
@@ -347,16 +398,16 @@ impl Launcher {
             }
             lista = lista.child(seccion(titulo)).child(suyos);
         }
-        // Lo que el jugador tenga por su cuenta en Steam.
+        // Los que ha puesto el jugador, desde aquí o suscrito en Steam.
         let otros: Vec<u64> = m.hay.keys().copied().filter(|id| catalogo::de(*id).is_none()).collect();
         if m.grupo.is_none() && !otros.is_empty() {
             let mut suyos = rejilla();
             for id in otros {
                 let nombres: Vec<&str> = m.hay[&id].iter().map(|m| if m.nombre.is_empty() { m.id.as_str() } else { m.nombre.as_str() }).collect();
-                let nota = "Ya lo tenías en Steam.";
+                let nota = if taller::es_mio(id) { "Lo añadiste tú." } else { "Ya lo tenías en Steam." };
                 suyos = suyos.child(self.tarjeta_de_mod(id, nombres.join(", ").into(), nota.into(), None, cx));
             }
-            lista = lista.child(seccion("Los tuyos de Steam")).child(suyos);
+            lista = lista.child(seccion("Los tuyos")).child(suyos);
         }
         Self::hoja(
             "mods",

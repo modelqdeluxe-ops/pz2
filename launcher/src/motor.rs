@@ -1,5 +1,6 @@
 //! El motor: encontrarlo, arrancarlo y seguir lo que dice.
 use crate::ajustes::{Ajustes, Inicio};
+use crate::tarjeta::Tarjeta;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -114,7 +115,7 @@ impl Repetidas {
 }
 
 /// Arranca el motor. Todo lo que diga llega por `avisos` y queda en `registros/ultimo.log`.
-pub fn arrancar(motor: &Path, juego: &Path, ajustes: &Ajustes, inicio: &Inicio) -> Result<Partida, String> {
+pub fn arrancar(motor: &Path, juego: &Path, ajustes: &Ajustes, inicio: &Inicio, tarjeta: Option<&Tarjeta>) -> Result<Partida, String> {
     let datos = crate::rutas::datos();
     std::fs::create_dir_all(&datos).map_err(|e| format!("No se pudo crear {}: {e}", datos.display()))?;
     let registros = crate::rutas::launcher().join("registros");
@@ -122,7 +123,7 @@ pub fn arrancar(motor: &Path, juego: &Path, ajustes: &Ajustes, inicio: &Inicio) 
     let _ = std::fs::rename(registros.join("ultimo.log"), registros.join("anterior.log"));
     let mut orden = Command::new(motor);
     orden
-        .args(ajustes.argumentos(juego, &datos, inicio))
+        .args(ajustes.argumentos(juego, &datos, inicio, tarjeta))
         .args(crate::mods::taller::carpetas().into_iter().flat_map(|c| ["--workshop".into(), c.into_os_string()]))
         .current_dir(juego)
         .stdin(Stdio::null())
@@ -199,13 +200,13 @@ impl Partida {
     }
 }
 
-/// Cómo le fue a DLSS («on», o «off, it needs an NVIDIA RTX card…») en español.
-pub fn dlss(estado: &str) -> String {
-    match estado.strip_prefix("off, ") {
-        None => "En la última partida estuvo encendido.".into(),
-        Some(p) if p.starts_with("it needs an NVIDIA RTX card") => "En la última partida no se usó: hace falta una tarjeta NVIDIA RTX.".into(),
-        Some(p) => format!("En la última partida no se pudo encender ({p}). Prueba con el controlador de NVIDIA al día."),
-    }
+/// Cómo les fue a DLSS o a FSR («DLSS: on», «FSR: off, …») en español; `None` si la línea no va de eso.
+pub fn escalado(linea: &str) -> Option<String> {
+    let (cual, estado) = linea.split_once(": ").filter(|(c, _)| ["DLSS", "FSR"].contains(c))?;
+    Some(match estado.strip_prefix("off, ") {
+        None => format!("En la última partida se usó {cual}."),
+        Some(p) => format!("En la última partida {cual} no se pudo encender ({p}). Prueba con el controlador de tu gráfica al día."),
+    })
 }
 
 /// Lo que se enseña cuando el juego se cierra mal: la línea que lo explica, sin rodeos.
@@ -218,7 +219,7 @@ pub fn motivo(consola: &[String], codigo: Option<i32>) -> String {
             consola.get(i + 1).cloned().or(Some(l))
         })
         .or_else(|| busca(&|l| l.starts_with("graphics: ") && l.contains("rror")))
-        .or_else(|| busca(&|l| !l.trim().is_empty() && !["frame rate:", "graphics:", "DLSS:"].iter().any(|p| l.starts_with(p))))
+        .or_else(|| busca(&|l| !l.trim().is_empty() && !["frame rate:", "graphics:", "DLSS:", "FSR:"].iter().any(|p| l.starts_with(p))))
         .unwrap_or_else(|| match codigo {
             Some(c) => format!("El motor se cerró con el código {c}."),
             None => "El sistema cerró el motor.".into(),
@@ -273,21 +274,22 @@ mod tests {
         let motor = base.join("falso.sh");
         std::fs::write(&motor, "#!/bin/sh\necho \"graphics: GPU / Vulkan\"\necho \"$@\"\necho mal >&2\nexit 3\n").unwrap();
         std::fs::set_permissions(&motor, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let p = arrancar(&motor, &base, &Ajustes::default(), &Inicio::Menu).unwrap();
+        let p = arrancar(&motor, &base, &Ajustes::default(), &Inicio::Menu, None).unwrap();
         let todo: Vec<Aviso> = p.avisos.iter().collect();
         assert_eq!(todo.last(), Some(&Aviso::Fin { bien: false, codigo: Some(3) }));
         assert!(todo.contains(&Aviso::Linea("mal".into())));
-        assert!(todo.iter().any(|a| matches!(a, Aviso::Linea(l) if l.contains("--frame-gen auto"))));
+        assert!(todo.iter().any(|a| matches!(a, Aviso::Linea(l) if l.contains("--frame-gen 1"))));
         let registro = std::fs::read_to_string(base.join("launcher/registros/ultimo.log")).unwrap();
         assert!(registro.contains("graphics: GPU / Vulkan") && registro.contains("mal"));
-        assert!(arrancar(&base.join("no esta"), &base, &Ajustes::default(), &Inicio::Menu).is_err());
+        assert!(arrancar(&base.join("no esta"), &base, &Ajustes::default(), &Inicio::Menu, None).is_err());
     }
 
     #[test]
-    fn lo_de_dlss_se_entiende() {
-        assert!(dlss("on").contains("encendido"));
-        assert!(dlss("off, it needs an NVIDIA RTX card, and this is a llvmpipe").contains("hace falta"));
-        assert!(dlss("off, the driver lacks a Vulkan extension it needs").contains("Vulkan extension"));
+    fn lo_del_escalado_se_entiende() {
+        assert_eq!(escalado("DLSS: on").unwrap(), "En la última partida se usó DLSS.");
+        assert_eq!(escalado("FSR: on").unwrap(), "En la última partida se usó FSR.");
+        assert!(escalado("DLSS: off, the driver lacks a Vulkan extension it needs").unwrap().contains("Vulkan extension"));
+        assert_eq!(escalado("graphics: llvmpipe"), None);
     }
 
     #[test]

@@ -6,9 +6,10 @@
 
 // The thickening and blit passes.
 struct Pass {
-    // u_color.
+    // u_color. The blit: its viewport in the target, the first column and
+    // row and the size.
     color: vec4<f32>,
-    // u_resolution, u_radius, the blit target's pixels for each one of `src`.
+    // u_resolution, u_radius.
     params: vec4<f32>,
 };
 
@@ -18,11 +19,30 @@ struct Pass {
 @group(2) @binding(0) var mask: texture_2d<f32>;
 @group(2) @binding(1) var mask_sampler: sampler;
 
-@vertex
-fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+fn corner(i: u32) -> vec4<f32> {
     let x = f32((i << 1u) & 2u) * 2.0 - 1.0;
     let y = f32(i & 2u) * 2.0 - 1.0;
     return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+@vertex
+fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return corner(i);
+}
+
+struct Blit {
+    @builtin(position) pos: vec4<f32>,
+    // The pixel of `src`, wherever the image being drawn has moved the
+    // viewport to (`frame_gen.rs`).
+    @location(0) at: vec2<f32>,
+};
+
+@vertex
+fn vs_blit(@builtin(vertex_index) i: u32) -> Blit {
+    var o: Blit;
+    o.pos = corner(i);
+    o.at = pass_u.color.xy + vec2<f32>(o.pos.x + 1.0, 1.0 - o.pos.y) * 0.5 * pass_u.color.zw;
+    return o;
 }
 
 fn own_uv(frag: vec4<f32>) -> vec2<f32> {
@@ -71,8 +91,8 @@ fn fs_thicken_v(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 // aim_outline_blit.frag: `texture` is the thickened outline, `mask` the
 // solid mask.
 @fragment
-fn fs_blit(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = own_uv(frag / pass_u.params.w);
+fn fs_blit(in: Blit) -> @location(0) vec4<f32> {
+    let uv = in.at / vec2<f32>(textureDimensions(src));
     let alpha = 1.0 - textureSampleLevel(mask, mask_sampler, uv, 0.0).a;
     return textureSampleLevel(src, src_sampler, uv, 0.0) * vec4<f32>(1.0, 1.0, 1.0, alpha);
 }

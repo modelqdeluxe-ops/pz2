@@ -20,6 +20,7 @@ pub const VERDE: u32 = 0xa5ec38;
 pub const HOJA: u32 = 0x4fae22;
 pub const SOBRE_VERDE: u32 = 0x0a1503;
 pub const ROJO: u32 = 0xe8323a;
+pub const AMBAR: u32 = 0xf5b942;
 pub const SOBRE_ROJO: u32 = 0xffc2bd;
 
 pub fn c(hex: u32) -> Hsla {

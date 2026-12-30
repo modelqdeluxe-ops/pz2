@@ -19,14 +19,26 @@ struct Globals {
     extra: f32,
     screen: array<vec4<f32>, 2>,
     surface: array<vec4<f32>, 5>,
+    // [0] = the viewport in the target: its first column and row, its size.
+    screen_ext: array<vec4<f32>, 2>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(1) @binding(0) var noise_tex: texture_2d<f32>;
 @group(1) @binding(1) var noise_sampler: sampler;
 
+// The pixel of the target `clip` falls on, wherever the image being drawn has
+// moved the viewport to (`frame_gen.rs`): what is painted by its place on the
+// screen moves with the rest of the world.
+fn target_pixel(clip: vec4<f32>) -> vec2<f32> {
+    let window = g.screen_ext[0];
+    let p = clip.xy / clip.w;
+    return window.xy + vec2<f32>(p.x + 1.0, 1.0 - p.y) * 0.5 * window.zw;
+}
+
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
+    @location(0) frag: vec2<f32>,
 };
 
 @vertex
@@ -35,6 +47,7 @@ fn vs_fog(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) 
     let p = g.mvp * vec4<f32>(pos.x, pos.y, 0.0, 1.0);
     // gl_FragDepth = vDepth.
     o.pos = vec4<f32>(p.x, p.y, depth.x * p.w, p.w);
+    o.frag = target_pixel(p);
     return o;
 }
 
@@ -170,12 +183,9 @@ fn alpha_circle(alpha: f32, rad: f32, coord: vec2<f32>, zoom: f32) -> f32 {
 
 @fragment
 fn fs_fog(in: VsOut) -> @location(0) vec4<f32> {
-    var frag = in.pos.xy;
+    var frag = in.frag;
     if (g.extra > 0.0) {
         frag.y = g.extra - frag.y;
-    } else {
-        // A texture target, with -extra pixels for each one of the screen.
-        frag = frag / -g.extra;
     }
     let si = screen_info();
     let ci = camera_info();

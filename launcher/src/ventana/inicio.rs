@@ -7,12 +7,12 @@ use std::time::Duration;
 
 /// Lo que da el motor: el dibujo, el nombre y qué hace.
 const MOTOR: [(&str, &str, &str); 6] = [
-    ("nativo", "100 % Rust", "Código nativo que habla directo con tu procesador, sin la máquina virtual de Java en medio."),
-    ("hilos", "Todos tus hilos", "Reparte el trabajo por todo tu procesador a la vez. Cuantos más hilos tiene, más rápido va."),
-    ("memoria", "Cero pausas", "Java se detiene para limpiar la memoria, y eso son tirones. Rust la libera al momento."),
-    ("monitor", "Gráficos modernos", "Vulkan y DirectX 12: tu tarjeta gráfica trabaja a fondo y el procesador queda libre."),
-    ("rayo", "Carga en paralelo", "Lee y prepara todo al mismo tiempo, y guarda lo ya hecho para abrir antes la próxima vez."),
-    ("imagenes", "Más fotogramas", "Genera fotogramas extra con cualquier tarjeta gráfica, y con DLSS en las NVIDIA RTX."),
+    ("nativo", "Rendimiento puro", "Escrito al 100 % en Rust: exprime tu procesador y usa la memoria justa. Sin pausas y sin tirones."),
+    ("hilos", "Procesamiento en paralelo", "Reparte el trabajo entre todos los núcleos de tu procesador. Cuantos más tengas, más rápido va."),
+    ("monitor", "Renderizado moderno", "Vulkan y DirectX 12: tu tarjeta gráfica dibuja a toda velocidad y el procesador queda libre."),
+    ("rayo", "Carga veloz", "Lee y prepara todo al mismo tiempo, y guarda lo ya hecho para abrir antes la próxima vez."),
+    ("imagenes", "Generación de fotogramas", "Crea fotogramas nuevos entre los que dibuja tu tarjeta: todo se mueve mucho más suave."),
+    ("reescalado", "Reescalado inteligente", "NVIDIA DLSS y AMD FSR 3.1, según tu tarjeta: más fotogramas cuidando el detalle de la imagen."),
 ];
 
 /// Desde este ancho de ventana caben la marca y el motor uno al lado del otro.

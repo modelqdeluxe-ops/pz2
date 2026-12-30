@@ -21,9 +21,10 @@
 //! `--frame-gen N` shows N images for each frame of the world drawn (the
 //! ones between are generated), `--world-scale PERCENT` draws the world
 //! small and enlarges it, `--dlss QUALITY` does so with NVIDIA's DLSS where
-//! there is an RTX card (and the build has it), `--show-fps` puts the frame
+//! there is an RTX card (and the build has it), `--fsr QUALITY` with AMD's
+//! FSR 3.1 on any card with compute shaders, `--show-fps` puts the frame
 //! rate in the window title and `--fullscreen` covers the monitor without a
-//! border.
+//! border. `--card` tells the card there is and what it can be asked for.
 //! `--prepare` leaves ready what makes the first start slow, and ends.
 //! `--size WIDTHxHEIGHT`, `--vsync on|off` and `--max-fps N` (0: no limit)
 //! replace what the game's own options say.
@@ -47,6 +48,22 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), pn
     let mut writer = encoder.write_header()?;
     writer.write_image_data(rgba)?;
     writer.finish()
+}
+
+/// What the launcher asks to know what to offer: a line for each thing.
+fn tell_card() {
+    match pz_engine::game_window::Card::find() {
+        Ok(card) => {
+            let yes = |b: bool| if b { "yes" } else { "no" };
+            println!("card: {}", card.name);
+            println!("discrete: {}", yes(card.discrete));
+            println!("rtx: {}", card.rtx().unwrap_or(0));
+            println!("dlss: {}", yes(card.dlss()));
+            println!("fsr: {}", yes(card.fsr()));
+            println!("images: {}", card.most_images());
+        }
+        Err(e) => eprintln!("card: {e}"),
+    }
 }
 
 fn usage_error(message: &str) -> ! {
@@ -131,17 +148,22 @@ fn main() {
                     _ => usage_error("--dynamic-scale takes on or off"),
                 };
             }
-            "--dlss" => {
-                use pz_engine::game_window::UpscaleQuality::*;
-                display.dlss = match option_value(&mut args, &a).as_str() {
+            "--dlss" | "--fsr" => {
+                use pz_engine::game_window::{UpscaleQuality::*, Upscaling};
+                let quality = match option_value(&mut args, &a).as_str() {
                     "off" => None,
                     "native" => Some(Native),
                     "quality" => Some(Quality),
                     "balanced" => Some(Balanced),
                     "performance" => Some(Performance),
                     "ultra" => Some(UltraPerformance),
-                    _ => usage_error("--dlss takes off, native, quality, balanced, performance or ultra"),
+                    _ => usage_error(&format!("{a} takes off, native, quality, balanced, performance or ultra")),
                 };
+                display.upscaling = quality.map(if a == "--dlss" { Upscaling::Dlss } else { Upscaling::Fsr });
+            }
+            "--card" => {
+                tell_card();
+                return;
             }
             "--show-fps" => display.show_fps = true,
             "--prepare" => only_prepare = true,
@@ -190,7 +212,7 @@ fn main() {
             "--help" | "-h" => {
                 println!(
                     "pz-client [--game-dir DIR] [--cache-dir DIR] [--workshop DIR]... [--prepare] [--headless-frames N] [--png OUT] \
-                     [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss off|native|quality|balanced|performance|ultra] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps monitor|N] [--view all|cone] \
+                     [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss|--fsr off|native|quality|balanced|performance|ultra] [--card] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps monitor|N] [--view all|cone] \
                      [--host PORT | --join ADDRESS[:PORT]] [--password P] [--name N] \
                      [--choose-mode MODE | --new-game NAME [--game-mode MODE] [--map MAP] [--spawn X,Y,Z] [--seed S] | --load-game MODE/NAME]"
                 );

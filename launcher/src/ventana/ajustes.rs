@@ -1,6 +1,6 @@
 //! Los ajustes: rendimiento, pantalla y lo demás.
 use super::{con_icono, Launcher};
-use crate::ajustes::{Ajustes, DLSS, IMAGENES_MAX, PANTALLA, RESOLUCIONES, TAMANOS, TOPES};
+use crate::ajustes::{Ajustes, ESCALA, PANTALLA, RESOLUCIONES, TAMANOS, TOPES};
 use crate::estilo::*;
 use gpui::{div, prelude::*, px, Context, Div, FontWeight, SharedString, Stateful};
 
@@ -37,6 +37,27 @@ fn que_es(titulo: &'static str, ayuda: impl Into<SharedString>) -> Div {
         .child(texto(13.5, FontWeight::NORMAL, TENUE).line_height(px(20.)).child(ayuda.into()))
 }
 
+/// Como [`que_es`], para lo que aún se está afinando: lleva su etiqueta al lado del nombre.
+fn que_es_a_prueba(titulo: &'static str, ayuda: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div().flex().items_center().gap(px(10.)).child(texto(15.5, FontWeight::SEMIBOLD, TINTA).child(titulo)).child(
+                texto(11.5, FontWeight::SEMIBOLD, AMBAR)
+                    .px(px(9.))
+                    .py(px(2.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(ca(AMBAR, 0.45))
+                    .bg(ca(AMBAR, 0.12))
+                    .child("Experimental"),
+            ),
+        )
+        .child(texto(13.5, FontWeight::NORMAL, TENUE).line_height(px(20.)).child(ayuda.into()))
+}
+
 /// Un ajuste con su mando a la derecha.
 fn fila(titulo: &'static str, ayuda: impl Into<SharedString>, mando: impl IntoElement) -> Div {
     div().flex().items_center().justify_between().gap(px(28.)).py(px(18.)).border_t_1().border_color(raya()).child(que_es(titulo, ayuda)).child(mando)
@@ -44,6 +65,10 @@ fn fila(titulo: &'static str, ayuda: impl Into<SharedString>, mando: impl IntoEl
 
 /// Un ajuste con varias opciones, que van debajo.
 fn fila_de_opciones(titulo: &'static str, ayuda: impl Into<SharedString>, mando: Div) -> Div {
+    con_opciones(que_es(titulo, ayuda).min_w_0(), mando)
+}
+
+fn con_opciones(que_es: Div, mando: Div) -> Div {
     div()
         .flex()
         .flex_col()
@@ -51,7 +76,7 @@ fn fila_de_opciones(titulo: &'static str, ayuda: impl Into<SharedString>, mando:
         .py(px(18.))
         .border_t_1()
         .border_color(raya())
-        .child(que_es(titulo, ayuda).min_w_0())
+        .child(que_es)
         .child(div().flex().child(mando))
 }
 
@@ -98,7 +123,11 @@ impl Launcher {
                         .mt(px(8.))
                         .p(px(16.))
                         .child(texto(14., FontWeight::SEMIBOLD, TINTA).child("Motor Majestic"))
-                        .child(texto(13., FontWeight::NORMAL, TENUE).child(Self::version())),
+                        .child(texto(13., FontWeight::NORMAL, TENUE).child(Self::version()))
+                        .when_some(self.tarjeta.as_ref(), |d, t| {
+                            d.child(texto(14., FontWeight::SEMIBOLD, TINTA).mt(px(10.)).child("Tu tarjeta gráfica"))
+                                .child(texto(13., FontWeight::NORMAL, TENUE).child(t.nombre.clone()))
+                        }),
                 ),
             )
             .child(
@@ -130,37 +159,55 @@ impl Launcher {
             };
             opcion(("tope", n as usize), nombre, a.tope == n).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.tope = n)))
         }));
-        let extra = opciones().children((0..=IMAGENES_MAX).map(|n| {
-            let nombre = match n {
-                0 => "Automática".to_string(),
-                1 => "Apagada".to_string(),
-                n => format!("× {n}"),
+        let mut filas = vec![fila_de_opciones(
+            "Fluidez",
+            "Majestic se ajusta a lo que tu pantalla puede mostrar. Bájala si quieres que tu equipo trabaje menos.",
+            tope,
+        )];
+        // Solo lo que la tarjeta puede hacer: lo demás ni se enseña.
+        let t = self.tarjeta.as_ref();
+        if let Some(t) = t.filter(|t| t.fsr && t.imagenes > 1) {
+            let elegida = a.imagenes.min(t.imagenes);
+            let extra = opciones().children([1, 0].into_iter().chain(2..=t.imagenes).map(|n| {
+                let nombre = match n {
+                    0 => "Automático".to_string(),
+                    1 => "Apagado".to_string(),
+                    n => format!("× {n}"),
+                };
+                opcion(("extra", n as usize), nombre, elegida == n).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.imagenes = n)))
+            }));
+            let ayuda = format!("Crea fotogramas entre los que dibuja tu tarjeta para que todo se mueva más suave. La tuya llega hasta × {}.", t.imagenes);
+            filas.push(con_opciones(que_es_a_prueba("Generación de fotogramas", ayuda), extra));
+        }
+        if let Some(t) = t.filter(|t| t.dlss || t.fsr) {
+            let escala = opciones().children(ESCALA.iter().enumerate().map(|(i, &(clave, nombre))| {
+                opcion(("escala", i), nombre, a.escala == clave).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.escala = clave.into())))
+            }));
+            let (titulo, que_hace) = if t.dlss {
+                ("NVIDIA DLSS", "La inteligencia artificial de tu RTX reconstruye la imagen: más fotogramas y bordes más limpios.")
+            } else {
+                ("AMD FSR 3.1", "Dibuja menos y reconstruye la imagen con lo que ya se vio: más fotogramas sin perder el detalle.")
             };
-            opcion(("extra", n as usize), nombre, a.imagenes == n).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.imagenes = n)))
-        }));
-        let nitidez = opciones().children(RESOLUCIONES.iter().map(|&(n, nombre)| {
-            opcion(("nitidez", n as usize), nombre, a.resolucion == n)
-                .on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.resolucion = n)))
-        }));
-        let con_dlss = opciones().children(DLSS.iter().enumerate().map(|(i, &(clave, nombre))| {
-            opcion(("dlss", i), nombre, a.dlss == clave).on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.dlss = clave.into())))
-        }));
-        let que_hace = "Para tarjetas RTX: imagen limpia con mucho menos esfuerzo de tu gráfica.";
-        let que_hace = match &self.dlss {
-            Some(d) if a.dlss != "off" => format!("{que_hace} {d}"),
-            _ => que_hace.to_string(),
-        };
-        vec![
-            fila_de_opciones("Fluidez", "Majestic se ajusta a lo que tu pantalla puede mostrar. Bájala si quieres que tu equipo trabaje menos.", tope),
-            fila_de_opciones("Fluidez extra", "Multiplica lo suave que se ve todo si tienes una buena tarjeta gráfica. En automático decide Majestic.", extra),
-            fila_de_opciones("Nitidez del mundo", "¿Equipo modesto? Baja un punto: ganas mucha fluidez y casi no se nota.", nitidez),
-            fila(
+            let que_hace = match &self.escalado {
+                Some(como) if a.escala != "off" => format!("{que_hace} {como}"),
+                _ => que_hace.to_string(),
+            };
+            filas.push(con_opciones(que_es_a_prueba(titulo, que_hace), escala));
+        }
+        // Con DLSS o FSR el tamaño lo ponen ellos.
+        if !a.ampliada(t) || t.is_none() {
+            let nitidez = opciones().children(RESOLUCIONES.iter().map(|&(n, nombre)| {
+                opcion(("nitidez", n as usize), nombre, a.resolucion == n)
+                    .on_click(cx.listener(move |yo, _, _, cx| yo.cambiar(cx, |a| a.resolucion = n)))
+            }));
+            filas.push(fila_de_opciones("Nitidez del mundo", "¿Equipo modesto? Baja un punto: ganas mucha fluidez y casi no se nota.", nitidez));
+            filas.push(fila(
                 "Aguante en las hordas",
                 "Cuando se te echan encima, la imagen se aligera un momento para que nada se trabe.",
                 self.interruptor_de("dinamica", a.dinamica, |a| a.dinamica = !a.dinamica, cx),
-            ),
-            fila_de_opciones("NVIDIA DLSS", que_hace, con_dlss),
-        ]
+            ));
+        }
+        filas
     }
 
     fn ajustes_de_pantalla(&self, cx: &mut Context<Self>) -> Vec<Div> {

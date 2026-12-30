@@ -46,6 +46,8 @@ pub struct Shadow {
     pub rgba: [f32; 4],
     pub texture: Texture,
     pub vehicle: bool,
+    /// Whose it is ([`DrawCmd::Mover`]), if that moves by itself.
+    pub mover: Option<u64>,
 }
 
 /// `Vector2.getDirection`.
@@ -249,6 +251,7 @@ impl Shadows {
             rgba,
             texture,
             vehicle,
+            mover: None,
         };
         shadow.set_slope_angles(slope);
         let (px, py) = (cam.cam.x, cam.cam.y);
@@ -280,7 +283,12 @@ impl Shadows {
             // IndieGL.glDefaultBlendFuncA.
             DrawCmd::BlendFunc(gl::ONE, gl::ONE_MINUS_SRC_ALPHA),
         ]);
-        out.extend(level.into_iter().map(|s| s.quad(cam)));
+        for s in level {
+            let mover = s.mover;
+            out.extend(mover.map(|_| DrawCmd::Mover(mover)));
+            out.push(s.quad(cam));
+            out.extend(mover.map(|_| DrawCmd::Mover(None)));
+        }
         // GLStateRenderThread.restore: the sprite renderer's default blend.
         out.push(DrawCmd::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA));
     }

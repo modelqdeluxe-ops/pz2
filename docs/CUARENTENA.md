@@ -297,16 +297,24 @@ el resumen (`frame rate: …`). El launcher lo enseña abajo.
 
 ## Generación de fotogramas
 
-`--frame-gen auto` (por defecto) enseña dos imágenes por cada una dibujada si la tarjeta es dedicada, y ninguna de más si es
-integrada: ahí generarlas quita más de lo que da. `--frame-gen N` (1 a 4) lo fija. Es nuestra (`pz-gpu/src/frame_gen.rs`) y va
-en cualquier tarjeta. El motor sabe cómo se movió la cámara; lo que se mueve solo (zombis, personajes, coches) se busca
-en la GPU por bloques de 8 píxeles. La interfaz se dibuja aparte en cada imagen, así que no se deforma.
+`--frame-gen N` (1 a 4) enseña N imágenes por cada una dibujada; `auto`, dos si la tarjeta es dedicada y ninguna de más si
+es integrada. El launcher la trae apagada y con la etiqueta «Experimental». Tope: ×4 en las RTX de la serie 50 y ×2 en
+todas las demás (`Card::most_images`, `pz-gpu/src/card.rs`).
 
-Comparada con las imágenes intermedias de verdad de una escena de prueba: 29,5 dB en una calle y 30,5 dB en una horda de
-90, en las zonas que se mueven. Mezclar las dos imágenes sin más da 19 dB.
+Es nuestra (`pz-gpu/src/frame_gen.rs`) y va en cualquier tarjeta. **No estira ni mezcla dos imágenes**: vuelve a dibujar la
+escena en el momento de en medio, con la cámara y con todo lo que se mueve (zombis, personajes, coches, sombras, niebla,
+contornos) a medio camino. Por eso no deforma texturas ni deja dobles. Lo único que no se puede saber es la tira del borde
+por la que entra terreno nuevo, y ahí se rellena con la imagen de antes. La interfaz se dibuja aparte.
 
-Enseña la imagen un fotograma más tarde. Con menos de 30 dibujados por segundo, ese retraso se nota: mejor bajar
-gráficos que subir el multiplicador.
+Comparada con la imagen de en medio de verdad: iguales dentro de la pantalla; en la tira del borde (un 2 %), aproximada. El
+detalle es el 99 % del de una imagen dibujada; mezclando las dos se queda en el 82 %.
+
+Le ahorra trabajo al procesador, no a la tarjeta: cada imagen de más es otra pasada de dibujo. Enseña la imagen un fotograma
+más tarde; con menos de 30 dibujados por segundo ese retraso se nota.
+
+**Sin cortes.** Sin vsync la imagen se partía al moverse, porque se pedía a la pantalla en cualquier momento (`Immediate`).
+Ahora se pide `Mailbox`, que enseña siempre una imagen entera sin esperar (`presenter.rs`); donde no lo hay, `Fifo`. Con
+OpenGL no se puede elegir: ahí, si se ve partida, «Imagen sin cortes» en los ajustes.
 
 ## Resolución del mundo
 
@@ -327,10 +335,38 @@ Lo mismo en tu tarjeta:
 cargo run --release -p pz-gpu --example world_scale -- 2560 1440
 ```
 
+## FSR 3.1
+
+La superresolución de AMD, para las tarjetas que no son NVIDIA RTX: el mundo se dibuja con menos píxeles y los demás salen
+de las imágenes anteriores. Va en `--fsr quality|balanced|performance|ultra|native` (`off` por defecto). Es una traducción a
+WGSL de los programas del [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) 1.1.4, que es MIT: el
+aviso de AMD va en la cabecera de `pz-gpu/src/fsr.wgsl` y de ahí sale para `LICENCIAS.txt`. El orden de las pasadas está en
+`fsr.rs`; en qué se aparta del original, en los comentarios de los dos.
+
+- Pide sombreadores de cómputo: con OpenGL (Intel de 2012) no va, y el launcher no lo ofrece.
+- Error medio frente a la imagen entera (0 a 255), con «solo ampliar» entre paréntesis: calidad 5,5 (12,5), equilibrado 6,0
+  (17,4), rendimiento 8,3 (16,0). En ultra rendimiento apenas gana (15,3 contra 16,0).
+- Detrás de quien camina queda un resto de un 1 % pegado al borde durante dos o tres fotogramas.
+- Sin tarjeta de verdad a mano: el coste en una AMD o una Intel está sin medir.
+
+## Qué se ofrece en cada tarjeta
+
+`pz-client --card` dice qué tarjeta usará el juego y qué puede hacer. El launcher lo pregunta al abrir (`tarjeta.rs`) y en
+«Rendimiento» solo enseña lo que vale:
+
+| Tarjeta | Reescalado | Generación de fotogramas |
+|---|---|---|
+| RTX 50 | DLSS | hasta ×4 |
+| RTX 20, 30, 40 | DLSS | ×2 |
+| AMD, Intel, GTX con Vulkan o DirectX 12 | FSR 3.1 | ×2 |
+| Antiguas (OpenGL) | «Nitidez del mundo» | no |
+
+El motor aplica los mismos topes aunque se le pida otra cosa. Si DLSS no se puede encender, sigue con FSR.
+
 ## DLSS
 
 La superresolución de NVIDIA: el mundo se dibuja con menos píxeles y la tarjeta pone los demás a partir de las imágenes
-anteriores. Va en `--dlss quality|balanced|performance|ultra|native` (`off` por defecto) y en «Gráficos» del launcher.
+anteriores. Va en `--dlss quality|balanced|performance|ultra|native` (`off` por defecto) y en «Rendimiento» del launcher.
 Si no se puede encender, el juego arranca igual y la consola dice por qué (`DLSS: off, …`).
 
 - **Hace falta una NVIDIA RTX** y Vulkan. **Nadie lo ha visto funcionar todavía**: ni el contenedor ni GitHub Actions

@@ -18,6 +18,28 @@ use super::{Faults, GpuError};
 pub(super) struct WindowSurface {
     pub surface: Arc<wgpu::Surface<'static>>,
     pub config: Arc<Mutex<wgpu::SurfaceConfiguration>>,
+    /// How images are shown without VSync ([`unsynced`]).
+    pub unsynced: wgpu::PresentMode,
+}
+
+/// How to show images without waiting for the monitor and without tearing
+/// them, of the ways `modes` a surface has. The usual one hands the monitor
+/// a new image half-way down the last: with this many a second that is seen
+/// as cuts in everything that moves. `Mailbox` gives it the newest whole one
+/// each time. Where there is none of it the images queue for the monitor,
+/// which the processor does not wait for until the queue is full; except
+/// with OpenGL, whose queue has no room: a game a little short of the
+/// monitor's pace would be left with half of it, and Windows puts its
+/// windows together whole anyway.
+pub(super) fn unsynced(modes: &[wgpu::PresentMode], backend: wgpu::Backend) -> wgpu::PresentMode {
+    let has = |m| modes.contains(&m);
+    if has(wgpu::PresentMode::Mailbox) {
+        wgpu::PresentMode::Mailbox
+    } else if backend == wgpu::Backend::Gl && has(wgpu::PresentMode::Immediate) {
+        wgpu::PresentMode::Immediate
+    } else {
+        wgpu::PresentMode::Fifo
+    }
 }
 
 impl WindowSurface {
@@ -213,6 +235,14 @@ mod tests {
         // Two seconds of loading are no pace.
         assert_eq!(p.frame(at(2048)), Duration::from_millis(100));
         assert_eq!(p.frame(at(2064)), Duration::from_millis(16));
+    }
+
+    #[test]
+    fn no_image_is_cut_without_vsync() {
+        use wgpu::{Backend, PresentMode::*};
+        assert_eq!(unsynced(&[Fifo, Immediate, Mailbox], Backend::Vulkan), Mailbox);
+        assert_eq!(unsynced(&[Fifo, FifoRelaxed, Immediate], Backend::Vulkan), Fifo);
+        assert_eq!(unsynced(&[Fifo, Immediate], Backend::Gl), Immediate);
     }
 
     #[test]

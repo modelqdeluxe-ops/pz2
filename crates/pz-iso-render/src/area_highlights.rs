@@ -191,6 +191,7 @@ pub fn floor_quad(
         rgba,
         texture,
         vehicle: false,
+        mover: None,
     };
     s.quad(mc)
 }

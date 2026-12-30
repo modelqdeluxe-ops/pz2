@@ -120,7 +120,11 @@ impl ObjectRender {
 
     fn render(&self, cam: &ModelCamera, shadows: &mut Shadows, outlines: &mut ModelOutlines, out: &mut Vec<DrawCmd>) {
         if let Some(s) = &self.shadow {
+            let at = shadows.shadows.len();
             s.add(shadows, cam);
+            for s in &mut shadows.shadows[at..] {
+                s.mover = self.mover;
+            }
         }
         // renderCharacter: the outline, the model, then the player's mask
         // data. Vehicles (`renderVehicle`) take no outline.

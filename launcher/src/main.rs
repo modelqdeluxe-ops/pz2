@@ -16,6 +16,7 @@ mod precarga;
 mod pruebas;
 mod rutas;
 mod steam;
+mod tarjeta;
 mod ventana;
 
 use gpui::{App, AppContext, AssetSource, Bounds, SharedString, WindowBounds, WindowOptions};
@@ -63,6 +64,7 @@ const ARCHIVOS: &[(&str, &[u8])] = recursos![
     "iconos/partidas.svg",
     "iconos/rayo.svg",
     "iconos/recargar.svg",
+    "iconos/reescalado.svg",
 ];
 
 const LETRAS: [&[u8]; 6] = [
@@ -92,7 +94,7 @@ fn main() {
             let bien = motor::preparar().and_then(|m| {
                 let r = std::process::Command::new(&m).arg("--help").output().map_err(|e| e.to_string())?;
                 let ayuda = String::from_utf8_lossy(&r.stdout).to_string();
-                ["--frame-gen", "--world-scale", "--dynamic-scale", "--dlss", "--max-fps", "--vsync", "--view", "--size", "--load-game", "--choose-mode", "--workshop", "--prepare"]
+                ["--frame-gen", "--world-scale", "--dynamic-scale", "--dlss", "--fsr", "--card", "--max-fps", "--vsync", "--view", "--size", "--load-game", "--choose-mode", "--workshop", "--prepare"]
                     .iter()
                     .all(|a| ayuda.contains(a))
                     .then_some(m)

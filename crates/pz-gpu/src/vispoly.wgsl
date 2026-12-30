@@ -13,7 +13,7 @@ struct Vis {
     // TextureSize, zoom, opacityScale.
     c: vec4<f32>,
     // The main target's height when drawing into it (gl_FragCoord.y counts
-    // from the bottom there), else 0.
+    // from the bottom there), else 0. The rest is unused.
     d: vec4<f32>,
 };
 
@@ -55,14 +55,27 @@ fn fs_polygon(i: PolyOut) -> PolyFrag {
 
 @group(2) @binding(0) var depth_tex: texture_2d<f32>;
 
+struct BlurOut {
+    @builtin(position) pos: vec4<f32>,
+    // The place on the screen from the corner of what is displayed, however
+    // the image being drawn has moved it (`frame_gen.rs`).
+    @location(0) shown: vec2<f32>,
+};
+
 @vertex
-fn vs_blur(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+fn vs_blur(@builtin(vertex_index) i: u32) -> BlurOut {
     // Indices 0, 1, 2, 1, 3, 2 of (-1,-1), (-1,1), (1,-1), (1,1).
     var idx = array<u32, 6>(0u, 1u, 2u, 1u, 3u, 2u);
     var p = array<vec2<f32>, 4>(vec2<f32>(-1.0, -1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0));
     let q = p[idx[i]];
     // The quad's depth (1.0) is replaced by gl_FragDepth.
-    return vec4<f32>(2.0 * (q - vec2<f32>(0.5, 0.5)), 0.0, 1.0);
+    let at = 2.0 * (q - vec2<f32>(0.5, 0.5));
+    var o: BlurOut;
+    o.pos = vec4<f32>(at, 0.0, 1.0);
+    // Its viewport is the displayed part of the screen.
+    let row = select((1.0 - at.y) * 0.5, (1.0 + at.y) * 0.5, u.d.x > 0.0);
+    o.shown = vec2<f32>((at.x + 1.0) * 0.5, row) * u.a.xy;
+    return o;
 }
 
 const BASE_OPACITY: f32 = 0.022;
@@ -73,13 +86,8 @@ struct BlurFrag {
 };
 
 @fragment
-fn fs_blur(@builtin(position) frag: vec4<f32>) -> BlurFrag {
-    // d.y: the target's pixels for each one of the screen.
-    var fc = frag.xy / u.d.y;
-    if (u.d.x > 0.0) {
-        fc.y = u.d.x - fc.y;
-    }
-    let screen_uv = (fc - u.a.zw) / u.b.xy;
+fn fs_blur(in: BlurOut) -> BlurFrag {
+    let screen_uv = in.shown / u.b.xy;
     // The original adds up the alpha of the 25 texels of `visBlur` around
     // each pixel. The texture is GL_R8, which has no alpha: it reads 1
     // everywhere, and so the darkness is the same all over. That was most of

@@ -23,12 +23,14 @@
 //! addressed.
 
 mod atlas;
+pub mod card;
 mod combiner;
 mod crowd;
 mod dlss;
 mod drawn;
 mod dynamic;
 mod frame_gen;
+mod fsr;
 mod gl;
 mod model;
 #[cfg(any(windows, target_os = "linux"))]
@@ -55,6 +57,16 @@ use pz_render::{DrawCmd, DrawList, Layout, TextureData, TextureManager, Upload, 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 pub use temporal::UpscaleQuality;
+
+/// What enlarges the world, drawn with fewer pixels than the screen has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Upscaling {
+    /// NVIDIA DLSS, on an RTX card. FSR where it cannot be.
+    Dlss(UpscaleQuality),
+    /// AMD FSR 3.1, on any card with compute shaders.
+    Fsr(UpscaleQuality),
+}
+
 pub use frame_gen::{WorldView, MAX_MULTIPLIER};
 pub use state::GlState;
 pub use thumbnail::THUMBNAIL_SIZE;
@@ -360,6 +372,8 @@ struct Batch {
     world3d: Option<(u32, TargetKind, bool)>,
     /// What this draw marks its pixels with ([`temporal::Mover::mark`]).
     mark: Option<u32>,
+    /// The one of the frame's movers it is part of.
+    mover: Option<u32>,
     stencil_ref: u32,
     scissor: Option<[u32; 4]>,
     globals: u32,
@@ -497,8 +511,10 @@ pub struct Gpu {
     /// the mip levels are for it.
     upscaled: bool,
     mip_bias: f32,
-    /// Why there is no DLSS, if it was asked for.
-    no_dlss: Option<String>,
+    /// Which one of the [`Upscaling`]s `temporal` is.
+    upscaler: &'static str,
+    /// The ones asked for that could not be, and why.
+    refused: Vec<(&'static str, String)>,
     /// GL state carried across frames, like `GLState`.
     pub state: GlState,
     /// `glPushAttrib`'s saved states.
@@ -577,28 +593,49 @@ impl Gpu {
         Ok(gpu)
     }
 
-    /// [`Gpu::new`] with the world enlarged by DLSS. Where that is not
-    /// possible it is as [`Gpu::new`]'s, and [`Gpu::dlss`] says why.
-    pub fn with_dlss<W>(window: Arc<W>, width: u32, height: u32, quality: UpscaleQuality) -> Result<Self, GpuError>
+    /// [`Gpu::new`] with the world enlarged as `how` says. Where that is not
+    /// possible it is as [`Gpu::new`]'s, and [`Gpu::upscaling`] says why.
+    pub fn with_upscaling<W>(window: Arc<W>, width: u32, height: u32, how: Upscaling) -> Result<Self, GpuError>
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
     {
-        let start = || -> Result<Self, String> {
-            let instance = dlss::instance()?;
-            let device = |adapter: &wgpu::Adapter| dlss::device(adapter, &device_descriptor(adapter)).map_err(GpuError::Device);
-            let (mut gpu, adapter) = Self::on_window(&instance, window.clone(), width, height, device).map_err(|e| match e {
-                GpuError::Device(why) => why,
-                e => e.to_string(),
-            })?;
-            let dlss = dlss::Dlss::new(&adapter, &gpu.device, quality)?;
-            gpu.temporal = Some(temporal::Temporal::new(&gpu.device, Box::new(dlss)));
-            Ok(gpu)
+        let (quality, refused) = match how {
+            Upscaling::Dlss(quality) => match Self::with_dlss(window.clone(), width, height, quality) {
+                Ok(gpu) => return Ok(gpu),
+                Err(why) => (quality, Some(("DLSS", why))),
+            },
+            Upscaling::Fsr(quality) => (quality, None),
         };
-        start().or_else(|why| {
-            let mut gpu = Self::new(window.clone(), width, height)?;
-            gpu.no_dlss = Some(why);
-            Ok(gpu)
-        })
+        let mut gpu = Self::new(window, width, height)?;
+        gpu.refused.extend(refused);
+        gpu.start_fsr(quality);
+        Ok(gpu)
+    }
+
+    fn with_dlss<W>(window: Arc<W>, width: u32, height: u32, quality: UpscaleQuality) -> Result<Self, String>
+    where
+        W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
+    {
+        let instance = dlss::instance()?;
+        let device = |adapter: &wgpu::Adapter| dlss::device(adapter, &device_descriptor(adapter)).map_err(GpuError::Device);
+        let (mut gpu, adapter) = Self::on_window(&instance, window, width, height, device).map_err(|e| match e {
+            GpuError::Device(why) => why,
+            e => e.to_string(),
+        })?;
+        let dlss = dlss::Dlss::new(&adapter, &gpu.device, quality)?;
+        gpu.temporal = Some(temporal::Temporal::new(&gpu.device, Box::new(dlss)));
+        gpu.upscaler = "DLSS";
+        Ok(gpu)
+    }
+
+    fn start_fsr(&mut self, quality: UpscaleQuality) {
+        match fsr::Fsr::new(&self.device, quality) {
+            Some(fsr) => {
+                self.temporal = Some(temporal::Temporal::new(&self.device, Box::new(fsr)));
+                self.upscaler = "FSR";
+            }
+            None => self.refused.push(("FSR", "this card has no compute shaders".into())),
+        }
     }
 
     fn on_window<W>(instance: &wgpu::Instance, window: Arc<W>, width: u32, height: u32, device: impl FnOnce(&wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), GpuError>) -> Result<(Self, wgpu::Adapter), GpuError>
@@ -642,7 +679,8 @@ impl Gpu {
         };
         let (device, queue) = device(&adapter)?;
         surface.configure(&device, &config);
-        let window = presenter::WindowSurface { surface: Arc::new(surface), config: Arc::new(Mutex::new(config)) };
+        let unsynced = presenter::unsynced(&caps.present_modes, adapter.get_info().backend);
+        let window = presenter::WindowSurface { surface: Arc::new(surface), config: Arc::new(Mutex::new(config)), unsynced };
         Ok((Self::build(device, queue, Target::Surface(window), format, width.max(1), height.max(1)), adapter))
     }
 
@@ -863,7 +901,8 @@ impl Gpu {
             temporal: None,
             upscaled: false,
             mip_bias: 0.0,
-            no_dlss: None,
+            upscaler: "",
+            refused: Vec::new(),
             state: GlState::default(),
             state_stack: Vec::new(),
             combiner,
@@ -924,7 +963,7 @@ impl Gpu {
     pub fn set_vsync(&mut self, on: bool) {
         if let Target::Surface(window) = &self.target {
             window.configure(&self.device, |config| {
-                config.present_mode = if on { wgpu::PresentMode::Fifo } else { wgpu::PresentMode::AutoNoVsync };
+                config.present_mode = if on { wgpu::PresentMode::Fifo } else { window.unsynced };
             });
         }
     }
@@ -1034,7 +1073,7 @@ impl Gpu {
                 Some(plan)
             }
             Err(e) => {
-                self.stop_dlss(e);
+                self.stop_upscaling(e);
                 None
             }
         }
@@ -1070,14 +1109,16 @@ impl Gpu {
         }
     }
 
-    /// Whether the world is drawn small and enlarged by DLSS, or why not
-    /// (`None`: it was not asked for).
-    pub fn dlss(&self) -> Option<Result<(), &str>> {
-        match (&self.temporal, &self.no_dlss) {
-            (_, Some(why)) => Some(Err(why)),
-            (Some(_), None) => Some(Ok(())),
-            (None, None) => None,
-        }
+    /// What enlarges the world, and what was asked for and could not, with
+    /// why: nothing if nothing was asked.
+    pub fn upscaling(&self) -> Vec<(&'static str, Result<(), &str>)> {
+        let refused = self.refused.iter().map(|(name, why)| (*name, Err(why.as_str())));
+        refused.chain(self.temporal.is_some().then_some((self.upscaler, Ok(())))).collect()
+    }
+
+    /// What this card can be asked for.
+    pub fn card(&self) -> card::Card {
+        card::Card::of(&self.device.adapter_info())
     }
 
     /// The graphics card and the interface it is driven through.
@@ -1349,7 +1390,7 @@ impl Gpu {
             self.follow_clock();
         }
         let world_scale = plan.map_or(self.world_scale, |p| p.scale()[0]);
-        let mut f = FrameBuilder { viewport: (self.width, self.height), world_scale, plan, vertices, indices, batches, model_blocks, run, ..Default::default() };
+        let mut f = FrameBuilder { viewport: (self.width, self.height), world_scale, plan, follows: self.frame_gen.is_some(), vertices, indices, batches, model_blocks, run, ..Default::default() };
         let mut clear_first: Option<[f64; 4]> = None;
         for (i, (params, list)) in segments.iter().enumerate() {
             f.viewport = (params.width.min(self.width), params.height.min(self.height));
@@ -1580,16 +1621,17 @@ impl Gpu {
         let upscaled = plan.and(temporal.borrow().as_ref().and_then(|t| t.output().cloned()));
         // What was recorded before `enc`, in order.
         let recorded = std::cell::RefCell::new(Vec::new());
-        // Encodes `passes`, the main target being `view`; without `all`
-        // only the draws into the main target.
-        let encode = |enc: &mut wgpu::CommandEncoder, passes: &[PassDesc], view: &wgpu::TextureView, clear_first: Option<[f64; 4]>, all: bool| {
+        // Encodes `passes`, the main target being the shot's.
+        let encode = |enc: &mut wgpu::CommandEncoder, passes: &[PassDesc], shot: &Shot<'_>| {
         let mut main_cleared = false;
         for pass_desc in passes {
-            if !all && pass_desc.target != PassTarget::Main {
+            if shot.has(pass_desc.target) {
                 continue;
             }
-            for &id in &pass_desc.mips {
-                self.generate_mips(enc, id);
+            if shot.others == Others::New {
+                for &id in &pass_desc.mips {
+                    self.generate_mips(enc, id);
+                }
             }
             if let PassTarget::Sky(id, u) = pass_desc.target {
                 self.sky_pass(enc, id, &sky[u]);
@@ -1597,8 +1639,10 @@ impl Gpu {
             }
             if pass_desc.target == PassTarget::Upscale {
                 let mut slot = temporal.borrow_mut();
-                let (Some(t), Some(plan), Some(o), Some(view)) = (slot.as_mut(), plan, self.offscreen.as_ref(), world_view) else { continue };
-                match t.finish(&self.device, &self.queue, enc, plan, view, &movers, &o.color, o.depth_stencil.texture()) {
+                let (Some(t), Some(plan), Some(o), Some(view)) = (slot.as_mut(), shot.plan, self.offscreen.as_ref(), world_view) else { continue };
+                let stood = shot.moment.map(|m| m.movers(&movers));
+                let (view, movers) = (shot.moment.map_or(view, |m| m.view), stood.as_ref().unwrap_or(&movers));
+                match t.finish(&self.device, &self.queue, enc, plan, view, movers, &o.color, o.depth_stencil.texture()) {
                     Ok(None) => {}
                     // Its commands go between those before and those after.
                     Ok(Some(commands)) => {
@@ -1694,13 +1738,13 @@ impl Gpu {
             let mut px = Pixels::default();
             let (color_view, depth_view, load, depth_ops, stencil_ops, tw, th) = match pass_desc.target {
                 PassTarget::Main => {
-                    let load = match clear_first.filter(|_| !main_cleared) {
+                    let load = match shot.clear.filter(|_| !main_cleared) {
                         Some(c) => wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: c[3] }),
                         None => wgpu::LoadOp::Load,
                     };
                     main_cleared = true;
                     let keep = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
-                    (view, &self.depth_stencil, load, Some(keep), Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), self.width, self.height)
+                    (shot.view, &self.depth_stencil, load, Some(keep), Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), self.width, self.height)
                 }
                 PassTarget::Chunk(id) | PassTarget::Atlas(id) => {
                     let Some(c) = self.chunks.get(&id) else { continue };
@@ -1726,7 +1770,7 @@ impl Gpu {
                 PassTarget::Outline(_) => continue,
                 PassTarget::Offscreen => {
                     let Some(o) = self.offscreen.as_ref() else { continue };
-                    px = Pixels { scale: o.scale, shift: plan.map_or([0.0; 2], |p| p.jitter), size: o.pixels };
+                    px = Pixels { scale: o.scale, jitter: shot.plan.map_or([0.0; 2], |p| p.jitter), size: o.pixels, ..Default::default() };
                     let keep = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
                     let keep_s = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
                     (&o.color, &o.depth_stencil, wgpu::LoadOp::Load, Some(keep), Some(keep_s), o.width, o.height)
@@ -1781,8 +1825,11 @@ impl Gpu {
                     continue;
                 }
                 let scissor = [sx, sy, sw, sh];
-                let same_viewport = prev.is_some_and(|(p, _, _)| (p.viewport, p.origin) == (b.viewport, b.origin));
-                let same_scissor = prev.is_some_and(|(_, _, s)| s == scissor);
+                let moment = shot.moment.filter(|_| pass_desc.target == PassTarget::Offscreen);
+                let px = moment.map_or(px, |m| px.at(m, b.mover, self.height as f32));
+                let same_place = |p: &Batch| moment.is_none() || p.mover == b.mover;
+                let same_viewport = prev.is_some_and(|(p, _, _)| (p.viewport, p.origin) == (b.viewport, b.origin) && same_place(p));
+                let same_scissor = prev.is_some_and(|(p, _, s)| s == scissor && same_place(p));
                 let models = &run[b.run.start as usize..b.run.end as usize];
                 if let (Some(key), true, Some(c), Some(blocks)) = (b.model, b.crowded, &self.crowd, &crowd_blocks) {
                     let Some(p) = c.pipelines.get(&(key.pass, key.target, key.mark)) else { continue };
@@ -2006,27 +2053,33 @@ impl Gpu {
         match (frame_gen.as_mut(), world) {
             (Some(fg), Some((world_end, camera))) => {
                 let (world_passes, ui_passes) = split_passes(passes, world_end);
-                let image = fg.next_image(&self.device, self.width, self.height).create_view(&Default::default());
-                encode(&mut enc, &world_passes, &image, clear_first, true);
-                generated = fg.analyse(&self.device, &self.queue, &mut enc, camera) && !between.is_empty();
-                // The UI goes over every image; what it draws elsewhere
-                // (avatars) once.
-                let mut first = true;
-                if generated {
-                    for (i, target) in between.iter().enumerate() {
-                        fg.between(&self.device, &self.queue, &mut enc, target, i as u32 + 1, between.len() as u32 + 1);
-                        encode(&mut enc, &ui_passes, target, None, first);
-                        first = false;
-                    }
+                let size = [self.width, self.height];
+                let motion = fg.follow(camera, &movers, size).filter(|_| !between.is_empty());
+                generated = motion.is_some();
+                // What is drawn elsewhere and kept is drawn once, by the
+                // first image, and so is what the UI has of its own (avatars).
+                let mut others = (Others::New, Others::New);
+                for (i, view) in between.iter().enumerate() {
+                    let Some(motion) = &motion else { break };
+                    let plan = plan.and(temporal.borrow_mut().as_mut().and_then(|t| t.again()));
+                    // With an upscaler no pixel is one of the frame's anyway.
+                    let whole = self.offscreen.as_ref().filter(|_| plan.is_none()).map(|o| o.scale);
+                    let moment = motion.at((i + 1) as f32 / (between.len() + 1) as f32, whole);
+                    encode(&mut enc, &world_passes, &Shot { view, clear: clear_first, others: others.0, plan, moment: Some(&moment) });
+                    fg.border(&self.device, &self.queue, &mut enc, view, motion, &moment, i);
+                    encode(&mut enc, &ui_passes, &Shot { view, clear: None, others: others.1, plan, moment: None });
+                    others = (Others::Again, Others::Kept);
                 }
+                let image = fg.next_image(&self.device, self.width, self.height).create_view(&Default::default());
+                encode(&mut enc, &world_passes, &Shot { view: &image, clear: clear_first, others: others.0, plan, moment: None });
                 self.image_blitter.copy(&self.device, &mut enc, &image, view);
-                encode(&mut enc, &ui_passes, view, None, first);
+                encode(&mut enc, &ui_passes, &Shot { view, clear: None, others: others.1, plan, moment: None });
             }
             (fg, _) => {
                 if let Some(fg) = fg {
                     fg.forget();
                 }
-                encode(&mut enc, &passes, view, clear_first, true);
+                encode(&mut enc, &passes, &Shot { view, clear: clear_first, others: Others::New, plan, moment: None });
             }
         }
         self.frame_gen = frame_gen;
@@ -2270,7 +2323,7 @@ impl Gpu {
                 self.state.depth_func = gl::LESS;
                 self.state.depth_mask = false;
                 self.state.alpha_test = false;
-                let flip = if f.target == PassTarget::Main { f.viewport.1 as f32 } else { -f.pixel_scale() };
+                let flip = if f.target == PassTarget::Main { f.viewport.1 as f32 } else { 0.0 };
                 let key = self.key(f, Program::Fog);
                 let tex = d.noise.as_ref().and_then(|t| t.id);
                 let color = pz_render::color_to_abgr(1.0, 1.0, 1.0, d.alpha);
@@ -2281,6 +2334,7 @@ impl Gpu {
                     g.alpha_func = 8;
                     g.clip_z = 0.5;
                     g.extra = flip;
+                    g.screen_ext[0] = f.window(self.height);
                     g.screen = [u.screen_info, u.rectangle_info];
                     let c = u.color_info;
                     g.surface = [u.world_offset, u.param_info, u.camera_info, [c[0], c[1], c[2], u.texture_info[2]], [u.scaling_info[0], u.scaling_info[1], u.texture_info[0], u.texture_info[3]]];
@@ -2321,7 +2375,7 @@ impl Gpu {
                 f.target = back;
                 // renderToScreen over the player's screen rectangle.
                 let main_height = (back == PassTarget::Main).then_some(self.height);
-                f.vis_uniforms.push(vispoly::blur_uniforms(d, hw, main_height, f.pixel_scale()));
+                f.vis_uniforms.push(vispoly::blur_uniforms(d, hw, main_height));
                 let uniform = (f.vis_uniforms.len() - 1) as u32;
                 let [x, y, w, h] = d.screen;
                 f.push_vision(vispoly::Op::Blur { uniform, target: back.kind(), viewport: [x as f32, y as f32, w as f32, h as f32] }, &self.state);
@@ -2342,7 +2396,8 @@ impl Gpu {
                 g.mvp = f.mvp_for_target();
                 g.alpha_func = 8;
                 g.clip_z = 0.5;
-                g.surface = [[u.time, u.reflection_param, flip, f.pixel_scale()], u.offset, u.viewport, u.params[0], u.params[1]];
+                g.screen_ext[0] = f.window(self.height);
+                g.surface = [[u.time, u.reflection_param, flip, 0.0], u.offset, u.viewport, u.params[0], u.params[1]];
                 let gi = f.push_globals(g);
                 let key = self.key(f, Program::Surface(d.program));
                 let tex = d.ground.as_ref().and_then(|t| t.id);
@@ -2495,7 +2550,7 @@ impl Gpu {
                     return;
                 }
                 let uniform = f.outline_uniforms.len() as u32;
-                f.outline_uniforms.push(outline::PassUniforms { color: [0.0; 4], params: [0.0, 0.0, 0.0, f.pixel_scale()] });
+                f.outline_uniforms.push(outline::PassUniforms { color: f.window(self.height), params: [0.0; 4] });
                 f.push_outline(outline::Op::Blit { target: f.target.kind(), uniform }, &self.state);
             }
             DrawCmd::ProjectedQuad { texture, pos, uv, color, nearest } => {
@@ -2539,9 +2594,12 @@ impl Gpu {
                 f.push(key, Some(id), Tex2::None, &self.state, g, v);
             }
             DrawCmd::Mover(id) => {
-                f.mover = f.plan.and(*id).map(|id| {
-                    f.movers.push(temporal::Mover::new(id));
-                    f.movers.len() - 1
+                f.mover = id.filter(|_| f.plan.is_some() || f.follows).map(|id| {
+                    // One for all it is drawn with: a shadow, then who casts it.
+                    *f.known.entry(id).or_insert_with(|| {
+                        f.movers.push(temporal::Mover::new(id));
+                        f.movers.len() - 1
+                    })
                 });
             }
             DrawCmd::WorldCamera { offset, zoom } => {
@@ -3048,15 +3106,15 @@ impl Gpu {
                     self.temporal = Some(t);
                     self.sharpen(sharpness(&plan));
                 }
-                Err(e) => self.stop_dlss(e),
+                Err(e) => self.stop_upscaling(e),
             }
         }
         self.warm_up();
     }
 
-    fn stop_dlss(&mut self, why: String) {
-        eprintln!("DLSS stopped: {why}");
-        self.no_dlss = Some(why);
+    fn stop_upscaling(&mut self, why: String) {
+        eprintln!("{} stopped: {why}", self.upscaler);
+        self.refused.push((self.upscaler, why));
         self.sharpen(0.0);
     }
 
@@ -3364,21 +3422,31 @@ impl Gpu {
 struct Pixels {
     /// Its pixels for each one the frame counts.
     scale: [f32; 2],
-    /// How many of them everything is moved by.
+    /// How many of them everything is moved by to tell the images apart.
+    jitter: [f32; 2],
+    /// What an image in between makes of it ([`frame_gen::Moment`]).
+    grow: f32,
     shift: [f32; 2],
     size: (u32, u32),
 }
 
 impl Default for Pixels {
     fn default() -> Self {
-        Pixels { scale: [1.0; 2], shift: [0.0; 2], size: (u32::MAX, u32::MAX) }
+        Pixels { scale: [1.0; 2], jitter: [0.0; 2], grow: 1.0, shift: [0.0; 2], size: (u32::MAX, u32::MAX) }
     }
 }
 
 impl Pixels {
     fn set_viewport(self, pass: &mut wgpu::RenderPass<'_>, x: f32, y: f32, w: f32, h: f32) {
-        let ([sx, sy], [dx, dy]) = (self.scale, self.shift);
-        pass.set_viewport(x * sx + dx, y * sy + dy, w * sx, h * sy, 0.0, 1.0);
+        let ([sx, sy], [jx, jy], [dx, dy], grow) = (self.scale, self.jitter, self.shift, self.grow);
+        pass.set_viewport(x * sx * grow + dx + jx, y * sy * grow + dy + jy, w * sx * grow, h * sy * grow, 0.0, 1.0);
+    }
+
+    /// Those of `mover`, or of what does not move by itself, at `moment`, on
+    /// a screen `height` pixels high. The first row is the lowest one.
+    fn at(self, moment: &frame_gen::Moment, mover: Option<u32>, height: f32) -> Self {
+        let [dx, dy] = moment.shift_of(mover);
+        Pixels { grow: moment.grow, shift: [dx * self.scale[0], (height * (1.0 - moment.grow) - dy) * self.scale[1]], ..self }
     }
 }
 
@@ -3394,11 +3462,16 @@ fn set_viewport(pass: &mut wgpu::RenderPass<'_>, b: &Batch, tw: u32, th: u32, px
 
 /// `glScissor`: every pixel the rectangle touches.
 fn set_scissor(pass: &mut wgpu::RenderPass<'_>, [x, y, w, h]: [u32; 4], px: Pixels) {
-    let span = |at: u32, len: u32, scale: f32, side: u32| {
-        let start = ((at as f32 * scale).floor() as u32).min(side);
-        (start, (((at + len) as f32 * scale).ceil() as u32).min(side) - start)
+    let span = |at: u32, len: u32, i: usize, side: u32| {
+        let scale = px.scale[i] * px.grow;
+        // All of it is all of it wherever things are moved to.
+        if at == 0 && len as f32 * px.scale[i] >= side as f32 {
+            return (0, side);
+        }
+        let start = ((at as f32 * scale + px.shift[i]).floor().max(0.0) as u32).min(side);
+        (start, (((at + len) as f32 * scale + px.shift[i]).ceil().max(0.0) as u32).clamp(start, side) - start)
     };
-    let ((x, w), (y, h)) = (span(x, w, px.scale[0], px.size.0), span(y, h, px.scale[1], px.size.1));
+    let ((x, w), (y, h)) = (span(x, w, 0, px.size.0), span(y, h, 1, px.size.1));
     pass.set_scissor_rect(x, y, w, h);
 }
 
@@ -3431,7 +3504,10 @@ struct FrameBuilder {
     plan: Option<temporal::Plan>,
     /// What moves by itself in it, and the one being drawn.
     movers: Vec<temporal::Mover>,
+    known: FxHashMap<u64, usize>,
     mover: Option<usize>,
+    /// Whether images are made between this frame and others.
+    follows: bool,
     /// The seam mask of the quad being pushed.
     tex3: Option<u32>,
     model_blocks: model::ModelBlocks,
@@ -3480,6 +3556,8 @@ impl Default for FrameBuilder {
             world_scale: 1.0,
             plan: None,
             movers: Vec::new(),
+            known: Default::default(),
+            follows: false,
             mover: None,
             world_view: None,
             tex3: None,
@@ -3513,8 +3591,9 @@ impl FrameBuilder {
         if self.target == PassTarget::Offscreen { self.world_scale } else { 1.0 }
     }
 
-    /// The mark for a draw with `mvp` of the mover being drawn, whose place
-    /// is the origin of its first one.
+    /// Notes where the mover being drawn stands, which is the origin of its
+    /// first draw, and gives what this one, with `mvp`, marks its pixels with
+    /// if [`temporal`] is to tell them apart.
     fn mark(&mut self, mvp: &[[f32; 4]; 4], reach: Option<[f32; 4]>) -> Option<u32> {
         let n = self.mover.filter(|_| self.target == PassTarget::Offscreen)?;
         let [x, y, _, w] = mvp[3];
@@ -3524,7 +3603,19 @@ impl FrameBuilder {
         if let Some(reach) = reach {
             m.reach = reach;
         }
-        Some(temporal::Mover::mark(n))
+        self.plan.map(|_| temporal::Mover::mark(n))
+    }
+
+    /// The mover what is drawn now is part of, for the images in between.
+    fn part_of(&self) -> Option<u32> {
+        self.mover.filter(|_| self.follows && self.target == PassTarget::Offscreen).map(|n| n as u32)
+    }
+
+    /// The part of the target the viewport is, its first row the target's.
+    fn window(&self, screen_height: u32) -> [f32; 4] {
+        let ((x, y), (w, h)) = (self.origin, self.viewport);
+        let y = if self.target == PassTarget::Main { screen_height.saturating_sub(y + h) } else { y };
+        [x, y, w, h].map(|v| v as f32)
     }
 
     fn drawing_chunk(&self) -> bool {
@@ -3600,6 +3691,7 @@ impl FrameBuilder {
             vision: None,
             world3d: None,
             mark: None,
+            mover: self.part_of(),
             stencil_ref: st.stencil_ref,
             scissor: st.scissor_box(),
             globals: 0,
@@ -3642,6 +3734,7 @@ impl FrameBuilder {
             vision: None,
             world3d: None,
             mark: None,
+            mover: self.part_of(),
             stencil_ref: st.stencil_ref,
             scissor: st.scissor_box(),
             globals: 0,
@@ -3673,6 +3766,7 @@ impl FrameBuilder {
             vision: Some(op),
             world3d: None,
             mark: None,
+            mover: self.part_of(),
             stencil_ref: st.stencil_ref,
             scissor: st.scissor_box(),
             globals: 0,
@@ -3695,9 +3789,10 @@ impl FrameBuilder {
         let end = self.w3d_vertices.len() as u32;
         let kind = self.target.kind();
         let (scissor, viewport, origin) = (st.scissor_box(), self.viewport, self.origin);
+        let mover = self.part_of();
         let pass = self.passes.last_mut().expect("pass");
         match self.batches.last_mut() {
-            Some(b) if pass.batches.end > pass.batches.start && b.world3d == Some((uniform, kind, translucent)) && b.texture == texture && b.scissor == scissor && b.viewport == viewport && b.origin == origin && b.indices.end == start => b.indices.end = end,
+            Some(b) if pass.batches.end > pass.batches.start && b.world3d == Some((uniform, kind, translucent)) && b.mover == mover && b.texture == texture && b.scissor == scissor && b.viewport == viewport && b.origin == origin && b.indices.end == start => b.indices.end = end,
             _ => {
                 self.batches.push(Batch {
                     key: st.pipe_key(),
@@ -3712,6 +3807,7 @@ impl FrameBuilder {
                     vision: None,
                     world3d: Some((uniform, kind, translucent)),
                     mark: None,
+                    mover,
                     stencil_ref: st.stencil_ref,
                     scissor,
                     globals: 0,
@@ -3729,12 +3825,13 @@ impl FrameBuilder {
     /// there, or to one of its own.
     fn push_model(&mut self, key: model::ModelKey, draw: RunModel, crowded: bool, mark: Option<u32>, st: &GlState) {
         let n = self.run.len() as u32;
+        let mover = self.part_of();
         self.run.push(draw);
         let scissor = st.scissor_box();
         let goes_on = self.world_end != Some(self.batches.len()) && self.passes.last().is_some_and(|p| p.target == self.target && !p.batches.is_empty());
         if let Some(b) = self.batches.last_mut().filter(|_| goes_on) {
             let same = b.model.is_some_and(|k| model::ModelKey { kind: k.kind, ..key } == k);
-            if same && b.crowded == crowded && b.mark == mark && b.scissor == scissor && (b.viewport, b.origin) == (self.viewport, self.origin) && b.run.end == n {
+            if same && b.crowded == crowded && b.mark == mark && b.mover == mover && b.scissor == scissor && (b.viewport, b.origin) == (self.viewport, self.origin) && b.run.end == n {
                 b.run.end = n + 1;
                 return;
             }
@@ -3757,6 +3854,7 @@ impl FrameBuilder {
             vision: None,
             world3d: None,
             mark,
+            mover: self.part_of(),
             stencil_ref: st.stencil_ref,
             scissor,
             globals: 0,
@@ -3792,6 +3890,7 @@ impl FrameBuilder {
         let viewport = self.viewport;
         let origin = self.origin;
         let tex3 = self.tex3;
+        let mover = self.part_of();
         if self.drawing_chunk() {
             match key.program {
                 Program::Particles(_) | Program::Surface(_) | Program::Fog | Program::Screen | Program::DepthAtlas => self.drew_anywhere(),
@@ -3814,7 +3913,9 @@ impl FrameBuilder {
                     && b.texture == texture
                     && b.tex2 == tex2
                     && b.tex3 == tex3
+                    && b.mover == mover
                     && b.model.is_none()
+                    && b.vehicle.is_none()
                     && b.outline.is_none()
                     && b.vision.is_none()
                     && b.world3d.is_none()
@@ -3828,7 +3929,7 @@ impl FrameBuilder {
                 b.indices.end = end
             }
             _ => {
-                self.batches.push(Batch { model: None, run: 0..0, crowded: false, vehicle: None, outline: None, vision: None, world3d: None, mark: None, key, texture, tex2, tex3, stencil_ref, scissor, globals, viewport, origin, indices: start..end });
+                self.batches.push(Batch { model: None, run: 0..0, crowded: false, vehicle: None, outline: None, vision: None, world3d: None, mark: None, mover, key, texture, tex2, tex3, stencil_ref, scissor, globals, viewport, origin, indices: start..end });
                 pass.batches.end = self.batches.len();
             }
         }
@@ -3920,6 +4021,41 @@ impl FrameBuilder {
 }
 
 /// Splits a frame's passes at batch `at`: those before it, and the rest.
+/// One of the images a frame is drawn into.
+struct Shot<'a> {
+    view: &'a wgpu::TextureView,
+    /// What it is cleared to before the first draw.
+    clear: Option<[f64; 4]>,
+    others: Others,
+    /// How the world is drawn for [`temporal`], if it is.
+    plan: Option<temporal::Plan>,
+    /// When in between two frames it is, if it is not one itself.
+    moment: Option<&'a frame_gen::Moment>,
+}
+
+/// What a frame draws besides the main target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Others {
+    /// Nothing of it is drawn yet.
+    New,
+    /// The textures kept from frame to frame are; what the image is put
+    /// together with is drawn again, as it is of that one alone.
+    Again,
+    /// All of it is.
+    Kept,
+}
+
+impl Shot<'_> {
+    /// Whether what goes into `target` is drawn already.
+    fn has(&self, target: PassTarget) -> bool {
+        match self.others {
+            Others::New => false,
+            Others::Again => matches!(target, PassTarget::Chunk(_) | PassTarget::Atlas(_) | PassTarget::Sky(..)),
+            Others::Kept => target != PassTarget::Main,
+        }
+    }
+}
+
 fn split_passes(mut passes: Vec<PassDesc>, at: usize) -> (Vec<PassDesc>, Vec<PassDesc>) {
     let Some(i) = passes.iter().position(|p| p.batches.contains(&(at.max(1) - 1))) else {
         return (passes, Vec::new());

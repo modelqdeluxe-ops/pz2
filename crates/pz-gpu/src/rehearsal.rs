@@ -6,6 +6,7 @@
 
 use crate::temporal::{Inputs, Temporal, Upscaler};
 use crate::{headless_texture, Gpu, Target};
+use wgpu::util::DeviceExt;
 
 const SHADER: &str = "
 struct P { jitter: vec2<f32>, weight: f32, reset: f32 };
@@ -49,11 +50,8 @@ pub(crate) struct Plain {
     ratio: f32,
     pipeline: wgpu::RenderPipeline,
     kept: Vec<wgpu::TextureView>,
-    params: wgpu::Buffer,
     /// Puts the jitter or the motion wrong, to see that it shows.
     wrong: Wrong,
-    /// Returns its commands apart, as DLSS does.
-    queue: wgpu::Queue,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -84,8 +82,7 @@ impl Plain {
             multiview_mask: None,
             cache: None,
         });
-        let params = g.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Plain { ratio, pipeline, kept: Vec::new(), params, wrong, queue: wgpu::Queue::clone(&g.queue) }
+        Plain { ratio, pipeline, kept: Vec::new(), wrong }
     }
 }
 
@@ -113,7 +110,9 @@ impl Upscaler for Plain {
     fn upscale(&mut self, device: &wgpu::Device, _: &mut wgpu::CommandEncoder, i: Inputs<'_>) -> Result<Option<wgpu::CommandBuffer>, String> {
         self.kept.swap(0, 1);
         let sign = if self.wrong == Wrong::Jitter { -1.0 } else { 1.0 };
-        self.queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&[i.jitter[0] * sign, i.jitter[1] * sign, 12.0, f32::from(u8::from(i.reset))]));
+        let params = [i.jitter[0] * sign, i.jitter[1] * sign, 12.0, f32::from(u8::from(i.reset))];
+        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&params), usage: wgpu::BufferUsages::UNIFORM });
+        // Its commands go apart, as DLSS's do.
         let mut enc = device.create_command_encoder(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { min_filter: wgpu::FilterMode::Linear, mag_filter: wgpu::FilterMode::Linear, ..Default::default() });
         // Without its motion each pixel is taken to come from itself.
@@ -134,7 +133,7 @@ impl Upscaler for Plain {
             label: None,
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: view(i.color) },
                 wgpu::BindGroupEntry { binding: 2, resource: view(motion) },
                 wgpu::BindGroupEntry { binding: 3, resource: view(&self.kept[0]) },
@@ -165,6 +164,13 @@ impl Gpu {
         }
         self.set_frame_generation(images);
         self.rehearsed = (1..images).map(|_| headless_texture(&self.device, self.format, self.width, self.height)).collect();
+    }
+
+    /// Headless: from now on the world is enlarged by FSR 3.1.
+    pub fn rehearse_fsr(&mut self, quality: crate::UpscaleQuality) {
+        if matches!(self.target, Target::Headless { .. }) {
+            self.start_fsr(quality);
+        }
     }
 
     /// Headless: [`Gpu::settle`] does its work from now on.
