@@ -239,6 +239,10 @@ impl ComponentCodec for EntityCodec<'_> {
             let mut host = crate::component_host::ItemComponentHost::new(item, self.ctx);
             for component_script in script.entity.component_scripts() {
                 let kind = component_script.component_type();
+                if !pz_entity::runtime_pool::is_live(kind) {
+                    eprintln!("{}: an item with {} goes without it", script.full_name(), kind.name());
+                    continue;
+                }
                 let component = pz_entity::runtime_pool::obtain_component(kind)
                     .map_err(crate::component_host::pool_error)?;
                 retired.push_component(component.clone());
@@ -314,11 +318,23 @@ impl ComponentCodec for EntityCodec<'_> {
                             )
                             .map_err(crate::component_host::native_component_error)?;
                     }
+                    // The rest are only what the script says.
                     _ => {
-                        return Err(RuntimeHostError::Unsupported {
-                            operation: "native component readFromScript",
-                            kind: Some(kind),
-                        })
+                        let dictionary = |_: pz_entity::ScriptRegister, _: &str| None;
+                        let mut input =
+                            pz_entity::factory::FactoryInput { ctx: self.ctx, rng: &mut *rng, dictionary: &dictionary };
+                        let said = pz_entity::factory::component_from_script(
+                            component_script.as_ref(),
+                            &script.full_name(),
+                            &mut input,
+                        );
+                        if let Some(said) = said {
+                            component
+                                .try_borrow_mut()
+                                .map_err(|_| RuntimeHostError::Borrowed("pooled component script body"))?
+                                .set_script_data(said)
+                                .map_err(crate::component_host::native_component_error)?;
+                        }
                     }
                 }
                 let _added = host.add(&component, retired)?;

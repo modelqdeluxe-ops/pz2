@@ -95,6 +95,8 @@ fn stand_in(class: &str, method: &str, answer: Answer) -> Value {
 struct Members {
     methods: HashMap<String, Value>,
     statics: HashMap<String, Value>,
+    /// The static functions that are a parent's, and which parent.
+    from: HashMap<String, String>,
 }
 
 struct Game {
@@ -147,6 +149,9 @@ impl Game {
                 }
                 let group = if m.access & ACC_STATIC == 0 { &mut out.methods } else { &mut out.statics };
                 if !group.contains_key(&m.name) {
+                    if seen > 1 && m.access & ACC_STATIC != 0 {
+                        out.from.insert(m.name.clone(), name.replace('/', "."));
+                    }
                     group.insert(m.name.clone(), stand_in(class, &m.name, Answer::of(&m.descriptor)));
                 }
             }
@@ -207,8 +212,20 @@ fn add_constants(class: &str, names: &[&str], statics: &mut HashMap<String, Valu
 fn index_class(game: &RefCell<Game>, c: &mut NativeCall<'_>) -> LuaResult<usize> {
     let (Value::Table(class), Value::Str(key)) = (c.arg(0), c.arg(1)) else { return Ok(c.push(Value::Nil)) };
     let Value::Str(name) = class.get_own(&Value::str("class")) else { return Ok(c.push(Value::Nil)) };
-    let found = game.borrow_mut().members(&name).statics.get(&*key).cloned();
+    let members = game.borrow_mut().members(&name);
+    // Java's classes have their parents' static functions too.
+    let ours = members.from.get(&*key).and_then(|parent| of_parent(c.thread.globals(), parent, &key));
+    let found = ours.or_else(|| members.statics.get(&*key).cloned());
     Ok(c.push(found.unwrap_or(Value::Nil)))
+}
+
+/// The static function `key` this engine has in the class `parent`.
+fn of_parent(env: &TableRef, parent: &str, key: &str) -> Option<Value> {
+    let mut at = env.clone();
+    for part in parent.split(['.', '$']) {
+        at = at.get_own(&Value::str(part)).as_table()?.clone();
+    }
+    Some(at.get_own(&Value::str(key))).filter(|v| !v.is_nil())
 }
 
 /// The table Lua sees as the class, made as Kahlua does when it is not there.
@@ -270,7 +287,8 @@ fn missing(thread: &Thread, game: &mut Game) -> String {
         let short = env.get_own(&Value::str(crate::expose::simple_name(&class)));
         let has = |t: &Value, name: &str| t.as_table().is_some_and(|t| !t.get_own(&Value::str(name)).is_nil());
         for name in members.statics.keys() {
-            if !has(&at, name) && !has(&short, name) {
+            let parents = || members.from.get(name).and_then(|parent| of_parent(env, parent, name));
+            if !has(&at, name) && !has(&short, name) && parents().is_none() {
                 lines.insert(format!("{class}\tstatic\t{name}\n"));
             }
         }

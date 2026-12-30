@@ -303,9 +303,17 @@ fn load_session_scripts(game_dir: &Path, fs: &Rc<RefCell<pz_fs::GameFs>>, initia
     }
     pz_lua_api::bind_appearance::install_population(Rc::new(RefCell::new(pop)));
     // The `ClothingItem` assets item visuals read (`instanceItem`).
-    let assets = pz_inventory::ItemAssets::load(game_dir)
+    let mut assets = pz_inventory::ItemAssets::load(game_dir)
         .map_err(|e| eprintln!("item assets: {e}"))
         .ok();
+    if let Some(assets) = &mut assets {
+        let fs = fs.try_borrow().map_err(|_| "garment file system is borrowed")?;
+        for m in &mods {
+            for folder in [&m.common_dir, &m.version_dir].into_iter().flatten() {
+                assets.clothing_items.add_mod(&m.id, folder, &|path| fs.resolve(path));
+            }
+        }
+    }
     pz_lua_api::bind_items::install_item_runtime(assets, entity);
     crate::designation::install_actual_designation_classes()
         .map_err(|error| format!("designation class statics: {error:?}"))?;

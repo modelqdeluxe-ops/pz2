@@ -964,6 +964,13 @@ fn register_character_traits(thread: &mut Thread, sm: &Rc<ScriptManager>) {
         traits_with(c, |t| t.remove(k.as_ref()))?.map_err(java_error)?;
         Ok(0)
     });
+    b.method("getTraits", |c| {
+        let map = crate::bind_java_util::JavaMap::linked_hash_map();
+        for (key, has) in traits_with(c, |t| t.traits().to_vec())? {
+            map.put(trait_value(Some(&key)), Value::Bool(has));
+        }
+        Ok(c.push(Value::Object(Rc::new(map))))
+    });
     b.method("getKnownTraits", |c| {
         let known = traits_with(c, |t| t.known_traits())?;
         let list = known.iter().map(|k| trait_value(Some(k))).collect();
@@ -2343,6 +2350,7 @@ mod tests {
             assert(ct:set(CharacterTrait.BRAVE, true))
             ct:add(CharacterTrait.TIMID)
             assert(ct:getKnownTraits():size() == 2)
+            assert(ct:getTraits():get(CharacterTrait.BRAVE) == true and ct:getTraits():size() > 2)
 
             ObservationFactory.addObservation("Calm", "Calm", "d")
             ObservationFactory.addObservation("Jumpy", "Jumpy", "e")

@@ -629,10 +629,32 @@ fn encoded_import_edits_preserve_live_identity_and_existing_encoded_order() {
 fn unsupported_class_obtain_is_visible_and_does_not_create_a_fake_pool() {
     let mut factory = RuntimeComponentFactory::new();
     assert_eq!(
-        factory.obtain(ComponentType::SpriteConfig).unwrap_err(),
-        PoolError::UnsupportedClass(ComponentType::SpriteConfig)
+        factory.obtain(ComponentType::FurnaceLogic).unwrap_err(),
+        PoolError::UnsupportedClass(ComponentType::FurnaceLogic)
     );
-    assert!(!factory.has_pool(ComponentType::SpriteConfig));
+    assert!(!factory.has_pool(ComponentType::FurnaceLogic));
+}
+
+#[test]
+fn a_component_that_goes_back_to_the_pool_comes_out_as_new() {
+    let mut factory = RuntimeComponentFactory::new();
+    let mut retired = RetiredComponents::default();
+    let one = factory.obtain(ComponentType::UiConfig).unwrap();
+    let said = Component::UiConfig(crate::components::basic::UiConfig {
+        xui_skin_name: Some("default".into()),
+        entity_style_name: Some("ES_Rack".into()),
+        ui_enabled: false,
+    });
+    one.borrow_mut().set_script_data(said.clone()).unwrap();
+    assert!(one.borrow_mut().set_script_data(Component::MetaTag(Default::default())).is_err());
+    assert_eq!(factory.release_detached(&one, &mut retired).unwrap(), ReleaseOutcome::Pooled);
+    let again = factory.obtain(ComponentType::UiConfig).unwrap();
+    assert!(Rc::ptr_eq(&one, &again));
+    let mut now = crate::io::Writer::new();
+    again.borrow().write_payload(&mut now).unwrap();
+    let mut fresh = crate::io::Writer::new();
+    Component::create(ComponentType::UiConfig).unwrap().save(&mut fresh);
+    assert_eq!(now.buf, fresh.buf);
 }
 
 #[test]

@@ -174,12 +174,13 @@ pub enum SimEvent {
     /// computer.
     GrabElsewhere { who: i32, zombie: i32, how: super::elsewhere::Grab },
     /// `LuaEventManager.triggerEvent("LevelPerk", chr, perk, level, increased)`.
-    LevelPerk { perk: PerkRef, level: i32, increased: bool },
+    LevelPerk { who: i32, perk: PerkRef, level: i32, increased: bool },
     /// `LuaEventManager.triggerEvent("LogLevelPerk", chr, perk, level, false)`
     /// (`XP.load`).
-    LogLevelPerk { perk: PerkRef, level: i32 },
+    LogLevelPerk { who: i32, perk: PerkRef, level: i32 },
     /// `LuaEventManager.triggerEventGarbage("AddXP", chr, perk, amount)`.
-    AddXp { perk: PerkRef, amount: f32 },
+    /// `who` can be the one that strikes, in what happens to the one hit.
+    AddXp { who: i32, perk: PerkRef, amount: f32 },
     /// `IsoPlayer.playGainExperienceLevelSound` (or, on a server,
     /// `sendObjectChange(PLAY_GAIN_EXPERIENCE_LEVEL_SOUND)`).
     GainExperienceLevelSound,

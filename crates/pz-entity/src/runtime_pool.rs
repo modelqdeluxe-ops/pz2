@@ -69,6 +69,18 @@ pub struct RuntimeComponentFactory {
     pools: HashMap<ComponentType, ClassPool>,
 }
 
+/// Whether what a script says of this component can live on something: all of
+/// them but the three whose logic is only kept as it was saved.
+pub fn is_live(kind: ComponentType) -> bool {
+    !matches!(
+        kind,
+        ComponentType::Undefined
+            | ComponentType::FurnaceLogic
+            | ComponentType::MashingLogic
+            | ComponentType::DryingLogic
+    )
+}
+
 impl Default for RuntimeComponentFactory {
     fn default() -> Self {
         Self::new()
@@ -106,14 +118,7 @@ impl RuntimeComponentFactory {
     }
 
     pub fn ensure_pool(&mut self, kind: ComponentType) -> Result<(), PoolError> {
-        if !matches!(
-            kind,
-            ComponentType::Attributes
-                | ComponentType::FluidContainer
-                | ComponentType::Script
-                | ComponentType::ContextMenuConfig
-                | ComponentType::Durability
-        ) {
+        if !is_live(kind) {
             return Err(PoolError::UnsupportedClass(kind));
         }
         self.pools.entry(kind).or_default();

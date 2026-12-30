@@ -2594,25 +2594,25 @@ impl IsoWorld {
                 SimEvent::FadeIn(seconds) => {
                     pz_ui::with_ui(|m| m.fade(f64::from(seconds), false));
                 }
-                SimEvent::LevelPerk { perk, level, increased } if chr.is_some() => {
+                SimEvent::LevelPerk { who, perk, level, increased } if chr.is_some() => {
                     let pv = pz_lua_api::bind_skills::perk_value(Some(&perk));
                     lua.trigger_event(
                         "LevelPerk",
-                        &[cv.clone(), pv, Value::Num(f64::from(level)), Value::Bool(increased)],
+                        &[pz_lua_api::bind_combat::who(&cv, who), pv, Value::Num(f64::from(level)), Value::Bool(increased)],
                     );
                 }
-                SimEvent::LogLevelPerk { perk, level } if chr.is_some() => {
+                SimEvent::LogLevelPerk { who, perk, level } if chr.is_some() => {
                     let pv = pz_lua_api::bind_skills::perk_value(Some(&perk));
                     lua.trigger_event(
                         "LogLevelPerk",
-                        &[cv.clone(), pv, Value::Num(f64::from(level)), Value::Bool(false)],
+                        &[pz_lua_api::bind_combat::who(&cv, who), pv, Value::Num(f64::from(level)), Value::Bool(false)],
                     );
                 }
-                SimEvent::AddXp { perk, amount } if chr.is_some() => {
+                SimEvent::AddXp { who, perk, amount } if chr.is_some() => {
                     let pv = pz_lua_api::bind_skills::perk_value(Some(&perk));
                     lua.trigger_event(
                         "AddXP",
-                        &[cv.clone(), pv, Value::Num(f64::from(amount))],
+                        &[pz_lua_api::bind_combat::who(&cv, who), pv, Value::Num(f64::from(amount))],
                     );
                 }
                 SimEvent::GainExperienceLevelSound => {

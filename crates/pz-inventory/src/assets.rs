@@ -7,7 +7,7 @@
 //! folder and [`BloodClothingTypes::from_jar`] its `projectzomboid.jar`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `zombie.core.skinnedmodel.population.ClothingItem`, as
 /// `ClothingItemAssetManager.onFileTaskFinished` fills it from the XML.
@@ -133,7 +133,12 @@ impl ClothingItem {
     }
 }
 
-/// `FileGuidTable` (game files only) and the `ClothingItem` assets it
+/// `ZomboidFileSystem.isPlainRelativePath`: it stays inside its folder.
+fn is_plain_relative(path: &str) -> bool {
+    !path.contains(':') && !path.starts_with(['/', '\\']) && path.split(['/', '\\']).all(|part| part != "..")
+}
+
+/// `FileGuidTable` and the `ClothingItem` assets it
 /// names, loaded the way `OutfitManager.getClothingItem(guid)` loads them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClothingItems {
@@ -146,7 +151,7 @@ pub struct ClothingItems {
 
 impl ClothingItems {
     /// Reads `media/fileGuidTable.xml` under `game_dir` and every
-    /// clothing item file it lists. Mod tables are not merged.
+    /// clothing item file it lists.
     pub fn load(game_dir: &Path) -> std::io::Result<Self> {
         let table = pz_jobs::kept::read_to_string(&game_dir.join("media/fileGuidTable.xml"))?;
         let pairs = xml::parse_guid_table(&table).ok_or_else(|| {
@@ -173,6 +178,32 @@ impl ClothingItems {
             items.path_to_guid.insert(path.to_lowercase(), guid);
         }
         Ok(items)
+    }
+
+    /// The table of the mod `id` in one of its folders, over what there is
+    /// (`loadFileGuidTable`). `find` tells where a file of the game is, that
+    /// a mod can bring too.
+    pub fn add_mod(&mut self, id: &str, folder: &Path, find: &dyn Fn(&str) -> Option<PathBuf>) {
+        let Ok(table) = pz_jobs::kept::read_to_string(&folder.join("media/fileGuidTable.xml")) else { return };
+        let Some(mut pairs) = xml::parse_guid_table(&table) else {
+            eprintln!("mod {id}: fileGuidTable.xml cannot be read");
+            return;
+        };
+        pairs.retain(|(path, _)| is_plain_relative(path));
+        let garment = |path: &str| path.get(..CLOTHING_ITEMS_FOLDER.len()).is_some_and(|p| p.eq_ignore_ascii_case(CLOTHING_ITEMS_FOLDER));
+        let garments = pairs.iter().filter(|(path, _)| garment(path));
+        let mut files = pz_jobs::files::read_all(garments.map(|(path, _)| find(path).unwrap_or_else(|| folder.join(path)))).into_iter();
+        for (path, guid) in pairs {
+            let guid = format!("{id}-{guid}");
+            if garment(&path) {
+                let name = &path[CLOTHING_ITEMS_FOLDER.len()..];
+                let name = name.strip_suffix(".xml").unwrap_or(name);
+                let read = files.next().and_then(Result::ok);
+                let item = read.and_then(|b| ClothingItem::parse(name, &guid, String::from_utf8_lossy(&b).trim_start_matches('\u{feff}')));
+                self.by_guid.insert(guid.clone(), item);
+            }
+            self.path_to_guid.insert(path.to_lowercase(), guid);
+        }
     }
 
     /// Adds an asset under a table path `media/clothing/clothingItems/<name>.xml`
@@ -482,6 +513,28 @@ mod tests {
         assert_eq!(c.masks_folder.as_deref(), Some(MASKS_FOLDER_DEFAULT));
         assert!(ClothingItem::parse("x", "g", "<clothingItem><a>").is_none());
         assert!(!c.has_model());
+    }
+
+    #[test]
+    fn the_garments_of_a_mod() {
+        let base = std::env::temp_dir().join(format!("pz_mod_garments_{}", std::process::id()));
+        let clothes = base.join("media/clothing/clothingItems");
+        std::fs::create_dir_all(&clothes).unwrap();
+        let pair = |path: &str, guid: &str| format!("<files><path>{path}</path><guid>{guid}</guid></files>");
+        let table = [("media/clothing/clothingItems/Vest.xml", "1"), ("media/Clothing/ClothingItems/Cap.xml", "2"), ("media/clothing/clothingItems/../../../x.xml", "3"), ("media/clothing/clothingItems/Gone.xml", "4")];
+        let table: String = table.iter().map(|(path, guid)| pair(path, guid)).collect();
+        std::fs::write(base.join("media/fileGuidTable.xml"), format!("<fileGuidTable>{table}</fileGuidTable>")).unwrap();
+        for name in ["Vest", "Cap"] {
+            std::fs::write(clothes.join(format!("{name}.xml")), "\u{feff}<clothingItem><m_GUID>g</m_GUID></clothingItem>").unwrap();
+        }
+        let mut items = ClothingItems::default();
+        items.insert("Vest", "game-1", None);
+        items.add_mod("Mod", &base, &|path| (!path.contains("Cap")).then(|| base.join(path)));
+        items.add_mod("NoTable", &base.join("nothing"), &|_| None);
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!((items.get("vest").unwrap().guid.as_str(), items.get("Cap").is_some() || cfg!(not(windows))), ("Mod-1", true));
+        assert_eq!(items.get_by_guid("Mod-4"), Some(None));
+        assert!(items.get_by_guid("Mod-3").is_none() && items.get("Gone").is_none());
     }
 
     #[test]

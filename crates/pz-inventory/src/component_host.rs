@@ -209,17 +209,12 @@ pub(crate) fn native_component_error(error: RuntimeError) -> RuntimeHostError {
 }
 
 fn supported_owner_hook(kind: ComponentType, operation: &'static str) -> HostResult<()> {
-    match kind {
-        ComponentType::FluidContainer
-        | ComponentType::Attributes
-        | ComponentType::Durability
-        | ComponentType::ContextMenuConfig
-        | ComponentType::Script => Ok(()),
-        _ => Err(RuntimeHostError::Unsupported {
-            operation,
-            kind: Some(kind),
-        }),
+    // What a mod adds to an item can be any of them, and none does anything
+    // to an item when it is added or removed.
+    if runtime_pool::is_live(kind) {
+        return Ok(());
     }
+    Err(RuntimeHostError::Unsupported { operation, kind: Some(kind) })
 }
 
 /// Native source detach only: exact membership -> inherited onRemoved ->

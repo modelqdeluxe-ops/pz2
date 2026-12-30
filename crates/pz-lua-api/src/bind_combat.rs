@@ -42,6 +42,17 @@ fn by_id(id: Option<i32>) -> Value {
         .map_or(Value::Nil, |c| character_value(&c))
 }
 
+/// The character `id`, in what happens to `chr`: they or the other in a blow.
+pub fn who(chr: &Value, id: i32) -> Value {
+    if crate::bind_character_sim::chr_from_value(chr).is_some_and(|c| c.try_borrow().map_or(true, |c| c.id == id)) {
+        return chr.clone();
+    }
+    match by_id(Some(id)) {
+        Value::Nil => chr.clone(),
+        other => other,
+    }
+}
+
 /// A character argument (`nil` is `None`).
 fn character_arg(c: &NativeCall<'_>, i: usize) -> Option<LuaGameCharacterRef> {
     match c.arg(i) {

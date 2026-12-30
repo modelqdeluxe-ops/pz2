@@ -187,11 +187,11 @@ impl SimContext for Recorder {
     }
     fn event(&self, e: SimEvent) {
         let s = match e {
-            SimEvent::LevelPerk { perk, level, increased } => {
+            SimEvent::LevelPerk { perk, level, increased, .. } => {
                 format!("LevelPerk {} {level} {increased}", perk.borrow().id())
             }
-            SimEvent::AddXp { perk, amount } => format!("AddXP {} {amount}", perk.borrow().id()),
-            SimEvent::LogLevelPerk { perk, level } => format!("LogLevelPerk {} {level}", perk.borrow().id()),
+            SimEvent::AddXp { perk, amount, .. } => format!("AddXP {} {amount}", perk.borrow().id()),
+            SimEvent::LogLevelPerk { perk, level, .. } => format!("LogLevelPerk {} {level}", perk.borrow().id()),
             other => format!("{other:?}"),
         };
         self.events.borrow_mut().push(s);

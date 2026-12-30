@@ -684,31 +684,32 @@ fn with_ctx_result<R, E>(
         let Some(sink) = &sink else { continue };
         let (name, args) = match e {
             SimEvent::LevelPerk {
+                who,
                 perk,
                 level,
                 increased,
             } => (
                 "LevelPerk",
                 vec![
-                    chr.clone(),
+                    crate::bind_combat::who(chr, who),
                     perk_value(Some(&perk)),
                     Value::from(level),
                     Value::Bool(increased),
                 ],
             ),
-            SimEvent::LogLevelPerk { perk, level } => (
+            SimEvent::LogLevelPerk { who, perk, level } => (
                 "LogLevelPerk",
                 vec![
-                    chr.clone(),
+                    crate::bind_combat::who(chr, who),
                     perk_value(Some(&perk)),
                     Value::from(level),
                     Value::Bool(false),
                 ],
             ),
-            SimEvent::AddXp { perk, amount } => (
+            SimEvent::AddXp { who, perk, amount } => (
                 "AddXP",
                 vec![
-                    chr.clone(),
+                    crate::bind_combat::who(chr, who),
                     perk_value(Some(&perk)),
                     Value::Num(f64::from(amount)),
                 ],
@@ -2038,6 +2039,21 @@ fn register_xp(thread: &mut Thread, sm: &Rc<ScriptManager>, chars: &Rc<RefCell<C
     });
     b.method("getMultiplierMap", |c| {
         let chr = xp_chr(c)?;
+        let owner = chr.clone();
+        // Scripts take multipliers out of it.
+        let write = move |entries: Vec<(Value, Value)>| -> LuaResult<()> {
+            let mut out = Vec::with_capacity(entries.len());
+            for (k, v) in &entries {
+                let (Value::Object(k), Value::Object(v)) = (k, v) else { continue };
+                let perk = k.as_any().downcast_ref::<crate::bind_skills::PerkObject>();
+                let multiplier = v.as_any().downcast_ref::<XpMultiplierObject>();
+                if let (Some(perk), Some(multiplier)) = (perk, multiplier) {
+                    out.push((perk.0.clone(), multiplier.0));
+                }
+            }
+            owner.borrow_mut().xp.xp_map_multiplier = out;
+            Ok(())
+        };
         let read = move || {
             chr.borrow()
                 .xp
@@ -2051,7 +2067,7 @@ fn register_xp(thread: &mut Thread, sm: &Rc<ScriptManager>, chars: &Rc<RefCell<C
                 })
                 .collect()
         };
-        Ok(c.push(Value::Object(Rc::new(JavaMap::live(read, None)))))
+        Ok(c.push(Value::Object(Rc::new(JavaMap::live(read, Some(Box::new(write)))))))
     });
     b.method("getPerkBoost", |c| {
         let chr = xp_chr(c)?;
@@ -4048,6 +4064,8 @@ pub(crate) mod tests {
             assert(math.abs(xp:getXP(Perks.Knit) - 36.6) < 1e-4)
             xp:addXpMultiplier(Perks.Strength, 3, 1, 10)
             assert(xp:getMultiplier(Perks.Strength) == 3 and xp:getMultiplierMap():containsKey(Perks.Strength))
+            xp:getMultiplierMap():remove(Perks.Strength)
+            assert(xp:getMultiplier(Perks.Strength) == 0 and not xp:getMultiplierMap():containsKey(Perks.Strength))
             player:LevelPerk(Perks.Sprinting)
             player:LoseLevel(Perks.Sprinting)
             assert(player:getPerkLevel(Perks.Sprinting) == 0)

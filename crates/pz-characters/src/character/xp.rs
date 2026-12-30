@@ -162,12 +162,12 @@ impl<I: 'static> GameCharacter<I> {
                     info.level = 0;
                 }
                 let level = info.level;
-                ctx.event(SimEvent::LevelPerk { perk: perk.clone(), level, increased: false });
+                ctx.event(SimEvent::LevelPerk { who: self.id, perk: perk.clone(), level, increased: false });
                 if is(perk, chars.perks.constant("Sneak").as_ref()) && ctx.is_client() && player {
                     ctx.event(SimEvent::SendPerks);
                 }
             }
-            None => ctx.event(SimEvent::LevelPerk { perk: perk.clone(), level: 0, increased: false }),
+            None => ctx.event(SimEvent::LevelPerk { who: self.id, perk: perk.clone(), level: 0, increased: false }),
         }
     }
 
@@ -200,7 +200,7 @@ impl<I: 'static> GameCharacter<I> {
                 let f = chars.sim.character_stats.field("FITNESS")?;
                 self.stats.set(&f, level as f32 / 5.0 - 1.0);
             }
-            ctx.event(SimEvent::LevelPerk { perk: perk.clone(), level, increased: true });
+            ctx.event(SimEvent::LevelPerk { who: self.id, perk: perk.clone(), level, increased: true });
             if ctx.is_client() && self.is_player() {
                 ctx.event(SimEvent::SendPerks);
             }
@@ -208,7 +208,7 @@ impl<I: 'static> GameCharacter<I> {
         }
         self.perk_list.push(PerkInfo { level: 1, perk: perk.clone() });
         self.level_up_halo(perk, ctx);
-        ctx.event(SimEvent::LevelPerk { perk: perk.clone(), level: 1, increased: true });
+        ctx.event(SimEvent::LevelPerk { who: self.id, perk: perk.clone(), level: 1, increased: true });
         Ok(())
     }
 
@@ -293,7 +293,7 @@ impl<I: 'static> GameCharacter<I> {
             self.perk_list.push(PerkInfo { level, perk: perk.clone() });
             let old_level = old.iter().find(|i| Rc::ptr_eq(&i.perk, &perk)).map_or(0, |i| i.level);
             if old_level != level {
-                ctx.event(SimEvent::LogLevelPerk { perk, level });
+                ctx.event(SimEvent::LogLevelPerk { who: self.id, perk, level });
             }
         }
         self.xp.xp_map_multiplier.clear();
@@ -629,7 +629,7 @@ impl<I: 'static> GameCharacter<I> {
             }
         }
         if !ctx.is_client() {
-            ctx.event(SimEvent::AddXp { perk: perk.clone(), amount });
+            ctx.event(SimEvent::AddXp { who: self.id, perk: perk.clone(), amount });
         }
         Ok(())
     }

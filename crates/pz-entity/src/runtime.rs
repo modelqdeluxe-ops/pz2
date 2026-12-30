@@ -649,7 +649,10 @@ impl RuntimeComponent {
                 .as_mut()
                 .expect("fluid runtime matches immutable kind")
                 .reset_detached(body),
-            _ => Err(RuntimeError::UnsupportedLive(self.kind)),
+            RuntimeBody::Data(body) => {
+                *body = Component::create(self.kind).ok_or(RuntimeError::UnsupportedLive(self.kind))?;
+                Ok(())
+            }
         }
     }
 
@@ -663,6 +666,19 @@ impl RuntimeComponent {
     #[must_use]
     pub fn replace_owner(&mut self, new: Option<&EntityOwner>) -> Option<EntityOwner> {
         std::mem::replace(&mut self.owner, new.cloned())
+    }
+
+    /// `readFromScript` of a component that is only data: what its script
+    /// says (`factory::component_from_script`).
+    pub fn set_script_data(&mut self, said: Component) -> Result<(), RuntimeError> {
+        validate_live(&said)?;
+        match &mut self.body {
+            RuntimeBody::Data(body) if said.kind() == self.kind && self.fluid_runtime.is_none() => {
+                *body = said;
+                Ok(())
+            }
+            _ => Err(RuntimeError::InvalidBody(self.kind)),
+        }
     }
 
     /// Decode into the SAME body using the caller's SAME reader. No bounded
