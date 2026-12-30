@@ -1059,22 +1059,18 @@ impl ChunkStreamer {
     // ---- WorldStreamer thread ----
 
     /// `ChunkComparator.init()`: per player, the position 10 tiles ahead
-    /// of the last movement, or the position itself; `(-1, -1)` when there
-    /// is no player.
-    fn comparator_targets(players: &[Option<PlayerPos>]) -> [(f32, f32); 4] {
-        let mut out = [(-1.0f32, -1.0f32); 4];
-        for (o, p) in out.iter_mut().zip(players) {
-            let Some(p) = p else { continue };
+    /// of the last movement, or the position itself.
+    fn comparator_targets(players: &[Option<PlayerPos>]) -> Vec<(f32, f32)> {
+        players.iter().flatten().map(|p| {
             if p.last_x != p.x || p.last_y != p.y {
                 let (mut vx, mut vy) = (p.x - p.last_x, p.y - p.last_y);
                 normalize(&mut vx, &mut vy);
                 normalize(&mut vx, &mut vy);
-                *o = (vx * 10.0 + p.x, vy * 10.0 + p.y);
+                (vx * 10.0 + p.x, vy * 10.0 + p.y)
             } else {
-                *o = (p.x, p.y);
+                (p.x, p.y)
             }
-        }
-        out
+        }).collect()
     }
 
     /// One `WorldStreamer.threadLoop()` iteration (single player). Returns
@@ -1880,7 +1876,7 @@ fn distance_to_squared(fx: f32, fy: f32, tx: f32, ty: f32) -> f32 {
 }
 
 /// `ChunkComparator.compare(a, b)`: the farther chunk sorts first.
-fn compare_chunks(targets: &[(f32, f32); 4], a: (i32, i32), b: (i32, i32)) -> std::cmp::Ordering {
+fn compare_chunks(targets: &[(f32, f32)], a: (i32, i32), b: (i32, i32)) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let (mut sa, mut sb) = (f32::MAX, f32::MAX);
     for &(x, y) in targets {

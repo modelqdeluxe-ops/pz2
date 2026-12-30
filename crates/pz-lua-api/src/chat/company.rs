@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 /// The names over the heads of those who play on other computers, and the
 /// text each was last made for.
-type Names = [Option<(String, Rc<RefCell<TextDrawObject>>)>; crate::bind_players::MAX_PLAYERS];
+type Names = [Option<(String, Rc<RefCell<TextDrawObject>>)>; crate::bind_players::SEATS];
 
 /// Something somebody has said.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +28,8 @@ pub struct Said {
 
 thread_local! {
     static SAID: RefCell<Vec<Said>> = const { RefCell::new(Vec::new()) };
-    static NAMES: RefCell<Names> = const { RefCell::new([const { None }; crate::bind_players::MAX_PLAYERS]) };
+    static NAMES: RefCell<Names> = const { RefCell::new([const { None }; crate::bind_players::SEATS]) };
+    static COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static OPENING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -39,6 +40,11 @@ pub(super) fn say(said: Said) {
 /// What was said here, for the others.
 pub fn take_said() -> Vec<Said> {
     SAID.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
+/// The lines that began with a bar, for who keeps the server.
+pub fn take_commands() -> Vec<String> {
+    COMMANDS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
 /// `isClient()` is only true while the chat window asks.
@@ -107,7 +113,7 @@ pub fn render_last(place: usize, chr: &LuaGameCharacterRef, x: i32, y: i32) {
 
 /// A turn of what they say: it goes away after a while.
 pub fn turn() {
-    for i in 0..crate::bind_players::MAX_PLAYERS {
+    for i in 0..crate::bind_players::SEATS {
         if let Some(chr) = crate::bind_players::other(i) {
             super::characters::chat_element(&chr).borrow_mut().update();
         }
@@ -118,11 +124,13 @@ pub fn turn() {
 /// `/players` is what those who play understand of a server's.
 pub(crate) fn command(thread: &mut Thread, line: &str) -> LuaResult<()> {
     if line.trim() != "/players" {
+        if crate::shared_world::is_guest() {
+            COMMANDS.with(|c| c.borrow_mut().push(line.trim().to_string()));
+            return Ok(());
+        }
         return tells(thread, &format!("Unknown command {}", line.trim()));
     }
-    let who = |i| crate::bind_players::player(i).or_else(|| crate::bind_players::other(i));
-    let names: Vec<String> = (0..crate::bind_players::MAX_PLAYERS)
-        .filter_map(who)
+    let names: Vec<String> = crate::bind_players::everyone()
         .filter_map(|p| p.try_borrow().ok()?.username().map(|n| format!(" <LINE> - {n}")))
         .collect();
     tells(thread, &format!("Players connected ({}):{}", names.len(), names.concat()))

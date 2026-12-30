@@ -146,7 +146,9 @@ pub fn load_default_mods(fs: &mut pz_fs::GameFs, mods_enabled: bool) {
     }
     gather_mods(fs);
     begin_ahead(fs);
-    load_mod_pack_files(fs);
+    if !pz_lua_api::shared_world::is_dedicated() {
+        load_mod_pack_files(fs);
+    }
 }
 
 /// Reads ahead the small files of the mods that no start has read yet.
@@ -181,14 +183,18 @@ fn gather_mods(fs: &mut pz_fs::GameFs) {
 /// until a world is entered: open the packs of images and compile all the
 /// Lua, but for what another start did.
 fn begin_ahead(fs: &mut pz_fs::GameFs) {
-    let begin_packs = |names: &[&str]| names.iter().for_each(|name| pz_fs::pack::TexturePackDevice::begin(&fs.get_string(&format!("media/texturepacks/{name}.pack"))));
+    // Where nobody looks there are no images, nor the scripts of the screen.
+    let looks = !pz_lua_api::shared_world::is_dedicated();
+    let begin_packs = |names: &[&str]| names.iter().filter(|_| looks).for_each(|name| pz_fs::pack::TexturePackDevice::begin(&fs.get_string(&format!("media/texturepacks/{name}.pack"))));
     begin_packs(&pz_render::UI_PACKS);
-    let mut files: Vec<_> = ["shared", "client", "server"].iter().flat_map(|folder| fs.lua_files(folder)).collect();
+    let mut files: Vec<_> = ["shared", "client", "server"].iter().filter(|folder| looks || **folder != "client").flat_map(|folder| fs.lua_files(folder)).collect();
     // The ones of the maps are the largest.
     files.extend(fs.active_file_map.keys().filter(|f| f.starts_with("media/maps/") && f.ends_with(".lua")).cloned());
     pz_kahlua::pack::begin(files.iter().filter_map(|f| fs.absolute_path(f)).map(Into::into));
     begin_packs(&crate::world_render::TILE_PACKS.map(|(name, _)| name));
-    pz_render::tile_depth::TileGeometryProperties::begin(&fs.media_file(""));
+    if looks {
+        pz_render::tile_depth::TileGeometryProperties::begin(&fs.media_file(""));
+    }
     let tiles = fs.mod_tile_definitions();
     pz_world::sprite::IsoSpriteManager::begin_tile_definitions(&fs.base.join("media"), &tiles);
 }

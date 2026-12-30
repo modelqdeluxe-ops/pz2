@@ -19,7 +19,7 @@ use pz_lua_api::live_animals::Asked;
 use pz_vehicles::elsewhere::Motion;
 
 /// Both ends must speak the same: it goes up with every change here.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// The most a whole character, a chunk or a file may be, unpacked.
 pub const MOST: usize = 64 << 20;
@@ -142,8 +142,8 @@ wire_enum! {
     /// What who joins says.
     #[derive(Clone, Debug, PartialEq)]
     pub enum ToHost {
-        /// First of all.
-        0 Hello { version: u32, name: String },
+        /// First of all. `key` is only theirs: nobody else can be called so.
+        0 Hello { version: u32, name: String, key: String },
         /// The files are in place, and the map around that chunk is wanted.
         1 Enter { wx: i32, wy: i32 },
         2 Want { wx: i32, wy: i32 },
@@ -184,6 +184,8 @@ wire_enum! {
         24 Treats { patient: u8, part: u8, treatment: Treatment },
         25 Heard { heard: Vec<Heard> },
         26 Done { done: Vec<Done> },
+        /// A line of the chat window for who keeps the server.
+        27 Command { line: String },
     }
 }
 
@@ -252,6 +254,12 @@ wire_enum! {
         /// Shots and cries far away, and the helicopter.
         37 Far { name: String, at: (f32, f32) },
         38 Helicopter { at: Option<(f32, f32)> },
+        /// The server says something.
+        39 Tells { text: String },
+        /// They have been put out.
+        40 Out { why: String },
+        /// An option of the sandbox is like that from now on.
+        41 Rule { name: String, value: String },
     }
 }
 
@@ -374,6 +382,11 @@ pub mod why {
     pub const FULL: u8 = 2;
     /// The host's game is not ready, or could not be saved.
     pub const NOT_NOW: u8 = 3;
+    /// Only those in the list may come.
+    pub const NOT_IN_THE_LIST: u8 = 4;
+    pub const BANNED: u8 = 5;
+    /// Somebody else is called so there.
+    pub const NAME: u8 = 6;
 }
 
 #[cfg(test)]

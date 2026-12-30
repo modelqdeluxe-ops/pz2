@@ -32,11 +32,13 @@
 mod install;
 mod main_screen;
 mod prepare;
+mod serve;
 
 use std::path::{Path, PathBuf};
 
 /// The game asks for memory many thousands of times a second, from many
 /// threads; the system's allocator, above all the one of Windows, is slower.
+#[cfg(not(feature = "system-memory"))]
 #[global_allocator]
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -95,6 +97,12 @@ fn main() {
     // What was chosen in the launcher and in the game's menu goes first, and
     // over it what is asked here.
     let told: Vec<String> = std::env::args().skip(1).collect();
+    if let [what, folder] = told.as_slice() {
+        match what.as_str() {
+            "--serve-world" => std::process::exit(serve::world(Path::new(folder))),
+            _ => {}
+        }
+    }
     let cache_told = told.iter().rposition(|a| a == "--cache-dir").and_then(|at| told.get(at + 1));
     pz_engine::majestic::open(&cache_told.map_or_else(|| install::home_dir().join("Zomboid-rs"), PathBuf::from));
     let mut args = told.into_iter();

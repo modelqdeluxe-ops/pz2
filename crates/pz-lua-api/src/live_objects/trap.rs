@@ -359,9 +359,7 @@ fn around(at: (i32, i32, i32), radius: f32) -> Vec<Value> {
             && !c.is_dead()
     };
     let mut found = crate::zombies_at_hand::which(near);
-    let tame = (0..4)
-        .flat_map(|i| [crate::bind_players::player(i), crate::bind_players::other(i)])
-        .flatten()
+    let tame = crate::bind_players::everyone()
         .chain(crate::live_animals::current().map(|l| l.list()).unwrap_or_default());
     for chr in tame {
         if chr.try_borrow().is_ok_and(|c| near(&c)) {

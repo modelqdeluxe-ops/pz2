@@ -34,11 +34,16 @@ struct Other {
 }
 
 /// By place among the players; the first is this copy's own.
-#[derive(Default)]
-pub(crate) struct Others([Option<Other>; bind_players::MAX_PLAYERS]);
+pub(crate) struct Others([Option<Other>; bind_players::SEATS]);
+
+impl Default for Others {
+    fn default() -> Self {
+        Self([const { None }; bind_players::SEATS])
+    }
+}
 
 /// Every player in the world, those of this computer and the others.
-pub(crate) fn everyone() -> [Option<LuaGameCharacterRef>; bind_players::MAX_PLAYERS] {
+pub(crate) fn everyone() -> [Option<LuaGameCharacterRef>; bind_players::SEATS] {
     std::array::from_fn(|i| bind_players::player(i).or_else(|| bind_players::other(i)))
 }
 
@@ -173,7 +178,7 @@ impl IsoWorld {
     }
 
     /// Where the map has to be for those who play on other computers.
-    pub(crate) fn others_positions(&self) -> [Option<(f32, f32)>; bind_players::MAX_PLAYERS] {
+    pub(crate) fn others_positions(&self) -> [Option<(f32, f32)>; bind_players::SEATS] {
         std::array::from_fn(|i| self.others.0[i].as_ref().map(|o| (o.here.at.0, o.here.at.1)))
     }
 

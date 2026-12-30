@@ -1539,7 +1539,7 @@ impl WorldRender {
                     }
                 }
             }
-            for n in 0..MAX_PLAYERS {
+            for n in 0..pz_lua_api::bind_players::SEATS {
                 if let Some(other) = pz_lua_api::bind_players::other(n).filter(|p| !p.borrow().vars.died_body) {
                     objects.moving.extend(draw(&other.borrow()));
                 }
@@ -2427,7 +2427,7 @@ impl IsoWorld {
                         }
                     }
                 }
-                for place in 0..pz_lua_api::bind_players::MAX_PLAYERS {
+                for place in 0..pz_lua_api::bind_players::SEATS {
                     let Some(other) = pz_lua_api::bind_players::other(place) else { continue };
                     let Ok((x, y, z, dead)) = other.try_borrow().map(|c| (c.vars.x, c.vars.y, c.vars.z, c.is_dead())) else { continue };
                     let sx = (pz_render::iso::x_to_screen(x, y) - cam.off_x as f32) / cam.zoom;

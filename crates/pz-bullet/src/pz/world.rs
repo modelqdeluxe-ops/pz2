@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::chunk::{Chunk, ChunkId, ChunkLevel, ChunkMap};
+use super::chunk::{Chunk, ChunkId, ChunkLevel, ChunkMap, CHUNK_MAPS};
 use super::script::VehicleScript;
 use super::vehicle::PzVehicle;
 use crate::api::JavaCallbacks;
@@ -88,8 +88,8 @@ pub struct WorldSimulation {
     pub offset_x: i32,
     pub offset_y: i32,
     pub dw: DiscreteDynamicsWorld,
-    /// `+0x48`: chunk maps of players 0..3.
-    pub chunk_maps: [Option<ChunkMap>; 4],
+    /// `+0x48`: chunk maps of players 0..3, and here of whoever plays elsewhere.
+    pub chunk_maps: [Option<ChunkMap>; CHUNK_MAPS],
     pub chunks: Vec<Option<Chunk>>,
     free_chunks: Vec<ChunkId>,
     /// `+0x98`: vehicles by id.
@@ -302,7 +302,7 @@ impl WorldSimulation {
             offset_x,
             offset_y,
             dw,
-            chunk_maps: [None, None, None, None],
+            chunk_maps: [const { None }; CHUNK_MAPS],
             chunks: Vec::new(),
             free_chunks: Vec::new(),
             vehicles: BTreeMap::new(),
@@ -913,7 +913,7 @@ impl WorldSimulation {
     /// `activateChunkMap(playerIndex, wx, wy, width)`.
     pub fn activate_chunk_map(&mut self, i: i32, wx: i32, wy: i32, width: i32) {
         let mut map = ChunkMap::new(i, wx, wy, width);
-        let others: Vec<usize> = (0..4).filter(|&j| j != i as usize).collect();
+        let others: Vec<usize> = (0..CHUNK_MAPS).filter(|&j| j != i as usize).collect();
         for j in others {
             let Some(other) = self.chunk_maps[j].as_ref() else {
                 continue;
@@ -1078,7 +1078,7 @@ impl WorldSimulation {
         fixed_time_step: f64,
         cb: &mut dyn JavaCallbacks,
     ) {
-        for i in 0..4 {
+        for i in 0..CHUNK_MAPS {
             if self.chunk_maps[i].is_none() {
                 continue;
             }

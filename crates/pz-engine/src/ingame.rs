@@ -658,10 +658,12 @@ impl GameState for IngameState {
         }
         if let Some(w) = cx.world.as_mut() {
             // `chunkMap[0].processAllLoadGridSquare()` then `chunkMap[0].update()`.
-            w.with_stream(|s, cell, ctx| {
-                s.process_all_load_grid_square(cell, ctx);
-                s.chunk_map_update(0, cell, ctx);
-            });
+            if !pz_lua_api::shared_world::is_dedicated() {
+                w.with_stream(|s, cell, ctx| {
+                    s.process_all_load_grid_square(cell, ctx);
+                    s.chunk_map_update(0, cell, ctx);
+                });
+            }
             if let Err(error) = w.activate_streamed_chunks(cx.lua) {
                 w.errors.push(error);
             }
@@ -907,7 +909,7 @@ impl GameState for IngameState {
             crate::guard::part("el personaje nuevo", || w.newcomer_comes(cx.lua));
         }
         // With others in it the game does not stop.
-        if crate::net::is_shared() || !self.paused && !speed_paused {
+        if crate::net::is_shared() || !self.paused && !speed_paused && !crate::net::waits_for_somebody() {
             if let Some(w) = cx.world.as_mut() {
                 // `chunkMap[n].ProcessChunkPos(player)`
                 // (`IsoWorld.doChunkMapUpdate`).

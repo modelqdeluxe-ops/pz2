@@ -162,8 +162,7 @@ fn call_global(thread: &mut Thread, name: &str, args: &[Value]) -> LuaResult<Val
 }
 
 fn player_by_id(id: i32) -> Option<LuaGameCharacterRef> {
-    let all = (0..4).filter_map(crate::bind_players::player).chain((0..4).filter_map(crate::bind_players::other));
-    all.into_iter().find(|p| p.try_borrow().is_ok_and(|p| p.id == id))
+    crate::bind_players::everyone().find(|p| p.try_borrow().is_ok_and(|p| p.id == id))
 }
 
 /// Runs `f` on the animal with the whole environment of the animal logic.

@@ -371,7 +371,7 @@ pub(crate) fn register_classes(thread: &mut Thread) {
     object.method("isFurnitureOccupied", |c| {
         let this = receiver_object(c)?;
         let me = c.arg(1);
-        let taken = (0..4).filter_map(crate::bind_players::player).any(|p| {
+        let taken = crate::bind_players::everyone().any(|p| {
             if matches!(&me, Value::Object(o) if o.as_any().downcast_ref::<crate::bind_character_sim::CharacterObject>().is_some_and(|m| Rc::ptr_eq(&m.0, &p))) {
                 return false;
             }

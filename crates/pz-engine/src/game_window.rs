@@ -4,6 +4,8 @@
 mod chosen;
 mod frame_pacer;
 mod frame_stats;
+mod server;
+pub use server::serve;
 use frame_pacer::FramePacer;
 use frame_stats::FrameStats;
 

@@ -2,6 +2,7 @@
 //! decided where it lives.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod healing;
 pub(crate) mod role;
@@ -27,6 +28,18 @@ thread_local! {
     static COMPANY: Cell<bool> = const { Cell::new(false) };
     static THUNDERS: RefCell<Vec<Thunder>> = const { RefCell::new(Vec::new()) };
     static BLASTS: RefCell<Vec<Blast>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Nobody plays in this computer: the world is here for those who come to it.
+static DEDICATED: AtomicBool = AtomicBool::new(false);
+
+/// From here on, and for good, nobody plays in this computer.
+pub fn set_dedicated() {
+    DEDICATED.store(true, Ordering::Relaxed);
+}
+
+pub fn is_dedicated() -> bool {
+    DEDICATED.load(Ordering::Relaxed)
 }
 
 /// There is somebody else in the world: it does not stop, and time goes by

@@ -339,8 +339,7 @@ pub(crate) fn register(thread: &mut Thread) {
     b.method("getTarget", |c| {
         let id = zombie(c, 0)?.try_borrow().ok().and_then(|z| z.vars.target);
         let found = id.and_then(|id| {
-            let people = (0..crate::bind_players::MAX_PLAYERS).flat_map(|i| [crate::bind_players::player(i), crate::bind_players::other(i)]);
-            let person = people.flatten().find(|p| p.try_borrow().is_ok_and(|p| p.id == id));
+            let person = crate::bind_players::everyone().find(|p| p.try_borrow().is_ok_and(|p| p.id == id));
             person.map(|p| crate::bind_character_sim::character_value(&p)).or_else(|| crate::zombies_at_hand::by_id(id))
         });
         Ok(c.push(found.unwrap_or(Value::Nil)))

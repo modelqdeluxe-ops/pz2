@@ -30,6 +30,7 @@ pub mod main_screen;
 pub mod net;
 mod reticle;
 pub mod save_thumbnail;
+pub mod served;
 mod screenshot;
 pub mod sim;
 pub(crate) mod settings_menu;

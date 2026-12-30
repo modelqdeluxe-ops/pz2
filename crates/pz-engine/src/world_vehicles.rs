@@ -1013,7 +1013,7 @@ pub struct WorldVehicles {
     chunk_grid_width: i32,
     /// Active Bullet chunk maps `(wx_min, wy_min, width)` per player slot, kept
     /// synchronized with `ChunkStreamer`'s scrolling/teleporting chunk maps.
-    bullet_chunk_maps: [Option<(i32, i32, i32)>; 4],
+    bullet_chunk_maps: [Option<(i32, i32, i32)>; pz_lua_api::bind_players::SEATS],
     /// Remaining seconds until next meta world-sound repeat per virtual vehicle `sql_id`.
     meta_sound_cooldowns: HashMap<i32, f32>,
     sounds: sounds::VehicleSounds,
@@ -1135,7 +1135,7 @@ impl WorldVehicles {
             spawn_options,
             sandbox_cfg,
             chunk_grid_width: chunk_map.2,
-            bullet_chunk_maps: [Some(chunk_map), None, None, None],
+            bullet_chunk_maps: std::array::from_fn(|i| (i == 0).then_some(chunk_map)),
             meta_sound_cooldowns: HashMap::new(),
             sounds: Default::default(),
             reached: Default::default(),
@@ -1636,7 +1636,7 @@ impl WorldVehicles {
         self.render_store.borrow_mut().clear();
         self.brand_new_chunks.clear();
         self.pending_chunks.clear();
-        self.bullet_chunk_maps = [None; 4];
+        self.bullet_chunk_maps = [None; pz_lua_api::bind_players::SEATS];
         self.meta_sound_cooldowns.clear();
         world_sim::destroy();
         world_sim::reset();

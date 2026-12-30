@@ -25,6 +25,20 @@ pub mod packets;
 pub mod raknet;
 pub mod server;
 
+/// Bytes nobody can guess: the standard library seeds its maps with chance
+/// of the system's.
+pub fn chance<const N: usize>() -> [u8; N] {
+    use std::hash::{BuildHasher, Hasher};
+    let state = std::collections::hash_map::RandomState::new();
+    let mut out = [0; N];
+    for (i, part) in out.chunks_mut(8).enumerate() {
+        let mut h = state.build_hasher();
+        h.write_usize(i);
+        part.copy_from_slice(&h.finish().to_le_bytes()[..part.len()]);
+    }
+    out
+}
+
 pub use account_db::AccountDb;
 pub use capability::Capability;
 pub use datetime::LocalDateTime;

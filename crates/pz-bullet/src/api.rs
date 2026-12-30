@@ -17,6 +17,7 @@ use crate::bt::dynamics::point2point::Point2PointConstraint;
 use crate::bt::dynamics::typed_constraint::ConstraintKind;
 use crate::bt::linear_math::*;
 use crate::bt::shapes::Shape;
+use crate::pz::chunk::CHUNK_MAPS;
 use crate::pz::script::VehicleScript;
 use crate::pz::world::{WorldSimulation, LEVEL_SCALE};
 
@@ -191,7 +192,7 @@ impl PzBullet {
     /// `scrollChunkMap(playerIndex, dir)`: 0 left, 1 right, 2 up, 3 down.
     pub fn scroll_chunk_map(&mut self, i: i32, dir: i32) -> Result<(), JniError> {
         let ws = world!(self, JniError::NullPointer("chunkmap is null"));
-        if !(0..4).contains(&i) || ws.chunk_maps[i as usize].is_none() {
+        if !(0..CHUNK_MAPS as i32).contains(&i) || ws.chunk_maps[i as usize].is_none() {
             return Err(JniError::NullPointer("chunkmap is null"));
         }
         if (0..4).contains(&dir) {
@@ -209,7 +210,7 @@ impl PzBullet {
         max: i32,
     ) -> Result<(), JniError> {
         let ws = world!(self, JniError::NullPointer(NULL_INSTANCE));
-        for i in 0..4 {
+        for i in 0..CHUNK_MAPS as i32 {
             if let Some(c) = ws.get_chunk(i, wx, wy) {
                 ws.chunk_set_min_max_level(c, min, max);
             }

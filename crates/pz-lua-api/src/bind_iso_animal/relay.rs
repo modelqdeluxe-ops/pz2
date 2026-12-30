@@ -78,7 +78,7 @@ fn told(v: &Value) -> Told {
         if let Some(chr) = o.as_any().downcast_ref::<CharacterObject>() {
             let animal = chr.0.try_borrow().ok().and_then(|c| Some(c.animal_fields()?.animal.animal_id));
             let is = |p: Option<LuaGameCharacterRef>| p.is_some_and(|p| Rc::ptr_eq(&p, &chr.0));
-            let person = || (0..4).find(|i| is(if *i == 0 { crate::bind_players::player(0) } else { crate::bind_players::other(*i) }));
+            let person = || (0..crate::bind_players::SEATS).find(|i| is(if *i == 0 { crate::bind_players::player(0) } else { crate::bind_players::other(*i) }));
             return animal.map(Told::Animal).or_else(|| person().map(|i| Told::Person(i as u8))).unwrap_or(Told::Nil);
         }
     }

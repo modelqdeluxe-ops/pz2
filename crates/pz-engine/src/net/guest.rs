@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use pz_lua_api::shared_world::healing::{self, Care};
+use pz_lua_api::bind_players::SEATS;
 use pz_lua_api::shared_world::Blast;
 use pz_lua_api::LuaManager;
 use pz_network::link::{Seat, SeatEvent, Way};
@@ -34,6 +35,7 @@ pub enum Stage {
 pub struct Guest {
     seat: Seat,
     name: String,
+    key: String,
     saves: PathBuf,
     stage: Stage,
     /// Our place among the players of the game.
@@ -47,7 +49,7 @@ pub struct Guest {
     fed: Instant,
     /// What came while the world was loading.
     later: Vec<ToGuest>,
-    turns: [u32; 4],
+    turns: [u32; SEATS],
     turn: u32,
     beat: Instant,
     /// Some weather has come already.
@@ -106,6 +108,7 @@ impl Guest {
         Ok(Self {
             seat,
             name,
+            key: own_key(&saves),
             saves,
             stage: Stage::Connecting,
             place: 0,
@@ -115,7 +118,7 @@ impl Guest {
             chunks: HashMap::new(),
             fed: now,
             later: Vec::new(),
-            turns: [0; 4],
+            turns: [0; SEATS],
             turn: 0,
             beat: now,
             sky: false,
@@ -165,7 +168,7 @@ impl Guest {
     pub fn pump(&mut self) {
         for news in self.seat.news() {
             match news {
-                SeatEvent::Joined => self.say(Way::Sure, &ToHost::Hello { version: VERSION, name: self.name.clone() }),
+                SeatEvent::Joined => self.say(Way::Sure, &ToHost::Hello { version: VERSION, name: self.name.clone(), key: self.key.clone() }),
                 SeatEvent::Failed(e) => self.stage = Stage::Over(failure(&e)),
                 SeatEvent::Left(said) => {
                     let how = if said { "Quien hospeda ha cerrado la partida." } else { "Se ha perdido la conexión con quien hospeda." };
@@ -188,7 +191,7 @@ impl Guest {
                     self.stage = Stage::Over("La partida no se entiende.".into());
                     return;
                 }
-                self.place = usize::from(place).clamp(1, 3);
+                self.place = usize::from(place).clamp(1, SEATS - 1);
                 self.width = width;
                 self.folder = self.saves.join(&mode).join(folder_name(&world, mark));
                 self.stage = Stage::Fetching(0, bytes);
@@ -251,7 +254,7 @@ impl Guest {
     pub(super) fn hear(&mut self, world: &mut IsoWorld, lua: &mut LuaManager) {
         self.pump();
         world.watch_new_chunks(lua);
-        let seats: [usize; 4] = std::array::from_fn(|who| self.seat_of(who as u8));
+        let seats: [usize; SEATS] = std::array::from_fn(|who| self.seat_of(who as u8));
         let who = move |place: u8| {
             let seat = *seats.get(usize::from(place))?;
             let player = super::people::everyone()[seat].clone()?;
@@ -360,6 +363,15 @@ impl Guest {
                         super::cars::out(&me);
                     }
                 }
+                ToGuest::Tells { text } => {
+                    super::fault("La charla", pz_lua_api::chat::company::tells(&mut lua.thread, &text));
+                }
+                ToGuest::Out { why } => {
+                    self.stage = Stage::Over(if why.trim().is_empty() { "Te han echado de la partida.".into() } else { format!("Te han echado de la partida: {why}") });
+                }
+                ToGuest::Rule { name, value } => {
+                    crate::served::rule_changes(lua, &name, &value);
+                }
                 ToGuest::NotYours { ids } => world.not_ours(lua, &ids),
                 ToGuest::Noises { list } => world.zombie_sounds.noises.extend(list.iter().filter_map(crate::zombie_sounds::Noise::heard)),
                 _ => {}
@@ -389,7 +401,7 @@ impl Guest {
         match usize::from(who) {
             0 => self.place,
             w if w == self.place => 0,
-            w => w.min(3),
+            w => w.min(SEATS - 1),
         }
     }
 
@@ -449,6 +461,9 @@ impl Guest {
         for said in pz_lua_api::chat::company::take_said() {
             self.say(Way::Sure, &ToHost::Says { said });
         }
+        for line in pz_lua_api::chat::company::take_commands() {
+            self.say(Way::Sure, &ToHost::Command { line });
+        }
         for care in healing::take_cares() {
             match care {
                 Care::Check { patient, doctor, what } => {
@@ -505,6 +520,22 @@ impl Guest {
     }
 }
 
+/// What only this computer knows, made the first time: with it nobody else
+/// can come to a server as us.
+fn own_key(saves: &Path) -> String {
+    let file = saves.parent().unwrap_or(saves).join("identidad.txt");
+    let known = std::fs::read_to_string(&file).unwrap_or_default();
+    let known = known.trim();
+    if known.len() == 32 {
+        return known.to_string();
+    }
+    let new: String = pz_network::chance::<16>().iter().map(|b| format!("{b:02x}")).collect();
+    if let Err(e) = std::fs::write(&file, &new) {
+        eprintln!("{}: {e}", file.display());
+    }
+    new
+}
+
 fn failure(e: &pz_network::client::ConnectError) -> String {
     use pz_network::client::ConnectError as E;
     match e {
@@ -519,6 +550,9 @@ fn refusal(why: u8) -> &'static str {
     match why {
         why::VERSION => "Quien hospeda tiene otra versión de Majestic Z.",
         why::FULL => "La partida está llena.",
+        why::NOT_IN_THE_LIST => "Tu nombre no está en la lista de quien puede entrar en este servidor.",
+        why::BANNED => "No puedes entrar en este servidor.",
+        why::NAME => "En este servidor ya hay alguien con ese nombre. Elige otro.",
         _ => "Ahora no se puede entrar. Prueba otra vez en un momento.",
     }
 }

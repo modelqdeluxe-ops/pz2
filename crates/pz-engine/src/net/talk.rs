@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use pz_lua_api::bind_players::{self, MAX_PLAYERS};
+use pz_lua_api::bind_players::{self, SEATS};
 use pz_lua_api::chat::company::{self, Said};
 use pz_lua_api::LuaManager;
 
@@ -43,11 +43,11 @@ pub(super) fn name_apart(name: &str, taken: &[String]) -> String {
 
 thread_local! {
     /// The names of those who were here.
-    static HERE: RefCell<[Option<String>; MAX_PLAYERS]> = const { RefCell::new([const { None }; MAX_PLAYERS]) };
+    static HERE: RefCell<[Option<String>; SEATS]> = const { RefCell::new([const { None }; SEATS]) };
 }
 
 pub(super) fn forget() {
-    HERE.with(|h| *h.borrow_mut() = Default::default());
+    HERE.with(|h| *h.borrow_mut() = [const { None }; SEATS]);
 }
 
 pub(crate) fn in_spanish() -> bool {
@@ -65,7 +65,7 @@ pub(super) fn turn(lua: &mut LuaManager, name: &str) {
     }
     super::fault("La ventana de charla", company::opens(&mut lua.thread, name));
     company::turn();
-    let now: [Option<String>; MAX_PLAYERS] =
+    let now: [Option<String>; SEATS] =
         std::array::from_fn(|i| bind_players::other(i).and_then(|o| o.borrow().username().map(str::to_string)));
     let before = HERE.with(|h| h.replace(now.clone()));
     for (now, before) in now.iter().zip(&before) {

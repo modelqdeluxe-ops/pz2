@@ -96,11 +96,8 @@ impl ChatPlayer for RefCell<LuaGameCharacter> {
             return e;
         }
         // The players' slots hold the character's `Rc`: attach through it.
-        for i in 0..bind_players::MAX_PLAYERS {
-            let both = [bind_players::player(i), bind_players::other(i)];
-            if let Some(p) = both.into_iter().flatten().find(|p| std::ptr::eq(Rc::as_ptr(p), self)) {
-                return chat_element(&p);
-            }
+        if let Some(p) = bind_players::everyone().find(|p| std::ptr::eq(Rc::as_ptr(p), self)) {
+            return chat_element(&p);
         }
         if let Some(p) = bind_players::player_instance().filter(|p| std::ptr::eq(Rc::as_ptr(p), self)) {
             return chat_element(&p);
@@ -143,7 +140,7 @@ impl ChatPlayers for CharacterChatPlayers {
     fn num_players(&self) -> usize {
         // Those who play on other computers speak too.
         if crate::shared_world::has_company() || crate::shared_world::is_guest() {
-            return bind_players::MAX_PLAYERS;
+            return bind_players::SEATS;
         }
         bind_players::num_players().max(0) as usize
     }

@@ -16,12 +16,15 @@ use std::rc::Rc;
 
 /// `IsoPlayer.MAX`.
 pub const MAX_PLAYERS: usize = 4;
+/// The places of a game with others: that of who plays here, or of nobody in
+/// a server, and those of who play on other computers.
+pub const SEATS: usize = 33;
 
 struct IsoPlayerStatics {
     /// `IsoPlayer.players`.
     players: [Option<LuaGameCharacterRef>; MAX_PLAYERS],
     /// Those who play on other computers, by their place among the players.
-    others: [Option<LuaGameCharacterRef>; MAX_PLAYERS],
+    others: [Option<LuaGameCharacterRef>; SEATS],
     /// `IsoPlayer.numPlayers` (1 from the static initializer).
     num_players: i32,
     /// `IsoPlayer.instance`.
@@ -36,7 +39,7 @@ impl Default for IsoPlayerStatics {
     fn default() -> Self {
         IsoPlayerStatics {
             players: Default::default(),
-            others: Default::default(),
+            others: [const { None }; SEATS],
             num_players: 1,
             instance: None,
             assumed_player: 0,
@@ -95,6 +98,11 @@ pub fn player(i: usize) -> Option<LuaGameCharacterRef> {
 /// The player in place `i` that plays on another computer.
 pub fn other(i: usize) -> Option<LuaGameCharacterRef> {
     STATICS.with(|s| s.borrow().others.get(i).cloned().flatten())
+}
+
+/// Every player in the world, those of this computer and the others, by place.
+pub fn everyone() -> impl Iterator<Item = LuaGameCharacterRef> {
+    (0..SEATS).filter_map(|i| player(i).or_else(|| other(i)))
 }
 
 /// Puts one there, or takes them away.
@@ -187,16 +195,14 @@ pub fn all_players_asleep() -> bool {
         }
     }
     let up = |p: LuaGameCharacterRef| p.try_borrow().is_ok_and(|p| !p.is_dead() && !p.is_asleep());
-    any && !(0..MAX_PLAYERS).filter_map(other).any(up)
+    any && !(0..SEATS).filter_map(other).any(up)
 }
 
 /// Clears every slot, the instance and `numPlayers` (back to 1), e.g. when
 /// leaving a game.
 pub fn reset() {
-    for i in 0..MAX_PLAYERS {
-        set_other(i, None);
-        set_player(i, None);
-    }
+    (0..SEATS).for_each(|i| set_other(i, None));
+    (0..MAX_PLAYERS).for_each(|i| set_player(i, None));
     set_player_instance(None);
     set_camera_character(None);
     set_num_players(1);

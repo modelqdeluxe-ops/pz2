@@ -10,6 +10,7 @@ pub mod cars;
 pub mod guest;
 pub mod horde;
 pub mod host;
+pub(crate) mod house;
 mod marks;
 pub mod lobby;
 pub mod messages;
@@ -24,10 +25,12 @@ pub mod wounds;
 use std::cell::RefCell;
 use std::time::Duration;
 
+use pz_lua_api::bind_players;
+
 /// The port of a game when nobody says another: the original's.
 pub const PORT: u16 = 16261;
-/// Who hosts and three more: the characters the world has room for.
-pub const ROOM: usize = 3;
+/// Those who may play in a game besides who hosts it.
+pub const ROOM: usize = bind_players::SEATS - 1;
 /// How often everybody says where they are.
 pub(crate) const BEAT: Duration = Duration::from_millis(100);
 
@@ -65,6 +68,7 @@ impl Role {
 thread_local! {
     static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
     static ROLE: RefCell<Option<Role>> = const { RefCell::new(None) };
+    static GOES_ON_EMPTY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn set_plan(plan: Option<Plan>) {
@@ -89,6 +93,17 @@ pub fn is_shared() -> bool {
     })
 }
 
+/// Whether a world where nobody plays in this computer stops until somebody
+/// comes (`ServerOptions.PauseEmpty`).
+pub fn waits_for_somebody() -> bool {
+    pz_lua_api::shared_world::is_dedicated() && !GOES_ON_EMPTY.with(std::cell::Cell::get) && !is_shared()
+}
+
+/// The world goes on, or not, while there is nobody in it.
+pub fn set_goes_on_empty(goes_on: bool) {
+    GOES_ON_EMPTY.with(|g| g.set(goes_on));
+}
+
 /// What went wrong with what somebody else did: it is told and goes on.
 pub(super) fn fault<T>(what: &str, done: pz_kahlua::LuaResult<T>) -> Option<T> {
     done.map_err(|e| eprintln!("{what}: {e}")).ok()
@@ -104,12 +119,19 @@ pub(super) fn trace(what: impl FnOnce() -> String) {
 
 /// Whether this copy hosts and there is somebody else in its world.
 pub(crate) fn has_others() -> bool {
-    !is_guest() && (0..pz_lua_api::bind_players::MAX_PLAYERS).any(|i| pz_lua_api::bind_players::other(i).is_some())
+    !is_guest() && (0..pz_lua_api::bind_players::SEATS).any(|i| pz_lua_api::bind_players::other(i).is_some())
 }
 
 pub(crate) fn with_guest<R>(f: impl FnOnce(&mut guest::Guest) -> R) -> Option<R> {
     ROLE.with(|r| match r.try_borrow_mut().ok()?.as_mut() {
         Some(Role::Guest(g)) => Some(f(g)),
+        _ => None,
+    })
+}
+
+pub(crate) fn with_host<R>(f: impl FnOnce(&mut host::Host) -> R) -> Option<R> {
+    ROLE.with(|r| match r.try_borrow_mut().ok()?.as_mut() {
+        Some(Role::Host(h)) => Some(f(h)),
         _ => None,
     })
 }
@@ -147,7 +169,7 @@ pub(crate) fn game_begins() {
     if ROLE.with(|r| r.borrow().is_some()) {
         return;
     }
-    match host::Host::open(port, &password, name) {
+    match host::Host::open(port, &password, name, crate::served::house()) {
         Ok(h) => {
             println!("Partida abierta a otros en el puerto {}", h.port());
             ROLE.with(|r| *r.borrow_mut() = Some(Role::Host(h)));

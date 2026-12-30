@@ -434,7 +434,7 @@ impl IsoWorld {
         let touching = players.iter().map(|p| p.3).fold(TOUCHING, f32::max);
         // Those who play elsewhere: what is around them moves as if they
         // were here, and shows there.
-        let others: Vec<(f32, f32)> = (0..pz_lua_api::bind_players::MAX_PLAYERS)
+        let others: Vec<(f32, f32)> = (0..pz_lua_api::bind_players::SEATS)
             .filter_map(pz_lua_api::bind_players::other)
             .map(|p| { let p = p.borrow(); (p.vars.x, p.vars.y) })
             .collect();

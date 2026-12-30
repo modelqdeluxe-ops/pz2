@@ -182,9 +182,9 @@ fn places(t: &mut Thread) {
     for name in ["getObjectListForLua", "getObjectList"] {
         cell.method(name, move |c| {
             let mut out = Vec::new();
-            for i in 0..crate::bind_players::MAX_PLAYERS {
-                out.extend(crate::bind_players::player(i).map(|p| crate::bind_character_sim::character_value(&p)));
-            }
+            // In a server those who play are all elsewhere.
+            let here = |p: &crate::bind_character_sim::LuaGameCharacterRef| crate::shared_world::is_dedicated() || !p.try_borrow().is_ok_and(|p| p.player.elsewhere);
+            out.extend(crate::bind_players::everyone().filter(here).map(|p| crate::bind_character_sim::character_value(&p)));
             out.extend(crate::zombies_at_hand::all());
             let animals = crate::live_animals::current().map(|live| live.list()).unwrap_or_default();
             out.extend(animals.iter().map(crate::bind_character_sim::character_value));

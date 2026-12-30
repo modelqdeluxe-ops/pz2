@@ -17,6 +17,7 @@ use pz_lua_api::shared_world::healing::{self, Care, Medical};
 
 use super::messages::{why, Here, ToGuest, ToHost, MOST, VERSION};
 use super::wire::{Bytes, Wire};
+use super::house::House;
 use super::{BEAT, ROOM};
 use crate::iso_world::IsoWorld;
 
@@ -32,13 +33,15 @@ const CHUNKS: usize = 4;
 const ON_THE_WAY: usize = 256 << 10;
 /// Cars that are new to somebody, in a beat.
 const NEW_CARS: usize = 6;
+/// How long somebody who is put out has to be told why.
+const TO_HEAR: std::time::Duration = std::time::Duration::from_millis(600);
 /// Beats between two looks at the tracks around each.
 const TRACKS_IN: u32 = 50;
 
 struct Visitor {
     peer: PeerId,
     name: String,
-    /// Their place among the players, 1 to 3, once they have said hello.
+    /// Their place among the players, from 1 on, once they have said hello.
     place: Option<usize>,
     /// The chunks they asked for and have not been sent.
     wanted: VecDeque<(i32, i32)>,
@@ -70,18 +73,26 @@ pub struct Host {
     /// What is to go off once it is here, and since when.
     to_go_off: Vec<(Blast, Instant)>,
     /// The router is asked to let others in.
-    router: Opening,
+    router: Option<Opening>,
     door: Door,
+    /// How many may play besides who hosts.
+    room: usize,
+    /// Who may come and who rules, in a server.
+    pub(crate) house: Option<House>,
     /// The others hear a helicopter.
     helicopter: bool,
+    /// Those who have been put out, until they have had time to hear why.
+    dismissed: Vec<(PeerId, Instant)>,
 }
 
 impl Host {
-    pub fn open(port: u16, password: &str, name: String) -> std::io::Result<Self> {
-        let table = Table::open(port, password.as_bytes(), ROOM)?;
+    pub fn open(port: u16, password: &str, name: String, house: Option<House>) -> std::io::Result<Self> {
+        let room = house.as_ref().map_or(ROOM, House::room);
+        let table = Table::open(port, password.as_bytes(), room)?;
         let now = Instant::now();
-        let router = Opening::ask(table.port());
-        Ok(Self { table, router, door: Door::Asking, helicopter: false, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new() })
+        // Who watches over a server asks for it, once for all its turns.
+        let router = house.is_none().then(|| Opening::ask(table.port()));
+        Ok(Self { table, room, house, router, door: Door::Asking, helicopter: false, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new(), dismissed: Vec::new() })
     }
 
     pub fn port(&self) -> u16 {
@@ -138,8 +149,36 @@ impl Host {
         }
     }
 
+    /// Said by the server to all.
+    pub(crate) fn announces(&self, text: &str) {
+        self.say_all(None, Way::Sure, &ToGuest::Tells { text: text.into() });
+    }
+
+    /// Puts `name` out, who is told why. Whether there was somebody called so.
+    pub(crate) fn dismisses(&mut self, name: &str, why: &str) -> bool {
+        let Some(v) = self.visitors.iter().find(|v| v.name.eq_ignore_ascii_case(name)) else { return false };
+        self.say(v.peer, Way::Sure, &ToGuest::Out { why: why.into() });
+        self.dismissed.push((v.peer, Instant::now()));
+        true
+    }
+
+    /// An option of the sandbox is like that from now on.
+    pub(crate) fn rule_is(&self, name: &str, value: &str) {
+        self.say_all(None, Way::Sure, &ToGuest::Rule { name: name.into(), value: value.into() });
+    }
+
+    /// Who is in the game: their name, their ping and where they are.
+    pub(crate) fn who_plays(&self) -> Vec<(String, Option<f64>, Option<(f32, f32)>)> {
+        let of = |v: &Visitor| {
+            let place = v.place?;
+            let at = pz_lua_api::bind_players::other(place).and_then(|p| p.try_borrow().ok().map(|p| (p.vars.x, p.vars.y)));
+            Some((v.name.clone(), self.table.ping(v.peer), at))
+        };
+        self.visitors.iter().filter_map(of).collect()
+    }
+
     pub(super) fn hear(&mut self, world: &mut IsoWorld, lua: &mut LuaManager) {
-        let door = self.router.door();
+        let door = self.router.as_ref().map_or(Door::Asking, Opening::door);
         if std::mem::replace(&mut self.door, door) != door {
             super::lobby::tells_the_door(lua, door, self.port());
         }
@@ -164,6 +203,12 @@ impl Host {
                 },
             }
         }
+        let out: Vec<PeerId> = self.dismissed.iter().filter(|d| d.1.elapsed() > TO_HEAR).map(|d| d.0).collect();
+        for peer in out {
+            self.dismissed.retain(|d| d.0 != peer);
+            self.table.dismiss(peer);
+            self.goes(peer, world);
+        }
         // It may come before the square where it was put.
         self.to_go_off.retain(|(blast, since)| {
             let done = super::fault("Una bomba de otro", pz_lua_api::live_objects::set_off(&mut lua.thread, blast));
@@ -176,6 +221,9 @@ impl Host {
         let v = self.visitors.remove(i);
         let Some(place) = v.place else { return };
         println!("{} ha salido de la partida", v.name);
+        if self.house.is_some() {
+            crate::served::say("sale", &[&v.name]);
+        }
         world.other_leaves(place);
         self.say_all(None, Way::Sure, &ToGuest::Gone { who: place as u8 });
     }
@@ -183,11 +231,11 @@ impl Host {
     fn answer(&mut self, peer: PeerId, what: ToHost, world: &mut IsoWorld, lua: &mut LuaManager) {
         let Some(i) = self.visitors.iter().position(|v| v.peer == peer) else { return };
         match what {
-            ToHost::Hello { version, name } => {
+            ToHost::Hello { version, name, key } => {
                 if self.visitors[i].place.is_some() {
                     return;
                 }
-                if let Err(why) = self.welcome(i, version, name, world, lua) {
+                if let Err(why) = self.welcome(i, version, name, &key, world, lua) {
                     self.say(peer, Way::Sure, &ToGuest::No { why });
                     self.visitors[i].place = None;
                 }
@@ -333,11 +381,29 @@ impl Host {
                 super::sounds::done(&done);
                 self.say_all(Some(peer), Way::Sure, &ToGuest::Done { done });
             }
+            ToHost::Command { line } => {
+                if let Some(name) = self.visitors[i].place.map(|_| self.visitors[i].name.clone()) {
+                    self.commands(peer, &name, &line);
+                }
+            }
             ToHost::Zones { zones } => {
                 self.zones.told(&zones);
                 self.say_all(Some(peer), Way::Sure, &ToGuest::Zones { zones });
             }
         }
+    }
+
+    /// A line that began with a bar: who rules may do with it what is done
+    /// from the launcher.
+    fn commands(&mut self, peer: PeerId, name: &str, line: &str) {
+        let Some(house) = &self.house else { return };
+        let answer = if house.rules(name) {
+            println!("{name}: {line}");
+            super::house::obeys(line)
+        } else {
+            "Solo quien administra el servidor puede hacer eso.".into()
+        };
+        self.say(peer, Way::Sure, &ToGuest::Tells { text: answer });
     }
 
     /// To those who have the car, but `except`.
@@ -356,11 +422,14 @@ impl Host {
     }
 
     /// Lets visitor `i` in: their place and the save as it is now.
-    fn welcome(&mut self, i: usize, version: u32, name: String, world: &mut IsoWorld, lua: &mut LuaManager) -> Result<(), u8> {
+    fn welcome(&mut self, i: usize, version: u32, name: String, key: &str, world: &mut IsoWorld, lua: &mut LuaManager) -> Result<(), u8> {
         if version != VERSION {
             return Err(why::VERSION);
         }
-        let place = (1..=ROOM).find(|p| !self.visitors.iter().any(|v| v.place == Some(*p))).ok_or(why::FULL)?;
+        if let Some(house) = &mut self.house {
+            house.may_come(&name, key, self.visitors.iter().filter(|v| v.place.is_some()).map(|v| v.name.as_str()))?;
+        }
+        let place = (1..=self.room).find(|p| !self.visitors.iter().any(|v| v.place == Some(*p))).ok_or(why::FULL)?;
         let files = world.files_for_a_visitor(lua, &NOT_THEIRS, &NOT_THEIR_FOLDERS).map_err(|e| {
             eprintln!("No se pudo guardar la partida para {name}: {e}");
             why::NOT_NOW
@@ -369,6 +438,9 @@ impl Host {
         let name = super::talk::name_apart(&name, &taken);
         let v = &mut self.visitors[i];
         println!("{name} entra en la partida");
+        if self.house.is_some() {
+            crate::served::say("entra", &[&name]);
+        }
         (v.name, v.place) = (name.clone(), Some(place));
         let peer = v.peer;
         let files: Vec<(String, Bytes)> = files.into_iter().map(|(n, b)| (n, Bytes::packed(&b))).collect();

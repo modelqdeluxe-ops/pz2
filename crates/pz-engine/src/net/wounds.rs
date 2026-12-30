@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use pz_characters::character::body_part::BodyPart;
 use pz_lua_api::bind_character_sim::LuaGameCharacterRef;
-use pz_lua_api::bind_players::{self, MAX_PLAYERS};
+use pz_lua_api::bind_players::{self, SEATS};
 use pz_lua_api::shared_world::healing::Medical;
 
 use super::wire::Wire;
@@ -158,12 +158,17 @@ const AGAIN: Duration = Duration::from_millis(500);
 const BY_US: f32 = 4.0;
 
 /// Bodies told and heard.
-#[derive(Default)]
 pub struct Bodies {
     last: Option<Body>,
     told: Option<Instant>,
     /// Whom we have just treated: what they say about before is late.
-    treated: [Option<Instant>; MAX_PLAYERS],
+    treated: [Option<Instant>; SEATS],
+}
+
+impl Default for Bodies {
+    fn default() -> Self {
+        Self { last: None, told: None, treated: [None; SEATS] }
+    }
 }
 
 impl Bodies {
@@ -177,7 +182,7 @@ impl Bodies {
         let at = |p: &LuaGameCharacterRef| p.try_borrow().ok().map(|p| (p.vars.x, p.vars.y));
         let (x, y) = at(&me)?;
         let near = |i| bind_players::other(i).and_then(|o| at(&o)).is_some_and(|o| (o.0 - x).hypot(o.1 - y) < BY_US);
-        if !(0..MAX_PLAYERS).any(near) {
+        if !(0..SEATS).any(near) {
             return None;
         }
         let now = Body::of(&me)?;

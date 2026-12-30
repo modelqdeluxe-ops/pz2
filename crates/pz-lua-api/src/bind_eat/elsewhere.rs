@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use pz_sound::emitter::{Order, ParentObject};
 
 use super::*;
-use crate::bind_players::MAX_PLAYERS;
+use crate::bind_players::SEATS;
 
 /// Only for who has them.
 const OWN: [&str; 2] = [player_sounds::HEART, "ZombieSurprisedPlayer"];
@@ -22,7 +22,7 @@ thread_local! {
     /// The sounds that the others have been told of.
     static TOLD: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
     /// What those of the others are here.
-    static THEIRS: RefCell<[HashMap<i64, i64>; MAX_PLAYERS]> = RefCell::default();
+    static THEIRS: RefCell<Vec<HashMap<i64, i64>>> = RefCell::new((0..SEATS).map(|_| HashMap::new()).collect());
 }
 
 fn me() -> Option<LuaGameCharacterRef> {
@@ -121,7 +121,7 @@ pub fn alone() {
     crate::bind_audio::sound_system().borrow_mut().told = None;
     STEPS.with(|s| s.borrow_mut().clear());
     TOLD.with(|t| t.borrow_mut().clear());
-    THEIRS.with(|t| *t.borrow_mut() = Default::default());
+    THEIRS.with(|t| t.borrow_mut().iter_mut().for_each(HashMap::clear));
     if let Some(me) = me() {
         for emitter in [with_audio(&me, |a| a.emitter.clone()), player_sounds::burst_emitter(&me)] {
             emitter.borrow_mut().orders = None;

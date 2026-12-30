@@ -7,6 +7,8 @@ license.workspace = true
 [features]
 # NVIDIA DLSS (see `pz-gpu`).
 dlss = ["pz-engine/dlss"]
+# The system's allocator, for the tools that look at who has the memory.
+system-memory = []
 
 [dependencies]
 pz-kahlua.workspace = true

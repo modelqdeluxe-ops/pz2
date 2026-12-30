@@ -1160,7 +1160,8 @@ impl IsoWorld {
     /// (`IsoWorld.doChunkMapUpdate`), then this frame's share of the
     /// `WorldStreamer` thread.
     pub fn process_chunk_pos(&mut self, lua: &mut LuaManager) {
-        let mut players = player_positions();
+        let mut players: Vec<Option<PlayerPos>> = player_positions().to_vec();
+        players.resize(pz_lua_api::bind_players::SEATS, None);
         if let Some((x, y)) = self.newcomer_at() {
             players[0] = Some(PlayerPos::moved(x, y, x, y));
         }

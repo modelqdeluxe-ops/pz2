@@ -254,14 +254,12 @@ pub fn follows(animal: &LuaGameCharacterRef, whom: Option<&LuaGameCharacterRef>)
         f.walk_to_char_luring = false;
         me
     };
-    for i in 0..4 {
-        for p in [crate::bind_players::player(i), crate::bind_players::other(i)].into_iter().flatten() {
-            let Ok(mut p) = p.try_borrow_mut() else { continue };
-            p.player.lured_animals.retain(|a| *a != me);
-            if to == Some(p.id) {
-                p.player.lured_animals.push(me);
-                p.player.luring_animals = true;
-            }
+    for p in crate::bind_players::everyone() {
+        let Ok(mut p) = p.try_borrow_mut() else { continue };
+        p.player.lured_animals.retain(|a| *a != me);
+        if to == Some(p.id) {
+            p.player.lured_animals.push(me);
+            p.player.luring_animals = true;
         }
     }
     Ok(())

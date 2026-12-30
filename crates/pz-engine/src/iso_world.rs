@@ -951,6 +951,14 @@ impl IsoWorld {
         // `SandboxOptions.instance.load()`.
         let sb = sandbox(lua).ok_or("SandboxOptions.instance")?;
         self.load_sandbox(lua, &sb);
+        if pz_lua_api::shared_world::is_dedicated() {
+            let mut s = sb.borrow_mut();
+            crate::served::rule(&mut s);
+            apply_start(&s, &mut pz_lua_api::bind_climate::shared_game_time().borrow_mut());
+            if let Some(vars) = sandbox_vars(lua) {
+                s.to_lua(&vars);
+            }
+        }
         pz_lua_api::bind_world::power::install_sandbox(Some(sb.clone()));
         // `IsoGridSquare.lighting[player]` for Lua: the renderer's decoded
         // lighting (undecoded squares keep the constructor's).
@@ -1186,7 +1194,8 @@ impl IsoWorld {
         // `ItemConfigurator.Preprocess()`.
         self.preprocess_item_configurator(&sm);
         let save_dir = self.save_dir.to_string_lossy().into_owned();
-        let is_player_alive = pz_lua_api::savefile::is_player_alive(no_save, &save_dir, 1);
+        let dedicated = pz_lua_api::shared_world::is_dedicated();
+        let is_player_alive = !dedicated && pz_lua_api::savefile::is_player_alive(no_save, &save_dir, 1);
         // `PlayerDB.setAllow(true)`.
         let mut player_db = PlayerDb::new(no_save, &save_dir);
         if self.files.is_some() {
@@ -1305,6 +1314,10 @@ impl IsoWorld {
                 }
             },
         )));
+        if dedicated {
+            // The maps are of those who come.
+            self.with_stream(|s, cell, ctx| s.close_map(0, cell, ctx));
+        }
         let (wx, wy) = (self.world_x, self.world_y);
         self.init_vehicles(
             lua,
@@ -1312,15 +1325,20 @@ impl IsoWorld {
             (wx - chunk_grid_width / 2, wy - chunk_grid_width / 2, chunk_grid_width),
         );
         self.init_ragdolls();
-        self.woods_around(wx, wy, true);
-        self.with_stream(|s, cell, ctx| s.stage_initial_world(wx, wy, cell, ctx));
+        if !dedicated {
+            self.woods_around(wx, wy, true);
+            self.with_stream(|s, cell, ctx| s.stage_initial_world(wx, wy, cell, ctx));
+        }
         // `ClimateManager.postCellLoadSetSnow()`.
         let snow = pz_lua_api::bind_climate::post_cell_load_set_snow(&mut lua.thread);
         self.apply_snow_effects(snow);
         // TODO(port): `MapCollisionData.instance.start()` (the worker
         // thread starts in `startGame`); `MapItem.LoadWorldMap()`.
         // The initial chunks are visible here. IngameState.enter activates their objects.
-        if load_character {
+        if dedicated {
+            pz_lua_api::bind_players::set_num_players(0);
+            self.handle_legacy_listened_lines(false);
+        } else if load_character {
             // `currentCell.LoadPlayer(savedWorldVersion)`.
             self.load_player(&save_dir)?;
             self.handle_legacy_listened_lines(true);
@@ -1393,6 +1411,10 @@ impl IsoWorld {
         let Some(setup) = self.new_game_setup.clone() else {
             return;
         };
+        if pz_lua_api::shared_world::is_dedicated() {
+            // Who comes brings their character, and chooses where it begins.
+            return;
+        }
         if self.lua_player_desc.is_none() {
             let sm = pz_lua_api::bind_registry::shared_script_manager();
             let chars = pz_lua_api::bind_characters::shared_characters();

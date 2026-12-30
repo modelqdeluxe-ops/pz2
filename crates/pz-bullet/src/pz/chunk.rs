@@ -63,6 +63,10 @@ impl ChunkLevel {
     }
 }
 
+/// How many chunk maps there may be: the original's four, and here one for
+/// each player that plays elsewhere.
+pub const CHUNK_MAPS: usize = 33;
+
 /// `Chunk` (a chunk column with its levels).
 #[derive(Clone, Debug)]
 pub struct Chunk {
@@ -72,8 +76,8 @@ pub struct Chunk {
     pub max_level: i32,
     /// Levels `min_level..=max_level`.
     pub levels: Vec<ChunkLevel>,
-    /// `+0x18`: referenced by chunk map 0..3.
-    pub referenced: [bool; 4],
+    /// `+0x18`: referenced by each chunk map.
+    pub referenced: [bool; CHUNK_MAPS],
 }
 
 impl Chunk {
@@ -85,7 +89,7 @@ impl Chunk {
             min_level: 0,
             max_level: 0,
             levels: vec![ChunkLevel::new(0)],
-            referenced: [false; 4],
+            referenced: [false; CHUNK_MAPS],
         }
     }
     pub fn is_referenced(&self) -> bool {

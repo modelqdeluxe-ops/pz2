@@ -312,6 +312,11 @@ impl GameLoadingState {
                     .map_err(|error| format!("initial world save: {error}"))?;
             }
         }
+        self.wait_for_asset_loading_to_finish2 = true;
+        if pz_lua_api::shared_world::is_dedicated() {
+            // What follows is for who looks at the screen.
+            return Ok(());
+        }
         progress::step("dibujo");
         // `ChatUtility.InitAllowedChatIcons()` (`Texture.collectAllIcons`),
         // `IsoGameCharacter.s_staticSounds`, then `ChatManager.init(true, player)`.
@@ -352,7 +357,6 @@ impl GameLoadingState {
             world.read_characters_ahead(cx.lua, female);
         }
         println!("bWaitForAssetLoadingToFinish2 start");
-        self.wait_for_asset_loading_to_finish2 = true;
         Ok(())
     }
 
@@ -421,10 +425,12 @@ impl GameLoadingState {
         let core = pz_lua_api::bind_core::shared_core();
         println!("Savefile name is \"{}\"", core.borrow().game_save_world);
         self.game_loading_string.clear();
-        crate::world_render::load_tile_packs(
-            &cx.lua.fs.borrow(),
-            &mut pz_lua_api::bind_render::textures().borrow_mut(),
-        );
+        if !pz_lua_api::shared_world::is_dedicated() {
+            crate::world_render::load_tile_packs(
+                &cx.lua.fs.borrow(),
+                &mut pz_lua_api::bind_render::textures().borrow_mut(),
+            );
+        }
         progress::step("servidor");
         cx.lua.load_dir_base("server");
         // TODO(port): `LuaManager.finishChecksum()`.
@@ -606,7 +612,9 @@ impl GameState for GameLoadingState {
             let mut fs = cx.lua.fs.borrow_mut();
             std::iter::once(fs.base.clone()).chain(fs.mod_roots()).collect()
         };
-        pz_render::tile_depth::read_ahead(&roots);
+        if !pz_lua_api::shared_world::is_dedicated() {
+            pz_render::tile_depth::read_ahead(&roots);
+        }
         self.behind_the_screen(cx, new_game, Self::begin);
     }
 
@@ -617,9 +625,14 @@ impl GameState for GameLoadingState {
     fn exit(&mut self, cx: &mut StateCx<'_>) {
         // TODO(port): the blocking fade to black (`screenFader`), which
         // renders frames from inside `exit`.
-        pz_lua_api::hud::init_ui(&mut cx.lua.thread);
+        let dedicated = pz_lua_api::shared_world::is_dedicated();
+        if !dedicated {
+            pz_lua_api::hud::init_ui(&mut cx.lua.thread);
+        }
         let p0 = pz_lua_api::bind_players::player(0).map(|p| pz_lua_api::bind_character_sim::character_value(&p)).unwrap_or_default();
-        cx.lua.trigger_event("OnCreatePlayer", &[0.0.into(), p0]);
+        if !dedicated {
+            cx.lua.trigger_event("OnCreatePlayer", &[0.0.into(), p0]);
+        }
         self.loader = Loader::None;
         self.done = false;
         self.stage = 0;
@@ -779,7 +792,8 @@ impl GameState for GameLoadingState {
         if cx.world.as_ref().and_then(|w| w.streamer.as_ref()).is_some_and(|s| s.is_busy()) {
             return StateAction::Remain;
         }
-        if !self.showed_click_to_skip {
+        // Nobody is there to say that they are ready.
+        if !self.showed_click_to_skip && !pz_lua_api::shared_world::is_dedicated() {
             return StateAction::Remain;
         }
         if pz_ui::with_ui(|m| m.mouse.is_button_down(0)) || cx.launch.start.click_to_skip() {
