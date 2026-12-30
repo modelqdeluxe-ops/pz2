@@ -76,6 +76,16 @@ pub fn read(body: &SkinningData, files: &[(PathBuf, Format)]) -> Vec<(PathBuf, V
     files.iter().map(|(path, format)| (path.clone(), clips_of(path, *format, body, &form))).collect()
 }
 
+/// The clips inside the mesh of a body, by their names.
+pub type OwnClips = Vec<(String, AnimClip)>;
+
+/// Takes them out of `body`: as they are kept, they are a tenth of what they
+/// take as they come.
+pub fn own_clips(body: &mut SkinningData) -> OwnClips {
+    let own = std::mem::take(&mut body.animation_clips).into_iter();
+    own.map(|(name, clip)| (name, as_kept(AnimClip::from_model(&clip)))).collect()
+}
+
 static NOBODY_LOOKS: AtomicBool = AtomicBool::new(false);
 
 /// For a process that draws nothing: from here on, of each movement only
@@ -91,14 +101,16 @@ fn carries_the_body(bone: &str) -> bool {
         .any(|b| b.eq_ignore_ascii_case(bone))
 }
 
+fn as_kept(mut clip: AnimClip) -> AnimClip {
+    if NOBODY_LOOKS.load(Ordering::Relaxed) && !clip.is_ragdoll {
+        clip.keep_bones(carries_the_body);
+    }
+    clip
+}
+
 /// Those of one file.
 fn clips_of(path: &Path, format: Format, body: &SkinningData, form: &str) -> Vec<AnimClip> {
-    let mut clips = whole_clips_of(path, format, body, form);
-    if NOBODY_LOOKS.load(Ordering::Relaxed) {
-        clips.iter_mut().filter(|c| !c.is_ragdoll).for_each(|c| c.keep_bones(carries_the_body));
-        clips.shrink_to_fit();
-    }
-    clips
+    whole_clips_of(path, format, body, form).into_iter().map(as_kept).collect()
 }
 
 /// Those of another start are already worked out.
@@ -117,8 +129,13 @@ impl ClipLibrary {
     /// The rig of `body`, with its own clips and those of `files`. Of the
     /// clips with the same name, the last stays.
     pub fn rig(&mut self, mut body: SkinningData, files: &[(PathBuf, Format)]) -> Rc<SharedRig> {
-        let mut clips: HashMap<String, Rc<AnimClip>> =
-            std::mem::take(&mut body.animation_clips).into_iter().map(|(name, c)| (name, Rc::new(AnimClip::from_model(&c)))).collect();
+        let own = own_clips(&mut body);
+        self.rig_with(body, own, files)
+    }
+
+    /// [`Self::rig`], with the [`own_clips`] of `body` already taken.
+    pub fn rig_with(&mut self, body: SkinningData, own: OwnClips, files: &[(PathBuf, Format)]) -> Rc<SharedRig> {
+        let mut clips: HashMap<String, Rc<AnimClip>> = own.into_iter().map(|(name, c)| (name, Rc::new(c))).collect();
         let of = self.place_of(&body);
         let mut reading: Vec<Reading> = Vec::new();
         for (path, format) in files {

@@ -540,6 +540,7 @@ fn sets_dir(game_dir: &Path) -> PathBuf {
 /// animal took a twentieth of a second when the first one came.
 struct RigParts {
     body: SkinningData,
+    own: pz_anim::library::OwnClips,
     files: Vec<(PathBuf, pz_model::import::Format)>,
     clips: Vec<(PathBuf, Vec<pz_anim::clip::AnimClip>)>,
 }
@@ -587,10 +588,11 @@ impl Assets {
                 pz_anim::xml::set_roots(roots);
                 let set = AnimationSet::read(&set, &dir);
                 let index = || media.lock().unwrap_or_else(|e| e.into_inner());
-                let body = bones_of(&index(), &mesh, anims.as_ref())?;
+                let mut body = bones_of(&index(), &mesh, anims.as_ref())?;
+                let own = pz_anim::library::own_clips(&mut body);
                 let files = clip_files(&index(), anims.as_ref(), &set);
                 let clips = pz_anim::library::read(&body, &files);
-                Some(RigParts { body, files, clips })
+                Some(RigParts { body, own, files, clips })
             });
         }
     }
@@ -773,9 +775,9 @@ impl Assets {
             return Some(s.clone());
         }
         let rig = match RIGS.take(&rig_name(mesh, &set.name)).flatten() {
-            Some(RigParts { body, files, clips }) => {
+            Some(RigParts { body, own, files, clips }) => {
                 self.clips.take_in(&body, clips);
-                self.clips.rig(body, &files)
+                self.clips.rig_with(body, own, &files)
             }
             None => {
                 let body = bones_of(&self.media, mesh, anims)?;

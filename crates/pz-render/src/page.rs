@@ -72,6 +72,14 @@ struct Loaded {
 /// How many waits have been told.
 static TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+static NOBODY_LOOKS: AtomicBool = AtomicBool::new(false);
+
+/// For a process that draws nothing: from here on, of the images only their
+/// size and what can be clicked of them is kept.
+pub fn nobody_looks() {
+    NOBODY_LOOKS.store(true, Ordering::Relaxed);
+}
+
 /// An image being loaded, or loaded and not uploaded yet.
 pub(crate) struct Page {
     name: String,
@@ -94,7 +102,11 @@ impl Page {
         let hurry = Arc::new(AtomicBool::new(false));
         let hurry2 = hurry.clone();
         let of = name.clone();
+        let blind = NOBODY_LOOKS.load(Ordering::Relaxed);
         let job = pz_jobs::background(move || {
+            if blind && !finish.mask {
+                return Loaded::default();
+            }
             let mut image = match ImageData::from_png(input, finish.mask) {
                 Ok(image) => image,
                 Err(e) => {
@@ -103,6 +115,9 @@ impl Page {
                 }
             };
             let mask = image.mask.take();
+            if blind {
+                return Loaded { mask, upload: None };
+            }
             image.preserve_transparent_color |= finish.halve > 0;
             let mut levels = if finish.mipmaps || finish.halve > 0 { image.into_mip_maps() } else { vec![image.data] };
             levels.drain(..finish.halve.min(levels.len() - 1));

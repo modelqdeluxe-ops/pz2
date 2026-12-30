@@ -41,6 +41,7 @@ pub fn serve(folder: &std::path::Path, launch: Launch, plan: Plan) -> crate::fai
     let _retirement_boundary = HostRetirementBoundary;
     shared_world::set_dedicated();
     pz_anim::library::nobody_looks();
+    pz_render::nobody_looks();
     crate::guard::contain_faults();
     net::set_goes_on_empty(plan.goes_on_empty);
     net::set_plan(Some(net::Plan::Host { port: plan.port, password: plan.password.clone(), name: String::new() }));
@@ -51,7 +52,7 @@ pub fn serve(folder: &std::path::Path, launch: Launch, plan: Plan) -> crate::fai
     served::say("fase", &["abriendo"]);
     let mut app = headless_app(launch)?;
     app.boot_server()?;
-    let mut keeper = Turns { folder: folder.to_path_buf(), plan, orders, stops: false, saved: Instant::now(), told: Instant::now(), pulse: Pulse::default(), open: false, company: false, untidy: false, slow_ones: 0, saving: None };
+    let mut keeper = Turns { folder: folder.to_path_buf(), plan, orders, stops: false, saved: Instant::now(), told: Instant::now(), pulse: Pulse::default(), open: false, company: false, untidy: false, tables: 0, slow_ones: 0, saving: None };
     let done = keeper.run(&mut app);
     served::say("fase", &["guardando"]);
     app.close();
@@ -88,6 +89,8 @@ struct Turns {
     company: bool,
     /// Somebody has played since the last [`tidy`].
     untidy: bool,
+    /// The tables Lua had after the last [`sweep`].
+    tables: usize,
     /// How many turns that took too long have been told.
     slow_ones: u32,
     saving: Option<Saving>,
@@ -103,9 +106,21 @@ struct Saving {
 
 /// Leaves the memory as small as it can be, now that nobody waits.
 fn tidy() {
-    let _ = pz_kahlua::gc::collect_tables();
+    sweep();
     pz_kahlua::gc::tighten();
     pz_jobs::memory::give_back();
+}
+
+/// Tables that only hold each other stay until somebody looks for them: with
+/// people playing for days, that is when there are this many times those that
+/// there were. It is felt, so it is once in many hours.
+const TOO_MANY: usize = 3;
+
+/// Lets go of the tables that nobody can reach.
+fn sweep() {
+    let (since, before) = (Instant::now(), pz_kahlua::gc::tables());
+    let _ = pz_kahlua::gc::collect_tables();
+    println!("Limpieza: {before} tablas, quedan {} ({} ms)", pz_kahlua::gc::tables(), since.elapsed().as_millis());
 }
 
 impl Turns {
@@ -125,6 +140,7 @@ impl Turns {
                 }
                 self.open = true;
                 tidy();
+                self.tables = pz_kahlua::gc::tables();
                 crate::guard::times::start();
                 self.saved = Instant::now();
                 served::say("fase", &["abierto"]);
@@ -137,6 +153,10 @@ impl Turns {
                 if self.untidy && !self.company && self.saving.is_none() {
                     self.untidy = false;
                     tidy();
+                    self.tables = pz_kahlua::gc::tables();
+                } else if pz_kahlua::gc::tables() > self.tables.max(50_000) * TOO_MANY && self.saving.is_none() {
+                    sweep();
+                    self.tables = pz_kahlua::gc::tables();
                 }
             } else if let Some("zombie.gameStates.GameLoadingState" | "zombie.gameStates.LoadingQueueState") | None = app.current_state() {
                 // The world loads in one go.

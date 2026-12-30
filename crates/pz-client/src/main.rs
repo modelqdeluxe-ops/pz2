@@ -42,6 +42,21 @@ use std::path::{Path, PathBuf};
 #[global_allocator]
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// For who stays open for days beside other programs: what is freed goes back
+/// to the system there and then, not when more is asked for.
+fn keeps_no_memory() {
+    #[cfg(not(feature = "system-memory"))]
+    {
+        extern "C" {
+            fn mi_option_set(option: i32, value: std::ffi::c_long);
+        }
+        /// `mi_option_purge_delay`.
+        const PURGE_DELAY: i32 = 15;
+        // SAFETY: it is of the allocator above, and can be called at any time.
+        unsafe { mi_option_set(PURGE_DELAY, 0) };
+    }
+}
+
 fn give_memory_back() {
     #[cfg(not(feature = "system-memory"))]
     {

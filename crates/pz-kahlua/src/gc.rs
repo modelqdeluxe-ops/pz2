@@ -197,6 +197,11 @@ pub fn collect_pending() -> CollectionResult {
     }
 }
 
+/// How many tables there are.
+pub fn tables() -> usize {
+    TableCell::with_list(|l| l.len()).unwrap_or(0)
+}
+
 /// Gives back the room that the tables have in case they grow. For when no
 /// more will be made in a while: after a load, or with nobody playing.
 pub fn tighten() {

@@ -99,6 +99,7 @@ pub fn describe(folder: &Path) -> i32 {
 
 /// Keeps the world of the server in `folder` until it is told to stop.
 pub fn world(folder: &Path) -> i32 {
+    crate::keeps_no_memory();
     let (plan, game_dir, cache_dir) = match ready(folder) {
         Ok(ready) => ready,
         Err(code) => return code,
