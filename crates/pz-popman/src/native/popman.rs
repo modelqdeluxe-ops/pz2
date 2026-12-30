@@ -1485,12 +1485,12 @@ include!("popman_jni.rs");
 
 #[cfg(test)]
 mod cell_bounds_tests {
-    use super::Cell;
+    use super::{Cell, MapCell};
 
     #[test]
     fn chunk_lookup_rejects_neighbour_cells_before_calculating_index() {
         for (cx, cy) in [(0, 0), (42, 38), (-2, -3)] {
-            let mut cell = Cell::new(cx, cy);
+            let mut cell = Cell::at(cx, cy);
             cell.loaded = true;
             let (x, y) = (cx * 32, cy * 32);
             assert_eq!(cell.chunk_index_chunk(x, y), Some(0));

@@ -294,7 +294,7 @@ fn installed_game_loose_pngs() {
     let fs = pz_fs::GameFs::new(PathBuf::from(dir));
     let (mut ok, mut rejected) = (0, std::collections::BTreeMap::<String, usize>::new());
     for abs in fs.active_file_map.values().filter(|p| p.to_lowercase().ends_with(".png")) {
-        match ImageData::from_png(std::io::BufReader::new(std::fs::File::open(abs).unwrap()), false) {
+        match ImageData::from_png(std::io::BufReader::new(std::fs::File::open(&**abs).unwrap()), false) {
             Ok(_) => ok += 1,
             Err(e) => *rejected.entry(e.to_string()).or_default() += 1,
         }

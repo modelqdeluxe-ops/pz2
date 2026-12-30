@@ -117,7 +117,7 @@ fn production_backend_factory_uses_live_install_mod_and_current_mapping() {
         0,
         "no filesystem or cwd fallback"
     );
-    std::sync::Arc::make_mut(&mut fs.borrow_mut().active_file_map).insert("media/sound/live.wav".into(), first_resolved);
+    std::sync::Arc::make_mut(&mut fs.borrow_mut().active_file_map).insert("media/sound/live.wav".into(), first_resolved.into());
     assert_eq!(
         backend.load_sound("media/sound/live.wav", true),
         first,

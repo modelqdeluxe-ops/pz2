@@ -57,7 +57,6 @@ impl<T> List<T> {
     }
 
     /// How many are alive.
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.nodes.len() - self.free.len()
     }

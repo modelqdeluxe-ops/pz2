@@ -1,5 +1,6 @@
 //! Registration describes the foreign backing itself, without owning adapters.
 use super::*;
+use crate::table::Table;
 use crate::{LuaObject, NativeFunction, TableRef};
 use std::any::Any;
 use std::cell::Cell;

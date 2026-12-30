@@ -1,5 +1,6 @@
 //! Actual erased Rc slots retain the same ownership as their typed allocation.
 use super::*;
+use crate::table::Table;
 use crate::{LuaObject, NativeFunction, TableRef};
 use std::any::Any;
 use std::cell::Cell;
