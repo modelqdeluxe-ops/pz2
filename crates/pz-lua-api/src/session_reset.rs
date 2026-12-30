@@ -44,6 +44,7 @@ pub fn reset_session_bindings() {
     crate::bind_scripts::reset_session_handles();
     crate::bind_registry::reset_session_handles();
     crate::bind_item_visual::reset_session_handles();
+    crate::zombie_clothes::reset_session_handles();
     crate::chat::reset_session_callbacks();
     crate::bind_climate::reset_session_handles();
     crate::bind_puddles::reset_session_handles();

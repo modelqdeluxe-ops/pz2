@@ -291,7 +291,10 @@ pub fn try_color_of(v: &Value) -> LuaResult<Option<[f32; 4]>> {
                     .map(|color| Some(*color))
                     .map_err(|_| LuaError::runtime("Color is in use"));
             }
-            Ok(None)
+            Ok(o.as_any().downcast_ref::<pz_ui::ColorObject>().map(|color| {
+                let pz_render::Rgba(r, g, b, a) = color.rgba.get();
+                [r, g, b, a]
+            }))
         }
         _ => Ok(None),
     }
@@ -310,12 +313,19 @@ fn color_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<Option<[f32; 4]>> {
 /// cache stands in for it. All closures below are pure native Color math.
 enum ColorAccess<'a> {
     Shared(RefCell<std::cell::RefMut<'a, [f32; 4]>>),
+    /// The colour object of the interface, the weather and the characters:
+    /// for Lua it is the same class.
+    Ui(&'a pz_ui::ColorObject),
 }
 
 impl ColorAccess<'_> {
     fn get(&self) -> [f32; 4] {
         match self {
             Self::Shared(color) => **color.borrow(),
+            Self::Ui(color) => {
+                let pz_render::Rgba(r, g, b, a) = color.rgba.get();
+                [r, g, b, a]
+            }
         }
     }
     fn channel(&self, index: usize) -> f32 {
@@ -324,11 +334,17 @@ impl ColorAccess<'_> {
     fn set(&self, r: f32, g: f32, b: f32, a: f32) {
         match self {
             Self::Shared(color) => **color.borrow_mut() = [r, g, b, a],
+            Self::Ui(color) => color.rgba.set(pz_render::Rgba(r, g, b, a)),
         }
     }
     fn set_channel(&self, index: usize, value: f32) {
         match self {
             Self::Shared(color) => color.borrow_mut()[index] = value,
+            Self::Ui(_) => {
+                let mut c = self.get();
+                c[index] = value;
+                self.set(c[0], c[1], c[2], c[3]);
+            }
         }
     }
     fn set_from_int(&self, value: i32) {
@@ -353,6 +369,9 @@ fn with_color<R>(value: &Value, f: impl FnOnce(&ColorAccess<'_>) -> R) -> LuaRes
                 .try_borrow_mut()
                 .map_err(|_| LuaError::runtime("Color is in use"))?;
             return Ok(f(&ColorAccess::Shared(RefCell::new(color))));
+        }
+        if let Some(color) = object.as_any().downcast_ref::<pz_ui::ColorObject>() {
+            return Ok(f(&ColorAccess::Ui(color)));
         }
     }
     Err(LuaError::runtime("Expected a Color"))
@@ -1778,5 +1797,23 @@ mod tests {
         assert!(r[5].raw_equals(&Value::Bool(true)));
         assert_eq!(n(6), 255.0);
         assert!(r[7].raw_equals(&Value::Bool(true)));
+    }
+
+    /// The weather and the interface give another colour object: for a
+    /// script it is the same `Color`.
+    #[test]
+    fn both_colour_objects_answer_the_same() {
+        let env = pz_kahlua::TableRef::new();
+        let mut thread = Thread::new(env.clone());
+        pz_kahlua::stdlib::install(&mut thread, None).unwrap();
+        register(&mut thread, None);
+        let ui = Rc::new(pz_ui::ColorObject::new(0.25, 0.5, 0.75, 1.0));
+        env.set_str("fog", Value::Object(ui.clone()));
+        let src = "local r, g = fog:getRedFloat(), fog:getG() fog:set(1, 0.5, 0.75, 1) return r, g, fog:getRedFloat(), fog:getB()";
+        let proto = pz_kahlua::compiler::compile(src, Some("t"), Some("t"), None).unwrap();
+        let f = Value::Closure(pz_kahlua::vm::LuaClosure::new(Rc::new(proto), env));
+        let r: Vec<_> = thread.call(&f, &[]).unwrap().iter().map(|v| v.as_num().unwrap()).collect();
+        assert_eq!(r, [0.25, 0.5, 1.0, 0.75]);
+        assert_eq!(color_of(&Value::Object(ui)), Some([1.0, 0.5, 0.75, 1.0]));
     }
 }

@@ -888,6 +888,10 @@ struct VehicleRenderStore {
     default_shadow: Option<Texture>,
     shadow_loaded: bool,
     models: HashMap<usize, VehicleModelEntry>,
+    /// Vehicles whose models began to be read before anybody saw them.
+    begun: HashSet<usize>,
+    /// The world has been drawn once.
+    opened: bool,
     last_blood_decals: Option<bool>,
 }
 
@@ -901,6 +905,8 @@ impl VehicleRenderStore {
             default_shadow: None,
             shadow_loaded: false,
             models: HashMap::new(),
+            begun: HashSet::new(),
+            opened: false,
             last_blood_decals: None,
         }
     }
@@ -923,10 +929,13 @@ impl VehicleRenderStore {
     fn prune_stale(&mut self, live: &HashSet<usize>) {
         self.models
             .retain(|k, e| live.contains(k) && e.weak.strong_count() > 0);
+        self.begun.retain(|k| live.contains(k));
     }
 
     fn clear(&mut self) {
         self.models.clear();
+        self.begun.clear();
+        self.opened = false;
         self.default_shadow = None;
         self.shadow_loaded = false;
         self.last_blood_decals = None;
@@ -1502,6 +1511,10 @@ impl WorldVehicles {
         tm: &mut TextureManager,
         objects: &mut FrameObjects,
     ) {
+        // When a world opens its cars are waited for, all being read at once.
+        // Later on one that comes is seen when its models are there, as in
+        // the original: the game does not stop for it.
+        let opening = !std::mem::replace(&mut self.render_store.borrow_mut().opened, true);
         let vehicles = manager::cell_vehicles();
         if vehicles.is_empty() {
             return;
@@ -1533,6 +1546,12 @@ impl WorldVehicles {
         let item_part_model = |_part: &PartRef, _model_id: &str| -> Option<String> { None };
 
         for v in &vehicles {
+            if store.begun.insert(Rc::as_ptr(v) as usize) {
+                model_source.ready(v, &item_part_model);
+            }
+        }
+
+        for v in &vehicles {
             // Not one that is behind the player and far.
             let alpha = v.st().alpha.get(player).copied().unwrap_or(1.0);
             if alpha == 0.0 {
@@ -1540,6 +1559,9 @@ impl WorldVehicles {
             }
             let key = Rc::as_ptr(v) as usize;
             let model_count = v.st().models.len();
+            if !opening && !store.models.contains_key(&key) && !model_source.ready(v, &item_part_model) {
+                continue;
+            }
             let entry = store.models.entry(key).or_insert_with(|| {
                 let mut load_tex_mut = |path: &str, _flags: i32| -> Option<Texture> {
                     tm_cell.borrow_mut().shared_texture(fs, path)

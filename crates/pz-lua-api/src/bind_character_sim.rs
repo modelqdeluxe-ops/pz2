@@ -1540,10 +1540,9 @@ fn color_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<Option<ChevronColor>> {
             return Ok(Some(fixed));
         }
     }
-    let Some(col) = o.as_any().downcast_ref::<ColorObject>() else {
+    let Some([r, g, b, a]) = crate::bind_misc_classes::try_color_of(&v)? else {
         return Err(class_cast(&v, "zombie.core.Color"));
     };
-    let pz_render::Rgba(r, g, b, a) = col.rgba.get();
     let id = Rc::as_ptr(o) as *const () as usize;
     let rc = COLORS.with(|m| {
         m.borrow_mut()

@@ -184,6 +184,26 @@ pub fn script_table_to_lua(t: &ScriptTable) -> TableRef {
     out
 }
 
+/// A part as Lua has it: a script that keeps one still finds its vehicle,
+/// though it is no longer in the world.
+pub struct OfPart {
+    part: PartRef,
+    _vehicle: Option<Rc<BaseVehicle>>,
+}
+
+impl OfPart {
+    fn new(part: &PartRef) -> Self {
+        OfPart { part: part.clone(), _vehicle: part.vehicle_weak().upgrade() }
+    }
+}
+
+impl std::ops::Deref for OfPart {
+    type Target = PartRef;
+    fn deref(&self) -> &PartRef {
+        &self.part
+    }
+}
+
 macro_rules! lua_object {
     ($name:ident, $inner:ty, $class:expr, [$($sup:expr),*]) => {
         /// A Lua handle (one per object while it lives, so Lua `==` is
@@ -209,16 +229,11 @@ lua_object!(
     BASE_VEHICLE_CLASS,
     ["zombie.iso.IsoMovingObject", "zombie.iso.IsoObject"]
 );
-lua_object!(
-    LuaPart,
-    PartRef,
-    VEHICLE_PART_CLASS,
-    ["zombie.entity.GameEntity"]
-);
-lua_object!(LuaDoor, PartRef, VEHICLE_DOOR_CLASS, []);
-lua_object!(LuaWindow, PartRef, VEHICLE_WINDOW_CLASS, []);
-lua_object!(LuaLight, PartRef, VEHICLE_LIGHT_CLASS, []);
-lua_object!(LuaEngine, PartRef, VEHICLE_ENGINE_CLASS, []);
+lua_object!(LuaPart, OfPart, VEHICLE_PART_CLASS, ["zombie.entity.GameEntity"]);
+lua_object!(LuaDoor, OfPart, VEHICLE_DOOR_CLASS, []);
+lua_object!(LuaWindow, OfPart, VEHICLE_WINDOW_CLASS, []);
+lua_object!(LuaLight, OfPart, VEHICLE_LIGHT_CLASS, []);
+lua_object!(LuaEngine, OfPart, VEHICLE_ENGINE_CLASS, []);
 lua_object!(
     LuaVehicleScript,
     Rc<RefCell<pz_scripts::objects::vehicles::VehicleScript>>,
@@ -257,7 +272,9 @@ fn cached_part_object(p: &PartRef, slot: usize, make: impl FnOnce() -> Rc<dyn Lu
     let o = make();
     SUB.with(|s| {
         let mut s = s.borrow_mut();
-        s.retain(|_, w| w.strong_count() > 0);
+        if s.len() == s.capacity() {
+            s.retain(|_, w| w.strong_count() > 0);
+        }
         s.insert(key, Rc::downgrade(&o));
     });
     Value::Object(o)
@@ -265,7 +282,7 @@ fn cached_part_object(p: &PartRef, slot: usize, make: impl FnOnce() -> Rc<dyn Lu
 
 /// The Lua object of a part.
 pub fn part_value(p: &PartRef) -> Value {
-    cached_part_object(p, 0, || Rc::new(LuaPart(p.clone())))
+    cached_part_object(p, 0, || Rc::new(LuaPart(OfPart::new(p))))
 }
 
 /// `part:getDoor()` (nil without a door).
@@ -273,7 +290,7 @@ pub fn door_value(p: &PartRef) -> Value {
     if p.st().door.is_none() {
         return Value::Nil;
     }
-    cached_part_object(p, 1, || Rc::new(LuaDoor(p.clone())))
+    cached_part_object(p, 1, || Rc::new(LuaDoor(OfPart::new(p))))
 }
 
 /// `part:getWindow()`.
@@ -281,7 +298,7 @@ pub fn window_value(p: &PartRef) -> Value {
     if p.st().window.is_none() {
         return Value::Nil;
     }
-    cached_part_object(p, 2, || Rc::new(LuaWindow(p.clone())))
+    cached_part_object(p, 2, || Rc::new(LuaWindow(OfPart::new(p))))
 }
 
 /// `part:getLight()`.
@@ -289,7 +306,7 @@ pub fn light_value(p: &PartRef) -> Value {
     if p.st().light.is_none() {
         return Value::Nil;
     }
-    cached_part_object(p, 3, || Rc::new(LuaLight(p.clone())))
+    cached_part_object(p, 3, || Rc::new(LuaLight(OfPart::new(p))))
 }
 
 /// `part:getVehicleEngine()`.
@@ -297,7 +314,7 @@ pub fn engine_value(p: &PartRef) -> Value {
     if p.st().engine.is_none() {
         return Value::Nil;
     }
-    cached_part_object(p, 4, || Rc::new(LuaEngine(p.clone())))
+    cached_part_object(p, 4, || Rc::new(LuaEngine(OfPart::new(p))))
 }
 
 /// Item objects: installed by the item binding (pz-lua-api); without one

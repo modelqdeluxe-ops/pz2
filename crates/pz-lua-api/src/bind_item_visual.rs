@@ -43,7 +43,7 @@ pub const CLOTHING_ITEM_CLASS: &str = "zombie.core.skinnedmodel.population.Cloth
 pub const ASSET_CLASS: &str = "zombie.asset.Asset";
 pub const IMMUTABLE_COLOR_CLASS: &str = "zombie.core.ImmutableColor";
 
-type VisualObjects = HashMap<usize, (Weak<RefCell<pz_inventory::InventoryItem>>, Value)>;
+type VisualObjects = HashMap<usize, Weak<ItemVisualObject>>;
 
 #[cfg(test)]
 #[path = "bind_item_visual/sync_capture_tests.rs"]
@@ -293,19 +293,21 @@ impl LuaObject for ItemVisualObject {
     }
 }
 
+/// The Lua object of `item`'s look (the same one while Lua has it).
 pub(crate) fn visual_value(item: &ItemRef) -> Value {
     let key = Rc::as_ptr(item) as usize;
     VISUALS.with(|m| {
         let mut m = m.borrow_mut();
-        if let Some((w, v)) = m.get(&key) {
-            if w.upgrade().is_some_and(|i| Rc::ptr_eq(&i, item)) {
-                return v.clone();
-            }
+        // It holds its item, so while it is there `key` is that item's.
+        if let Some(o) = m.get(&key).and_then(Weak::upgrade) {
+            return Value::Object(o);
         }
-        m.retain(|_, (w, _)| w.strong_count() > 0);
-        let v = Value::Object(Rc::new(ItemVisualObject(item.clone())));
-        m.insert(key, (Rc::downgrade(item), v.clone()));
-        v
+        if m.len() == m.capacity() {
+            m.retain(|_, o| o.strong_count() > 0);
+        }
+        let o = Rc::new(ItemVisualObject(item.clone()));
+        m.insert(key, Rc::downgrade(&o));
+        Value::Object(o)
     })
 }
 
@@ -389,6 +391,8 @@ fn vis<R>(
     let mut v = i.visual.take().ok_or_else(npe)?;
     let r = f(&mut v, &mut i);
     i.visual = Some(v);
+    drop(i);
+    crate::zombie_clothes::changed(&item);
     Ok(r)
 }
 
@@ -1058,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn session_reset_reloads_same_name_clothing_and_releases_old_visual_items() {
+    fn a_look_does_not_keep_its_item_and_a_reset_reloads_same_name_clothing() {
         reset_session_handles();
         let mut thread = setup(17);
         let mut first_asset = ClothingItem::new("SessionResetClothing");
@@ -1069,20 +1073,15 @@ mod tests {
         let weak_item = Rc::downgrade(&item);
         let visual = get_visual(&item).unwrap();
         assert!(matches!(visual, Value::Object(_)));
-        drop(visual);
+        assert!(get_visual(&item).unwrap().raw_equals(&visual));
         // Complete factory retirement before testing the visual cache alone.
         pz_inventory::component_host::drain_retired_components();
         drop(item);
-        assert!(
-            weak_item.upgrade().is_some(),
-            "fixture did not retain an item through the visual cache"
-        );
+        assert!(weak_item.upgrade().is_some(), "a script that has the look has its item");
+        drop(visual);
+        assert!(weak_item.upgrade().is_none(), "nobody has the look: nothing keeps the item");
 
         crate::session_reset::reset_session_bindings();
-        assert!(
-            weak_item.upgrade().is_none(),
-            "session reset retained an old visual's item"
-        );
         let mut second_asset = ClothingItem::new("SessionResetClothing");
         second_asset.male_model = Some("ModelB".into());
         let second = clothing_item_value(Some(&second_asset));
@@ -1405,6 +1404,36 @@ mod tests {
         assert_eq!(w.visual.as_ref().unwrap().texture_choice, 2);
         assert_eq!(w.condition, w.condition_max);
         assert!(desc.borrow().worn_items.items().is_empty());
+    }
+
+    #[test]
+    fn what_lua_does_to_a_look_is_done_on_the_body() {
+        let mut t = setup(5);
+        let sm = shared_script_manager();
+        crate::bind_characters::register(&mut t, sm.clone(), Rc::default());
+        let mut chars = pz_characters::Characters::default();
+        let desc = Rc::new(RefCell::new(LuaSurvivorDesc::new(&mut chars, &sm).unwrap()));
+        let looks = |n: usize| (0..n).map(|_| ItemVisual::new("Base.Tshirt_Test")).collect::<Vec<_>>();
+        desc.borrow_mut().human_visual.body_visuals = looks(2);
+        desc.borrow_mut().human_visual.body_visuals[0].texture_choice = 1;
+        let owner = crate::bind_characters::HumanVisualObject::Desc(desc.clone());
+        t.globals().set_str("hv", Value::Object(Rc::new(owner)));
+        run(&mut t, "bv = hv:getBodyVisuals() v = bv:get(1) assert(bv:size() == 2 and bv:get(1) == v and bv:indexOf(v) == 1) \
+            v:setTint(ImmutableColor.new(0.5, 0, 1)) assert(hv:getBodyVisuals():get(1):getTint():getRedFloat() == 0.5)").unwrap();
+        assert_eq!(desc.borrow().human_visual.body_visuals[1].tint, Some([0.5, 0.0, 1.0]));
+        assert_eq!(desc.borrow().human_visual.body_visuals[0].tint, None);
+        // The engine takes one off: the other is still the same for Lua.
+        desc.borrow_mut().human_visual.body_visuals.remove(0);
+        run(&mut t, "assert(bv:size() == 1 and bv:get(0) == v and bv:contains(v)) v:setTextureChoice(2)").unwrap();
+        assert_eq!(desc.borrow().human_visual.body_visuals[0].texture_choice, 2);
+        // One that is no longer on the body changes nothing.
+        desc.borrow_mut().human_visual.body_visuals.clear();
+        run(&mut t, "v:setTextureChoice(1) assert(bv:isEmpty()) bv:add(v) v:setTextureChoice(0)").unwrap();
+        assert_eq!(desc.borrow().human_visual.body_visuals[0].texture_choice, 0);
+        // Objects Lua let go of are not kept.
+        let known = VISUALS.with_borrow(|m| m.values().filter(|o| o.strong_count() > 0).count());
+        run(&mut t, "for i = 1, 50 do hv:getBodyVisuals():get(0) end").unwrap();
+        assert_eq!(VISUALS.with_borrow(|m| m.values().filter(|o| o.strong_count() > 0).count()), known);
     }
 
     #[test]

@@ -312,6 +312,10 @@ pub struct CharacterItems {
     /// hotbar) with their location, in the group's location order. `None`
     /// until `initAttachedItems` (Lua makes them on first use).
     pub attached_items: Option<crate::attached_items::AttachedItems<i32>>,
+    /// Where in the inventory each id was the last time it was asked for.
+    /// What is worn is looked for many times a frame, and a bag may hold
+    /// hundreds of things.
+    places: RefCell<rustc_hash::FxHashMap<i32, usize>>,
 }
 
 impl Default for CharacterItems {
@@ -324,6 +328,7 @@ impl Default for CharacterItems {
             secondary_hand_item: None,
             worn_items: None,
             outside: Vec::new(),
+            places: RefCell::default(),
             attached_items: None,
         }
     }
@@ -337,7 +342,18 @@ impl CharacterItems {
 
     /// The item `id` in the inventory.
     pub fn item(&self, id: i32) -> Option<ItemRef> {
-        self.inventory.borrow().items.iter().find(|i| i.borrow().id == id).cloned()
+        let inventory = self.inventory.borrow();
+        let mut places = self.places.borrow_mut();
+        let is = |i: &&ItemRef| i.borrow().id == id;
+        if let Some(item) = places.get(&id).and_then(|&at| inventory.items.get(at)).filter(is) {
+            return Some(item.clone());
+        }
+        let at = inventory.items.iter().position(|i| is(&i))?;
+        if places.len() >= 128 {
+            places.clear();
+        }
+        places.insert(id, at);
+        Some(inventory.items[at].clone())
     }
 
     /// What the body has on with that id, wherever it is now.
@@ -507,16 +523,33 @@ impl CharacterItems {
     }
 
     fn clothing_matches(&self, sm: &ScriptManager, part: i32, test: impl Fn(&InventoryItem, usize) -> bool) -> bool {
-        for item in self.item_visuals().into_iter().rev() {
+        let Ok(part) = usize::try_from(part) else { return false };
+        // What it covers is asked last: it takes longest, and this is asked
+        // for each part of the body at every frame.
+        self.item_visuals().iter().any(|item| {
             let item = &*item.borrow();
-            let Some(parts) = covered_parts(sm, item) else { continue };
-            for &p in &parts {
-                if is_clothing(item) && p as i32 == part && test(item, p) {
-                    return true;
+            is_clothing(item) && test(item, part) && covered_parts(sm, item).is_some_and(|parts| parts.contains(&part))
+        })
+    }
+
+    /// `hasDirtyClothing` and `hasBloodyClothing` of each part of the body
+    /// at once.
+    pub(crate) fn soiled_parts(&self, sm: &ScriptManager) -> [(bool, bool); blood_part::MAX] {
+        let mut out = [(false, false); blood_part::MAX];
+        for item in self.item_visuals() {
+            let item = &*item.borrow();
+            let soiled = |p: usize| (visual_dirt(item, p) > 0.15, visual_blood(item, p) > 0.25);
+            if !is_clothing(item) || (0..blood_part::MAX).all(|p| soiled(p) == (false, false)) {
+                continue;
+            }
+            for p in covered_parts(sm, item).unwrap_or_default() {
+                let (dirty, bloody) = soiled(p);
+                if let Some(part) = out.get_mut(p) {
+                    *part = (part.0 || dirty, part.1 || bloody);
                 }
             }
         }
-        false
+        out
     }
 
     /// `hasDirtyClothing(part)`.

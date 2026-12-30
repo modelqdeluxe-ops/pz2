@@ -1837,6 +1837,18 @@ impl<I: 'static> GameCharacter<I> {
         ctx: &dyn SimContext,
         i: usize,
     ) -> ScriptResult {
+        let soiled = (self.items.has_dirty_clothing(sm, i as i32), self.items.has_bloody_clothing(sm, i as i32));
+        self.body_part_damage_update_in(chars, ctx, i, soiled)
+    }
+
+    /// The same with the clothes over it `(dirty, bloody)`.
+    fn body_part_damage_update_in(
+        &mut self,
+        chars: &Characters,
+        ctx: &dyn SimContext,
+        i: usize,
+        (dirty, bloody): (bool, bool),
+    ) -> ScriptResult {
         if ctx.is_client() && self.is_local_player(ctx) {
             return Ok(());
         }
@@ -1882,8 +1894,6 @@ impl<I: 'static> GameCharacter<I> {
         if p.fracture_time > 0.0 && !p.splint {
             apply(p, 3.125 * s * mult);
         }
-        let dirty = self.items.has_dirty_clothing(sm, i as i32);
-        let bloody = self.items.has_bloody_clothing(sm, i as i32);
         let stiffness = if self.is_player() { self.fitness.as_ref().map(|f| f.on_going_stiffness()) } else { None };
         let mut rip = self.reduce_infection_power;
         self.body_damage.parts[i].heal_update(ctx, &mut rip, dirty, bloody, stiffness);
@@ -2172,8 +2182,9 @@ impl<I: 'static> GameCharacter<I> {
                 }
             }
         }
+        let soiled = self.items.soiled_parts(sm);
         for i in 0..max {
-            self.body_part_damage_update(sm, chars, ctx, i)?;
+            self.body_part_damage_update_in(chars, ctx, i, soiled[i])?;
         }
         self.calculate_overall_health(chars);
         if self.body_damage.overall_body_health <= 0.0 {

@@ -178,20 +178,17 @@ fn places(t: &mut Thread) {
         Ok(c.push(list_value(out)))
     });
     let cell = &expose_class(t, "zombie.iso.IsoCell", None);
-    for (name, method) in [("getZombieList", None), ("getObjectListForLua", Some(())), ("getObjectList", Some(()))] {
+    cell.method("getZombieList", |c| Ok(c.push(crate::zombies_at_hand::whole_list())));
+    for name in ["getObjectListForLua", "getObjectList"] {
         cell.method(name, move |c| {
             let mut out = Vec::new();
-            if method.is_some() {
-                for i in 0..crate::bind_players::MAX_PLAYERS {
-                    out.extend(crate::bind_players::player(i).map(|p| crate::bind_character_sim::character_value(&p)));
-                }
+            for i in 0..crate::bind_players::MAX_PLAYERS {
+                out.extend(crate::bind_players::player(i).map(|p| crate::bind_character_sim::character_value(&p)));
             }
             out.extend(crate::zombies_at_hand::all());
-            if method.is_some() {
-                let animals = crate::live_animals::current().map(|live| live.list()).unwrap_or_default();
-                out.extend(animals.iter().map(crate::bind_character_sim::character_value));
-                pz_vehicles::manager::with_cell_vehicles(|all| out.extend(all.iter().map(|v| pz_vehicles::lua::vehicle_value(v))));
-            }
+            let animals = crate::live_animals::current().map(|live| live.list()).unwrap_or_default();
+            out.extend(animals.iter().map(crate::bind_character_sim::character_value));
+            pz_vehicles::manager::with_cell_vehicles(|all| out.extend(all.iter().map(|v| pz_vehicles::lua::vehicle_value(v))));
             Ok(c.push(list_value(out)))
         });
     }

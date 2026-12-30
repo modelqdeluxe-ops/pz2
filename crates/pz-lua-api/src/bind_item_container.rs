@@ -2536,6 +2536,28 @@ fn register_items(b: &crate::expose::ClassBuilder) {
                     w.borrow_mut().items = items;
                     Ok(())
                 })),
+            )
+            .with_peek(
+                {
+                    let c = l.container.clone();
+                    move || c.borrow().items.len()
+                },
+                {
+                    let c = l.container.clone();
+                    move |i| {
+                        let item = c.borrow().items.get(i).cloned();
+                        item.map(|item| item_value(&item))
+                    }
+                },
+                {
+                    let c = l.container.clone();
+                    // An item has one Lua object while Lua holds it.
+                    move |v| {
+                        let Value::Object(o) = v else { return None };
+                        let sought = &o.as_any().downcast_ref::<LuaInventoryItem>()?.item;
+                        c.borrow().items.iter().position(|i| Rc::ptr_eq(i, sought))
+                    }
+                },
             );
             *cached = Some(Value::Object(Rc::new(list)));
         }

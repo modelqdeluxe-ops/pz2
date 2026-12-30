@@ -5,12 +5,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use pz_anim::skeleton::Skeleton;
 use pz_anim::{AnimBoneWeight, AnimationPlayer};
 use pz_iso_render::joml::Matrix4f;
 use pz_model::assets::{resolve_model_file, split_mesh_path, texture_path, AssetKind, MediaIndex};
+use pz_model::import::Format;
 use pz_model::loader::{load_mesh, MeshParams};
 use pz_model::{Mat4, SkinningData};
 use pz_render::model::{MeshData, VehicleShader};
@@ -121,13 +123,51 @@ pub struct ModelCache {
     models: RefCell<HashMap<String, Option<Rc<VehicleModel>>>>,
     /// The programs of the mods read so far.
     programs: RefCell<HashMap<String, Option<(VehicleShader, bool)>>>,
+    /// The meshes other threads are reading.
+    reading: RefCell<HashMap<String, pz_jobs::Job<Option<MeshRead>>>>,
     next_id: Cell<u64>,
+}
+
+/// A mesh just read, which can still go from one thread to another.
+struct MeshRead {
+    mesh: MeshData,
+    transform: Option<Mat4>,
+    skinning: Option<SkinningData>,
+}
+
+/// A mesh still in its file.
+struct MeshToRead {
+    path: PathBuf,
+    format: Option<Format>,
+    is_static: bool,
+    sub: Option<String>,
+    post_process: Option<String>,
+}
+
+impl MeshToRead {
+    /// `None` for a file that is not there or is no model.
+    fn read(self) -> Option<MeshRead> {
+        let data = pz_jobs::kept::read(&self.path).ok()?;
+        let read = match self.format {
+            Some(format) => {
+                let params = MeshParams {
+                    is_static: self.is_static,
+                    mesh_name: self.sub,
+                    post_process: self.post_process,
+                    ..Default::default()
+                };
+                load_mesh(&data, format, &params).ok()?.into_model_mesh_uv2(0)?
+            }
+            None => txt_mesh(&data, self.is_static, 0)?,
+        };
+        Some(MeshRead { mesh: Rc::try_unwrap(read.mesh).ok()?, transform: read.transform, skinning: read.skinning })
+    }
 }
 
 impl Default for ModelCache {
     fn default() -> Self {
         // Vehicle mesh ids sit apart from the character resources' ids.
-        ModelCache { models: RefCell::default(), programs: RefCell::default(), next_id: Cell::new(1 << 40) }
+        ModelCache { models: RefCell::default(), programs: RefCell::default(), reading: RefCell::default(), next_id: Cell::new(1 << 40) }
     }
 }
 
@@ -166,26 +206,14 @@ impl<'a> MediaVehicleModels<'a> {
     fn load(&self, name: &str) -> Option<Rc<VehicleModel>> {
         let ms = self.scripts.get::<ModelScript>(ScriptType::Model, name)?;
         let ms = ms.borrow();
-        let mesh_name = ms.mesh_name()?.to_string();
-        let (raw, sub) = split_mesh_path(&mesh_name);
-        let (path, ty) = resolve_model_file(self.media, raw, AssetKind::Mesh)?;
-        let data = pz_jobs::kept::read(&path).ok()?;
+        let begun = self.cache.reading.borrow_mut().remove(name);
+        let mut read = match begun {
+            Some(job) => job.wait().flatten()?,
+            None => self.mesh_of(&ms)?.read()?,
+        };
         let id = self.cache.next_id.get();
         self.cache.next_id.set(id + 1);
-        let mm = match ty.import_format() {
-            Some(format) => {
-                let params = MeshParams {
-                    is_static: ms.is_static,
-                    mesh_name: sub.map(str::to_string),
-                    post_process: ms.post_process.clone(),
-                    ..Default::default()
-                };
-                load_mesh(&data, format, &params)
-                    .ok()?
-                    .into_model_mesh_uv2(id)?
-            }
-            None => txt_mesh(&data, ms.is_static, id)?,
-        };
+        read.mesh.id = id;
         let shader = modify_shader_name(ms.shader_name(), self.reflections);
         let texture = ms.texture_name().and_then(|t| {
             let p = texture_path(t);
@@ -209,10 +237,10 @@ impl<'a> MediaVehicleModels<'a> {
             .collect();
         Some(Rc::new(VehicleModel {
             name: name.to_string(),
-            mesh: mm.mesh,
-            mesh_transform: mm.transform,
-            skeleton: mm.skinning.as_ref().map(|s| Rc::new(Skeleton::from_skinning_data(s))),
-            skinning: mm.skinning.map(Rc::new),
+            mesh: Rc::new(read.mesh),
+            mesh_transform: read.transform,
+            skeleton: read.skinning.as_ref().map(|s| Rc::new(Skeleton::from_skinning_data(s))),
+            skinning: read.skinning.map(Rc::new),
             is_static: ms.is_static,
             shader: self.shader(&shader),
             snow: pz_render::model::snow(Some(&shader)),
@@ -226,6 +254,50 @@ impl<'a> MediaVehicleModels<'a> {
 }
 
 impl MediaVehicleModels<'_> {
+    fn mesh_of(&self, ms: &ModelScript) -> Option<MeshToRead> {
+        let (raw, sub) = split_mesh_path(ms.mesh_name()?);
+        let (path, ty) = resolve_model_file(self.media, raw, AssetKind::Mesh)?;
+        Some(MeshToRead {
+            path,
+            format: ty.import_format(),
+            is_static: ms.is_static,
+            sub: sub.map(str::to_string),
+            post_process: ms.post_process.clone(),
+        })
+    }
+
+    /// Whether the models `v` shows are read, so that it can be drawn
+    /// without waiting for them. Those that are not begin to be, on other
+    /// threads: a car with all its parts is a fifth of a second.
+    pub fn ready(&self, v: &BaseVehicle, item_part_model: &dyn Fn(&PartRef, &str) -> Option<String>) -> bool {
+        let body = v.script().and_then(|s| s.borrow().model().and_then(|m| m.file.clone()));
+        let parts = v.st().models.clone();
+        let parts = parts.iter().filter_map(|info| {
+            let part = info.part.upgrade()?;
+            let model = part.script_part()?.models.as_ref()?.get(info.model_index).cloned()?;
+            model_script_name_for_part(&part, &model, item_part_model)
+        });
+        let mut all = true;
+        for name in body.into_iter().chain(parts) {
+            all &= self.is_read(name);
+        }
+        all
+    }
+
+    fn is_read(&self, name: String) -> bool {
+        if self.cache.models.borrow().contains_key(&name) {
+            return true;
+        }
+        let mut reading = self.cache.reading.borrow_mut();
+        if let Some(job) = reading.get(&name) {
+            return job.is_done();
+        }
+        let script = self.scripts.get::<ModelScript>(ScriptType::Model, &name);
+        let Some(mesh) = script.and_then(|ms| self.mesh_of(&ms.borrow())) else { return true };
+        reading.insert(name, pz_jobs::background(move || mesh.read()));
+        false
+    }
+
     /// The program for the name in the script: the game's, or the one that
     /// does the same as the one a mod brings.
     fn shader(&self, name: &str) -> Option<(VehicleShader, bool)> {

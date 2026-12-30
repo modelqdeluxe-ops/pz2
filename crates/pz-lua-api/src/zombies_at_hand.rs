@@ -22,6 +22,7 @@ use pz_kahlua::Value;
 
 use crate::bind_character_sim::{character_value, forget_character, LuaGameCharacter, LuaGameCharacterRef};
 use crate::bind_characters::LuaItem;
+use crate::bind_java_util::JavaList;
 
 /// Cells kept for zombies nobody is looking at.
 const SPARE: usize = 256;
@@ -35,6 +36,8 @@ struct Hand {
     is_out: rustc_hash::FxHashSet<usize>,
     /// The ids in `out`, and those of kept zombies that are not in the list.
     settled: rustc_hash::FxHashSet<i32>,
+    /// Which lending this is: places in the list are good during one.
+    lent: u64,
 }
 
 /// The cell of a zombie Lua knows.
@@ -50,6 +53,10 @@ thread_local! {
     /// once is not gone through at every call.
     static ALIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CELLS: RefCell<HashMap<i32, Known>> = RefCell::new(HashMap::new());
+    static LENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Where each zombie was in the list when this was last made, and in
+    /// which lending: those that left since moved the others a little.
+    static WHERE: RefCell<(u64, rustc_hash::FxHashMap<i32, usize>)> = RefCell::default();
 }
 
 fn blank(id: i32) -> LuaGameCharacter {
@@ -86,7 +93,8 @@ pub fn with<R>(zombies: &mut CharacterList<LuaItem>, f: impl FnOnce() -> R) -> R
             tidy(self.zombies);
         }
     }
-    let hand = Hand { list: std::mem::take(zombies), ..Hand::default() };
+    LENT.set(LENT.get() + 1);
+    let hand = Hand { list: std::mem::take(zombies), lent: LENT.get(), ..Hand::default() };
     let outer = HAND.with(|h| h.borrow_mut().replace(hand));
     let back = Back { zombies, outer };
     let r = f();
@@ -219,9 +227,45 @@ fn values(places: Vec<(usize, i32)>) -> Vec<Value> {
     places.into_iter().filter_map(|(at, id)| take_out(at, id)).map(|cell| character_value(&cell)).collect()
 }
 
-/// `IsoCell.getZombieList()`: every zombie of the cell.
+/// Every zombie of the cell.
 pub fn all() -> Vec<Value> {
     values(places(|_| true))
+}
+
+/// `IsoCell.getZombieList()`. Only the zombies a script takes from it go
+/// to Lua's hands: many mods look at a few of a horde at every tick. It has
+/// those there were when it was asked for, and when used after that call of
+/// the engine, those there are now.
+pub fn whole_list() -> Value {
+    type Seen = (u64, Vec<(usize, i32)>);
+    let seen: Rc<RefCell<Seen>> = Rc::new(RefCell::new((lending(), places(|_| true))));
+    fn now(seen: &RefCell<Seen>) -> std::cell::Ref<'_, Vec<(usize, i32)>> {
+        let lent = lending();
+        if seen.borrow().0 != lent {
+            *seen.borrow_mut() = (lent, places(|_| true));
+        }
+        std::cell::Ref::map(seen.borrow(), |s| &s.1)
+    }
+    let (a, b, c, d) = (seen.clone(), seen.clone(), seen.clone(), seen);
+    let list = JavaList::live(move || values(now(&a).clone()), Some(Box::new(|_| Ok(())))).with_peek(
+        move || now(&b).len(),
+        move |i| {
+            let (at, id) = *now(&c).get(i)?;
+            take_out(at, id).map(|cell| character_value(&cell))
+        },
+        move |v| {
+            let sought = crate::bind_character_sim::chr_from_value(v)?;
+            let id = CELLS.with(|c| c.borrow().iter().find(|(_, k)| Rc::ptr_eq(&k.cell, &sought)).map(|(id, _)| *id))?;
+            let at = now(&d).iter().position(|p| p.1 == id);
+            at
+        },
+    );
+    Value::Object(Rc::new(list))
+}
+
+/// The lending the list at hand is from (0: none).
+fn lending() -> u64 {
+    HAND.with(|h| h.borrow().as_ref().map_or(0, |h| h.lent))
 }
 
 /// The zombies whose square is `(x, y, z)`.
@@ -236,7 +280,28 @@ pub fn which(keep: impl Fn(&LuaGameCharacter) -> bool) -> Vec<Value> {
 
 /// The Lua object of zombie `id`, if it is at hand.
 pub fn by_id(id: i32) -> Option<Value> {
-    values(places(|c| c.id == id)).into_iter().next()
+    let at = HAND.with(|h| {
+        let h = h.borrow();
+        let hand = h.as_ref()?;
+        let near = |was: usize| {
+            let end = was.saturating_add(1).min(hand.list.len());
+            (end.saturating_sub(64)..end).rev().find(|&at| hand.list[at].id == id)
+        };
+        let at = WHERE.with_borrow_mut(|(made, all)| {
+            all.get(&id).and_then(|&was| near(was)).or_else(|| {
+                // Not there: they are all looked at again, once a lending.
+                if *made == hand.lent {
+                    return None;
+                }
+                *made = hand.lent;
+                all.clear();
+                all.extend(hand.list.iter().enumerate().rev().map(|(at, z)| (z.id, at)));
+                all.get(&id).copied()
+            })
+        })?;
+        (hand.is_out.contains(&at) || hand.list[at].is_zombie()).then_some(at)
+    })?;
+    take_out(at, id).map(|cell| character_value(&cell))
 }
 
 #[cfg(test)]
@@ -270,6 +335,52 @@ mod tests {
         assert!(first.raw_equals(&second), "the same zombie is the same object");
         // Nothing is at hand outside.
         assert!(by_id(8).is_none());
+    }
+
+    #[test]
+    fn the_whole_list_only_takes_the_zombies_it_is_asked_for() {
+        let mut zombies = horde(&(0..50).collect::<Vec<_>>());
+        let out = || HAND.with(|h| h.borrow().as_ref().map_or(0, |h| h.out.len()));
+        let list = |v: &Value, f: &dyn Fn(&JavaList)| {
+            let Value::Object(o) = v else { panic!() };
+            f(o.as_any().downcast_ref().unwrap());
+        };
+        let kept = with(&mut zombies, || {
+            let v = whole_list();
+            list(&v, &|l| {
+                assert_eq!((l.len(), out()), (50, 0));
+                assert!(l.at(20).unwrap().raw_equals(&by_id(20).unwrap()));
+                assert_eq!(out(), 1);
+                assert!(l.at(50).is_none());
+                assert_eq!(l.snapshot().len(), 50);
+                assert!(l.snapshot().iter().zip(all()).all(|(a, b)| a.raw_equals(&b)));
+            });
+            v
+        });
+        // Used later, it has those there are.
+        zombies.drain(..10);
+        list(&kept, &|l| assert_eq!(l.len(), 0));
+        with(&mut zombies, || {
+            list(&kept, &|l| {
+                assert_eq!(l.len(), 40);
+                assert!(l.at(0).unwrap().raw_equals(&by_id(10).unwrap()));
+            });
+        });
+        assert!(zombies.iter().zip(10..).all(|(z, id)| z.id == id && z.health == 1.0));
+    }
+
+    #[test]
+    fn a_zombie_is_found_by_its_number_after_others_left_or_came() {
+        let mut zombies = horde(&(0..300).collect::<Vec<_>>());
+        let there = |id| by_id(id).and_then(|v| crate::bind_character_sim::chr_from_value(&v)).map(|c| c.borrow().id);
+        with(&mut zombies, || assert_eq!((there(0), there(299), there(300)), (Some(0), Some(299), None)));
+        zombies.drain(..3);
+        with(&mut zombies, || assert_eq!((there(2), there(3), there(299)), (None, Some(3), Some(299))));
+        zombies.drain(..200);
+        zombies.extend(horde(&[1000]));
+        with(&mut zombies, || assert_eq!((there(1000), there(299), there(100)), (Some(1000), Some(299), None)));
+        zombies.reverse();
+        with(&mut zombies, || assert_eq!((there(1000), there(299), there(250)), (Some(1000), Some(299), Some(250))));
     }
 
     #[test]

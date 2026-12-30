@@ -397,7 +397,7 @@ fn obj(key: Key) -> Value {
         if let Some(rc) = h.get(&key).and_then(Weak::upgrade) {
             return Value::Object(rc);
         }
-        if h.len() > 4096 {
+        if h.len() == h.capacity() {
             h.retain(|_, w| w.strong_count() > 0);
         }
         let rc = Rc::new(Handle {

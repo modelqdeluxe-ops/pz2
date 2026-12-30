@@ -426,6 +426,20 @@ fn worn_clothing_defends_and_weighs() {
     c.items.item(10).unwrap().borrow_mut().visual.as_mut().unwrap().arrays[0].as_mut().unwrap()[0] = 70;
     assert!(c.items.has_dirty_clothing(&sm, 0) && c.items.has_bloody_clothing(&sm, 0));
     assert!(!c.items.has_dirty_clothing(&sm, 1));
+    // All the parts at once say the same.
+    for (part, soiled) in c.items.soiled_parts(&sm).into_iter().enumerate() {
+        let part = part as i32;
+        assert_eq!(soiled, (c.items.has_dirty_clothing(&sm, part), c.items.has_bloody_clothing(&sm, part)));
+    }
+    // An item is found wherever it moves to, and not when it leaves.
+    let gloves = c.items.item(10).unwrap();
+    c.items.inventory.borrow_mut().items.reverse();
+    assert!(Rc::ptr_eq(&c.items.item(10).unwrap(), &gloves));
+    c.items.inventory.borrow_mut().items.retain(|i| !Rc::ptr_eq(i, &gloves));
+    assert!(c.items.item(10).is_none() && c.items.item(11).is_some());
+    c.items.inventory.borrow_mut().items.push(gloves);
+    c.items.inventory.borrow_mut().items.sort_by_key(|i| i.borrow().id);
+    assert!(c.items.item(10).is_some());
 
     // A blunt weapon on the covered hand: 50 < 100, the armour holds.
     let blunt = item_constant(&sm, WeaponCategory::REGISTRY, "BLUNT");

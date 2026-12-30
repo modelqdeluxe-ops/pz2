@@ -507,7 +507,7 @@ fn register_vehicle(thread: &mut Thread) {
 
 fn register_part(thread: &mut Thread) {
     let b = expose_class(thread, vlua::VEHICLE_PART_CLASS, None);
-    pmethod!(b, "getVehicle", |p, c| vlua::vehicle_value(&p.vehicle()));
+    pmethod!(b, "getVehicle", |p, c| p.vehicle_weak().upgrade().map_or(Value::Nil, |v| vlua::vehicle_value(&v)));
     pmethod!(b, "getId", |p, c| opt(p.id()));
     pmethod!(b, "getIndex", |p, c| {
         let v = p.vehicle();

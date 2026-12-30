@@ -452,6 +452,8 @@ impl HumanVisualObject {
                 Ok(r)
             }
             Self::Character(chr) => {
+                // A zombie whose look Lua kept from another tick.
+                crate::zombies_at_hand::bring(chr);
                 let mut c = chr.try_borrow_mut().map_err(|_| LuaError::runtime("IsoGameCharacter is borrowed"))?;
                 let mut hv = take(c.human_visual.as_mut().ok_or_else(npe)?);
                 let r = f(&mut hv, &*c);
@@ -1845,12 +1847,10 @@ fn register_human_visual(thread: &mut Thread) {
         Ok(c.push(v))
     });
     b.method("getBodyVisuals", |c| {
-        let (from, to) = (with_this::<HumanVisualObject, _>(c, |o| o.clone())?, with_this::<HumanVisualObject, _>(c, |o| o.clone())?);
-        let v = crate::zombie_clothes::list_of_looks(
-            move || from.with(|hv, _| hv.body_visuals.clone()),
-            move |looks| to.with(|hv, _| hv.body_visuals = looks),
-        );
-        Ok(c.push(v))
+        let of = with_this::<HumanVisualObject, _>(c, |o| o.clone())?;
+        // A character without a human visual has no such object.
+        of.with(|_, _| ())?;
+        Ok(c.push(crate::zombie_clothes::body_looks_value(of)))
     });
     b.method("hasBodyVisualFromItemType", |c| {
         let t = opt_string(c, 1).ok_or_else(npe)?;

@@ -14,6 +14,7 @@ use pz_inventory::visual::ItemVisual;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
 
 use crate::bind_character_sim::{LuaGameCharacter, LuaGameCharacterRef};
+use crate::bind_characters::{HumanVisualObject, LuaSurvivorDesc};
 use crate::bind_items::ItemRef;
 use crate::bind_item_visual::{visual_value, ItemVisualObject};
 use crate::bind_java_util::JavaList;
@@ -25,8 +26,175 @@ struct Lent {
     looks: Vec<(ItemRef, ItemVisual)>,
 }
 
+/// The looks on a body itself (`HumanVisual.bodyVisuals`: wounds, bandages,
+/// body hair, and what mods paint on people), each with the item it is lent
+/// to Lua as; none when its item is not known. What Lua does to one is done
+/// on the body at once.
+struct OnBody {
+    whose: Whose,
+    looks: RefCell<Vec<(Option<ItemRef>, ItemVisual)>>,
+}
+
+/// The owner of a `HumanVisual`, not kept alive.
+enum Whose {
+    Desc(Weak<RefCell<LuaSurvivorDesc>>),
+    Character(Weak<RefCell<LuaGameCharacter>>),
+    Body(Weak<RefCell<pz_world::save::visual::IsoDeadBody>>),
+}
+
+impl Whose {
+    fn of(o: &HumanVisualObject) -> (usize, Self) {
+        match o {
+            HumanVisualObject::Desc(d) => (Rc::as_ptr(d) as *const () as usize, Self::Desc(Rc::downgrade(d))),
+            HumanVisualObject::Character(c) => (Rc::as_ptr(c) as *const () as usize, Self::Character(Rc::downgrade(c))),
+            HumanVisualObject::Body(b) => (Rc::as_ptr(b) as *const () as usize, Self::Body(Rc::downgrade(b))),
+        }
+    }
+
+    fn get(&self) -> Option<HumanVisualObject> {
+        Some(match self {
+            Self::Desc(d) => HumanVisualObject::Desc(d.upgrade()?),
+            Self::Character(c) => HumanVisualObject::Character(c.upgrade()?),
+            Self::Body(b) => HumanVisualObject::Body(b.upgrade()?),
+        })
+    }
+
+    fn gone(&self) -> bool {
+        match self {
+            Self::Desc(d) => d.strong_count() == 0,
+            Self::Character(c) => c.strong_count() == 0,
+            Self::Body(b) => b.strong_count() == 0,
+        }
+    }
+}
+
 thread_local! {
     static LENT: RefCell<HashMap<i32, Lent>> = RefCell::default();
+    /// By where the owner is in memory.
+    static BODIES: RefCell<HashMap<usize, Rc<OnBody>>> = RefCell::default();
+    /// The body each lent item is a look of.
+    static LOOK_ON: RefCell<HashMap<usize, Weak<OnBody>>> = RefCell::default();
+}
+
+/// Forgets what was lent (another Lua environment).
+pub(crate) fn reset_session_handles() {
+    LENT.with_borrow_mut(HashMap::clear);
+    BODIES.with_borrow_mut(HashMap::clear);
+    LOOK_ON.with_borrow_mut(HashMap::clear);
+}
+
+impl OnBody {
+    fn of(owner: &HumanVisualObject) -> Rc<Self> {
+        let (key, whose) = Whose::of(owner);
+        BODIES.with_borrow_mut(|all| {
+            if let Some(b) = all.get(&key).filter(|b| !b.whose.gone()) {
+                return b.clone();
+            }
+            if all.len() == all.capacity() {
+                all.retain(|_, b| !b.whose.gone());
+            }
+            let new = Rc::new(OnBody { whose, looks: RefCell::default() });
+            all.insert(key, new.clone());
+            new
+        })
+    }
+
+    /// Makes `looks` those the body has now: a look that stays keeps its item.
+    fn refresh(self: &Rc<Self>, owner: &HumanVisualObject) {
+        let now = owner.with(|hv, _| {
+            let same = self.looks.borrow().iter().map(|(_, look)| look).eq(hv.body_visuals.iter());
+            (!same).then(|| hv.body_visuals.clone())
+        });
+        let now = match now {
+            Ok(None) => return,
+            Ok(Some(now)) => now,
+            Err(_) => Vec::new(),
+        };
+        let mut old = std::mem::take(&mut *self.looks.borrow_mut());
+        let new = now.into_iter().map(|look| {
+            let kept = old.iter().position(|(_, was)| *was == look).map(|at| old.swap_remove(at).0);
+            let item = kept.unwrap_or_else(|| {
+                let item = item_like(&look)?;
+                self.lend(&item);
+                Some(item)
+            });
+            (item, look)
+        });
+        *self.looks.borrow_mut() = new.collect();
+    }
+
+    fn lend(self: &Rc<Self>, item: &ItemRef) {
+        LOOK_ON.with_borrow_mut(|all| {
+            if all.len() == all.capacity() {
+                all.retain(|_, b| b.strong_count() > 0);
+            }
+            all.insert(Rc::as_ptr(item) as *const () as usize, Rc::downgrade(self));
+        });
+    }
+
+    /// The items of the looks there are now.
+    fn items<R>(self: &Rc<Self>, owner: &HumanVisualObject, f: impl FnOnce(&mut dyn Iterator<Item = &ItemRef>) -> R) -> R {
+        self.refresh(owner);
+        f(&mut self.looks.borrow().iter().filter_map(|(item, _)| item.as_ref()))
+    }
+
+    /// Lua put these on the body.
+    fn put(self: &Rc<Self>, owner: &HumanVisualObject, items: Vec<ItemRef>) -> LuaResult<()> {
+        let looks: Vec<_> = items.into_iter().filter_map(|i| look_of(&i).map(|look| (Some(i), look))).collect();
+        owner.with(|hv, _| hv.body_visuals = looks.iter().map(|(_, look)| look.clone()).collect())?;
+        looks.iter().filter_map(|(item, _)| item.as_ref()).for_each(|item| self.lend(item));
+        *self.looks.borrow_mut() = looks;
+        Ok(())
+    }
+}
+
+/// Lua did something to the look of `item`: if it is one on a body, the body
+/// has it.
+pub(crate) fn changed(item: &ItemRef) {
+    let key = Rc::as_ptr(item) as *const () as usize;
+    let Some(on) = LOOK_ON.with_borrow(|all| all.get(&key).and_then(Weak::upgrade)) else { return };
+    let (Some(owner), Some(new)) = (on.whose.get(), look_of(item)) else { return };
+    let mut looks = on.looks.borrow_mut();
+    let Some(at) = looks.iter().position(|(i, _)| i.as_ref().is_some_and(|i| Rc::ptr_eq(i, item))) else { return };
+    if looks[at].1 == new {
+        return;
+    }
+    let done = owner.with(|hv, _| match hv.body_visuals.get_mut(at) {
+        Some(look) if *look == looks[at].1 => {
+            *look = new.clone();
+            true
+        }
+        _ => false,
+    });
+    if matches!(done, Ok(true)) {
+        looks[at].1 = new;
+    }
+}
+
+/// `HumanVisual.getBodyVisuals()`.
+pub(crate) fn body_looks_value(owner: HumanVisualObject) -> Value {
+    let on = OnBody::of(&owner);
+    let read = {
+        let (on, owner) = (on.clone(), owner.clone());
+        move || on.items(&owner, |all| all.map(visual_value).collect())
+    };
+    let write = {
+        let (on, owner) = (on.clone(), owner.clone());
+        move |list: Vec<Value>| on.put(&owner, items_in(&list))
+    };
+    let count = {
+        let (on, owner) = (on.clone(), owner.clone());
+        move || on.items(&owner, |all| all.count())
+    };
+    let at = {
+        let (on, owner) = (on.clone(), owner.clone());
+        move |i| on.items(&owner, |all| all.nth(i).cloned()).map(|item| visual_value(&item))
+    };
+    let find = move |v: &Value| {
+        let sought = items_in(std::slice::from_ref(v)).pop()?;
+        on.items(&owner, |mut all| (&mut all).position(|i| Rc::ptr_eq(i, &sought)))
+    };
+    Value::Object(Rc::new(JavaList::live(read, Some(Box::new(write))).with_peek(count, at, find)))
 }
 
 fn in_use() -> LuaError {
@@ -114,18 +282,16 @@ pub(crate) fn looks_value(chr: &LuaGameCharacterRef) -> Value {
     let (from, to) = (chr.clone(), chr.clone());
     let read = move || lent(&from).unwrap_or_default().iter().map(visual_value).collect();
     let write = move |list: Vec<Value>| dress(&to, items_in(&list));
-    Value::Object(Rc::new(JavaList::live(read, Some(Box::new(write)))))
-}
-
-/// A list of looks that somebody keeps: what is taken out of the Lua list, or
-/// put in it, is there too.
-pub(crate) fn list_of_looks(
-    read: impl Fn() -> LuaResult<Vec<ItemVisual>> + 'static,
-    write: impl Fn(Vec<ItemVisual>) -> LuaResult<()> + 'static,
-) -> Value {
-    let read = move || read().unwrap_or_default().iter().filter_map(item_like).map(|i| visual_value(&i)).collect();
-    let write = move |list: Vec<Value>| write(items_in(&list).iter().filter_map(look_of).collect());
-    Value::Object(Rc::new(JavaList::live(read, Some(Box::new(write)))))
+    let (a, b, c) = (chr.clone(), chr.clone(), chr.clone());
+    let list = JavaList::live(read, Some(Box::new(write))).with_peek(
+        move || lent(&a).map_or(0, |l| l.len()),
+        move |i| lent(&b).ok()?.get(i).map(visual_value),
+        move |v| {
+            let sought = items_in(std::slice::from_ref(v)).pop()?;
+            lent(&c).ok()?.iter().position(|i| Rc::ptr_eq(i, &sought))
+        },
+    );
+    Value::Object(Rc::new(list))
 }
 
 /// `HumanVisual.addClothingItem(itemVisuals, scriptItem)`: the piece goes in

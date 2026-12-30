@@ -19,7 +19,7 @@ use pz_kahlua::{LuaError, LuaResult, NativeCall, NativeFunction, TableRef, Threa
 use pz_render::Rgba;
 use pz_text::UIFont;
 use pz_render::{LuaTexture, Texture};
-use pz_ui::{with_ui, ColorObject, UIElement, UIManager};
+use pz_ui::{with_ui, UIElement, UIManager};
 use std::any::Any;
 use std::rc::Rc;
 
@@ -165,14 +165,8 @@ fn font_arg(c: &NativeCall<'_>, i: usize) -> Option<UIFont> {
 }
 
 fn color_arg(c: &NativeCall<'_>, i: usize) -> Rgba {
-    match c.arg(i) {
-        Value::Object(o) => o
-            .as_any()
-            .downcast_ref::<ColorObject>()
-            .map(|c| c.rgba.get())
-            .unwrap_or(Rgba(1.0, 1.0, 1.0, 1.0)),
-        _ => Rgba(1.0, 1.0, 1.0, 1.0),
-    }
+    let [r, g, b, a] = crate::bind_misc_classes::color_of(&c.arg(i)).unwrap_or([1.0; 4]);
+    Rgba(r, g, b, a)
 }
 
 fn nums<const N: usize>(c: &NativeCall<'_>, from: usize) -> [f64; N] {

@@ -172,6 +172,14 @@ pub struct JavaList {
     live: Option<Live<ListRead, ListWrite>>,
     transient_snapshot: bool,
     snapshot_depth: Cell<usize>,
+    peek: Option<Peek>,
+}
+
+/// How a live list answers about one element without loading them all.
+struct Peek {
+    len: Box<dyn Fn() -> usize>,
+    at: Box<dyn Fn(usize) -> Option<Value>>,
+    find: Box<dyn Fn(&Value) -> Option<usize>>,
 }
 
 /// `java.util.HashMap` / `LinkedHashMap` (and, without values, `HashSet`).
@@ -284,7 +292,7 @@ pub fn integer_value(i: i32) -> Value {
 
 impl JavaList {
     pub fn new(items: Vec<Value>) -> Self {
-        JavaList { items: RefCell::new(items), live: None, transient_snapshot: false, snapshot_depth: Cell::new(0) }
+        JavaList { items: RefCell::new(items), live: None, transient_snapshot: false, snapshot_depth: Cell::new(0), peek: None }
     }
 
     /// A live view of an owner's list; `write` stores a mutated list back
@@ -302,6 +310,40 @@ impl JavaList {
         assert!(self.live.is_some());
         self.transient_snapshot = true;
         self
+    }
+
+    /// A live list that is asked for its size, for one element or for the
+    /// place of one (`find`) without going through them all. The answers
+    /// must be those the whole list would give.
+    pub fn with_peek(
+        mut self,
+        len: impl Fn() -> usize + 'static,
+        at: impl Fn(usize) -> Option<Value> + 'static,
+        find: impl Fn(&Value) -> Option<usize> + 'static,
+    ) -> Self {
+        assert!(self.live.is_some());
+        self.peek = Some(Peek { len: Box::new(len), at: Box::new(at), find: Box::new(find) });
+        self
+    }
+
+    /// `get(i)`, if there is one.
+    pub fn at(&self, i: usize) -> Option<Value> {
+        if let Some(p) = &self.peek {
+            return (p.at)(i);
+        }
+        let _scope = self.snapshot_scope();
+        let v = self.items.borrow().get(i).cloned();
+        v
+    }
+
+    /// `indexOf(v)`.
+    fn find(&self, v: &Value) -> Option<usize> {
+        if let Some(p) = &self.peek {
+            return (p.find)(v);
+        }
+        let _scope = self.snapshot_scope();
+        let at = self.items.borrow().iter().position(|x| java_equals(x, v));
+        at
     }
 
     fn snapshot_scope(&self) -> SnapshotScope<'_> {
@@ -344,6 +386,9 @@ impl JavaList {
 
     /// `size()`.
     pub fn len(&self) -> usize {
+        if let Some(p) = &self.peek {
+            return (p.len)();
+        }
         let _scope = self.snapshot_scope();
         let len = self.items.borrow().len();
         len
@@ -597,6 +642,12 @@ fn entry_value(key: Value, value: Value) -> Value {
 
 // ---- bindings -------------------------------------------------------------------
 
+/// Like [`list`], for a question the list answers without being loaded.
+fn peek<R>(c: &NativeCall<'_>, f: impl FnOnce(&JavaList) -> R) -> LuaResult<R> {
+    let o = this::<JavaList>(c)?;
+    Ok(f(o.as_any().downcast_ref::<JavaList>().unwrap()))
+}
+
 fn list<R>(c: &NativeCall<'_>, f: impl FnOnce(&JavaList) -> R) -> LuaResult<R> {
     let o = this::<JavaList>(c)?;
     let l = o.as_any().downcast_ref::<JavaList>().unwrap();
@@ -703,21 +754,21 @@ pub(crate) fn register_list(thread: &mut Thread) {
         Ok(c.push(list_value(items)))
     });
     b.method("size", |c| {
-        let n = list(c, |l| l.items.borrow().len() as f64)?;
+        let n = peek(c, |l| l.len() as f64)?;
         Ok(c.push(n))
     });
     b.method("isEmpty", |c| {
-        let n = list(c, |l| l.items.borrow().is_empty())?;
+        let n = peek(c, JavaList::is_empty)?;
         Ok(c.push(n))
     });
     b.method("get", |c| {
-        let len = list(c, |l| l.items.borrow().len())?;
+        let len = peek(c, JavaList::len)?;
         let i = checked_index(c, 1, len, false)?;
-        let v = list(c, |l| l.items.borrow()[i].clone())?;
+        let v = peek(c, |l| l.at(i))?.ok_or_else(|| index_error(i as i32, len))?;
         Ok(c.push(to_lua_number(v)))
     });
     b.method("set", |c| {
-        let len = list(c, |l| l.items.borrow().len())?;
+        let len = peek(c, JavaList::len)?;
         let i = checked_index(c, 1, len, false)?;
         let v = c.arg(2);
         let old = list_mut(c, |l| std::mem::replace(&mut l.items.borrow_mut()[i], v))?;
@@ -725,7 +776,7 @@ pub(crate) fn register_list(thread: &mut Thread) {
     });
     b.method("add", |c| {
         if c.nargs() >= 3 {
-            let len = list(c, |l| l.items.borrow().len())?;
+            let len = peek(c, JavaList::len)?;
             let i = checked_index(c, 1, len, true)?;
             let v = c.arg(2);
             list_mut(c, |l| l.items.borrow_mut().insert(i, v))?;
@@ -744,7 +795,7 @@ pub(crate) fn register_list(thread: &mut Thread) {
         let items = collection_items(&src)
             .ok_or_else(|| LuaError::runtime("addAll expects a collection"))?;
         let changed = !items.is_empty();
-        let len = list(c, |l| l.items.borrow().len())?;
+        let len = peek(c, JavaList::len)?;
         if let Some(i) = at {
             if i < 0 || i as usize > len {
                 return Err(index_error(i, len));
@@ -763,7 +814,7 @@ pub(crate) fn register_list(thread: &mut Thread) {
     b.method("remove", |c| {
         // Kahlua passes Lua numbers to `remove(int)`.
         if let Value::Num(_) = c.arg(1) {
-            let len = list(c, |l| l.items.borrow().len())?;
+            let len = peek(c, JavaList::len)?;
             let i = checked_index(c, 1, len, false)?;
             let v = list_mut(c, |l| l.items.borrow_mut().remove(i))?;
             return Ok(c.push(to_lua_number(v)));
@@ -783,18 +834,12 @@ pub(crate) fn register_list(thread: &mut Thread) {
     });
     b.method("contains", |c| {
         let t = c.arg(1);
-        let r = list(c, |l| l.items.borrow().iter().any(|x| java_equals(x, &t)))?;
+        let r = peek(c, |l| l.find(&t).is_some())?;
         Ok(c.push(r))
     });
     b.method("indexOf", |c| {
         let t = c.arg(1);
-        let r = list(c, |l| {
-            l.items
-                .borrow()
-                .iter()
-                .position(|x| java_equals(x, &t))
-                .map_or(-1.0, |i| i as f64)
-        })?;
+        let r = peek(c, |l| l.find(&t).map_or(-1.0, |i| i as f64))?;
         Ok(c.push(r))
     });
     b.method("lastIndexOf", |c| {
@@ -813,11 +858,11 @@ pub(crate) fn register_list(thread: &mut Thread) {
         Ok(0)
     });
     b.method("getFirst", |c| {
-        let v = list(c, |l| l.items.borrow().first().cloned())?.ok_or_else(no_such_element)?;
+        let v = peek(c, |l| l.at(0))?.ok_or_else(no_such_element)?;
         Ok(c.push(to_lua_number(v)))
     });
     b.method("getLast", |c| {
-        let v = list(c, |l| l.items.borrow().last().cloned())?.ok_or_else(no_such_element)?;
+        let v = peek(c, |l| l.len().checked_sub(1).and_then(|i| l.at(i)))?.ok_or_else(no_such_element)?;
         Ok(c.push(to_lua_number(v)))
     });
     b.method("addFirst", |c| {

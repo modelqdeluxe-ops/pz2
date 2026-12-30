@@ -200,3 +200,18 @@ fn a_can_on_the_seat_does_not_take_it() {
     put(6.0);
     lua(&mut thread, "assert(car:isSeatHoldingItems(1) and car:isSeatOccupied(1))").unwrap();
 }
+
+/// A script may keep a part of a car that is taken away: it goes on being
+/// that car's.
+#[test]
+fn a_part_a_script_keeps_still_knows_its_car() {
+    let (mut thread, _player, v) = world();
+    let first = v.part_by_index(0).expect("a part");
+    lua(&mut thread, "part = car:getPartByIndex(0) car = nil").unwrap();
+    pz_vehicles::manager::cell_remove(&v);
+    pz_vehicles::manager::id_map_remove(v.st().vehicle_id);
+    pz_vehicles::manager::reset();
+    thread.globals().set_str("first", pz_vehicles::lua::part_value(&first));
+    drop((v, first));
+    lua(&mut thread, "assert(part == first and part:getVehicle():getPartByIndex(0) == part)").unwrap();
+}
