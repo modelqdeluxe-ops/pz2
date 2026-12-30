@@ -13,7 +13,7 @@ pub mod trailer;
 pub mod view;
 pub mod voice;
 
-pub use crate::bind_iso_animal::carry::{read_form, saved_form};
+pub use crate::bind_iso_animal::carry::{read_form, read_or_why, saved_form};
 pub use crate::bind_iso_animal::relay::{ask_there, orders_for_the_host, Asked, Told};
 
 use std::cell::{Cell, RefCell};

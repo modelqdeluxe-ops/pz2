@@ -270,6 +270,31 @@ pub(super) fn tells_it_is_over(lua: &mut LuaManager, why: &str) {
     let _ = run(lua, ends, &[Value::str(why)]).map_err(|e| eprintln!("{e}"));
 }
 
+/// The mods of the game that has come that are not in this computer: without
+/// them it would be another game, with holes in it.
+pub fn mods_lacked(fs: &mut pz_fs::GameFs, saves: &std::path::Path, mode: &str, name: &str) -> Vec<String> {
+    let list = pz_fs::mods::read_active_mods(&saves.join(mode).join(name).join("mods.txt")).unwrap_or_default();
+    list.mods.into_iter().filter(|id| fs.available_mod_dir(id).is_none()).collect()
+}
+
+/// What is said to who lacks them, in lines that fit in the menu.
+pub fn told_lacks(lacks: &[String]) -> String {
+    let mut named = String::new();
+    let mut told = 0;
+    for id in lacks {
+        if told > 0 && named.chars().count() + id.chars().count() > 70 {
+            break;
+        }
+        named += if told > 0 { ", " } else { "" };
+        named += id;
+        told += 1;
+    }
+    if told < lacks.len() {
+        named += &format!(" y {} más", lacks.len() - told);
+    }
+    format!("Te faltan mods de este servidor:\n{named}\nInstálalos en la pestaña Mods del launcher y vuelve a entrar.")
+}
+
 /// Each frame of the menu.
 pub(crate) fn turn(lua: &mut LuaManager) {
     let Some(mut guest) = LOBBY.with(|l| l.borrow_mut().joining.take()) else { return };
@@ -289,6 +314,11 @@ pub(crate) fn turn(lua: &mut LuaManager) {
             return;
         }
     };
+    let lacks = mods_lacked(&mut lua.fs.borrow_mut(), &folder().join("Saves"), &mode, &name);
+    if !lacks.is_empty() {
+        it_ended(&told_lacks(&lacks));
+        return;
+    }
     super::set_guest(guest);
     if let Err(e) = run(lua, "CuarentenaRed.entra(...)", &[Value::str(&mode), Value::str(&name)]) {
         eprintln!("La partida de otro no se puede abrir: {e}");
@@ -306,6 +336,26 @@ mod tests {
         let w = Written { address: "10.0.0.4".into(), password: "a = b".into(), name: "Ana".into(), port: 17000 };
         assert_eq!(Written::read(&w.text()), w);
         assert_eq!(Written::read("port=nada"), Written::default());
+    }
+
+    #[test]
+    fn nobody_enters_without_the_mods_of_the_server() {
+        let dir = std::env::temp_dir().join(format!("pz-lobby-mods-{}", std::process::id()));
+        let world = dir.join("Saves/Apocalypse/suyo");
+        std::fs::create_dir_all(&world).unwrap();
+        let mut fs = pz_fs::GameFs::new(&dir);
+        assert!(mods_lacked(&mut fs, &dir.join("Saves"), "Apocalypse", "suyo").is_empty());
+        let mods = (0..20).map(|n| format!("mod{n}")).collect();
+        let text = pz_fs::mods::active_mods_to_string(&pz_fs::ActiveMods { mods, map_order: Vec::new() });
+        std::fs::write(world.join("mods.txt"), text).unwrap();
+        let lacks = mods_lacked(&mut fs, &dir.join("Saves"), "Apocalypse", "suyo");
+        assert_eq!(lacks.len(), 20);
+        let told = told_lacks(&lacks);
+        let lines: Vec<&str> = told.lines().collect();
+        assert!(lines.len() == 3 && lines[1].starts_with("mod0, mod1, ") && lines[1].ends_with(" más"), "{told}");
+        assert!(told.lines().all(|l| l.chars().count() < 90), "{told}");
+        assert!(told_lacks(&lacks[..1]).contains("\nmod0\n"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

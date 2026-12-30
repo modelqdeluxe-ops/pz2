@@ -616,37 +616,34 @@ pub fn manipulate_savefile(dir: &str, action: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-thread_local! {
-    /// `ActiveMods.s_activeMods`, by id.
-    static ACTIVE_MODS: std::cell::RefCell<Vec<(String, pz_fs::ActiveMods)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// `ActiveMods.getById(id)`: a copy of the registered mod list, registering
-/// an empty one first when `id` is new.
+/// `ActiveMods.getById(id)`: what the list registered as `id` holds now, the
+/// one Lua sees.
 pub fn active_mods_by_id(id: &str) -> pz_fs::ActiveMods {
-    let id = pz_fs::java::trim(id).to_string();
-    ACTIVE_MODS.with(|m| {
-        let mut m = m.borrow_mut();
-        if let Some((_, a)) = m.iter().find(|(k, _)| k.eq_ignore_ascii_case(&id)) {
-            return a.clone();
-        }
-        m.push((id, pz_fs::ActiveMods::default()));
-        pz_fs::ActiveMods::default()
-    })
+    crate::bind_mods::get_by_id(id).map(|m| m.to_file()).unwrap_or_default()
 }
 
-/// Replaces the mod list registered as `id` (`ActiveMods.getById(id)
-/// .copyFrom(...)`), e.g. `currentGame` when a save is loaded.
+/// Replaces what the list registered as `id` holds
+/// (`ActiveMods.getById(id).copyFrom(...)`).
 pub fn set_active_mods(id: &str, mods: pz_fs::ActiveMods) {
-    let id = pz_fs::java::trim(id).to_string();
-    ACTIVE_MODS.with(|m| {
-        let mut m = m.borrow_mut();
-        match m.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&id)) {
-            Some((_, a)) => *a = mods,
-            None => m.push((id, mods)),
+    if let Ok(m) = crate::bind_mods::get_by_id(id) {
+        m.set_from(&mods);
+    }
+}
+
+/// What the `mods.txt` of the save in `dir` says. The first versions of this
+/// engine wrote it without any: `None` when it has none and the world does
+/// have things of mods, as in a save without the file.
+pub fn mods_of_save(dir: &str) -> Option<pz_fs::ActiveMods> {
+    let dir = std::path::PathBuf::from(jfile::normalize(dir));
+    let list = pz_fs::mods::read_active_mods(&dir.join("mods.txt"))?;
+    if list.mods.is_empty() {
+        let known = std::fs::read(dir.join("WorldDictionary.bin")).ok();
+        let mods = known.and_then(|bytes| pz_inventory::dictionary::WorldDictionary::mods_in(&bytes).ok());
+        if mods.is_some_and(|m| !m.is_empty()) {
+            return None;
         }
-    });
+    }
+    Some(list)
 }
 
 /// `ActiveModsFile.write(path, activeMods)`.
@@ -774,5 +771,51 @@ mod tests {
         let d = format_last_played(0);
         assert_eq!(d.len(), 16);
         assert_eq!(&d[2..3], "/");
+    }
+}
+
+#[cfg(test)]
+mod mods_of_save_tests {
+    use super::*;
+
+    /// A save whose list was written empty, with things of mods in its world,
+    /// is read as one without the list: it opens with the mods that are on.
+    #[test]
+    fn a_world_does_not_lose_its_mods() {
+        let dir = std::env::temp_dir().join(format!("pz-mods-of-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        assert_eq!(mods_of_save(&path), None);
+        let write = |mods: &[&str]| {
+            let list = pz_fs::ActiveMods { mods: mods.iter().map(|m| m.to_string()).collect(), map_order: Vec::new() };
+            assert!(write_active_mods(false, &dir.join("mods.txt").to_string_lossy(), &list));
+        };
+        let known = |mods: &[&str]| {
+            let mut w = pz_world::save::io::Writer::new();
+            w.i32(1);
+            w.i16(0);
+            w.i8(0);
+            w.i32(0);
+            w.i32(mods.len() as i32);
+            mods.iter().for_each(|m| w.string(m));
+            std::fs::write(dir.join("WorldDictionary.bin"), &w.buf).unwrap();
+        };
+        write(&[]);
+        assert_eq!(mods_of_save(&path), Some(Default::default()));
+        known(&["pz-vanilla"]);
+        assert_eq!(mods_of_save(&path), Some(Default::default()));
+        known(&["pz-vanilla", "damnlib"]);
+        assert_eq!(mods_of_save(&path), None);
+        write(&["damnlib", "otro"]);
+        assert_eq!(mods_of_save(&path).unwrap().mods, ["damnlib", "otro"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn there_is_one_list_of_each_name() {
+        let list = pz_fs::ActiveMods { mods: vec!["uno".into()], map_order: vec!["Mapa".into()] };
+        set_active_mods("oneList", list.clone());
+        assert_eq!(crate::bind_mods::get_by_id("ONELIST").unwrap().mod_ids(), ["uno"]);
+        assert_eq!(active_mods_by_id("oneList"), list);
     }
 }

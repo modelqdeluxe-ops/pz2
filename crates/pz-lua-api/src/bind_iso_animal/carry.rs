@@ -49,6 +49,12 @@ pub(crate) fn from_saved_form(live: &LiveAnimals, bytes: &[u8]) -> LuaResult<Opt
 
 /// The same before it is a character.
 pub fn read_form(live: &LiveAnimals, bytes: &[u8]) -> LuaResult<Option<NewAnimal>> {
+    Ok(read_or_why(live, bytes)?.ok())
+}
+
+/// The same, or what is wrong with it.
+pub fn read_or_why(live: &LiveAnimals, bytes: &[u8]) -> LuaResult<Result<NewAnimal, String>> {
+    let mut why = None;
     for skip in [0, 2] {
         let Some(body) = bytes.get(skip..) else { break };
         let read = settle::with_env(live, live.next_id(), None, |env| {
@@ -56,11 +62,14 @@ pub fn read_form(live: &LiveAnimals, bytes: &[u8]) -> LuaResult<Option<NewAnimal
             let known = new.animal.animal_type.as_deref().is_some_and(|t| env.ctx.def(t).is_some());
             Ok::<_, pz_characters::pz_animals::java::JavaException>(known.then_some(new))
         })?;
-        if let Some(Ok(Some(new))) = read {
-            return Ok(Some(new));
-        }
+        match read {
+            Some(Ok(Some(new))) => return Ok(Ok(new)),
+            Some(Ok(None)) => why.get_or_insert_with(|| "no se conoce ese animal".to_string()),
+            Some(Err(e)) => why.get_or_insert_with(|| format!("{e:?}")),
+            None => why.get_or_insert_with(|| "todavía no hay animales".to_string()),
+        };
     }
-    Ok(None)
+    Ok(Err(why.unwrap_or_default()))
 }
 
 /// The animals of a trailer as the game writes them: how many and each one

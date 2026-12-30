@@ -248,6 +248,14 @@ impl WorldDictionary {
         }
     }
 
+    /// The mods with something of theirs in the world, by the start of the
+    /// file.
+    pub fn mods_in(bytes: &[u8]) -> SaveResult<Vec<String>> {
+        let r = &mut Reader::new(bytes);
+        let (_version, _info, _object, _sprite) = (r.i32()?, r.i16()?, r.i8()?, r.i32()?);
+        (0..r.i32()?.max(0)).map(|_| r.string()).filter(|id| !matches!(id, Ok(id) if id == "pz-vanilla")).collect()
+    }
+
     /// Reads the whole file (`DictionaryData.loadFromByteBuffer`).
     pub fn load(bytes: &[u8]) -> SaveResult<Self> {
         let r = &mut Reader::new(bytes);

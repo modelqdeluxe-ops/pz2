@@ -668,7 +668,9 @@ impl GameState for GameLoadingState {
         let no_save = core.borrow().is_no_save();
         let mods = pz_lua_api::savefile::active_mods_by_id("currentGame");
         // TODO(port): `checkMissingMods` / `checkMissingMaps`.
-        pz_lua_api::savefile::set_active_mods("loaded", mods.clone());
+        if let Ok(list) = pz_lua_api::bind_mods::get_by_id("currentGame") {
+            pz_lua_api::bind_mods::set_loaded_mods(&list);
+        }
         let path = match Self::current_save_dir(cx) {
             Ok(path) => path.join("mods.txt"),
             Err(error) => {

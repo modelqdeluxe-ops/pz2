@@ -87,7 +87,6 @@ impl MapGroupsHost for GameFsHost {
         }
     }
     fn current_game_mods(&self) -> ActiveModsView {
-        // Loading a save registers its list here (`savefile::set_active_mods`).
         let m = crate::savefile::active_mods_by_id("currentGame");
         ActiveModsView { mods: m.mods, map_order: m.map_order }
     }

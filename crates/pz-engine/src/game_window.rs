@@ -494,6 +494,9 @@ impl App {
                         c.game_map = g.map.clone();
                     }
                 }
+                // Without the menu, its mods are those that are on.
+                let on = pz_lua_api::savefile::active_mods_by_id("default");
+                pz_lua_api::savefile::set_active_mods("currentGame", on);
                 if g.new_game.is_some() {
                     create_world(&self.launch.cache_dir, &g.world)?;
                 }

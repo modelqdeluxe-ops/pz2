@@ -231,7 +231,9 @@ impl IsoWorld {
     fn animal_is(&mut self, now: &AnimalNow, who: Who<'_>, may_make: bool) -> Result<Option<LuaGameCharacterRef>, String> {
         let Some(live) = self.live_animals() else { return Ok(None) };
         let fault = |e: pz_kahlua::LuaError| format!("{e}");
-        let new = live_animals::read_form(&live, &now.data.0).map_err(fault)?.ok_or("no se entiende")?;
+        let new = live_animals::read_or_why(&live, &now.data.0).map_err(fault)?.map_err(|why| {
+            format!("no se entiende ({why}): {}", String::from_utf8_lossy(&now.data.0).chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(300).collect::<String>())
+        })?;
         let mut here = live.by_animal_id(now.id);
         if let Some(old) = &here {
             let (id, same) = {

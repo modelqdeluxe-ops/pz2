@@ -423,8 +423,7 @@ fn save_info(c: &mut NativeCall<'_>, fs: &RefCell<GameFs>) -> LuaResult<Value> {
         t.set_str("mapName", opt(&mv.map_name));
         t.set_str("difficulty", opt(&mv.difficulty));
     }
-    let mods_txt = jfile::normalize(&format!("{path}{SEP}mods.txt"));
-    if let Some(m) = pz_fs::mods::read_active_mods(std::path::Path::new(&mods_txt)) {
+    if let Some(m) = savefile::mods_of_save(&path) {
         let v = active_mods_value(c.thread, &save, &m)?;
         t.set_str("activeMods", v);
     }

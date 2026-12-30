@@ -106,7 +106,11 @@ function R:lineas()
             end
             return {t("Llamando a quien hospeda...", "Calling the host...")}
         end
-        if d.ended then return {d.ended}, true end
+        if d.ended then
+            local todas, partes = {}, string.split(d.ended, "\n")
+            for i = 1, #partes do todas[i] = partes[i] end
+            return todas, true
+        end
         return {t("Cada uno necesita su propia copia del juego y esta misma versión.", "Everybody needs their own copy of the game and this same version.")}
     end
     if d.hosting then
