@@ -301,7 +301,7 @@ impl WorldModels {
                 let (set_name, _, _) = spec.dead.anim_state();
                 let set = a.anim_set(set_name);
                 let rig = a
-                    .skeleton_for_mesh(&spec.model.skeleton_mesh, &spec.model.anim_dirs, &set)
+                    .skeleton_for_mesh(&spec.model.skeleton_mesh, spec.model.anims.as_ref(), &set)
                     .ok_or_else(|| {
                         format!(
                             "animal corpse skeleton is unavailable (mesh={}, anim_set={set_name})",
@@ -511,7 +511,7 @@ impl WorldModels {
                         hair_styles: a.pop.hair_styles.as_ref(),
                         beard_styles: a.pop.beard_styles.as_ref(),
                         scripts: &*sm,
-                        body_model_script: None,
+                        body_model_script: pz_character_model::model_tree::human_body_script(&*sm, female),
                         bone_index: &bone_index,
                     })
                     .map_err(|e| e.to_string())?;
@@ -668,7 +668,7 @@ mod tests {
         assert_eq!(fresh.dead.anim_state(), ("testanimset", "deadbody", 0.0));
         assert_eq!(fresh.model.mesh, "Skinned/TestAnimalBody");
         assert_eq!(fresh.model.skeleton_mesh, "Skinned/TestAnimalBody");
-        assert_eq!(fresh.model.anim_dirs, vec!["TestAnimalDir"]);
+        assert_eq!(fresh.model.anims.as_ref().unwrap().dirs, vec!["TestAnimalDir"]);
         assert_eq!(fresh.skin_path, "Body/TestAnimalCoat");
         assert_eq!(fresh.model.shader, "animalEffect");
 

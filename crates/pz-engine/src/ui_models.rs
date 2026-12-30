@@ -20,13 +20,15 @@ use pz_anim::library::ClipLibrary;
 use pz_anim::{AnimationSet, SharedRig};
 use pz_character_model::combine::run_jobs;
 use pz_character_model::data::{
-    ClothingItem, HumanModel, ModelScriptRef, Population, ResolvedItemVisual,
+    ClothingItem, HumanModel, Population, ResolvedItemVisual,
 };
-use pz_character_model::items::EquippedModels;
-use pz_character_model::model_tree::{CharacterModelInput, ModelSlot, TextureSource};
+use pz_character_model::items::{AttachedModel, EquippedModels, HeldItem};
+use pz_character_model::model_tree::{human_body_script, CharacterModelInput, ModelSlot, TextureSource};
 use pz_character_model::render::{LoadedMesh, ModelResources};
 use pz_character_model::resources::{MediaModelResources, MeshRead, MeshToRead, TextureLoader};
 use pz_character_model::texture_creator::{create_textures, SmartTextureJob, TextureCreatorInput};
+use pz_scripts::objects::models::{AnimationsMesh, ModelScript};
+use pz_scripts::{ScriptManager, ScriptType};
 use pz_character_model::ui_model::{ui_model_draws, AvatarAnimation, UiModelCamera};
 use pz_characters::character::state::action::ActionGroups;
 use pz_fs::GameFs;
@@ -122,7 +124,12 @@ impl Shown {
 /// Everything a model is built from: two equal ones need one build.
 fn look_of(m: &AnimatedModel) -> Option<String> {
     let v = m.visual.as_ref()?;
-    Some(format!("{} {:?} {} {v:?}", m.anim_set_name, m.state, m.animate))
+    let mut look = format!("{} {:?} {} {:?} {:?}", m.anim_set_name, m.state, m.animate, v.human, v.items);
+    look += &format!(" {} {} {}", v.female, v.zombie, v.skeleton);
+    for (at, item) in &v.hung {
+        look += &format!(" {at:?}={}", item.borrow().id);
+    }
+    Some(look)
 }
 
 /// Every clip the animator can start from this set, including blend-field
@@ -142,6 +149,29 @@ fn animation_clip_names(set: &AnimationSet) -> Vec<&str> {
     names.sort_unstable();
     names.dedup();
     names
+}
+
+/// Where the movements of an `animationsMesh` come from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MeshAnims {
+    /// Folders of `anims_x`.
+    pub(crate) dirs: Vec<String>,
+    /// `keepMeshAnimations`: from inside the mesh too.
+    pub(crate) own: bool,
+}
+
+impl MeshAnims {
+    /// The mesh with the bones of the model script `name`, and what moves
+    /// them.
+    pub(crate) fn of_model(name: &str, sm: &ScriptManager) -> Option<(String, MeshAnims)> {
+        let model = sm.get::<ModelScript>(ScriptType::Model, name)?;
+        let model = model.borrow();
+        let am = sm.get::<AnimationsMesh>(ScriptType::AnimationMesh, model.animations_mesh.as_deref()?)?;
+        let am = am.borrow();
+        let filled = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let mesh = filled(am.mesh_file.as_deref()).or_else(|| filled(model.mesh_name.as_deref()))?;
+        Some((mesh, MeshAnims { dirs: am.animation_directories.clone(), own: am.keep_mesh_animations }))
+    }
 }
 
 /// The loaded assets.
@@ -567,11 +597,11 @@ impl Assets {
 
     /// Skeleton for an arbitrary skinned mesh (e.g. an animal's `ModelScript`
     /// mesh or `AnimationsMesh`), populated with every clip `set` names from
-    /// `anim_dirs` (falling back to `set.name` when empty).
+    /// where `anims` says (without it, from the folder named as the set).
     pub(crate) fn skeleton_for_mesh(
         &mut self,
         mesh: &str,
-        anim_dirs: &[String],
+        anims: Option<&MeshAnims>,
         set: &AnimationSet,
     ) -> Option<Rc<SharedRig>> {
         let key = (mesh.to_lowercase(), set.name.to_lowercase());
@@ -585,21 +615,41 @@ impl Assets {
             &MeshParams::default(),
         )
         .ok()?;
-        let fallback = [set.name.clone()];
-        let dirs: &[String] = if anim_dirs.is_empty() {
-            &fallback
-        } else {
-            anim_dirs
+        let mut body = scene.skeleton?;
+        let rig = match anims {
+            Some(anims) => {
+                // The clips that come inside the mesh, only if it says so.
+                if !anims.own {
+                    body.animation_clips.clear();
+                }
+                self.rig(body, set, |media, name| anims.dirs.iter().find_map(|d| resolve_clip(media, d, name)))
+            }
+            None => self.rig(body, set, |media, name| {
+                resolve_clip(media, &set.name, name).or_else(|| resolve_model_file(media, name, AssetKind::Animation))
+            }),
         };
-        let rig = self.rig(scene.skeleton?, set, |media, name| {
-            dirs.iter()
-                .find_map(|d| {
-                    resolve_clip(media, d, name)
-                })
-                .or_else(|| resolve_model_file(media, name, AssetKind::Animation))
-        });
         self.mesh_skeletons.insert(key, rig.clone());
         Some(rig)
+    }
+
+    /// `AnimationViewerState`'s `getClipNames`: the movements of the bones a
+    /// model script goes with.
+    fn clip_names(&mut self, model: &str) -> Option<Vec<String>> {
+        let sm = pz_lua_api::bind_registry::shared_script_manager();
+        let (mesh, anims) = MeshAnims::of_model(model, &sm)?;
+        let mut names: Vec<String> = Vec::new();
+        if anims.own {
+            let (path, ty) = resolve_model_file(&self.media, &mesh, AssetKind::Mesh)?;
+            let scene = load_mesh(&pz_jobs::kept::read(&path).ok()?, ty.import_format()?, &MeshParams::default()).ok()?;
+            names.extend(scene.skeleton?.animation_clips.into_values().map(|c| c.name));
+        }
+        for dir in &anims.dirs {
+            let files = self.media.list_dir(&format!("media/anims_x/{}", dir.to_lowercase()));
+            names.extend(files.into_iter().filter_map(|(_, path)| Some(path.file_stem()?.to_string_lossy().into_owned())));
+        }
+        names.sort();
+        names.dedup();
+        Some(names)
     }
 
     /// `OutfitManager.getClothingItem(name)` from
@@ -672,18 +722,27 @@ fn build(a: &mut Assets, m: &mut AnimatedModel) -> Option<Avatar> {
     let chars = pz_lua_api::bind_characters::shared_characters();
     let group = chars.borrow_mut().body_locations.get_group("Human").ok()?;
     let group = group.borrow();
-    let scripts: HashMap<String, ModelScriptRef> = HashMap::new();
+    let scripts = pz_lua_api::bind_registry::shared_script_manager();
+    let hung: Vec<_> = v.hung.iter().map(|(at, item)| (at, item.borrow())).collect();
+    let equipped = EquippedModels {
+        attached: hung
+            .iter()
+            .map(|(at, item)| AttachedModel { attachment_name: (*at).clone(), item: HeldItem::new(item) })
+            .collect(),
+        simple_weapon_textures: true,
+        ..Default::default()
+    };
     let player = &anim.player;
     let bone_index = |n: &str| player.skinning_bone_index(n, -1);
     let mut slot = ModelSlot::build(&CharacterModelInput {
         human: &human,
         item_visuals: &visuals,
-        equipped: &EquippedModels::default(),
+        equipped: &equipped,
         body_locations: &group,
         hair_styles: a.pop.hair_styles.as_ref(),
         beard_styles: a.pop.beard_styles.as_ref(),
-        scripts: &scripts,
-        body_model_script: None,
+        scripts: &*scripts,
+        body_model_script: human_body_script(&*scripts, v.female),
         bone_index: &bone_index,
     });
     let jobs = create_textures(
@@ -782,6 +841,12 @@ pub fn install(game_dir: &Path, fs: Rc<RefCell<GameFs>>) -> Rc<RefCell<UiModels>
     let tm = pz_lua_api::bind_render::textures();
     let u = Rc::new(RefCell::new(UiModels::new(game_dir, fs, tm)));
     pz_lua_api::bind_ui3d::install_renderer(Some(Box::new(SharedUiModels(u.clone()))));
+    let models = Rc::downgrade(&u);
+    pz_lua_api::bind_editor_states::install_clip_names(move |model| {
+        let models = models.upgrade()?;
+        let mut models = models.try_borrow_mut().ok()?;
+        models.assets()?.clip_names(model)
+    });
     u
 }
 

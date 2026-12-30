@@ -444,3 +444,50 @@ fn shared_action_thread_collector_flushes_only_its_completed_prefix_before_typed
     assert!(!error.contains("false success"));
     assert_eq!(&*events.borrow(), &["OnContainerUpdate".to_owned()]);
 }
+
+/// A script takes a garment out of the bag without taking it off: it is
+/// still worn, and the lists of what is worn go on naming it.
+#[test]
+fn what_leaves_the_bag_while_worn_stays_on_the_body() {
+    let _restore = Restore::new();
+    let (mut thread, character, _) = tests::setup_with(tests::clothing_scripts());
+    crate::bind_items::install_item_env(Rc::new(crate::bind_items::GameItemEnv::new(None)));
+    crate::bind_items::register(&mut thread);
+    crate::bind_item_container::register(&mut thread);
+    crate::bind_item_visual::register(&mut thread);
+    install_sim_context(Rc::new(DefaultSimContext));
+    let group = pz_characters::BodyLocationGroup::new("Human").unwrap();
+    character.borrow_mut().init_worn_items(&shared_script_manager(), Rc::new(RefCell::new(group)));
+    tests::run(
+        &mut thread,
+        "local L=ItemBodyLocation; player:getBodyLocationGroup():getOrCreateLocation(L.JACKET);\
+         local inv=player:getInventory(); local coat=inv:AddItem('Base.TestCoat');\
+         player:setWornItem(L.JACKET,coat,false); inv:Remove(coat);\
+         assert(player:getWornItem(L.JACKET)==coat, 'taken off');\
+         assert(player:getWornItems():get(0):getItem()==coat, 'gone');\
+         player:setWornItem(L.JACKET,nil,false);\
+         assert(player:getWornItem(L.JACKET)==nil, 'still on')",
+    )
+    .unwrap();
+}
+
+/// What hangs from the body does not have to be in the bag.
+#[test]
+fn what_hangs_from_the_body_need_not_be_in_the_bag() {
+    let _restore = Restore::new();
+    let (mut thread, character, _) = tests::setup_with(tests::clothing_scripts());
+    crate::bind_items::install_item_env(Rc::new(crate::bind_items::GameItemEnv::new(None)));
+    crate::bind_items::register(&mut thread);
+    crate::bind_item_container::register(&mut thread);
+    crate::bind_attached_items::register_shared(&mut thread);
+    install_sim_context(Rc::new(DefaultSimContext));
+    tests::run(
+        &mut thread,
+        "AttachedLocations.getGroup('Human'):getOrCreateLocation('Back'):setAttachmentName('back');\
+         local inv=player:getInventory(); local tee=inv:AddItem('Base.TestTee'); inv:Remove(tee);\
+         player:setAttachedItem('Back',tee);\
+         assert(player:getAttachedItem('Back')==tee, 'not there')",
+    )
+    .unwrap();
+    assert_eq!(character.borrow().items.attached().len(), 1);
+}

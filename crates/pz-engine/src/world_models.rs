@@ -17,7 +17,7 @@ use pz_character_model::combine::run_jobs;
 use pz_character_model::data::{HumanModel, HumanVisual, ResolvedItemVisual};
 use pz_character_model::items::{ActionHandModels, AttachedModel, EquippedModels, HeldItem};
 use pz_character_model::lights::{LightContext, PlayerLightData};
-use pz_character_model::model_tree::{CharacterModelInput, ModelInstance, ModelSlot, TextureSource};
+use pz_character_model::model_tree::{human_body_script, CharacterModelInput, ModelInstance, ModelSlot, TextureSource};
 use pz_character_model::scene::{
     character_shadow, render_character_object, ShadowInput, ShadowSmoothing,
 };
@@ -1504,8 +1504,19 @@ fn rebuild_if_changed(
             )
         })
     });
+    // What hangs from the body: the hotbar of somebody who plays, or what a
+    // zombie came with.
+    let hung = chr.items.attached();
     // Publish actual lazy ModData slots before any item guard. Held table
     // bodies remain explicit errors in the subsequent model/cache queries.
+    for (_, item) in &hung {
+        pz_inventory::moddata::prepare_static_model_mod_data_ref(item)
+            .map_err(|error| error.to_string())?;
+    }
+    let hung = hung
+        .iter()
+        .map(|(at, i)| Ok((at, i.try_borrow().map_err(|_| "hung item body is already borrowed")?)))
+        .collect::<Result<Vec<_>, &str>>()?;
     for item in [
         primary.as_ref(),
         secondary.as_ref(),
@@ -1591,7 +1602,8 @@ fn rebuild_if_changed(
         }),
         ..Default::default()
     };
-    for (location, item) in &chr.zombie.attached_items {
+    let carried = chr.zombie.attached_items.iter().map(|(at, item)| (at, item));
+    for (location, item) in carried.chain(hung.iter().map(|(at, item)| (*at, &**item))) {
         equipped.attached.push(AttachedModel {
             attachment_name: attached_group
                 .borrow()
@@ -1661,7 +1673,7 @@ fn rebuild_if_changed(
         hair_styles: a.pop.hair_styles.as_ref(),
         beard_styles: a.pop.beard_styles.as_ref(),
         scripts: &*sm,
-        body_model_script: None,
+        body_model_script: human_body_script(&*sm, model.female),
         bone_index: &bone_index,
     })
     .map_err(|error| error.to_string())?;

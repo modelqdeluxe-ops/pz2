@@ -3,11 +3,15 @@
 
 use pz_anim::{AdvancedAnimator, AnimationPlayer};
 use pz_animals::look::AnimalLook;
+use pz_character_model::items::{AttachedModel, HeldItem};
 use pz_character_model::model_tree::ModelSlot;
 use pz_inventory::visual::human::HumanVisualOwner;
+use pz_inventory::shared::ItemRef;
 use pz_lua_api::bind_character_sim::LuaGameCharacter;
-use pz_scripts::objects::models::{AnimationsMesh, ModelScript};
+use pz_scripts::objects::models::ModelScript;
 use pz_scripts::{ScriptManager, ScriptType};
+
+use crate::ui_models::MeshAnims;
 
 use super::{retire, CharacterModel, EquippedTextures, WorldModels};
 
@@ -19,7 +23,8 @@ pub(super) struct BodyModel {
     pub(super) skeleton_mesh: String,
     pub(super) shader: String,
     pub(super) texture: String,
-    pub(super) anim_dirs: Vec<String>,
+    /// `None`: it has no `animationsMesh`.
+    pub(super) anims: Option<MeshAnims>,
 }
 
 fn text(s: Option<&str>) -> Option<&str> {
@@ -47,17 +52,9 @@ impl BodyModel {
         let mesh = text(ms.mesh_name.as_deref())
             .ok_or_else(|| format!("animal model script '{name}' has no mesh"))?
             .to_string();
-        let animations = ms
-            .animations_mesh
-            .as_deref()
-            .and_then(|name| sm.get::<AnimationsMesh>(ScriptType::AnimationMesh, name));
-        let (skeleton_mesh, anim_dirs) = match animations {
-            Some(am) => {
-                let am = am.borrow();
-                let file = text(am.mesh_file.as_deref()).unwrap_or(&mesh).to_string();
-                (file, am.animation_directories.clone())
-            }
-            None => (mesh.clone(), Vec::new()),
+        let (skeleton_mesh, anims) = match MeshAnims::of_model(name, sm) {
+            Some((file, anims)) => (file, Some(anims)),
+            None => (mesh.clone(), None),
         };
         Ok(BodyModel {
             name: name.to_string(),
@@ -65,7 +62,7 @@ impl BodyModel {
             skeleton_mesh,
             shader: text(ms.shader_name.as_deref()).unwrap_or("animalEffect").to_string(),
             texture: text(ms.texture_name.as_deref()).unwrap_or("").to_string(),
-            anim_dirs,
+            anims,
         })
     }
 }
@@ -82,6 +79,36 @@ pub(super) fn skin_path(skin: &str) -> String {
 /// `definition.animset`, or the type itself.
 pub(super) fn anim_set_name<'a>(def: &'a pz_animals::AnimalDefinitions, animal_type: &'a str) -> &'a str {
     text(def.animset.as_deref()).unwrap_or(animal_type)
+}
+
+/// Puts on the animal what hangs from it.
+fn hang(slot: &mut ModelSlot, hung: &[(String, ItemRef)], sm: &ScriptManager) -> Result<(), String> {
+    if hung.is_empty() {
+        return Ok(());
+    }
+    let group = pz_lua_api::bind_characters::shared_characters()
+        .borrow_mut()
+        .attached_locations
+        .get_group(Some("Animal"))
+        .map_err(|e| e.to_string())?;
+    let group = group.borrow();
+    for (_, item) in hung {
+        pz_inventory::moddata::prepare_static_model_mod_data_ref(item).map_err(|e| e.to_string())?;
+    }
+    let items: Vec<_> = hung.iter().map(|(at, item)| (at, item.borrow())).collect();
+    let items: Vec<AttachedModel<'_>> = items
+        .iter()
+        .map(|(at, item)| AttachedModel {
+            attachment_name: group.location(Some(at)).and_then(|l| l.borrow().attachment_name().map(str::to_string)),
+            item: HeldItem::new(item),
+        })
+        .collect();
+    slot.try_hang(sm, &items, true, &|_| false).map_err(|e| e.to_string())?;
+    // Nobody makes textures of its own for an animal.
+    for i in &slot.attached_models {
+        slot.instances[*i].texture_init = None;
+    }
+    Ok(())
 }
 
 impl WorldModels {
@@ -101,7 +128,12 @@ impl WorldModels {
         });
         // What tells one look from another.
         let skin = a.skin_texture_name.as_deref().unwrap_or("");
-        let look = format!("{kind}|{skin}|{skeleton}|{headless}|{skinned}|{fleece}|{}", a.rot_stage);
+        let mut look = format!("{kind}|{skin}|{skeleton}|{headless}|{skinned}|{fleece}|{}", a.rot_stage);
+        // Its hat, its bow tie, the bags of a pack animal.
+        let hung = chr.items.attached();
+        for (at, item) in &hung {
+            look += &format!("|{at}={}", item.borrow().get_full_type());
+        }
         if self.characters.get(&chr.id).is_some_and(|m| m.look == look) {
             return Ok(());
         }
@@ -117,7 +149,7 @@ impl WorldModels {
         let assets = self.assets.as_mut().ok_or("character media is not loaded")?;
         let set = assets.anim_set(set_name);
         let rig = assets
-            .skeleton_for_mesh(&body.skeleton_mesh, &body.anim_dirs, &set)
+            .skeleton_for_mesh(&body.skeleton_mesh, body.anims.as_ref(), &set)
             .ok_or_else(|| format!("the skeleton of '{kind}' is unavailable (mesh={})", body.skeleton_mesh))?;
         let mut player = AnimationPlayer::with_rig(rig);
         // Only what is on screen needs its bones.
@@ -130,6 +162,7 @@ impl WorldModels {
         let mut slot = ModelSlot::single_body(&body.mesh, &skin, Some(&body.shader));
         // It says where its head is, and where it is milked and sheared.
         slot.instances[slot.model].model_script = sm.get(pz_scripts::ScriptType::Model, &body.name);
+        hang(&mut slot, &hung, &sm)?;
         let model = CharacterModel {
             female: chr.is_female(),
             zombie: false,

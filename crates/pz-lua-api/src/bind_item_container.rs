@@ -1266,8 +1266,16 @@ pub fn add_item_uses(t: &mut Thread, c: &ContainerRef, ty: &str, use_delta: f32)
 
 /// The parent's `checkClothing(item)` (dead bodies, mannequins) and
 /// `onRemoveFood()` (feeding troughs) after a removal.
-fn after_remove(t: &mut Thread, c: &ContainerRef, item: Value) -> LuaResult<()> {
+/// `None`: everything.
+fn after_remove(t: &mut Thread, c: &ContainerRef, item: Option<&ItemRef>) -> LuaResult<()> {
     let p = parent(c);
+    if let Some(chr) = crate::bind_character_sim::chr_from_value(&p) {
+        if let Ok(mut chr) = chr.try_borrow_mut() {
+            item.into_iter().for_each(|i| chr.items.keep_on_body(i));
+        }
+        return Ok(());
+    }
+    let item = item.map_or(Value::Nil, item_value);
     if instance_of(&p, ISO_DEAD_BODY) || instance_of(&p, ISO_MANNEQUIN) {
         call_if_bound(t, &p, "checkClothing", &[item])?;
     } else if instance_of(&p, ISO_FEEDING_TROUGH) {
@@ -1283,7 +1291,7 @@ pub fn remove(t: &mut Thread, c: &ContainerRef, item: &ItemRef) -> LuaResult<()>
         call_if_bound(t, &chr, "removeFromHands", &[item_value(item)])?;
     }
     if shared::remove_item(c, item) {
-        after_remove(t, c, item_value(item))?;
+        after_remove(t, c, Some(item))?;
     }
     Ok(())
 }
@@ -1397,7 +1405,7 @@ fn do_remove_item(t: &mut Thread, c: &ContainerRef, item: &ItemRef) -> LuaResult
         }
     }
     set_container(item, None);
-    after_remove(t, c, item_value(item))
+    after_remove(t, c, Some(item))
 }
 
 /// `RemoveOneOf(type, insideInv)`: the first item of the type loses a
@@ -2549,11 +2557,15 @@ fn register_items(b: &crate::expose::ClassBuilder) {
                 m.dirty = true;
             }
         }
-        for i in items(&s) {
-            set_container(&i, None);
+        let gone = items(&s);
+        for i in &gone {
+            set_container(i, None);
         }
         s.borrow_mut().items.clear();
-        after_remove(c.thread, &s, Value::Nil)?;
+        match crate::bind_character_sim::chr_from_value(&p) {
+            Some(_) => gone.iter().try_for_each(|i| after_remove(c.thread, &s, Some(i)))?,
+            None => after_remove(c.thread, &s, None)?,
+        }
         Ok(0)
     });
     b.method("takeItemsFrom", |c| {

@@ -841,6 +841,7 @@ enum Handle {
     HumanVisual,
     Safety,
     Traits,
+    Model,
 }
 
 /// One Lua object per (kind, owner, member), so Lua `==` is identity.
@@ -1196,7 +1197,7 @@ impl crate::bind_characters::WornBacking for CharacterWorn {
 
 /// The Lua object of the character's inventory item `id`.
 fn worn_item_value(chr: &LuaGameCharacterRef, id: Option<i32>) -> Value {
-    let item = id.and_then(|id| chr.borrow().items.item(id));
+    let item = id.and_then(|id| chr.borrow().items.on_body(id));
     item.as_ref()
         .map_or(Value::Nil, crate::bind_items::item_value)
 }

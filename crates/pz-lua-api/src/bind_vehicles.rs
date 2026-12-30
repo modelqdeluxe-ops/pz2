@@ -88,6 +88,11 @@ fn part_arg(c: &NativeCall<'_>, i: usize) -> Option<PartRef> {
     vlua::part_from_value(&c.arg(i))
 }
 
+/// The player a call names, or the first.
+fn of_player(c: &NativeCall<'_>) -> usize {
+    if c.nargs() > 1 { int_arg(c, 1).max(0) as usize } else { 0 }
+}
+
 macro_rules! vmethod {
     ($b:expr, $name:literal, |$v:ident, $c:ident| $body:expr) => {
         $b.method($name, |$c| {
@@ -445,6 +450,8 @@ fn register_vehicle(thread: &mut Thread) {
         .light_by_index(int_arg(c, 1))
         .map_or(Value::Nil, |p| vlua::part_value(&p)));
     vmethod!(b, "getRust", |v, c| f(v.st().rust));
+    vmethod!(b, "getAlpha", |v, c| f(v.st().alpha.get(of_player(c)).copied().unwrap_or(0.0)));
+    vmethod!(b, "getTargetAlpha", |v, c| f(v.target_alpha(of_player(c))));
     vmethod!(b, "getColorHue", |v, c| f(v.st().color_hue));
     vmethod!(b, "getColorSaturation", |v, c| f(v.st().color_saturation));
     vmethod!(b, "getColorValue", |v, c| f(v.st().color_value));

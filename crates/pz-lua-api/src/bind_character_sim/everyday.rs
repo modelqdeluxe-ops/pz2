@@ -16,7 +16,9 @@ use crate::bind_registry::{java_error, shared_script_manager};
 use crate::expose::{bool_arg, expose_class, int_arg, num_arg, str_arg, ClassBuilder, JavaEnum};
 use pz_characters::character::CharacterKind;
 use pz_characters::AttachedItems;
+use pz_kahlua::value::LuaObject;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
+use std::any::Any;
 use std::rc::Rc;
 
 /// What a getter hands to Lua.
@@ -157,6 +159,7 @@ pub(super) fn register(thread: &mut Thread) {
     cheats(&b, &p);
     knowledge(&b, &p);
     attached(&b);
+    body_model(&b);
     halo(&b);
     body(&b);
     plain_fields(&b);
@@ -816,12 +819,21 @@ fn knowledge(b: &ClassBuilder, p: &ClassBuilder) {
 
 // ---- items hanging from the body (the hotbar) -------------------------------------
 
-/// `initAttachedItems("Human")` on first use.
+/// `initAttachedItems` with the group of people or of animals, on first
+/// use.
 pub(crate) fn ensure_attached(chr: &LuaGameCharacterRef) -> LuaResult<()> {
-    if chr.borrow().items.attached_items.is_some() {
-        return Ok(());
-    }
-    let group = shared_characters().borrow_mut().attached_locations.get_group(Some("Human")).map_err(java_error)?;
+    let group = {
+        let o = chr.borrow();
+        if o.items.attached_items.is_some() {
+            return Ok(());
+        }
+        if o.is_animal() { "Animal" } else { "Human" }
+    };
+    init_attached(chr, Some(group))
+}
+
+fn init_attached(chr: &LuaGameCharacterRef, group: Option<&str>) -> LuaResult<()> {
+    let group = shared_characters().borrow_mut().attached_locations.get_group(group).map_err(java_error)?;
     chr.borrow_mut().items.attached_items = Some(AttachedItems::new(group));
     Ok(())
 }
@@ -849,11 +861,51 @@ pub(crate) fn store_attached(chr: &LuaGameCharacterRef, view: &AttachedItems<Lua
             items.set_item(Some(a.location()), Some(item.borrow().id)).map_err(java_error)?;
         }
     }
-    chr.borrow_mut().items.attached_items = Some(items);
+    let mut o = chr.borrow_mut();
+    o.items.attached_items = Some(items);
+    for a in view.items() {
+        if let Some(item) = crate::bind_items::item_arg_value(&a.item().0) {
+            o.items.keep_on_body(&item);
+        }
+    }
     Ok(())
 }
 
+/// `ModelInstance`, which scripts only tell from another one.
+struct BodyModel;
+
+impl LuaObject for BodyModel {
+    fn class_name(&self) -> &str {
+        "zombie.core.skinnedmodel.model.ModelInstance"
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// `hasActiveModel` and `getModelInstance`: whoever is somewhere in the
+/// world has a body to show there.
+fn body_model(b: &ClassBuilder) {
+    b.method("hasActiveModel", |c| {
+        let v = chr_of(c)?.borrow().path.current_square.is_some();
+        Ok(c.push(v))
+    });
+    b.method("getModelInstance", |c| {
+        let chr = chr_of(c)?;
+        if chr.borrow().path.current_square.is_none() {
+            return Ok(c.push(Value::Nil));
+        }
+        let id = (super::Handle::Model, Rc::as_ptr(&chr) as usize, 0);
+        Ok(c.push(super::canonical(id, || Value::Object(Rc::new(BodyModel)))))
+    });
+}
+
 fn attached(b: &ClassBuilder) {
+    b.method("initAttachedItems", |c| {
+        let group = str_arg(c, 1);
+        init_attached(&chr_of(c)?, group.as_deref())?;
+        Ok(0)
+    });
     b.method("getAttachedItems", |c| {
         let chr = chr_of(c)?;
         ensure_attached(&chr)?;
@@ -869,12 +921,16 @@ fn attached(b: &ClassBuilder) {
     });
     b.method("setAttachedItem", |c| {
         let location = str_arg(c, 1);
-        let id = opt_item_id(c, 2)?;
+        let item = crate::bind_items::item_arg_value(&c.arg(2));
+        let id = item.as_ref().map(|i| i.borrow().id);
         let chr = chr_of(c)?;
         ensure_attached(&chr)?;
         let mut o = chr.borrow_mut();
         let items = o.items.attached_items.as_mut().expect("just made");
         items.set_item(location.as_deref(), id).map_err(java_error)?;
+        if let Some(item) = item {
+            o.items.keep_on_body(&item);
+        }
         Ok(0)
     });
     b.method("removeAttachedItem", |c| {

@@ -9,6 +9,7 @@
 //! - `forceChangeState`, `translatePointXInOverheadMapToWorld`,
 //!   `translatePointYInOverheadMapToWorld`, `setPlayerButtonsActive`
 
+use crate::bind_java_util::list_value;
 use crate::expose::{bool_arg, expose_class, global, int_arg, num_arg, str_arg};
 use pz_kahlua::value::LuaObject;
 use pz_kahlua::{Thread, Value};
@@ -109,9 +110,25 @@ fn with_editor_mut<R>(v: &Value, f: impl FnOnce(&mut EditorStateData) -> R) -> O
     None
 }
 
-fn handle_from_lua(this: &Value, func: &str) -> Value {
+type ClipNames = Box<dyn Fn(&str) -> Option<Vec<String>>>;
+
+thread_local! {
+    static CLIP_NAMES: RefCell<Option<ClipNames>> = const { RefCell::new(None) };
+}
+
+/// Who knows the movements of a model script (`getClipNames`): some mods
+/// ask, to see that their animals came with theirs.
+pub fn install_clip_names(names: impl Fn(&str) -> Option<Vec<String>> + 'static) {
+    CLIP_NAMES.with(|c| *c.borrow_mut() = Some(Box::new(names)));
+}
+
+fn handle_from_lua(this: &Value, func: &str, arg: Option<String>) -> Value {
     if func.eq_ignore_ascii_case("exit") {
         with_editor_mut(this, |d| d.exited = true);
+    }
+    if let ("getClipNames", Some(model)) = (func, arg) {
+        let names = CLIP_NAMES.with(|c| c.borrow().as_ref().and_then(|names| names(&model)));
+        return list_value(names.unwrap_or_default().into_iter().map(Value::from).collect());
     }
     Value::Nil
 }
@@ -153,23 +170,23 @@ pub fn register(thread: &mut Thread) {
         });
         cls.method("fromLua0", |c| {
             let func = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
-            Ok(c.push(handle_from_lua(&c.arg(0), &func)))
+            Ok(c.push(handle_from_lua(&c.arg(0), &func, str_arg(c, 2).map(|s| s.to_string()))))
         });
         cls.method("fromLua1", |c| {
             let func = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
-            Ok(c.push(handle_from_lua(&c.arg(0), &func)))
+            Ok(c.push(handle_from_lua(&c.arg(0), &func, str_arg(c, 2).map(|s| s.to_string()))))
         });
         cls.method("fromLua2", |c| {
             let func = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
-            Ok(c.push(handle_from_lua(&c.arg(0), &func)))
+            Ok(c.push(handle_from_lua(&c.arg(0), &func, str_arg(c, 2).map(|s| s.to_string()))))
         });
         cls.method("fromLua3", |c| {
             let func = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
-            Ok(c.push(handle_from_lua(&c.arg(0), &func)))
+            Ok(c.push(handle_from_lua(&c.arg(0), &func, str_arg(c, 2).map(|s| s.to_string()))))
         });
         cls.method("fromLua4", |c| {
             let func = str_arg(c, 1).map(|s| s.to_string()).unwrap_or_default();
-            Ok(c.push(handle_from_lua(&c.arg(0), &func)))
+            Ok(c.push(handle_from_lua(&c.arg(0), &func, str_arg(c, 2).map(|s| s.to_string()))))
         });
 
         global(thread, global_name, move |c| {

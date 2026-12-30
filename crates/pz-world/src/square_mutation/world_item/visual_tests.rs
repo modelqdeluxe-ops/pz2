@@ -207,7 +207,7 @@ fn native_update_captures_tint_before_provider_and_reads_script_scale_after_same
 }
 
 #[test]
-fn native_update_null_gettex_is_uncaught_but_load_uses_sack_and_nullable_return() {
+fn without_a_picture_the_update_asks_for_the_question_mark_and_the_load_for_the_sack() {
     let _restore = Restore::new();
     let texture = texture();
     let item = actual_item(&texture);
@@ -223,14 +223,9 @@ fn native_update_null_gettex_is_uncaught_but_load_uses_sack_and_nullable_return(
             Ok(None)
         },
     ))));
-    assert!(matches!(
-        update_floor_sprite(&object, &host, &mut retired),
-        Err(RuntimeHostError::NativeException(_))
-    ));
-    assert!(
-        calls.borrow().is_empty(),
-        "updateSprite74 must not enter caught fallback"
-    );
+    update_floor_sprite(&object, &host, &mut retired).unwrap();
+    assert_eq!(calls.borrow()[0], pz_inventory::item_texture::QUESTION_TEXTURE);
+    calls.borrow_mut().clear();
     assert!(!load_floor_sprite_visual(&object, &host, &mut retired).unwrap());
     assert_eq!(
         &*calls.borrow(),

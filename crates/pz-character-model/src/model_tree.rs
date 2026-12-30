@@ -15,7 +15,7 @@ use crate::data::{
     ClothingItemExt, HairStyles, HumanModel, ModelAttachment, ModelScript, ModelScriptRef,
     ResolvedItemVisual, Rgb,
 };
-use crate::items::{EquippedModels, HeldItem, ItemTextureInit};
+use crate::items::{AttachedModel, EquippedModels, HeldItem, ItemTextureInit};
 
 /// The primary hand item's bone.
 pub const PRIMARY_BONE: &str = "Bip01_Prop1";
@@ -156,6 +156,12 @@ impl ModelScripts for pz_scripts::ScriptManager {
     fn model_script(&self, name: &str) -> Option<ModelScriptRef> {
         self.get::<ModelScript>(pz_scripts::ScriptType::Model, name)
     }
+}
+
+/// `HumanVisual.getModelScript()`: the script of a person's body, which says
+/// where things hang from it.
+pub fn human_body_script(scripts: &dyn ModelScripts, female: bool) -> Option<ModelScriptRef> {
+    scripts.model_script(if female { "FemaleBody" } else { "MaleBody" })
 }
 
 /// What a character model is built from.
@@ -451,7 +457,7 @@ impl ModelSlot {
     /// texture.
     fn add_static_on_attachment(
         &mut self,
-        input: &CharacterModelInput,
+        scripts: &dyn ModelScripts,
         parent: usize,
         model_name: &str,
         attach_self: Option<&str>,
@@ -460,7 +466,7 @@ impl ModelSlot {
         forced_tex: Option<&str>,
     ) -> Option<usize> {
         let item_name = get_item_name(model_name);
-        let script = input.scripts.model_script(model_name);
+        let script = scripts.model_script(model_name);
         let (mesh, mut tex, shader) = match &script {
             Some(s) => {
                 let s = s.borrow();
@@ -492,13 +498,13 @@ impl ModelSlot {
     /// `addWeaponPartModels`.
     fn add_weapon_part_models(
         &mut self,
-        input: &CharacterModelInput,
+        scripts: &dyn ModelScripts,
         weapon: &HeldItem,
         parent: usize,
     ) {
         for m in weapon.weapon_part_models() {
             self.add_static_on_attachment(
-                input,
+                scripts,
                 parent,
                 &m.model_name,
                 m.attachment_name_self.as_deref(),
@@ -513,10 +519,24 @@ impl ModelSlot {
     /// hand items (action and override models first).
     fn try_do_equipped(&mut self, input: &CharacterModelInput) -> pz_inventory::ModDataResult<()> {
         let eq = input.equipped;
-        for a in &eq.attached {
+        let hides = |at: &Rc<RegistryKey>| should_hide_model(input.body_locations, input.item_visuals, at);
+        self.try_hang(input.scripts, &eq.attached, eq.simple_weapon_textures, &hides)?;
+        self.try_hold(input)
+    }
+
+    /// What hangs from the body, each thing on the attachment of its
+    /// place; `hides` says whether what is worn covers that place.
+    pub fn try_hang(
+        &mut self,
+        scripts: &dyn ModelScripts,
+        hung: &[AttachedModel<'_>],
+        simple_weapon_textures: bool,
+        hides: &dyn Fn(&Rc<RegistryKey>) -> bool,
+    ) -> pz_inventory::ModDataResult<()> {
+        for a in hung {
             let Some(model) = a
                 .item
-                .try_static_model_exception(input.scripts)?
+                .try_static_model_exception(scripts)?
                 .filter(|m| !m.trim().is_empty())
             else {
                 continue;
@@ -532,12 +552,11 @@ impl ModelSlot {
                         item_key: None,
                     })
                 });
-            if loc.is_some_and(|l| should_hide_model(input.body_locations, input.item_visuals, &l))
-            {
+            if loc.is_some_and(|l| hides(&l)) {
                 continue;
             }
             let Some(i) = self.add_static_on_attachment(
-                input,
+                scripts,
                 self.model,
                 &model,
                 name,
@@ -549,8 +568,8 @@ impl ModelSlot {
             };
             self.sub.push(i);
             if a.item.is_weapon() {
-                self.add_weapon_part_models(input, &a.item, i);
-                if !eq.simple_weapon_textures {
+                self.add_weapon_part_models(scripts, &a.item, i);
+                if !simple_weapon_textures {
                     self.instances[i].texture_init = Some(a.item.texture_init());
                 }
             } else if a.item.requires_smart_texture() {
@@ -558,7 +577,12 @@ impl ModelSlot {
             }
             self.attached_models.push(i);
         }
+        Ok(())
+    }
 
+    /// What the hands hold.
+    fn try_hold(&mut self, input: &CharacterModelInput) -> pz_inventory::ModDataResult<()> {
+        let eq = input.equipped;
         let mut primary = eq.primary.as_ref();
         let mut secondary = eq.secondary.as_ref();
         if eq.hide_weapon_model {
@@ -675,7 +699,7 @@ impl ModelSlot {
             let Some(i) = self.add_static_on_bone(input, &sprite, bone, kind, None) else {
                 return Ok(None);
             };
-            self.add_weapon_part_models(input, item, i);
+            self.add_weapon_part_models(input.scripts, item, i);
             if !input.equipped.simple_weapon_textures {
                 self.instances[i].texture_init = Some(item.texture_init());
             }
@@ -760,7 +784,7 @@ impl ModelSlot {
                 };
                 let i = match r.attachment.as_deref().filter(|a| !a.is_empty()) {
                     Some(att) => self.add_static_on_attachment(
-                        input,
+                        input.scripts,
                         self.model,
                         &model,
                         Some(att),

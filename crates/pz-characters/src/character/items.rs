@@ -304,6 +304,10 @@ pub struct CharacterItems {
     /// `initWornItems` (the constructors' [`GameCharacter::init_worn_items`])
     /// or a player load.
     pub worn_items: Option<WornItems<i32>>,
+    /// What is worn or hangs from the body without being in the inventory:
+    /// a script took it out, or never put it in. It goes on so until
+    /// something else takes its place.
+    outside: Vec<ItemRef>,
     /// `attachedItems`: the ids of the items hanging from the body (the
     /// hotbar) with their location, in the group's location order. `None`
     /// until `initAttachedItems` (Lua makes them on first use).
@@ -319,6 +323,7 @@ impl Default for CharacterItems {
             primary_hand_item: None,
             secondary_hand_item: None,
             worn_items: None,
+            outside: Vec::new(),
             attached_items: None,
         }
     }
@@ -333,6 +338,24 @@ impl CharacterItems {
     /// The item `id` in the inventory.
     pub fn item(&self, id: i32) -> Option<ItemRef> {
         self.inventory.borrow().items.iter().find(|i| i.borrow().id == id).cloned()
+    }
+
+    /// What the body has on with that id, wherever it is now.
+    pub fn on_body(&self, id: i32) -> Option<ItemRef> {
+        self.item(id).or_else(|| self.outside.iter().find(|i| i.borrow().id == id).cloned())
+    }
+
+    /// `item` is not in the inventory (it has just left it, or was never
+    /// there): what is worn or hangs from the body goes on so.
+    pub fn keep_on_body(&mut self, item: &ItemRef) {
+        let worn = self.worn_items.iter().flat_map(|w| w.items()).map(|w| w.item);
+        let hung = self.attached_items.iter().flat_map(|a| a.items()).map(|a| *a.item());
+        let ids: Vec<i32> = worn.chain(hung).collect();
+        self.outside.retain(|i| ids.contains(&i.borrow().id));
+        let id = item.borrow().id;
+        if ids.contains(&id) && self.on_body(id).is_none() {
+            self.outside.push(item.clone());
+        }
     }
 
     /// Adds `item` at the end of the inventory (the list part of
@@ -367,7 +390,7 @@ impl CharacterItems {
     /// that left the inventory no longer hangs from the body).
     pub fn attached(&self) -> Vec<(String, ItemRef)> {
         let Some(a) = self.attached_items.as_ref().filter(|a| !a.is_empty()) else { return Vec::new() };
-        a.items().iter().filter_map(|a| Some((a.location().to_string(), self.item(*a.item())?))).collect()
+        a.items().iter().filter_map(|a| Some((a.location().to_string(), self.on_body(*a.item())?))).collect()
     }
 
     /// `wornItems.getLocation(item)` for the worn item `id`.

@@ -430,10 +430,11 @@ pub fn register(thread: &mut Thread, sm: &Rc<ScriptManager>) {
 
     let b = expose_class(thread, REQUIRED_SKILL_CLASS, None);
     get(&b, "getLevel", |s: &RequiredSkill| s.level());
-    get(&b, "getPerk", |s: &RequiredSkill| required_perk(s));
+    get(&b, "getPerk", |s: &RequiredSkill| perk_named(s.perk()));
     register_required_skill_check(thread);
     let b = expose_class(thread, XP_AWARD_CLASS, None);
     get(&b, "getAmount", |x: &XpAward| x.amount());
+    get(&b, "getPerk", |x: &XpAward| perk_named(x.perk()));
 
     register_input(thread, sm);
     register_output(thread);
@@ -510,10 +511,11 @@ fn frozen_food(sm: &ScriptManager, i: &InputScript) -> bool {
 
 pub const CRAFT_RECIPE_MANAGER_CLASS: &str = "zombie.entity.components.crafting.recipe.CraftRecipeManager";
 
-/// `RequiredSkill.getPerk()`: the `PerkFactory.Perk` the skill names.
-fn required_perk(s: &RequiredSkill) -> Value {
+/// `getPerk()` of a `RequiredSkill` or an `XpAward`: the
+/// `PerkFactory.Perk` it names.
+fn perk_named(perk: &str) -> Value {
     let chars = crate::bind_characters::shared_characters();
-    let perk = chars.borrow().perks.from_string(s.perk());
+    let perk = chars.borrow().perks.from_string(perk);
     crate::bind_skills::perk_value(perk.as_ref())
 }
 
@@ -528,7 +530,7 @@ fn register_required_skill_check(thread: &mut Thread) {
         if chr.is_nil() {
             return Ok(c.push(false));
         }
-        let (perk, level) = skill.read(|s: &RequiredSkill| (required_perk(s), s.level()))?;
+        let (perk, level) = skill.read(|s: &RequiredSkill| (perk_named(s.perk()), s.level()))?;
         let f = c.thread.table_get(&chr, &Value::str("getPerkLevel"))?;
         if f.is_nil() {
             return Err(pz_kahlua::LuaError::runtime(format!(

@@ -287,15 +287,10 @@ pub(crate) fn build_mannequin(
 
 /// The mesh with the bones of the body `model` and where its poses are, when
 /// it does not have those of a person (`ModelScript.animationsMesh`).
-fn own_bones(model: &str, sm: &pz_scripts::ScriptManager) -> Option<(String, Vec<String>)> {
-    use pz_scripts::objects::models::{AnimationsMesh, ModelScript};
-    let model = sm.get::<ModelScript>(pz_scripts::ScriptType::Model, model)?;
-    let model = model.borrow();
-    let name = model.animations_mesh.as_deref().filter(|n| !n.eq_ignore_ascii_case("Human"))?;
-    let bones = sm.get::<AnimationsMesh>(pz_scripts::ScriptType::AnimationMesh, name)?;
-    let bones = bones.borrow();
-    let mesh = bones.mesh_file.clone().filter(|m| !m.trim().is_empty())?;
-    Some((mesh, bones.animation_directories.clone()))
+fn own_bones(model: &str, sm: &pz_scripts::ScriptManager) -> Option<(String, crate::ui_models::MeshAnims)> {
+    let script = sm.get::<pz_scripts::objects::models::ModelScript>(pz_scripts::ScriptType::Model, model)?;
+    let of_people = script.borrow().animations_mesh.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("Human"));
+    if of_people { None } else { crate::ui_models::MeshAnims::of_model(model, sm) }
 }
 
 fn resolved_skin_name(man: &IsoMannequin) -> Option<String> {
@@ -446,7 +441,7 @@ impl WorldModels {
             // A scarecrow or a skeleton has bones of its own.
             let bones = model_script.as_deref().and_then(|name| own_bones(name, &sm));
             let rig = match bones {
-                Some((mesh, dirs)) => a.skeleton_for_mesh(&mesh, &dirs, &set),
+                Some((mesh, anims)) => a.skeleton_for_mesh(&mesh, Some(&anims), &set),
                 None => a.skeleton(man.female, &set),
             };
             let rig = rig.ok_or_else(|| {

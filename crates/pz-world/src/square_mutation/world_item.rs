@@ -236,6 +236,15 @@ fn item_texture_name(item: &ItemRef) -> HostResult<String> {
     Ok(name)
 }
 
+/// Without a picture the original fails and the thing never gets to the
+/// ground: some mods have garments like that. Here it is a question mark.
+fn item_texture_or_question(item: &ItemRef) -> HostResult<String> {
+    match pz_inventory::item_texture::get_tex_ref(item)? {
+        Some(_) => item_texture_name(item),
+        None => Ok(pz_inventory::item_texture::QUESTION_TEXTURE.to_string()),
+    }
+}
+
 /// The actual installed updateSprite phase order. Temporary owned values
 /// capture only a single native read; no item or sprite guard spans providers.
 pub fn update_floor_sprite(
@@ -254,7 +263,7 @@ pub fn update_floor_sprite(
         return Ok(());
     }
     // This getTex().getName is OUTSIDE the Java try region [96,116).
-    let mut name = Some(item_texture_name(&item)?);
+    let mut name = Some(item_texture_or_question(&item)?);
     if pz_inventory::item_texture::is_use_world_item_ref(&item)? {
         name = pz_inventory::item_texture::get_world_texture_ref(&item)?;
     }
@@ -267,7 +276,7 @@ pub fn update_floor_sprite(
         if let Some(texture) = texture {
             retired.push_erased(texture);
         } else {
-            return Ok(Some(item_texture_name(&item)?));
+            return Ok(Some(item_texture_or_question(&item)?));
         }
         Ok(Some(name.to_string()))
     })();

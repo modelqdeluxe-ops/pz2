@@ -21,6 +21,7 @@ use pz_anim::{AnimationVariableHandle, AnimationVariableSource, MapVariableSourc
 use pz_characters::population::dress_in_named_outfit;
 use pz_inventory::visual::human::{HumanStyles, HumanVisualOwner};
 use pz_inventory::visual::{HumanVisual, ItemVisual};
+use pz_inventory::shared::ItemRef;
 use pz_kahlua::value::LuaObject;
 use pz_kahlua::{LuaError, LuaResult, NativeCall, Thread, Value};
 use pz_render::DrawCmd;
@@ -57,11 +58,14 @@ pub fn direction_vector(name: &str) -> Option<[f32; 2]> {
 
 /// The visual an `AnimatedModel` was given (`setModelData`'s copies of the
 /// `HumanVisual` and the item visuals).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ModelVisual {
     pub human: HumanVisual,
     /// `getWornItems().getItemVisuals(...)`, in the worn order.
     pub items: Vec<ItemVisual>,
+    /// `AttachedModelNames`: what hangs from the body, with the attachment
+    /// of its place.
+    pub hung: Vec<(Option<String>, ItemRef)>,
     pub female: bool,
     pub zombie: bool,
     pub skeleton: bool,
@@ -371,7 +375,12 @@ fn visual_of_character(chr: &Value) -> Option<ModelVisual> {
         let worn = chr.items.worn_ids().into_iter().filter_map(|id| chr.items.item(id));
         worn.filter_map(|item| worn_item_visual(&crate::bind_items::item_value(&item))).collect()
     };
-    Some(ModelVisual { human: chr.human_visual.clone()?, items, female: chr.is_female(), zombie, skeleton: false })
+    let group = crate::bind_characters::shared_characters().borrow_mut().attached_locations.get_group(Some("Human")).ok()?;
+    let group = group.borrow();
+    let hung = chr.items.attached().into_iter().map(|(at, item)| {
+        (group.location(Some(&at)).and_then(|l| l.borrow().attachment_name().map(str::to_string)), item)
+    });
+    Some(ModelVisual { human: chr.human_visual.clone()?, items, hung: hung.collect(), female: chr.is_female(), zombie, skeleton: false })
 }
 
 /// `AnimatedModel` as its visual's owner (`IHumanVisual`).
@@ -409,6 +418,7 @@ pub fn model_visual_of(desc: &mut LuaSurvivorDesc, styles: &dyn HumanStyles) -> 
             .iter()
             .filter_map(|w| worn_item_visual(&w.item.0))
             .collect(),
+        hung: Vec::new(),
         female: desc.is_female(),
         zombie: false,
         skeleton: false,
@@ -497,6 +507,7 @@ pub fn register(thread: &mut Thread) {
         let mut visual = model(c, |m| m.visual.take())?.unwrap_or_else(|| ModelVisual {
             human: HumanVisual::new(pz_characters::character::items::blood_part::MAX),
             items: Vec::new(),
+            hung: Vec::new(),
             female,
             zombie,
             skeleton: false,
