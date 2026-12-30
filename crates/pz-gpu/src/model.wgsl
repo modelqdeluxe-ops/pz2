@@ -24,6 +24,7 @@ struct Model {
 // What the draws of a character share.
 struct Place {
     mvp: mat4x4<f32>,
+    // Of length 1, or 0.
     light_dir: array<vec4<f32>, 5>,
     light_col: array<vec4<f32>, 5>,
     // Ambient, target y flip (-1 when drawing into a texture).
@@ -102,8 +103,9 @@ fn hsv2rgb(c: vec3<f32>) -> vec3<f32> {
 fn hue_shift(col: vec3<f32>, amount: f32) -> vec3<f32> {
     var c = rgb2hsv(col);
     c.x = c.x + amount;
-    while (c.x > 1.0) { c.x = c.x - 2.0; }
-    while (c.x < -1.0) { c.x = c.x + 2.0; }
+    // As many turns of 2 as it takes to be from -1 to 1.
+    c.x = c.x - 2.0 * max(ceil((c.x - 1.0) * 0.5), 0.0);
+    c.x = c.x + 2.0 * max(ceil((-1.0 - c.x) * 0.5), 0.0);
     return hsv2rgb(c);
 }
 
@@ -173,7 +175,7 @@ fn fs_model(in: VsOut) -> @location(0) vec4<f32> {
     }
     var lighting = vec3<f32>(0.0);
     for (var i = 0; i < 5; i = i + 1) {
-        let d = max(dot(n, normalize(at.light_dir[i].xyz)), 0.0);
+        let d = max(dot(n, at.light_dir[i].xyz), 0.0);
         lighting = lighting + at.light_col[i].xyz * d;
     }
     lighting = min(lighting + at.ambient.xyz, vec3<f32>(1.0));

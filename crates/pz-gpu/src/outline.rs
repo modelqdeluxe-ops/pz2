@@ -99,7 +99,7 @@ impl OutlinePipelines {
         globals_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let module = |label: &str, src: &str| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            crate::program(device, wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })

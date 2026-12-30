@@ -39,8 +39,6 @@ pub const SETTINGS: &[Setting] = &[
     ("size", &["1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"], "1600x900"),
     ("view", &["cone", "all"], "cone"),
     ("show_fps", ON_OFF, "off"),
-    // How soon what nobody would miss of a horde is left out.
-    ("horde", &["auto", "high", "most"], "auto"),
     // The shadows at the characters' feet.
     ("shadows", &["off", "near", "all"], "all"),
 ];
@@ -160,10 +158,10 @@ mod tests {
     fn they_come_back_from_their_file() {
         let dir = std::env::temp_dir().join(format!("majestic-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(FILE), "world_scale = 67\nhorde=a lot\nsomething=else\nview=all\n").unwrap();
+        std::fs::write(dir.join(FILE), "world_scale = 67\nshow_fps=a lot\nhorde = most\nview=all\n").unwrap();
         open(&dir);
         let before = changes();
-        assert_eq!((number("world_scale"), get("horde"), get("view"), get("something")), (Some(67), Some("auto"), Some("all"), None));
+        assert_eq!((number("world_scale"), get("show_fps"), get("view"), get("horde")), (Some(67), Some("off"), Some("all"), None));
         assert!(set("shadows", "near") && set("shadows", "near") && !set("shadows", "blue"));
         assert_eq!(changes(), before + 1);
         save();

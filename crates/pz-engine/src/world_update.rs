@@ -4149,6 +4149,7 @@ impl IsoWorld {
             pathfind, zombies, ..
         } = self;
         let Some(h) = pathfind.as_mut() else { return };
+        h.service_mut().follow_vehicles(&crate::world_vehicles::PathfindVehicles);
         h.update_thread();
         let mut movers = Movers { zombies };
         h.update_main(

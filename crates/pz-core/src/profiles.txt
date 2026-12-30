@@ -5,7 +5,6 @@ world_scale          67    83     100      100     100
 dynamic_scale        on    on     on       on      off
 smoothing            off   off    fxaa     fxaa    taa
 max_fps              60    screen screen   screen  screen
-horde                most  high   auto     auto    auto
 shadows              off   near   all      all     all
 game.lighting        10    10     15       15      30
 game.water           2     1      1        0       0

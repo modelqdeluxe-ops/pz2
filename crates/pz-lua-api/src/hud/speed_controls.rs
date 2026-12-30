@@ -19,7 +19,7 @@ pub const PLAY_SPEED: i32 = 1;
 pub const FAST_FORWARD_SPEED: i32 = 2;
 pub const FASTER_FORWARD_SPEED: i32 = 3;
 pub const WAIT_SPEED: i32 = 4;
-const RESUME_SPEED: i32 = 5;
+pub const RESUME_SPEED: i32 = 5;
 
 // ---- HUDButton --------------------------------------------------------------
 

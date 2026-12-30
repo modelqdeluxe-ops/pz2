@@ -59,6 +59,18 @@ pub fn serve(folder: &std::path::Path, launch: Launch, plan: Plan) -> crate::fai
     }
 }
 
+/// Leaves in `folder` all that can be asked of its world
+/// ([`crate::served::describe`]).
+pub fn describe(folder: &std::path::Path, launch: Launch) -> crate::failure::EngineResult<()> {
+    let _retirement_boundary = HostRetirementBoundary;
+    crate::guard::contain_faults();
+    let mut app = headless_app(launch)?;
+    app.boot()?;
+    let done = served::describe::write(app.lua.as_mut().ok_or("no Lua")?, folder);
+    pz_jobs::kept::settle_now();
+    done.map_err(|e| format!("describe: {e}").into())
+}
+
 struct Turns {
     folder: PathBuf,
     plan: Plan,

@@ -328,6 +328,26 @@ impl VehicleSource for Cars<'_> {
 }
 
 #[test]
+fn the_vehicles_there_are_come_and_go_by_themselves() {
+    let mut s = service(2);
+    let poly = VehiclePoly { x1: 4.0, y1: 4.0, x2: 6.0, y2: 4.0, x3: 6.0, y3: 8.0, x4: 4.0, y4: 8.0, z: 0.0 };
+    let car = |id| Car { id, poly: RefCell::new(poly) };
+    s.follow_vehicles(&Cars(&[car(5), car(6)]));
+    s.update_thread();
+    assert_eq!(s.world().vehicle_count(), 2);
+    s.follow_vehicles(&Cars(&[car(5), car(6)]));
+    assert!(s.queued_vehicle_tasks().is_empty());
+    // One has gone and another has come.
+    s.follow_vehicles(&Cars(&[car(6), car(7)]));
+    assert_eq!(s.queued_vehicle_tasks().len(), 2);
+    s.update_thread();
+    assert_eq!(s.world().vehicle_count(), 2);
+    s.follow_vehicles(&Cars(&[]));
+    s.update_thread();
+    assert_eq!(s.world().vehicle_count(), 0);
+}
+
+#[test]
 fn vehicle_state_sends_moves_beyond_the_epsilon() {
     let mut s = service(2);
     let poly = VehiclePoly {

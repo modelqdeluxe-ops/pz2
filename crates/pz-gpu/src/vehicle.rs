@@ -15,7 +15,6 @@ use crate::state::{self, TargetKind};
 pub struct VehicleUniforms {
     pub mvp: [[f32; 4]; 4],
     pub transform: [[f32; 4]; 4],
-    pub palette: [[[f32; 4]; 4]; MAX_BONES],
     pub light_dir: [[f32; 4]; 5],
     pub light_col: [[f32; 4]; 5],
     pub ambient: [f32; 4],
@@ -23,7 +22,87 @@ pub struct VehicleUniforms {
     pub params: [f32; 4],
     pub paint: [f32; 4],
     pub reflection: [f32; 4],
-    pub en: [[f32; 4]; 48],
+    pub zones: [[u32; 4]; 32],
+}
+
+/// The bones of a part that bends.
+pub type Palette = [[[f32; 4]; 4]; MAX_BONES];
+pub const PALETTE_SIZE: u64 = std::mem::size_of::<Palette>() as u64;
+/// Bound at 256-byte aligned offsets, too.
+pub const PALETTE_STRIDE: u64 = PALETTE_SIZE.div_ceil(256) * 256;
+
+/// The mask's zones in quarters of each colour, in the order of the enable
+/// matrices: `texen1` by columns, then `texen2`. Those of `vehicle.frag`
+/// differ in [`OLD_ZONES`].
+const ZONES: [[u32; 3]; 27] = [
+    [4, 0, 0],
+    [0, 4, 0],
+    [0, 4, 4],
+    [4, 4, 0],
+    [4, 0, 4],
+    [0, 0, 4],
+    [0, 2, 2],
+    [2, 2, 0],
+    [2, 0, 2],
+    [0, 0, 2],
+    [2, 0, 0],
+    [0, 2, 0],
+    [0, 3, 3],
+    [3, 3, 0],
+    [3, 0, 3],
+    [0, 0, 3],
+    [0, 0, 0],
+    [1, 0, 0],
+    [3, 0, 0],
+    [0, 3, 0],
+    [0, 1, 0],
+    [2, 1, 0],
+    [2, 3, 0],
+    [3, 3, 3],
+    [1, 1, 1],
+    [4, 0, 2],
+    [0, 4, 2],
+];
+/// Zones 12 to 15 of `vehicle.frag`.
+const OLD_ZONES: [[u32; 3]; 4] = [[3, 0, 3], [0, 0, 3], [0, 3, 3], [3, 3, 0]];
+
+/// What there is in each zone, by its colour, and what the whole draw has
+/// any of.
+fn zones(shader: VehicleShader, u: &pz_render::model::VehicleUniforms) -> ([[u32; 4]; 32], u32) {
+    let mut table = [[0; 4]; 32];
+    let mut uses = 0;
+    for (i, usual) in ZONES.iter().enumerate() {
+        let [r, g, b] = match i {
+            12..=15 if shader == VehicleShader::Vehicle => OLD_ZONES[i - 12],
+            _ => *usual,
+        };
+        // GLSL's [c][r] is `array[r * 4 + c]` (uploaded transposed).
+        let of = |pair: &[[f32; 16]; 2]| pair[i / 16][i % 4 * 4 + i % 16 / 4];
+        let half = |pair: &[[f32; 16]; 2], bit: u32| if of(pair) >= 0.5 { bit } else { 0 };
+        let blood = (of(&u.matrix_blood1_enables).clamp(0.0, 1.0) * 65535.0).round() as u32;
+        let mut has = half(&u.texture_lights_enables, 1)
+            | half(&u.texture_damage1_enables, 2)
+            | half(&u.texture_damage2_enables, 4)
+            | half(&u.texture_uninstall, 8)
+            | half(&u.matrix_blood2_enables, 16);
+        uses |= has & 7;
+        if has & 16 != 0 && blood > 0 {
+            uses |= 16;
+        }
+        has |= match i {
+            6..=11 => 32,
+            0 | 17 | 18 => 64,
+            1 | 19..=22 => 128,
+            16 => 256,
+            _ => 0,
+        };
+        let at = (r + 5 * g + 25 * b) as usize;
+        table[at / 4][at % 4] = has | blood << 16;
+    }
+    if u.texture_rust_a != 0.0 {
+        uses |= 512;
+    }
+    (table, uses)
 }
 
 /// Uniform blocks are bound at 256-byte aligned offsets.
@@ -35,41 +114,25 @@ impl VehicleUniforms {
         let mut u = VehicleUniforms::zeroed();
         u.mvp = b.mvp;
         u.transform = b.transform;
-        for (dst, src) in u.palette.iter_mut().zip(b.palette.iter()) {
-            *dst = *src;
-        }
         for i in 0..5 {
             let l = b.lights[i];
-            u.light_dir[i] = [l.direction[0], l.direction[1], l.direction[2], 0.0];
+            let [x, y, z] = crate::model::unit(l.direction);
+            u.light_dir[i] = [x, y, z, 0.0];
             u.light_col[i] = [l.colour[0], l.colour[1], l.colour[2], 0.0];
         }
         u.ambient = [b.ambient[0], b.ambient[1], b.ambient[2], 0.0];
         u.tint = [b.tint[0], b.tint[1], b.tint[2], 0.0];
         let vu = &d.uniforms;
+        let uses;
+        (u.zones, uses) = zones(d.shader, vu);
         u.params = [
             b.target_depth,
             vu.texture_rust_a,
             if flip_y { -1.0 } else { 1.0 },
-            0.0,
+            f32::from_bits(uses),
         ];
         u.paint = vu.paint_color;
         u.reflection = [vu.reflection[0], vu.reflection[1], vu.reflection[2], 0.0];
-        let mats = [
-            &vu.texture_uninstall,
-            &vu.texture_lights_enables,
-            &vu.texture_damage1_enables,
-            &vu.texture_damage2_enables,
-            &vu.matrix_blood1_enables,
-            &vu.matrix_blood2_enables,
-        ];
-        for (m, pair) in mats.iter().enumerate() {
-            for (k, arr) in pair.iter().enumerate() {
-                for r in 0..4 {
-                    u.en[(m * 2 + k) * 4 + r] =
-                        [arr[r * 4], arr[r * 4 + 1], arr[r * 4 + 2], arr[r * 4 + 3]];
-                }
-            }
-        }
         u
     }
 }
@@ -116,18 +179,14 @@ impl VehiclePipelines {
     pub fn new(device: &wgpu::Device) -> Self {
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("vehicle"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<VehicleUniforms>() as u64
-                    ),
+            entries: &[(0, wgpu::ShaderStages::VERTEX_FRAGMENT, std::mem::size_of::<VehicleUniforms>() as u64), (1, wgpu::ShaderStages::VERTEX, PALETTE_SIZE)].map(
+                |(binding, visibility, size)| wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(size) },
+                    count: None,
                 },
-                count: None,
-            }],
+            ),
         });
         let mut entries = Vec::new();
         for i in 0..10 {
@@ -202,7 +261,7 @@ pub fn build(
                     key.reflect,
                     include_str!("vehicle.wgsl")
                 );
-                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                crate::program(device, wgpu::ShaderModuleDescriptor {
                     label: Some("vehicle"),
                     source: wgpu::ShaderSource::Wgsl(src.into()),
                 })

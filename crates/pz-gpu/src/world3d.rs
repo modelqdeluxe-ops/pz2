@@ -35,7 +35,7 @@ pub struct World3dPipelines {
 
 impl World3dPipelines {
     pub fn new(device: &wgpu::Device, texture_layout: &wgpu::BindGroupLayout) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("world3d"), source: wgpu::ShaderSource::Wgsl(include_str!("world3d.wgsl").into()) });
+        let module = crate::program(device, wgpu::ShaderModuleDescriptor { label: Some("world3d"), source: wgpu::ShaderSource::Wgsl(include_str!("world3d.wgsl").into()) });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("world3d"),
             entries: &[wgpu::BindGroupLayoutEntry {

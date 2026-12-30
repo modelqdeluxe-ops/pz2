@@ -157,7 +157,7 @@ pub struct FrameGen {
 impl FrameGen {
     /// `format` is the world images' and the outputs'.
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("frame gen"), source: wgpu::ShaderSource::Wgsl(include_str!("frame_gen.wgsl").into()) });
+        let module = crate::program(device, wgpu::ShaderModuleDescriptor { label: Some("frame gen"), source: wgpu::ShaderSource::Wgsl(include_str!("frame_gen.wgsl").into()) });
         let border = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("frame gen"),
             layout: None,

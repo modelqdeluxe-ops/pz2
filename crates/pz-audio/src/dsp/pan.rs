@@ -223,6 +223,42 @@ impl Pan {
     }
 }
 
+/// Where a scatterer puts one of those it plays. It is not the spatializer's
+/// way: whatever comes in becomes one point, as loud as one over how far it
+/// is, however far, and it goes from side to side with the angle it makes
+/// with what is straight ahead, up, down or behind. Measured against the
+/// original at seven angles, which it follows to 0.3 dB.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Spot {
+    last: Option<[f32; 2]>,
+}
+
+impl Spot {
+    /// From this angle on only one side plays it.
+    const ASIDE: f32 = 77.8;
+
+    fn gains([x, y, z]: [f32; 3]) -> [f32; 2] {
+        let far = (x * x + y * y + z * z).sqrt();
+        let side = if far > 0.0 { (x / far).clamp(-1.0, 1.0).asin().to_degrees() / Self::ASIDE } else { 0.0 }.clamp(-1.0, 1.0);
+        let level = 1.0 / far.max(1.0) / (2.0 * (1.0 + side * side)).sqrt();
+        [(1.0 - side) * level, (1.0 + side) * level]
+    }
+
+    /// Puts what comes in, in one or two channels, where it goes, in two.
+    pub fn process(&mut self, buf: &mut Vec<f32>, channels: usize, at: [f32; 3]) {
+        if channels == 1 {
+            let frames = buf.len();
+            buf.resize(frames * 2, 0.0);
+            for i in (0..frames).rev() { (buf[i * 2], buf[i * 2 + 1]) = (buf[i], buf[i]); }
+        } else {
+            for f in buf.as_chunks_mut::<2>().0 { *f = [(f[0] + f[1]) * std::f32::consts::FRAC_1_SQRT_2; 2]; }
+        }
+        let to = Spot::gains(at);
+        let from = self.last.replace(to).unwrap_or(to);
+        super::ramp(buf, 2, from, to);
+    }
+}
+
 impl Default for Pan {
     fn default() -> Self {
         Pan::new()
@@ -292,6 +328,23 @@ mod tests {
     fn at(angle: f32, extent: f32) -> Pan {
         let (x, z) = angle.to_radians().sin_cos();
         Pan { extent_mode: 1, min_extent: extent, min_distance: 100.0, max_distance: 200.0, position: [x * 10.0, 3.0, z * 10.0], ..Pan::new() }
+    }
+
+    /// The numbers are what the original gives.
+    #[test]
+    fn a_scattered_one_is_as_far_and_as_aside_as_in_the_original() {
+        let db = |v: f32| 20.0 * v.log10();
+        for (angle, apart) in [(0.0f32, 0.0), (15.0, 3.3), (30.0, 7.0), (45.0, 11.4), (60.0, 18.0), (135.0, 11.4), (180.0, 0.0)] {
+            let (x, z) = angle.to_radians().sin_cos();
+            let [l, r] = Spot::gains([x * 40.0, 0.0, z * 40.0]);
+            assert!((db(r / l) - apart).abs() < 0.3, "{angle}: {l} {r}");
+            assert!((db(l.hypot(r)) + 32.04).abs() < 0.01, "{angle}: {l} {r}");
+        }
+        assert_eq!(Spot::gains([5.0, 0.0, 0.0])[0], 0.0);
+        // Half way up it is less aside, and one on top is in the middle.
+        let [l, r] = Spot::gains([10.0, 14.142, 10.0]);
+        assert!((db(r / l) - 7.1).abs() < 0.3, "{l} {r}");
+        assert_eq!(Spot::gains([0.0, 0.0, 0.0]), [std::f32::consts::FRAC_1_SQRT_2; 2]);
     }
 
     /// The numbers are what the original gives.

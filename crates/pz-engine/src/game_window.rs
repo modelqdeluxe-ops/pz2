@@ -5,7 +5,7 @@ mod chosen;
 mod frame_pacer;
 mod frame_stats;
 mod server;
-pub use server::serve;
+pub use server::{describe, serve};
 use frame_pacer::FramePacer;
 use frame_stats::FrameStats;
 
@@ -115,6 +115,10 @@ pub enum Start {
     Game(DevGame),
 }
 
+/// How long the system may take to paint the window before the world goes on
+/// without it.
+const UNPAINTED: Duration = Duration::from_millis(60);
+
 /// A game the development entry starts.
 #[derive(Clone, Debug)]
 pub struct DevGame {
@@ -189,6 +193,12 @@ struct App {
     rates: Option<String>,
     /// The window has the keyboard.
     focused: bool,
+    /// Paused because another window has the keyboard, not by who plays.
+    paused_away: bool,
+    /// Minimised.
+    away: bool,
+    /// When the window was last told to be painted, until it is.
+    asked_to_paint: Option<Instant>,
     /// [`pz_core::majestic::changes`] followed so far.
     seen_changes: u32,
     /// `Controllers` backend (gilrs); `None` when unavailable.
@@ -292,6 +302,9 @@ pub fn run(launch: Launch, display: Display) -> crate::failure::EngineResult<()>
         stats: FrameStats::new(Instant::now()),
         rates: None,
         focused: true,
+        paused_away: false,
+        away: false,
+        asked_to_paint: None,
         seen_changes: pz_core::majestic::changes(),
         gamepads: None,
         audio: None,
@@ -503,7 +516,15 @@ impl App {
     }
 
     fn schedule_window_frame(&mut self, el: &ActiveEventLoop, redraw: bool) {
-        let wake = self.frame_pacer.step(Instant::now(), &self.pace(), redraw);
+        // The system does not always ask for the window to be painted when
+        // it is told to: a minimised one never is. The world goes on.
+        let now = Instant::now();
+        let unpainted = self.asked_to_paint.is_some_and(|asked| now.duration_since(asked) > UNPAINTED);
+        let redraw = redraw || self.away || unpainted;
+        let wake = self.frame_pacer.step(now, &self.pace(), redraw);
+        if redraw {
+            self.asked_to_paint = None;
+        }
         match wake {
             Err(error) => {
                 crate::failure::record_first(&mut self.error, error.into());
@@ -513,13 +534,17 @@ impl App {
             Ok(None) if redraw => {
                 if !self.advance_frame() {
                     el.exit();
+                } else if self.away || unpainted {
+                    // Nobody else is going to wake it.
+                    el.set_control_flow(ControlFlow::Poll);
                 }
             }
             Ok(None) => {
                 if let Some(window) = &self.window {
                     window.request_redraw();
                 }
-                el.set_control_flow(ControlFlow::Wait);
+                let asked = *self.asked_to_paint.get_or_insert(now);
+                el.set_control_flow(ControlFlow::WaitUntil(asked + UNPAINTED));
             }
         }
     }
@@ -950,14 +975,7 @@ impl ApplicationHandler for App {
                 el.exit();
             }
             WindowEvent::Focused(focused) => self.focus(focused),
-            WindowEvent::Resized(size) => {
-                if let Some(g) = self.gpu.as_mut() {
-                    g.resize(size.width.max(1), size.height.max(1));
-                }
-                self.core
-                    .borrow_mut()
-                    .set_screen_size(size.width.max(1) as i32, size.height.max(1) as i32);
-            }
+            WindowEvent::Resized(size) => self.resized(size.width, size.height),
             WindowEvent::RedrawRequested => {
                 self.schedule_window_frame(el, true);
             }
@@ -1134,6 +1152,9 @@ fn headless_app(launch: Launch) -> crate::failure::EngineResult<App> {
         stats: FrameStats::new(Instant::now()),
         rates: None,
         focused: true,
+        paused_away: false,
+        away: false,
+        asked_to_paint: None,
         seen_changes: pz_core::majestic::changes(),
         gamepads: None,
         audio: None,

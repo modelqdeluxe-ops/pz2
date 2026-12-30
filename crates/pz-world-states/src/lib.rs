@@ -929,6 +929,32 @@ impl<'a> StatesWorldAdapter<'a> {
         Some(f(host, &env))
     }
 
+    /// `f` with the map as who moves from `least` to `most` runs into it,
+    /// when there is any vehicle in the chunks the solver looks at. Most are
+    /// nowhere near one, and pay nothing.
+    fn among_vehicles<R>(
+        &mut self,
+        least: (f32, f32),
+        most: (f32, f32),
+        f: impl FnOnce(&mut PathHost, &pz_pathfind::main_thread::MainThreadMap<'_, '_, IsoCell>) -> R,
+    ) -> Option<R> {
+        use pz_pathfind::main_thread::{COLLIDE_AFTER, COLLIDE_BEFORE};
+        let first = |v: f32| ((v - COLLIDE_BEFORE) / 8.0).floor() as i32;
+        let end = |v: f32| ((v + COLLIDE_AFTER) / 8.0).ceil() as i32;
+        let near = (first(least.1)..end(most.1)).any(|y| {
+            (first(least.0)..end(most.0)).any(|x| self.cell.chunk_vehicles(x, y).is_some_and(|v| !v.is_empty()))
+        });
+        if !near {
+            return None;
+        }
+        let (host, _) = self.path.as_mut()?;
+        let hooks = pz_pathfind::square_bits::DefaultBitsHooks;
+        let tables = self.bits_tables.get_or_init(|| pz_pathfind::square_bits::BitsTables::resolve(&self.sprites.tables).ok()).as_ref().copied()?;
+        let bits = pz_pathfind::square_bits::SquareBits::with_tables(&*self.sprites, self.meta, &*self.cell, &hooks, tables);
+        let vehicles = population::CellVehicles(&*self.cell);
+        Some(f(host, &pz_pathfind::main_thread::MainThreadMap::new(&bits, &vehicles)))
+    }
+
     /// `f` with character `chr`'s behaviour, its results so far delivered,
     /// and all a player can walk to.
     pub fn with_walk<I: 'static, R>(
@@ -2065,6 +2091,10 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
     }
 
     fn resolve_collision(&mut self, chr: &dyn CharacterView, nx: f32, ny: f32) -> (f32, f32) {
+        if self.path.is_some() {
+            let hit = self.among_vehicles((chr.x().min(nx), chr.y().min(ny)), (chr.x().max(nx), chr.y().max(ny)), |host, map| host.resolve_collision(map, chr, nx, ny));
+            return hit.unwrap_or((nx, ny));
+        }
         let view = WorldView {
             cell: &*self.cell,
             meta: self.meta,
@@ -2078,6 +2108,11 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         chr: &dyn CharacterView,
         radius: f32,
     ) -> (bool, (f32, f32)) {
+        if self.path.is_some() {
+            let at = (chr.x(), chr.y());
+            let hit = self.among_vehicles((at.0 - radius, at.1 - radius), (at.0 + radius, at.1 + radius), |host, map| host.resolve_collision_radius(map, chr, radius));
+            return hit.unwrap_or((false, at));
+        }
         let view = WorldView {
             cell: &*self.cell,
             meta: self.meta,

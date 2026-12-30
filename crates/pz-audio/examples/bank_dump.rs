@@ -2,7 +2,7 @@
 //! does not sound as it should: its instruments, buses, effects, automation
 //! and modulators, and the mixer's buses it goes through.
 //!
-//! `cargo run -p pz-audio --release --example bank_dump -- <game dir> <event path | mixer | modulators>...`
+//! `cargo run -p pz-audio --release --example bank_dump -- <game dir> <event path | {event id} | mixer | modulators | uses:<sample>[,<sample>...]>...`
 
 use pz_audio::bank::{BankModel, InstrumentKind};
 use pz_audio::BankFile;
@@ -61,7 +61,7 @@ impl Banks {
     fn instrument(&self, pad: &str, g: &Guid, nested: &mut Vec<Guid>, buses: &mut Vec<Guid>, depth: usize) {
         let Some(i) = self.get(|m| m.instruments.get(g)) else { return println!("{pad}instrument ?") };
         println!("{pad}{} {} dB pitch? {} loop {} [{} {}] prob {} delay {}..{} voices {} trim {} when {:?} out {:?} tail {}", format!("{:?}", i.kind).split(' ').next().unwrap(), i.base.volume_db, i.base.pitch,
-            i.base.loop_count, i.base.unknown_1c, i.base.unknown_20, i.base.probability, i.base.delay_min, i.base.delay_max, i.base.max_voices, i.base.left_trim,
+            i.base.loop_count, i.base.unknown_1c, i.base.distance, i.base.probability, i.base.delay_min, i.base.delay_max, i.base.max_voices, i.base.left_trim,
             i.base.conditions.0,
             i.base.output.map(|o| o.target.to_string()[..9].to_string()), words(&i.base.raw[0x30..i.base.raw.len().min(0x90)]));
         if let Some(o) = i.base.output { buses.push(o.target); }
@@ -69,6 +69,7 @@ impl Banks {
         if depth > 4 { return; }
         match &i.kind {
             InstrumentKind::Multi { playlist } | InstrumentKind::Scatterer { playlist, .. } => {
+                if let InstrumentKind::Scatterer { spawns, .. } = &i.kind { println!("{pad} {spawns:?}"); }
                 println!("{pad} playlist mode {} {} of {}", playlist.mode, playlist.unknown, playlist.entries.len());
                 for (g, _) in playlist.entries.iter().take(2) { self.instrument(&format!("{pad}   "), g, nested, buses, depth + 1); }
             }
@@ -191,9 +192,57 @@ fn main() {
                         if cm.snapshots.contains_key(&c.parent) { continue; }
                         let inner = cm.timelines.get(&c.timeline);
                         let long = inner.map_or(0, |t| t.instruments.iter().chain(&t.instruments_2).map(|p| p.start + p.length).max().unwrap_or(0));
-                        println!("{} {list} {}+{} loop {} [{} {}] child {} long {long} {}", banks.name(g), p.start, p.length, i.base.loop_count, i.base.unknown_1c, i.base.unknown_20, banks.name(child), inner.map_or(String::new(), |t| format!("{:?}", t).chars().take(0).collect()));
+                        println!("{} {list} {}+{} loop {} [{} {}] child {} long {long} {}", banks.name(g), p.start, p.length, i.base.loop_count, i.base.unknown_1c, i.base.distance, banks.name(child), inner.map_or(String::new(), |t| format!("{:?}", t).chars().take(0).collect()));
                     } }
                 } }
+            }
+            // Every scatterer, by the event it is in.
+            "scatterers" => {
+                for m in &banks.0 { for (g, e) in &m.events {
+                    let mut all: Vec<(String, Guid)> = e.instruments.iter().map(|i| ("direct".into(), *i)).collect();
+                    if let Some(t) = m.timelines.get(&e.timeline) {
+                        for (list, places) in [("at", &t.instruments), ("locked", &t.instruments_2)] {
+                            all.extend(places.iter().map(|p| (format!("{list} {}+{}", p.start, p.length), p.instrument)));
+                        }
+                    }
+                    for s in e.parameter_sheets.iter().filter_map(|s| banks.get(|m| m.parameter_sheets.get(s))) { all.extend(s.instruments.iter().map(|i| ("sheet".into(), *i))); }
+                    let others = all.len();
+                    for (place, i) in all {
+                        let Some(i) = banks.get(|m| m.instruments.get(&i)) else { continue };
+                        let InstrumentKind::Scatterer { playlist, spawns } = &i.kind else { continue };
+                        println!("{} {g} of {others} {place} delay {}..{} {} dB, {:?} of {}, {}", banks.name(g), i.base.delay_min, i.base.delay_max, i.base.volume_db, spawns, playlist.entries.len(),
+                            banks.get(|m| m.properties.get(&i.id)).map_or(String::new(), |p| p.iter().map(|p| p.property.to_string()).collect::<Vec<_>>().join(" ")));
+                    }
+                } }
+            }
+            // Which events play any of these recordings, whichever its bank, and
+            // which play those events.
+            uses if uses.starts_with("uses:") => {
+                let samples: HashSet<u32> = uses[5..].split(',').filter_map(|n| n.parse().ok()).collect();
+                let mut of: std::collections::HashMap<Guid, Vec<Guid>> = Default::default();
+                let mut playing = HashSet::new();
+                for m in &banks.0 { for (g, e) in &m.events {
+                    let mut todo = e.instruments.clone();
+                    todo.extend(m.timelines.get(&e.timeline).into_iter().flat_map(|t| t.instruments.iter().chain(&t.instruments_2)).map(|p| p.instrument));
+                    todo.extend(e.parameter_sheets.iter().filter_map(|s| banks.get(|m| m.parameter_sheets.get(s))).flat_map(|s| s.instruments.iter().copied()));
+                    let mut seen = HashSet::new();
+                    while let Some(i) = todo.pop() {
+                        if !seen.insert(i) { continue; }
+                        match banks.get(|m| m.instruments.get(&i)).map(|i| &i.kind) {
+                            Some(InstrumentKind::Multi { playlist } | InstrumentKind::Scatterer { playlist, .. }) => todo.extend(playlist.entries.iter().map(|(g, _)| *g)),
+                            Some(InstrumentKind::Event { event, .. }) => of.entry(*event).or_default().push(*g),
+                            Some(InstrumentKind::Single { waveform }) => {
+                                if m.waveforms.get(waveform).is_some_and(|w| samples.contains(&(w.subsound as u32))) { playing.insert(*g); }
+                            }
+                            _ => {}
+                        }
+                    }
+                } }
+                for g in playing {
+                    let (mut line, mut at) = (banks.name(&g), g);
+                    while let Some(up) = of.get(&at).and_then(|l| l.first()) { line += &format!(" < {}", banks.name(up)); at = *up; }
+                    println!("{line}");
+                }
             }
             id if id.starts_with('{') => {
                 let found = banks.0.iter().flat_map(|m| m.events.keys()).find(|g| g.to_string() == id).copied();

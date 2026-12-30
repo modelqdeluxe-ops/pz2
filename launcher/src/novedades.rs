@@ -27,6 +27,11 @@ pub struct Novedad {
 /// El launcher dentro del .zip.
 const LAUNCHER: &str = "MajesticZ.exe";
 
+/// Donde vive Majestic Z.
+pub fn repositorio() -> &'static str {
+    REPO.unwrap_or("modelqdeluxe-ops/pz2")
+}
+
 pub fn version() -> String {
     match NUMERO {
         Some(n) => format!("{} · compilación {n}", env!("CARGO_PKG_VERSION")),

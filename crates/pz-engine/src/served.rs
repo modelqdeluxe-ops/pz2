@@ -8,6 +8,8 @@
 
 pub use pz_keeper::plan;
 
+pub(crate) mod describe;
+
 use std::cell::RefCell;
 use std::io::BufRead;
 use std::sync::mpsc::{channel, Receiver};

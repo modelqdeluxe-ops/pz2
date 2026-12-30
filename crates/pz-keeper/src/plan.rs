@@ -12,6 +12,8 @@ pub const FILE: &str = "servidor.ini";
 pub const RULES: &str = "reglas.ini";
 /// Where who runs says how to talk to it, while it runs.
 pub const CONTROL: &str = "control.txt";
+/// All that can be asked of its world, as `--describe-server` leaves it.
+pub const OFFERS: &str = "opciones.txt";
 /// What the engine takes for the folder of a player: saves, mods, options.
 pub const DATA: &str = "datos";
 pub const COPIES: &str = "copias";

@@ -12,7 +12,7 @@ use crate::dsp::Spread;
 use crate::bank::{property, BankModel, BusKind, Event, Instrument, InstrumentKind};
 use crate::reader::Guid;
 use crate::samples::{Clip, Decoding};
-use crate::voice::{Layer, Spare, Voice, CUT, LONG_FADE, MIDDLE};
+use crate::voice::{place_of, Layer, Spare, Voice, CUT, LONG_FADE, MIDDLE};
 use crate::vorbis_setup::SetupHeaders;
 use crate::BankFile;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -329,13 +329,29 @@ struct Trigger {
     once: bool,
 }
 
-/// A playlist that goes on with another entry when one ends.
+/// A playlist that goes on with another entry when one ends, or every so
+/// often.
 struct Repeat {
     serial: u32,
     instrument: Guid,
     left: i32,
     /// Where its place on the timeline ends.
     until: Option<u64>,
+    scatter: Option<Scatter>,
+}
+
+/// Frames ahead of now that what a scatterer plays is started.
+const AHEAD: usize = 512;
+
+/// How a scatterer goes.
+struct Scatter {
+    spawns: crate::bank::Spawns,
+    /// Frames until the next, at its own pace.
+    wait: f32,
+    /// How many there have been.
+    count: u32,
+    /// What it has been through, for the pace it is told.
+    life: Life,
 }
 
 pub struct EventInstance {
@@ -1165,7 +1181,7 @@ impl Studio {
             next_serial: 0,
             parent_serial: 0,
             life: Life::default(),
-            layers: vec![Layer { moves: own, volume_db: 0.0, pitch: 0.0, life: Life::default() }],
+            layers: vec![Layer { moves: own, volume_db: 0.0, pitch: 0.0, life: Life::default(), place: None }],
             level: 1.0,
             semitones: 0.0,
             last_gain: None,
@@ -1316,8 +1332,10 @@ impl Studio {
             let rel = studio.relative_of(of);
             value_of(&moves, which, base, &life, |c| studio.input_of(of, event, rel, c))
         };
+        // A scatterer looks at its own when it starts, and not every time.
+        let scatterer = matches!(inst.kind, InstrumentKind::Scatterer { .. }) && layers.is_empty();
         let probability = now(self, property::PROBABILITY, inst.base.probability);
-        if probability < 100.0 && self.random() * 100.0 >= probability {
+        if !scatterer && probability < 100.0 && self.random() * 100.0 >= probability {
             return;
         }
         let offset = now(self, property::START_OFFSET, inst.base.start_offset);
@@ -1326,13 +1344,17 @@ impl Studio {
             _ => 0.0,
         };
         let mut layers = layers.to_vec();
-        layers.push(Layer { moves: moves.clone(), volume_db: inst.base.volume_db, pitch: inst.base.pitch, life });
+        let far = now(self, property::DISTANCE, inst.base.distance);
+        let place = (far > 0.0 && matches!(inst.kind, InstrumentKind::Multi { .. })).then(|| {
+            let (side, height) = (now(self, property::SIDE, 0.0).to_radians(), now(self, property::HEIGHT, 0.0).to_radians());
+            [side.sin() * height.cos(), height.sin(), side.cos() * height.cos()].map(|v| v * far)
+        });
+        layers.push(Layer { moves: moves.clone(), volume_db: inst.base.volume_db, pitch: inst.base.pitch, life, place });
         let track = match inst.base.output {
             Some(o) if track == Guid::NULL => o.target,
             _ => track,
         };
-        let delay_ms =
-            parent_delay_ms + inst.base.delay_min + (inst.base.delay_max - inst.base.delay_min) * self.random();
+        let delay_ms = if scatterer { 0.0 } else { parent_delay_ms + inst.base.delay_min + (inst.base.delay_max - inst.base.delay_min) * self.random() };
         match &inst.kind {
             InstrumentKind::Single { waveform } => {
                 if let Some(w) = self.banks[bank].model.waveforms.get(waveform) {
@@ -1384,14 +1406,57 @@ impl Studio {
             i.next_serial += 1;
             i.next_serial
         };
+        let until = remaining.map(|n| self.instances[&inst].position + n as u64);
+        if let Some((spawns, base)) = self.find_instrument(&id).and_then(|(_, i)| match &i.kind { InstrumentKind::Scatterer { spawns, .. } => Some((*spawns, i.base.clone())), _ => None }) {
+            let life = Life::new(self.seed());
+            let chance = self.told(inst, &id, property::PROBABILITY, base.probability, &life);
+            if chance < 100.0 && self.random() * 100.0 >= chance { return serial; }
+            let ms = base.delay_min + (base.delay_max - base.delay_min) * self.random();
+            let wait = block_offset as f32 + ms.max(0.0) * SAMPLE_RATE as f32 / 1000.0;
+            let mut one = Repeat { serial, instrument: id, left: 0, until, scatter: Some(Scatter { spawns, wait, count: 0, life }) };
+            if self.scatter(inst, &mut one, AHEAD) { self.instances.get_mut(&inst).unwrap().repeats.push(one); }
+            return serial;
+        }
         let loops = self.find_instrument(&id).filter(|(_, i)| matches!(i.kind, InstrumentKind::Multi { .. })).map_or(0, |(_, i)| i.base.loop_count);
         if loops != 0 {
             let i = self.instances.get_mut(&inst).unwrap();
-            let until = remaining.map(|n| i.position + n as u64);
-            i.repeats.push(Repeat { serial, instrument: id, left: loops, until });
+            i.repeats.push(Repeat { serial, instrument: id, left: loops, until, scatter: None });
         }
         self.start_as(serial, inst, id, remaining, block_offset, skip);
         serial
+    }
+
+    /// What a property of an instrument of an event is now.
+    fn told(&mut self, inst: InstanceId, id: &Guid, which: u32, base: f32, life: &Life) -> f32 {
+        let moves = self.moves(id);
+        if moves.is_empty() { return base; }
+        let i = &self.instances[&inst];
+        let event = &self.banks[i.bank].model.events[&i.event];
+        let relative = self.relative_of(inst);
+        value_of(&moves, which, base, life, |c| self.input_of(inst, event, relative, c))
+    }
+
+    /// Plays what a scatterer has to within the next `frames`. Whether there
+    /// is more to come.
+    fn scatter(&mut self, inst: InstanceId, r: &mut Repeat, frames: usize) -> bool {
+        let Some(s) = &mut r.scatter else { return false };
+        while s.wait < frames as f32 {
+            if s.spawns.total.is_some_and(|all| s.count >= all) { return false; }
+            let i = &self.instances[&inst];
+            let left = r.until.map(|end| end.saturating_sub(i.position) as usize);
+            if left == Some(0) { return false; }
+            let sounding = i.voices.iter().filter(|v| v.serial == r.serial).count()
+                + self.instances.range(inst + 1..).filter(|(_, c)| c.parent == Some(inst) && c.parent_serial == r.serial && c.state != PlaybackState::Stopped).count();
+            if sounding < s.spawns.at_once as usize {
+                self.start_as(r.serial, inst, r.instrument, left, s.wait.max(0.0) as usize, 0);
+                s.count += 1;
+            }
+            let (least, most) = s.spawns.every;
+            let next = least + (most - least) * self.random();
+            // One that never waits would never end.
+            s.wait += (next * SAMPLE_RATE as f32).max(frames as f32);
+        }
+        true
     }
 
     fn start_as(&mut self, serial: u32, inst: InstanceId, id: Guid, remaining: Option<usize>, block_offset: usize, skip: usize) {
@@ -1529,10 +1594,16 @@ impl Studio {
     }
 
     /// Where the event a (nested) one belongs to is, for the listener.
+    /// Where an instance is: where its owner is, unless a scatterer put it
+    /// somewhere else.
     fn relative_of(&self, id: InstanceId) -> [f32; 3] {
-        let mut root = id;
-        while let Some(parent) = self.instances[&root].parent { root = parent; }
-        self.relative(self.instances[&root].world_position)
+        let (mut root, mut away) = (id, [0.0; 3]);
+        while let Some(parent) = self.instances[&root].parent {
+            if let Some(place) = place_of(&self.instances[&root].layers) { away = std::array::from_fn(|i| away[i] + place[i]); }
+            root = parent;
+        }
+        let at = self.relative(self.instances[&root].world_position);
+        std::array::from_fn(|i| at[i] + away[i])
     }
 
     fn hold(&self, id: InstanceId, event: &Event, conditions: &crate::bank::Conditions, relative: [f32; 3]) -> bool {
@@ -1571,6 +1642,8 @@ impl Studio {
                 (true, None) => t.playing = Some(self.start_instrument(id, t.instrument, None, offset)),
                 (false, Some(serial)) => {
                     if !t.once { self.stop_start(id, serial); }
+                    // What a scatterer has played ends by itself.
+                    self.instances.get_mut(&id).unwrap().repeats.retain(|r| r.serial != serial || r.scatter.is_none());
                     t.playing = None;
                 }
                 _ => {}
@@ -1589,11 +1662,19 @@ impl Studio {
         for child in self.children(id, Some(serial)) { self.stop(child, false); }
     }
 
-    /// Goes on with the playlists whose entry has ended.
-    fn follow_repeats(&mut self, id: InstanceId) {
+    /// Goes on with the playlists whose entry has ended, `frames` later, and
+    /// with those that play every so often.
+    fn follow_repeats(&mut self, id: InstanceId, frames: usize) {
         if self.instances[&id].repeats.is_empty() { return; }
         let mut repeats = std::mem::take(&mut self.instances.get_mut(&id).unwrap().repeats);
         repeats.retain_mut(|r| {
+            if let Some(s) = &mut r.scatter {
+                s.life.age += frames as u64;
+                // Until the first there is only the wait it was given.
+                let pace = if s.count == 0 { 1.0 } else { self.told(id, &r.instrument, property::SPAWN_RATE, s.spawns.rate, &s.life).max(0.0) * 0.01 };
+                s.wait -= frames as f32 * pace;
+                return self.scatter(id, r, AHEAD);
+            }
             let i = &self.instances[&id];
             let busy = i.voices.iter().any(|v| v.serial == r.serial) || i.rests.iter().any(|q| q.0 == r.serial)
                 || self.instances.range(id + 1..).any(|(_, c)| c.parent == Some(id) && c.parent_serial == r.serial && c.state != PlaybackState::Stopped);
@@ -2285,7 +2366,7 @@ impl Studio {
         inst.rests.retain(|rest| rest.1 > 0);
         self.cross(id);
         if let Some((at, to, how)) = leap { self.jump(id, &event, at, to, how); }
-        self.follow_repeats(id);
+        self.follow_repeats(id, frames);
         let inst = &self.instances[&id];
         let end = self.banks[bank]
             .model
@@ -2411,6 +2492,20 @@ impl Studio {
             }
             let channels = if mono { 1 } else { 2 };
             let buf = tracks.entry(id).or_default().entry(track).or_insert_with(|| Signal::new(channels, frames));
+            if let Some(place) = place_of(&v.layers) {
+                let own = v.channels();
+                let mut alone = std::mem::take(&mut spare.alone);
+                alone.clear();
+                alone.resize(own * frames, 0.0);
+                v.play(&mut alone, own, gain, rate, &mut spare);
+                v.spot.process(&mut alone, own, std::array::from_fn(|i| rel[i] + place[i]));
+                match channels {
+                    1 => buf.data.iter_mut().zip(alone.as_chunks::<2>().0).for_each(|(o, s)| *o += (s[0] + s[1]) * MIDDLE),
+                    _ => buf.data.iter_mut().zip(&alone).for_each(|(o, s)| *o += s),
+                }
+                spare.alone = alone;
+                continue;
+            }
             v.play(&mut buf.data, channels, gain, rate, &mut spare);
             if let Some(s) = v.spread() { buf.spread = s; }
         }
@@ -2880,7 +2975,7 @@ mod music_tests {
     fn instrument(id: u32, loops: i32, kind: InstrumentKind, when: &[(u32, f32, f32)]) -> (Guid, Instrument) {
         let conditions = when.iter().map(|&(p, min, max)| ParameterRange::closed(g(p), min, max)).collect::<Vec<_>>().into();
         let base = InstrumentBase {
-            owner: Guid::NULL, volume_db: 0.0, pitch: 0.0, loop_count: loops, unknown_1c: 0, unknown_20: 0.0, probability: 100.0,
+            owner: Guid::NULL, volume_db: 0.0, pitch: 0.0, loop_count: loops, unknown_1c: 0, distance: 0.0, probability: 100.0,
             delay_min: 0.0, delay_max: 0.0, max_voices: 0, conditions, conditions_known: true, output: None, left_trim: 0, start_offset: 0.0, raw: vec![],
         };
         (g(id), Instrument { id: g(id), base, kind })
@@ -3086,6 +3181,49 @@ mod music_tests {
         assert_eq!(level(&mut s, id, 6), 3.0 * calm);
         s.set_global_parameter("Danger", 0.0);
         assert_eq!(level(&mut s, id, 6), calm);
+    }
+
+    /// The creaks of a wood: one when its place comes and then one every so
+    /// often, far away; not one next to the player each time it goes round.
+    #[test]
+    fn a_scatterer_plays_now_and_then_and_from_afar() {
+        let playlist = |n: u32| crate::bank::Playlist { mode: 0, unknown: 0, entries: vec![(g(n), 100.0)] };
+        let spawns = |total, every, rate| crate::bank::Spawns { at_once: 1, total, every, rate };
+        // When each sounds, in seconds, and how loud the loudest is.
+        let heard = |spawns, distance: f32, seconds: usize| {
+            let mut model = BankModel::default();
+            model.events.extend([event(10, 0, &[], LINE)]);
+            let mut one = instrument(21, 0, InstrumentKind::Multi { playlist: playlist(22) }, &[]);
+            one.1.base.distance = distance;
+            model.instruments.extend([instrument(20, 0, InstrumentKind::Scatterer { playlist: playlist(21), spawns }, &[]), one, wave(22, 3, 0, &[])]);
+            // It goes round every 60 s, and plays from the first on.
+            model.timelines.insert(g(LINE), Timeline {
+                id: g(LINE), instruments: vec![Placement { instrument: g(20), start: 48_000, length: 59 * 48_000 }], instruments_2: vec![], sustain: vec![],
+                markers: vec![Marker { id: g(50), position: 0, name: String::new(), length: 60 * 48_000 }], tempos: vec![],
+            });
+            let mut s = studio("scatterer", 3000, model);
+            let id = s.create_instance(g(10)).unwrap();
+            s.start(id);
+            let (mut block, mut at, mut was, mut top) = (vec![0.0; 960], Vec::new(), false, 0.0f32);
+            for k in 0..seconds * 100 {
+                block.fill(0.0);
+                s.mix(&mut block);
+                let peak = block.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                if peak > 0.0 && !was { at.push(k as f32 / 100.0); }
+                (was, top) = (peak > 0.0, top.max(peak));
+            }
+            (at, top)
+        };
+        let close = |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.03);
+        let (at, near) = heard(spawns(None, (20.0, 20.0), 100.0), 0.0, 130);
+        assert!(close(&at, &[1.0, 21.0, 41.0, 61.0, 81.0, 101.0, 121.0]), "{at:?}");
+        let (at, far) = heard(spawns(None, (20.0, 20.0), 200.0), 50.0, 40);
+        assert!(close(&at, &[1.0, 11.0, 21.0, 31.0]), "{at:?}");
+        assert!((near / far - 50.0).abs() < 0.5, "{near} {far}");
+        let (at, _) = heard(spawns(Some(2), (5.0, 5.0), 100.0), 50.0, 70);
+        assert!(close(&at, &[1.0, 6.0, 61.0, 66.0]), "{at:?}");
+        let (at, _) = heard(spawns(None, (15.0, 180.0), 100.0), 50.0, 600);
+        assert!((10..=28).contains(&at.len()) && at.iter().filter(|t| (**t % 60.0 - 1.0).abs() < 0.03).count() == 10, "{at:?}");
     }
 
     #[test]

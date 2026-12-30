@@ -163,7 +163,7 @@ pub fn phases(screen: [u32; 2], render: [u32; 2]) -> u32 {
 
 impl Temporal {
     pub fn new(device: &wgpu::Device, upscaler: Box<dyn Upscaler>) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("temporal"), source: wgpu::ShaderSource::Wgsl(include_str!("temporal.wgsl").into()) });
+        let module = crate::program(device, wgpu::ShaderModuleDescriptor { label: Some("temporal"), source: wgpu::ShaderSource::Wgsl(include_str!("temporal.wgsl").into()) });
         let tex = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,

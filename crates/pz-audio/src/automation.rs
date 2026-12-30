@@ -103,9 +103,9 @@ impl Automation {
 
     /// `value` with what one modulator does to it.
     fn moved(&self, value: f32, m: &Modulator, life: &Life) -> f32 {
-        // By how much of the property's scale.
+        // By how much of half the property's scale.
         let along = |by: f32| match &self.map {
-            Some(map) => map.apply(map.invert(value) + by),
+            Some(map) => map.apply(map.invert(value) + by * map.reach() / 2.0),
             None => value + by,
         };
         match m.kind {

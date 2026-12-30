@@ -225,11 +225,6 @@ impl Launcher {
         }
         filas.extend([
             fila_de_opciones(
-                "Aguante en las hordas",
-                "Los zombis lejanos gastan menos procesador. Los que tienes encima no cambian.",
-                self.entre("horde", &[("auto", "Automático"), ("high", "Alto"), ("most", "Máximo")], cx),
-            ),
-            fila_de_opciones(
                 "Sombras de los personajes",
                 "Con cientos de zombis en pantalla, quitarlas le da un respiro a tu gráfica.",
                 self.entre("shadows", &[("off", "Ninguna"), ("near", "Solo las cercanas"), ("all", "Todas")], cx),

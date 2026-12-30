@@ -104,7 +104,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 impl CombinerState {
     pub(crate) fn new(device: &wgpu::Device, texture_layout: &wgpu::BindGroupLayout) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::program(device, wgpu::ShaderModuleDescriptor {
             label: Some("SmartShader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("combiner.wgsl").into()),
         });

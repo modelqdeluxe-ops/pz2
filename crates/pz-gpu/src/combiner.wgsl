@@ -60,12 +60,9 @@ fn hsv2rgb(c: vec3<f32>) -> vec3<f32> {
 fn hue_shift(col: vec3<f32>, amount: f32) -> vec3<f32> {
     var col3 = rgb2hsv(col);
     col3.r += amount;
-    while (col3.r > 1.0) {
-        col3.r -= 2.0;
-    }
-    while (col3.r < -1.0) {
-        col3.r += 2.0;
-    }
+    // As many turns of 2 as it takes to be from -1 to 1.
+    col3.r -= 2.0 * max(ceil((col3.r - 1.0) * 0.5), 0.0);
+    col3.r += 2.0 * max(ceil((-1.0 - col3.r) * 0.5), 0.0);
     return hsv2rgb(col3);
 }
 

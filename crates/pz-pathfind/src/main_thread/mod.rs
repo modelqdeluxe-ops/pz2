@@ -39,7 +39,7 @@ use pz_world::{GetSquare, IsoSpriteManager, ObjectHooks, SquareRef};
 use crate::game_vehicle::VehicleSource;
 use crate::square_bits::SquareBits;
 
-pub use collide_with_obstacles::CollideWithObstacles;
+pub use collide_with_obstacles::{CollideWithObstacles, COLLIDE_AFTER, COLLIDE_BEFORE};
 pub use line_clear_collide::LineClearCollideMain;
 pub use los::los_line_clear_collide;
 pub use pz_world::los::{line_clear, line_clear_range, TestResults};

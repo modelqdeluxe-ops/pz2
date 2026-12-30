@@ -24,8 +24,6 @@ pub struct Mods {
     buscado: bool,
     /// El que se ha pedido quitar y falta confirmar.
     por_quitar: Option<u64>,
-    /// Hay que explicar cómo se añade uno de Steam.
-    pista: bool,
 }
 
 struct EnMarcha {
@@ -150,22 +148,6 @@ impl Launcher {
             let ids = self.con_lo_que_falta(&[id]);
             self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), vec![id]), ids, paso: Paso::Preparando });
             cx.notify();
-        }
-    }
-
-    /// Instala el mod cuyo enlace se haya copiado; sin ninguno, abre el Workshop para elegirlo.
-    fn anadir_de_steam(&mut self, cx: &mut Context<Self>) {
-        let copiado = cx.read_from_clipboard().and_then(|c| c.text()).and_then(|t| taller::del_enlace(&t));
-        match copiado {
-            Some(id) => {
-                self.mods.pista = false;
-                self.bajar_mods(vec![id], cx);
-            }
-            None => {
-                self.mods.pista = true;
-                cx.open_url("https://steamcommunity.com/app/108600/workshop/");
-                cx.notify();
-            }
         }
     }
 
@@ -356,8 +338,8 @@ impl Launcher {
                 })))
             })
             .child(
-                con_icono(boton("de-steam", Tono::Normal, 40.), "mas", Tono::Normal, "Añadir desde Steam")
-                    .on_click(cx.listener(|yo, _, _, cx| yo.anadir_de_steam(cx))),
+                con_icono(boton("solicitar", Tono::Normal, 40.), "mas", Tono::Normal, "Solicitar")
+                    .on_click(cx.listener(|yo, _, window, cx| yo.abrir_solicitud(window, cx))),
             )
             .when(!m.hay.is_empty() && m.cuantos() == 0, |d| {
                 d.child(boton("todos", Tono::Normal, 40.).child("Encender todos").on_click(cx.listener(|yo, _, _, cx| {
@@ -366,9 +348,7 @@ impl Launcher {
                     cx.notify();
                 })))
             });
-        div().flex().flex_col().gap(px(10.)).child(botones).when(m.pista, |d| {
-            d.child(parrafo("Copia el enlace del mod o de la colección que quieras en Steam y vuelve a pulsar «Añadir desde Steam». Se instala con todo lo que necesite."))
-        })
+        botones
     }
 
     pub(super) fn pagina_mods(&self, cx: &mut Context<Self>) -> Div {

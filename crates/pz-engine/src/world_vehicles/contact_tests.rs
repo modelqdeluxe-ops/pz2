@@ -112,6 +112,40 @@ fn a_parked_car_hurts_nobody() {
 }
 
 #[test]
+fn nobody_walks_through_a_parked_car() {
+    let (mut h, v) = street(1, false);
+    let player = pz_lua_api::bind_players::player(0).unwrap();
+    // It looks east: they walk north against one side of it, and past it.
+    stand(&mut h, 0, v.x() - 0.6, v.y() + 4.0);
+    {
+        let mut p = player.borrow_mut();
+        p.vars.no_clip = false;
+        (p.vars.x, p.vars.y, p.vars.next_x, p.vars.next_y) = (v.x() + 0.4, v.y() + 4.0, v.x() + 0.4, v.y() + 4.0);
+        p.path.current_square = Some((p.vars.x as i32, p.vars.y as i32, 0));
+    }
+    let sim = FrameSim::capture();
+    let side = {
+        let p = v.poly_plus_radius();
+        p.y1.max(p.y2).max(p.y3).max(p.y4)
+    };
+    assert!(side > v.y() + 0.5 && side < v.y() + 2.5, "{side} of {}", v.y());
+    for _ in 0..80 {
+        player.borrow_mut().vars.next_y -= 0.08;
+        h.world.zombies[0].vars.next_y -= 0.08;
+        h.world.postupdate_characters(&mut h.lua, &sim).unwrap();
+        h.world.update_pathfinding();
+    }
+    let (p, z) = (player.borrow().vars.y, h.world.zombies[0].vars.y);
+    for y in [p, z] {
+        assert!(y < side + 0.5, "it got to the car: {y} of {side}");
+        assert!(y > side - 0.1, "and not into it: {y} of {side}");
+    }
+    let known = h.world.pathfind.as_ref().unwrap().service().world().vehicle_count();
+    assert_eq!(known, 1, "the paths go round it");
+    assert!(h.world.errors.is_empty(), "{:?}", h.world.errors);
+}
+
+#[test]
 fn a_bush_slows_the_car_and_breaks_when_the_car_is_fast() {
     let (mut h, v) = street(1, true);
     let sprites = h.world.sprites.clone().unwrap();

@@ -15,10 +15,15 @@ use std::time::{Duration, Instant};
 const BLOCK: usize = 512;
 /// Frames the ring holds, a power of two.
 const RING: usize = 16384;
-/// Frames kept ready: 43 ms, and up to a third of a second on a computer
-/// that does not keep up with that.
+/// Frames kept ready: 43 ms, and up to a sixth of a second on a computer
+/// that does not keep up with that. All that is kept is heard late, so it is
+/// no more than what is needed for longer than it is needed.
 const AHEAD: usize = BLOCK * 4;
-const MOST_AHEAD: usize = RING - BLOCK;
+const MOST_AHEAD: usize = BLOCK * 16;
+/// Frames without trouble after which less is kept; more of them each time
+/// that it turns out to have been too soon.
+const CALM: usize = SAMPLE_RATE as usize * 2;
+const MOST_CALM: usize = SAMPLE_RATE as usize * 60;
 
 /// Mixed frames on their way from the mixing thread to the device's.
 struct Ring {
@@ -237,11 +242,20 @@ struct Feeder {
     step: f64,
     /// Whether the last frame was missing.
     dry: bool,
+    /// Frames played since the last gap or change, and the fewest that were
+    /// ready meanwhile.
+    calm: usize,
+    fewest: usize,
+    /// How long it has to be calm for less to be kept.
+    patience: usize,
+    /// Less has been kept since the last gap.
+    lowered: bool,
 }
 
 impl Feeder {
     fn new(ring: Arc<Ring>, device_rate: u32) -> Self {
-        Self { ring, from: [0.0; 2], to: [0.0; 2], at: 1.0, step: f64::from(SAMPLE_RATE) / f64::from(device_rate.max(1)), dry: true }
+        Self { ring, from: [0.0; 2], to: [0.0; 2], at: 1.0, step: f64::from(SAMPLE_RATE) / f64::from(device_rate.max(1)), dry: true,
+            calm: 0, fewest: usize::MAX, patience: CALM, lowered: false }
     }
 
     fn next(&mut self) -> [f32; 2] {
@@ -251,12 +265,33 @@ impl Feeder {
         if self.dry && self.ring.ready() + BLOCK <= ahead { return self.to.map(|v| v * 0.99); }
         if let Some(frame) = self.ring.pop() {
             self.dry = false;
+            self.settle(ahead);
             return frame;
         }
         self.dry = true;
+        if std::mem::take(&mut self.lowered) {
+            self.patience = (self.patience * 2).min(MOST_CALM);
+        }
+        (self.calm, self.fewest) = (0, usize::MAX);
         self.ring.gaps.fetch_add(1, Ordering::Relaxed);
         self.ring.ahead.store((ahead + BLOCK).min(MOST_AHEAD), Ordering::Relaxed);
         self.to.map(|v| v * 0.99)
+    }
+
+    /// One hitch must not leave everything late for the rest of the game:
+    /// when a good part of what is kept has not been needed for a while, a
+    /// block less is. The mixer skips one, and nothing is cut.
+    fn settle(&mut self, ahead: usize) {
+        self.calm += 1;
+        self.fewest = self.fewest.min(self.ring.ready());
+        if self.calm < self.patience {
+            return;
+        }
+        if ahead > AHEAD && self.fewest > BLOCK * 2 {
+            self.ring.ahead.store(ahead - BLOCK, Ordering::Relaxed);
+            self.lowered = true;
+        }
+        (self.calm, self.fewest) = (0, usize::MAX);
     }
 
     fn frame(&mut self) -> [f32; 2] {
@@ -393,5 +428,34 @@ mod tests {
         ring.push(&block);
         play(&mut feeder, 100);
         assert_eq!(ring.ready(), BLOCK);
+    }
+
+    #[test]
+    fn a_hitch_does_not_leave_everything_late_for_good() {
+        let ring = Arc::new(Ring::new());
+        let mut feeder = Feeder::new(ring.clone(), SAMPLE_RATE);
+        let block = [0.5f32; BLOCK * 2];
+        let fill = || while ring.ready() + BLOCK <= ring.ahead.load(Ordering::Relaxed) { ring.push(&block) };
+        // Six times nobody mixed for a while.
+        for _ in 0..6 {
+            fill();
+            play(&mut feeder, MOST_AHEAD + BLOCK);
+        }
+        let late = ring.ahead.load(Ordering::Relaxed);
+        assert_eq!(late, AHEAD + BLOCK * 6);
+        let gaps = ring.gaps.load(Ordering::Relaxed);
+        let mut seconds = 0;
+        while ring.ahead.load(Ordering::Relaxed) > AHEAD {
+            for _ in 0..100 {
+                fill();
+                play(&mut feeder, 480);
+            }
+            seconds += 1;
+            assert!(seconds < 20, "still {} late", ring.ahead.load(Ordering::Relaxed));
+        }
+        assert_eq!(ring.gaps.load(Ordering::Relaxed), gaps, "and nothing was cut on the way");
+        // One that cannot do with so little is asked again later each time.
+        play(&mut feeder, MOST_AHEAD + BLOCK);
+        assert_eq!(feeder.patience, CALM * 2);
     }
 }

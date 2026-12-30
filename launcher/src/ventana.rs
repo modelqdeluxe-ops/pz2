@@ -4,6 +4,7 @@ mod inicio;
 mod jugar;
 mod marco;
 mod mods;
+mod solicitar;
 
 use crate::ajustes::{elegir_perfil, recomendado, Ajustes, Inicio};
 use crate::estilo::*;
@@ -95,6 +96,8 @@ pub struct Launcher {
     /// La partida que se ha pedido borrar y falta confirmar.
     por_borrar: Option<String>,
     mods: mods::Mods,
+    /// El cuadro para pedir un mod, si está abierto.
+    solicitud: Option<solicitar::Solicitud>,
     raiz: FocusHandle,
 }
 
@@ -123,6 +126,7 @@ impl Launcher {
             mirando: None,
             por_borrar: None,
             mods: mods::Mods::default(),
+            solicitud: None,
             raiz: cx.focus_handle(),
         };
         majestic::open(&rutas::datos());
@@ -132,6 +136,10 @@ impl Launcher {
         yo.mirar_precarga();
         yo.mirar_tarjeta();
         window.focus(&yo.raiz, cx);
+        // Para las capturas de las pruebas.
+        if std::env::var_os("CUARENTENA_SOLICITAR").is_some() {
+            yo.abrir_solicitud(window, cx);
+        }
         // Diez veces por segundo se miran los avisos del motor y de las descargas. Solo se vuelve a
         // dibujar si hay algo nuevo, así que con el juego abierto el launcher no gasta nada.
         cx.spawn_in(window, async move |este, cx| loop {
@@ -593,5 +601,6 @@ impl Render for Launcher {
                     .children(self.avisos(cx))
                     .child(pagina),
             )
+            .children(self.cuadro_de_solicitud(window, cx))
     }
 }

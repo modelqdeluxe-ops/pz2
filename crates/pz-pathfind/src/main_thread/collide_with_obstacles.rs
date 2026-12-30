@@ -46,6 +46,12 @@ use crate::mover::CharacterView;
 /// `CollideWithObstacles.RADIUS`: how far outlines stand off square edges.
 const RADIUS: f32 = 0.3;
 
+/// How far from the way of who moves the vehicles that may be in it are
+/// looked for (`getObstaclesInRect`), towards where the map begins and
+/// towards where it ends.
+pub const COLLIDE_BEFORE: f32 = 1.0 + 4.0;
+pub const COLLIDE_AFTER: f32 = 2.0 + 8.0;
+
 /// `(float)Math.toRadians(90.0)`.
 fn rad90() -> f32 {
     90.0f64.to_radians() as f32
@@ -588,8 +594,8 @@ impl Graph {
             h: y2 - y1 + 2.0,
         };
         // getVehiclesInRect(x1 - 1 - 4, y1 - 1 - 4, x2 + 2 + 8, y2 + 2 + 8, z)
-        let (vx1, vy1) = (x1 - 1.0 - 4.0, y1 - 1.0 - 4.0);
-        let (vx2, vy2) = (x2 + 2.0 + 8.0, y2 + 2.0 + 8.0);
+        let (vx1, vy1) = (x1 - COLLIDE_BEFORE, y1 - COLLIDE_BEFORE);
+        let (vx2, vy2) = (x2 + COLLIDE_AFTER, y2 + COLLIDE_AFTER);
         let (cx1, cy1) = (fastfloor(vx1 / 8.0), fastfloor(vy1 / 8.0));
         let (cx2, cy2) = (ceil_i(vx2 / 8.0), ceil_i(vy2 / 8.0));
         let mut polys = Vec::new();

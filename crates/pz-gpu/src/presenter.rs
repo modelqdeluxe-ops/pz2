@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::sending::Queue;
@@ -16,11 +16,30 @@ use super::{Faults, GpuError};
 /// of its images is out.
 #[derive(Clone)]
 pub(super) struct WindowSurface {
-    pub surface: Arc<wgpu::Surface<'static>>,
-    pub config: Arc<Mutex<wgpu::SurfaceConfiguration>>,
+    held: Arc<Mutex<Held>>,
+    make: Arc<Make>,
     /// How images are shown without VSync ([`unsynced`]).
     pub unsynced: wgpu::PresentMode,
 }
+
+/// Asks the window for a surface.
+pub(super) type Make = dyn Fn() -> Result<wgpu::Surface<'static>, String> + Send + Sync;
+
+struct Held {
+    /// `None` while there is none to be had.
+    surface: Option<wgpu::Surface<'static>>,
+    config: wgpu::SurfaceConfiguration,
+    /// The window is minimised: it has no size, and nobody sees it.
+    away: bool,
+    /// It has to be configured before the next image.
+    stale: bool,
+    /// Times in a row that it had to be asked for again.
+    lost: u32,
+}
+
+/// A window that loses its surface this many times without having shown an
+/// image is not coming back.
+const MOST_LOST: u32 = 240;
 
 /// How to show images without waiting for the monitor and without tearing
 /// them, of the ways `modes` a surface has. The usual one hands the monitor
@@ -43,11 +62,95 @@ pub(super) fn unsynced(modes: &[wgpu::PresentMode], backend: wgpu::Backend) -> w
 }
 
 impl WindowSurface {
+    pub fn new(surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, unsynced: wgpu::PresentMode, make: Arc<Make>) -> Self {
+        let held = Held { surface: Some(surface), config, away: false, stale: false, lost: 0 };
+        WindowSurface { held: Arc::new(Mutex::new(held)), make, unsynced }
+    }
+
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.held().config.format
+    }
+
     /// Changes the configuration and applies it.
     pub fn configure(&self, device: &wgpu::Device, change: impl FnOnce(&mut wgpu::SurfaceConfiguration)) {
-        let mut config = self.config.lock().unwrap_or_else(|p| p.into_inner());
-        change(&mut config);
-        self.surface.configure(device, &config);
+        let mut held = self.held();
+        change(&mut held.config);
+        held.stale = true;
+        held.settle(device);
+    }
+
+    /// While a window is minimised its surface is let alone: it has no size
+    /// that it could be configured with, and asking it for an image can take
+    /// a second each time.
+    pub fn set_away(&self, away: bool) {
+        let mut held = self.held();
+        held.stale |= held.away && !away;
+        held.away = away;
+    }
+
+    /// The next image of the window, or `None` if it cannot have one now.
+    pub fn acquire(&self, device: &wgpu::Device) -> Result<Option<wgpu::SurfaceTexture>, GpuError> {
+        self.held().acquire(device, &*self.make)
+    }
+
+    /// Gives `draw` the next image, if there is one, and holds on to the
+    /// surface until it is shown.
+    pub fn with_next(&self, device: &wgpu::Device, draw: impl FnOnce(wgpu::SurfaceTexture)) -> Result<bool, GpuError> {
+        let mut held = self.held();
+        let Some(frame) = held.acquire(device, &*self.make)? else { return Ok(false) };
+        draw(frame);
+        Ok(true)
+    }
+}
+
+impl Held {
+    fn settle(&mut self, device: &wgpu::Device) {
+        if self.away || !self.stale {
+            return;
+        }
+        if let Some(surface) = &self.surface {
+            surface.configure(device, &self.config);
+            self.stale = false;
+        }
+    }
+
+    fn acquire(&mut self, device: &wgpu::Device, make: &Make) -> Result<Option<wgpu::SurfaceTexture>, GpuError> {
+        use wgpu::CurrentSurfaceTexture::*;
+        if self.away {
+            return Ok(None);
+        }
+        if self.surface.is_none() {
+            self.surface = make().ok();
+            self.stale = true;
+        }
+        self.settle(device);
+        let next = self.surface.as_ref().map(|s| s.get_current_texture());
+        match next {
+            Some(Success(frame) | Suboptimal(frame)) => {
+                self.lost = 0;
+                Ok(Some(frame))
+            }
+            Some(Occluded | Timeout) => Ok(None),
+            Some(Outdated) => {
+                self.stale = true;
+                Ok(None)
+            }
+            // The system has taken it away: a computer that slept, a driver
+            // that started again, a full screen that another program broke
+            // into. The window gives another.
+            Some(Lost | Validation) | None => {
+                self.surface = None;
+                self.lost += 1;
+                if self.lost > MOST_LOST {
+                    return Err(GpuError::Surface("the window gives no more surfaces".into()));
+                }
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -124,8 +227,7 @@ impl Presenter {
         let counts = Arc::new(Counts::default());
         let shared = counts.clone();
         let thread = std::thread::Builder::new().name("presenter".into()).spawn(move || {
-            let format = window.config.lock().unwrap_or_else(|p| p.into_inner()).format;
-            let blitter = wgpu::util::TextureBlitter::new(&device, format);
+            let blitter = wgpu::util::TextureBlitter::new(&device, window.format());
             while let Ok(job) = todo.recv() {
                 wait_until(job.due);
                 queue.wait_for(job.frame);
@@ -194,28 +296,16 @@ impl Drop for Presenter {
 }
 
 fn show(device: &wgpu::Device, queue: &wgpu::Queue, window: &WindowSurface, blitter: &wgpu::util::TextureBlitter, texture: &wgpu::Texture, faults: &Faults) -> bool {
-    let config = window.config.lock().unwrap_or_else(|p| p.into_inner());
-    let frame = match window.surface.get_current_texture() {
-        wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-        wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => return false,
-        wgpu::CurrentSurfaceTexture::Outdated => {
-            window.surface.configure(device, &config);
-            return false;
-        }
-        wgpu::CurrentSurfaceTexture::Lost => {
-            faults.record(GpuError::Surface("window surface lost".into()));
-            return false;
-        }
-        wgpu::CurrentSurfaceTexture::Validation => {
-            faults.record(GpuError::Surface("window surface validation failed".into()));
-            return false;
-        }
-    };
-    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("present") });
-    blitter.copy(device, &mut enc, &texture.create_view(&Default::default()), &frame.texture.create_view(&Default::default()));
-    queue.submit([enc.finish()]);
-    queue.present(frame);
-    true
+    let shown = window.with_next(device, |frame| {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("present") });
+        blitter.copy(device, &mut enc, &texture.create_view(&Default::default()), &frame.texture.create_view(&Default::default()));
+        queue.submit([enc.finish()]);
+        queue.present(frame);
+    });
+    shown.unwrap_or_else(|error| {
+        faults.record(error);
+        false
+    })
 }
 
 #[cfg(test)]

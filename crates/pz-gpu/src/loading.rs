@@ -88,7 +88,7 @@ impl Brand {
             pixels = half(&pixels, size.width as usize);
             (size.width, size.height) = (size.width / 2, size.height / 2);
         }
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::program(device, wgpu::ShaderModuleDescriptor {
             label: Some("brand"),
             source: wgpu::ShaderSource::Wgsl(include_str!("brand.wgsl").into()),
         });
@@ -166,7 +166,7 @@ struct Painter {
 
 impl Painter {
     fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, brand: Option<Arc<Brand>>, size: (u32, u32), layers: Vec<(wgpu::Texture, Glow)>) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::program(&device, wgpu::ShaderModuleDescriptor {
             label: Some("loading"),
             source: wgpu::ShaderSource::Wgsl(include_str!("loading.wgsl").into()),
         });
@@ -223,15 +223,10 @@ impl Painter {
     /// One picture on the window. Whatever is wrong with it is left for the
     /// next ordinary frame to find.
     fn show(&self, window: &WindowSurface, time: f32, done: f32) {
-        let config = window.config.lock().unwrap_or_else(|p| p.into_inner());
-        match window.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                self.paint(&frame.texture.create_view(&Default::default()), time, done);
-                self.queue.present(frame);
-            }
-            wgpu::CurrentSurfaceTexture::Outdated => window.surface.configure(&self.device, &config),
-            _ => {}
-        }
+        let _ = window.with_next(&self.device, |frame| {
+            self.paint(&frame.texture.create_view(&Default::default()), time, done);
+            self.queue.present(frame);
+        });
     }
 }
 

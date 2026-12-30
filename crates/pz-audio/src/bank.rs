@@ -512,7 +512,8 @@ pub struct InstrumentBase {
     pub pitch: f32,
     pub loop_count: i32,
     pub unknown_1c: u32,
-    pub unknown_20: f32,
+    /// How far from its event one of a scatterer plays.
+    pub distance: f32,
     pub probability: f32,
     pub delay_min: f32,
     pub delay_max: f32,
@@ -536,7 +537,7 @@ impl InstrumentBase {
         let pitch = r.f32()?;
         let loop_count = r.i32()?;
         let unknown_1c = r.u32()?;
-        let unknown_20 = r.f32()?;
+        let distance = r.f32()?;
         let probability = r.f32()?;
         let delay_min = r.f32()?;
         let delay_max = r.f32()?;
@@ -555,7 +556,7 @@ impl InstrumentBase {
             pitch,
             loop_count,
             unknown_1c,
-            unknown_20,
+            distance,
             probability,
             delay_min,
             delay_max,
@@ -587,6 +588,31 @@ impl Command {
     }
 }
 
+/// How often a scatterer plays, for as long as it lasts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spawns {
+    /// How many of them may sound at the same time.
+    pub at_once: u32,
+    /// How many there are in all, or `None` if they go on.
+    pub total: Option<u32>,
+    /// Seconds from one to the next.
+    pub every: (f32, f32),
+    /// In hundredths of that pace.
+    pub rate: f32,
+}
+
+impl Spawns {
+    pub fn parse(raw: &[u8]) -> Result<Spawns> {
+        let mut r = Reader::new(raw);
+        r.guid()?;
+        let (at_once, total) = (r.u32()?, r.u32()?);
+        let every = (r.f32()?, r.f32()?);
+        // In both kinds there are the first plays at once and the rest wait.
+        let _ = r.u32()?;
+        Ok(Spawns { at_once, total: (total <= 32).then_some(total), every, rate: r.f32()? })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum InstrumentKind {
     /// `WAIB`: plays one waveform.
@@ -594,7 +620,7 @@ pub enum InstrumentKind {
     /// `MUIB`: plays one entry of its playlist.
     Multi { playlist: Playlist },
     /// `SPIB`: scatterer over its playlist.
-    Scatterer { playlist: Playlist, raw: Vec<u8> },
+    Scatterer { playlist: Playlist, spawns: Spawns },
     /// `EVIB`: a nested or referenced event.
     Event { event: Guid, raw: Vec<u8> },
     /// `SLNB`: silence.
@@ -943,6 +969,11 @@ impl Mapping {
         p[p.len() - 1].1
     }
 
+    /// How long the scale is.
+    pub fn reach(&self) -> f32 {
+        self.points.first().zip(self.points.last()).map_or(0.0, |(first, last)| last.0 - first.0)
+    }
+
     /// Where on the scale a value is.
     pub fn invert(&self, y: f32) -> f32 {
         let p = &self.points;
@@ -996,9 +1027,16 @@ pub mod property {
     pub const INTENSITY: u32 = 3;
     /// Fades drawn on an instrument.
     pub const FADE: u32 = 4;
+    /// Where one of a scatterer plays: to which side, how high, in degrees,
+    /// and how far.
+    pub const SIDE: u32 = 5;
+    pub const HEIGHT: u32 = 6;
+    pub const DISTANCE: u32 = 7;
     pub const PROBABILITY: u32 = 8;
     /// How far into its sound an instrument starts, in hundredths.
     pub const START_OFFSET: u32 = 11;
+    /// How often a scatterer plays, in hundredths of its pace.
+    pub const SPAWN_RATE: u32 = 22;
     pub const SILENCE: u32 = 29;
     /// Effect parameters are `EFFECT_PARAMETER + index`.
     pub const EFFECT_PARAMETER: u32 = 1000;
@@ -1230,7 +1268,7 @@ impl BankModel {
                     },
                     b"SPIB" => InstrumentKind::Scatterer {
                         playlist: playlist()?,
-                        raw: b.to_vec(),
+                        spawns: Spawns::parse(b)?,
                     },
                     b"EVIB" => InstrumentKind::Event {
                         event: r.guid()?,

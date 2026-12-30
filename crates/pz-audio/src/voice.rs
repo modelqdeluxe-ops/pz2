@@ -5,6 +5,7 @@ use crate::automation::{value_of, way_out, Automation, Input, Life};
 use crate::bank::property;
 use crate::reader::Guid;
 use crate::samples::{Clip, Stream};
+use crate::dsp::pan::Spot;
 use crate::dsp::Spread;
 use crate::studio::db_to_gain;
 use std::sync::Arc;
@@ -26,6 +27,8 @@ pub(crate) struct Layer {
     pub volume_db: f32,
     pub pitch: f32,
     pub life: Life,
+    /// Where from its event a scatterer put it.
+    pub place: Option<[f32; 3]>,
 }
 
 impl Layer {
@@ -49,12 +52,19 @@ impl Layer {
     }
 }
 
+/// Where from its event what these play is, if a scatterer put it anywhere.
+pub(crate) fn place_of(layers: &[Layer]) -> Option<[f32; 3]> {
+    layers.iter().filter_map(|l| l.place).reduce(|a, b| std::array::from_fn(|i| a[i] + b[i]))
+}
+
 /// Buffers a block needs for a moment, kept from one to the next.
 #[derive(Default)]
 pub(crate) struct Spare {
     raw: Vec<f32>,
     bent: Vec<f32>,
     streamed: Vec<i16>,
+    /// One that is put somewhere, before it is.
+    pub alone: Vec<f32>,
 }
 
 pub(crate) struct Voice {
@@ -84,6 +94,8 @@ pub(crate) struct Voice {
     /// When it plays higher or lower: the two frames it is between, and
     /// how far from the first.
     between: Option<([f32; 2], [f32; 2], f32)>,
+    /// What puts it where its scatterer said.
+    pub spot: Spot,
     ended: bool,
 }
 
@@ -91,10 +103,10 @@ impl Voice {
     #[allow(clippy::too_many_arguments)]
     pub fn new(clip: Arc<Clip>, stream: Option<Arc<Stream>>, track: Guid, pos: usize, loops_left: i32, serial: u32, layers: Vec<Layer>, delay: usize, remaining: Option<usize>) -> Voice {
         let (loop_start, loop_end) = clip.loop_points.unwrap_or((0, clip.frames));
-        Voice { clip, stream, track, pos, loops_left, loop_start, loop_end, serial, layers, gain: None, leaving: None, delay, remaining, dies: None, between: None, ended: false }
+        Voice { clip, stream, track, pos, loops_left, loop_start, loop_end, serial, layers, gain: None, leaving: None, delay, remaining, dies: None, between: None, spot: Spot::default(), ended: false }
     }
 
-    fn channels(&self) -> usize {
+    pub fn channels(&self) -> usize {
         self.clip.channels.clamp(1, 2)
     }
 

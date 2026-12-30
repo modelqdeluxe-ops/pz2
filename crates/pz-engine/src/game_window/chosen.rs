@@ -114,9 +114,30 @@ impl App {
         self.focused = focused;
         let alone = crate::net::plan().is_none() && !crate::net::is_guest();
         let playing = self.states.current_name() == Some("zombie.gameStates.IngameState");
-        // `IngameState.onDisplayFocusLost`.
-        if !focused && alone && playing && self.core.borrow().get_option_pause_on_focusloss() {
+        // `IngameState.onDisplayFocusLost`. The original leaves it paused
+        // for ever; here what was going on goes on when one comes back.
+        if focused {
+            if std::mem::take(&mut self.paused_away) && playing {
+                pz_lua_api::hud::resume_game();
+            }
+        } else if alone && playing && self.core.borrow().get_option_pause_on_focusloss() && pz_lua_api::hud::is_running() {
+            self.paused_away = true;
             pz_lua_api::hud::set_game_speed(0);
+        }
+    }
+
+    /// The window has another size: none while it is minimised, and then
+    /// the screen is still what it was for all who draw on it.
+    pub(super) fn resized(&mut self, width: u32, height: u32) {
+        self.away = width == 0 || height == 0;
+        if let Some(g) = self.gpu.as_mut() {
+            g.set_away(self.away);
+            if !self.away {
+                g.resize(width, height);
+            }
+        }
+        if !self.away {
+            self.core.borrow_mut().set_screen_size(width as i32, height as i32);
         }
     }
 

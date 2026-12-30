@@ -525,6 +525,35 @@ impl PathfindService {
             .push_back(VehicleTask::Remove(vehicle_id));
     }
 
+    /// `BaseVehicle.addToWorld` and `removeFromWorld` tell the pathfinder
+    /// one by one; here it looks once a frame at those there are. Those that
+    /// have moved are [`Self::update_main`]'s.
+    pub fn follow_vehicles(&mut self, vehicles: &dyn VehicleSource) {
+        let mut here = 0;
+        let before = self.vehicle_state.len();
+        let mut new = 0;
+        vehicles.for_each_vehicle(&mut |v| {
+            if v.added_to_world() && v.has_script() {
+                here += 1;
+                if !self.vehicle_state.contains_key(&v.vehicle_id()) {
+                    new += 1;
+                    self.add_vehicle(v);
+                }
+            }
+        });
+        if before + new == here {
+            return;
+        }
+        let mut gone: Vec<i16> = self.vehicle_state.keys().copied().collect();
+        vehicles.for_each_vehicle(&mut |v| {
+            if v.added_to_world() && v.has_script() {
+                gone.retain(|id| *id != v.vehicle_id());
+            }
+        });
+        gone.sort_unstable();
+        gone.into_iter().for_each(|id| self.remove_vehicle(id));
+    }
+
     /// `PathfindNative.updateVehicle(vehicle)`.
     pub fn update_vehicle(&mut self, vehicle: &dyn GameVehicle) {
         self.vehicle_tasks

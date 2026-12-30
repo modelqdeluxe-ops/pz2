@@ -678,6 +678,19 @@ pub fn set_game_speed(speed: i32) {
     }
 }
 
+/// Whether time goes on, by the speed controls.
+pub fn is_running() -> bool {
+    let controls = with_ui(|m| m.speed_controls.clone());
+    controls.is_some_and(|e| e.ext::<SpeedControls>().is_some_and(|sc| sc.get_current_game_speed() > 0))
+}
+
+/// Goes on at the speed there was before the pause, if it is still paused.
+pub fn resume_game() {
+    if !is_running() {
+        set_game_speed(speed_controls::RESUME_SPEED);
+    }
+}
+
 /// `MoodlesUI.getInstance().wiggle(type)` for local player `player_index`,
 /// nothing when that player has no `MoodlesUI`.
 pub fn wiggle_moodle(player_index: usize, moodle: &str) {

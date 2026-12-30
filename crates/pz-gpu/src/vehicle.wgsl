@@ -5,9 +5,10 @@
 // (0 vehicle, 1 multiuv, 2 norandom multiuv, 3 wheel, 4 Workshop, 5 its wheel) and
 // `REFLECT`.
 //
-// The enable matrices (`TextureLightsEnables1` ..) arrive as the arrays the
-// game uploads with `transpose = true`: GLSL element [c][r] is array
-// element r * 4 + c, kept here as row vectors `en[m * 4 + r]`.
+// The game's mask zones never overlap, so what its enable matrices say of
+// each one comes put together in a table (`vehicle.rs`), with the zones'
+// colours for index: a pixel looks its own up once instead of going through
+// the 27 for each of the six pairs of matrices.
 
 // How much sharper a mip level than its size asks for (`state.rs`).
 override MIP_BIAS: f32 = 0.0;
@@ -15,23 +16,25 @@ override MIP_BIAS: f32 = 0.0;
 struct Vehicle {
     mvp: mat4x4<f32>,
     transform: mat4x4<f32>,
-    palette: array<mat4x4<f32>, 60>,
+    // Of length 1, or 0.
     light_dir: array<vec4<f32>, 5>,
     light_col: array<vec4<f32>, 5>,
     ambient: vec4<f32>,
     tint: vec4<f32>,
-    // targetDepth, TextureRustA, target y flip (-1 into a texture), unused.
+    // targetDepth, TextureRustA, target y flip (-1 into a texture), and the
+    // bits of what the draw has any of (`USES_*`).
     params: vec4<f32>,
     // TexturePainColor (Alpha for the wheel shader).
     paint: vec4<f32>,
     // ReflectionParam.
     reflection: vec4<f32>,
-    // Uninstall 1/2, LightsEnables 1/2, Damage1Enables 1/2,
-    // Damage2Enables 1/2, MatBlood1Enables 1/2, MatBlood2Enables 1/2.
-    en: array<vec4<f32>, 48>,
+    // What there is in each zone (`IN_*`, and its blood in the upper half),
+    // by its colour in the mask in quarters: r + 5g + 25b.
+    zones: array<vec4<u32>, 32>,
 };
 
 @group(0) @binding(0) var<uniform> v: Vehicle;
+@group(0) @binding(1) var<uniform> palette: array<mat4x4<f32>, 60>;
 @group(1) @binding(0) var t_tex0: texture_2d<f32>;
 @group(1) @binding(1) var t_rust: texture_2d<f32>;
 @group(1) @binding(2) var t_mask: texture_2d<f32>;
@@ -52,6 +55,25 @@ struct Vehicle {
 @group(1) @binding(17) var s_d2s: sampler;
 @group(1) @binding(18) var s_refa: sampler;
 @group(1) @binding(19) var s_refb: sampler;
+
+// TextureLightsEnables, Damage1Enables, Damage2Enables, Uninstall and
+// MatBlood2Enables are at least a half.
+const IN_LIGHTS: u32 = 1u;
+const IN_DAMAGE1: u32 = 2u;
+const IN_DAMAGE2: u32 = 4u;
+const IN_UNINSTALLED: u32 = 8u;
+const IN_BLOOD: u32 = 16u;
+// The windows, the lamps in front and behind, and the zone in black.
+const IN_WINDOW: u32 = 32u;
+const IN_FRONT: u32 = 64u;
+const IN_TAIL: u32 = 128u;
+const IN_BLACK: u32 = 256u;
+
+const USES_LIGHTS: u32 = 1u;
+const USES_DAMAGE1: u32 = 2u;
+const USES_DAMAGE2: u32 = 4u;
+const USES_BLOOD: u32 = 16u;
+const USES_RUST: u32 = 512u;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -94,10 +116,10 @@ fn vs_static(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locat
 @vertex
 fn vs_skinned(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) w: vec4<f32>, @location(3) idx: vec4<f32>, @location(4) uv: vec2<f32>, @location(5) uv2: vec2<f32>) -> VsOut {
     var bone = mat4x4<f32>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    if (w.x > 0.0) { bone = bone + v.palette[i32(idx.x)] * w.x; }
-    if (w.y > 0.0) { bone = bone + v.palette[i32(idx.y)] * w.y; }
-    if (w.z > 0.0) { bone = bone + v.palette[i32(idx.z)] * w.z; }
-    if (w.w > 0.0) { bone = bone + v.palette[i32(idx.w)] * w.w; }
+    if (w.x > 0.0) { bone = bone + palette[i32(idx.x)] * w.x; }
+    if (w.y > 0.0) { bone = bone + palette[i32(idx.y)] * w.y; }
+    if (w.z > 0.0) { bone = bone + palette[i32(idx.z)] * w.z; }
+    if (w.w > 0.0) { bone = bone + palette[i32(idx.w)] * w.w; }
     let n = (bone * vec4<f32>(normal, 0.0)).xyz;
     var t1 = uv2;
     if (SHADER == 0u) {
@@ -143,72 +165,28 @@ fn sphere_map(n: vec3<f32>, ec: vec3<f32>) -> vec2<f32> {
 }
 
 // The five lights plus ambient, each dot product quantised to thirds.
+fn one_light(n: vec3<f32>, i: i32) -> vec3<f32> {
+    return v.light_col[i].xyz * quantise(max(dot(n, v.light_dir[i].xyz), 0.0), 3.0);
+}
+
 fn lighting(n: vec3<f32>) -> vec3<f32> {
-    var l = v.ambient.xyz;
-    for (var i = 0; i < 5; i = i + 1) {
-        let d = quantise(max(dot(n, normalize(v.light_dir[i].xyz)), 0.0), 3.0);
-        l = l + v.light_col[i].xyz * d;
-    }
+    let l = v.ambient.xyz + one_light(n, 0) + one_light(n, 1) + one_light(n, 2) + one_light(n, 3) + one_light(n, 4);
     return clamp(l, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// `1 - step(0.01, length(mask - zone))`.
-fn zone(mask: vec3<f32>, c: vec3<f32>) -> f32 {
-    return 1.0 - step(0.01, length(mask - c));
+// What there is in the zone of a colour of the mask, `1 - step(0.01,
+// length(mask - zone))`; nothing between zones.
+fn zone(mask: vec3<f32>) -> u32 {
+    let q = floor(mask * 4.0 + 0.5);
+    if (!(length(mask - q * 0.25) < 0.01)) {
+        return 0u;
+    }
+    let at = u32(q.x) + 5u * u32(q.y) + 25u * u32(q.z);
+    return v.zones[at >> 2u][at & 3u];
 }
 
-// The 27 mask zones: `vehicle_common.frag.h` (multiuv) or `vehicle.frag`'s
-// own table (zones 13 to 16 differ). Index `c * 4 + r` is texen1[c][r]
-// for zones 1-16 and 16 + `c * 4 + r` is texen2[c][r].
-fn zones(mask: vec3<f32>) -> array<f32, 32> {
-    var z: array<f32, 32>;
-    z[0] = zone(mask, vec3<f32>(1.00, 0.00, 0.00));
-    z[1] = zone(mask, vec3<f32>(0.00, 1.00, 0.00));
-    z[2] = zone(mask, vec3<f32>(0.00, 1.00, 1.00));
-    z[3] = zone(mask, vec3<f32>(1.00, 1.00, 0.00));
-    z[4] = zone(mask, vec3<f32>(1.00, 0.00, 1.00));
-    z[5] = zone(mask, vec3<f32>(0.00, 0.00, 1.00));
-    z[6] = zone(mask, vec3<f32>(0.00, 0.50, 0.50));
-    z[7] = zone(mask, vec3<f32>(0.50, 0.50, 0.00));
-    z[8] = zone(mask, vec3<f32>(0.50, 0.00, 0.50));
-    z[9] = zone(mask, vec3<f32>(0.00, 0.00, 0.50));
-    z[10] = zone(mask, vec3<f32>(0.50, 0.00, 0.00));
-    z[11] = zone(mask, vec3<f32>(0.00, 0.50, 0.00));
-    if (SHADER == 0u) {
-        z[12] = zone(mask, vec3<f32>(0.75, 0.00, 0.75));
-        z[13] = zone(mask, vec3<f32>(0.00, 0.00, 0.75));
-        z[14] = zone(mask, vec3<f32>(0.00, 0.75, 0.75));
-        z[15] = zone(mask, vec3<f32>(0.75, 0.75, 0.00));
-    } else {
-        z[12] = zone(mask, vec3<f32>(0.00, 0.75, 0.75));
-        z[13] = zone(mask, vec3<f32>(0.75, 0.75, 0.00));
-        z[14] = zone(mask, vec3<f32>(0.75, 0.00, 0.75));
-        z[15] = zone(mask, vec3<f32>(0.00, 0.00, 0.75));
-    }
-    z[16] = zone(mask, vec3<f32>(0.00, 0.00, 0.00));
-    z[17] = zone(mask, vec3<f32>(0.25, 0.00, 0.00));
-    z[18] = zone(mask, vec3<f32>(0.75, 0.00, 0.00));
-    z[19] = zone(mask, vec3<f32>(0.00, 0.75, 0.00));
-    z[20] = zone(mask, vec3<f32>(0.00, 0.25, 0.00));
-    z[21] = zone(mask, vec3<f32>(0.50, 0.25, 0.00));
-    z[22] = zone(mask, vec3<f32>(0.50, 0.75, 0.00));
-    z[23] = zone(mask, vec3<f32>(0.75, 0.75, 0.75));
-    z[24] = zone(mask, vec3<f32>(0.25, 0.25, 0.25));
-    z[25] = zone(mask, vec3<f32>(1.00, 0.00, 0.50));
-    z[26] = zone(mask, vec3<f32>(0.00, 1.00, 0.50));
-    return z;
-}
-
-// `dommat4(texen1, M1) + dommat4(texen2, M2)` for matrix pair `m`.
-fn enables(z: array<f32, 32>, m: i32) -> f32 {
-    var s = 0.0;
-    for (var c = 0; c < 4; c = c + 1) {
-        for (var r = 0; r < 4; r = r + 1) {
-            s = s + z[c * 4 + r] * v.en[(m * 2) * 4 + r][c];
-            s = s + z[16 + c * 4 + r] * v.en[(m * 2 + 1) * 4 + r][c];
-        }
-    }
-    return s;
+fn has(zone: u32, what: u32) -> f32 {
+    return select(0.0, 1.0, (zone & what) != 0u);
 }
 
 // The paint's hue and the texel's saturation and value moved by it.
@@ -249,38 +227,60 @@ fn fs_vehicle(in: VsOut) -> @location(0) vec4<f32> {
     let tint = desaturate(v.tint.xyz, 0.3);
     if (SHADER == 3u || SHADER == 5u) {
         // vehiclewheel.frag.
-        col = col * light * tint;
-        if (!(v.paint.w > 0.0)) {
-            discard;
-        }
-        return vec4<f32>(col, v.paint.w);
+        return vec4<f32>(col * light * tint, v.paint.w);
     }
+    // Only the textures that show: which ones is the same for all the draw.
+    let uses = bitcast<u32>(v.params.w);
     let mask = textureSampleBias(t_mask, s_mask, in.uv, MIP_BIAS);
-    let rust = textureSample(t_rust, s_rust, in.uv1);
-    let lights = textureSample(t_lights, s_lights, in.uv);
-    let d1o = textureSample(t_d1o, s_d1o, in.uv1);
-    let d1s = textureSample(t_d1s, s_d1s, in.uv1);
-    let d2o = textureSample(t_d2o, s_d2o, in.uv1);
-    let d2s = textureSample(t_d2s, s_d2s, in.uv1);
-    let ref_coord = sphere_map(normal, in.eye.xyz);
-    let ref_a = textureSample(t_refa, s_refa, ref_coord).xyz;
-    let ref_b = textureSample(t_refb, s_refb, ref_coord).xyz;
+    var rust = vec4<f32>(0.0);
+    var lights = vec4<f32>(0.0);
+    var d1o = vec4<f32>(0.0);
+    var d1s = vec4<f32>(0.0);
+    var d2o = vec4<f32>(0.0);
+    var d2s = vec4<f32>(0.0);
+    if ((uses & USES_RUST) != 0u) {
+        rust = textureSample(t_rust, s_rust, in.uv1);
+    }
+    if ((uses & USES_LIGHTS) != 0u) {
+        lights = textureSample(t_lights, s_lights, in.uv);
+    }
+    if ((uses & USES_DAMAGE1) != 0u) {
+        d1s = textureSample(t_d1s, s_d1s, in.uv1);
+    }
+    if ((uses & USES_DAMAGE2) != 0u) {
+        d2s = textureSample(t_d2s, s_d2s, in.uv1);
+    }
+    // The overlays are dents for one program and blood for the others.
+    if ((uses & select(USES_BLOOD, USES_DAMAGE1, SHADER == 0u)) != 0u) {
+        d1o = textureSample(t_d1o, s_d1o, in.uv1);
+    }
+    if ((uses & select(USES_BLOOD, USES_DAMAGE2, SHADER == 0u)) != 0u) {
+        d2o = textureSample(t_d2o, s_d2o, in.uv1);
+    }
+    var tex_ref = vec3<f32>(0.0);
+    if (REFLECT || SHADER == 4u) {
+        let ref_coord = sphere_map(normal, in.eye.xyz);
+        let ref_a = textureSample(t_refa, s_refa, ref_coord).xyz;
+        let ref_b = textureSample(t_refb, s_refb, ref_coord).xyz;
+        tex_ref = mix(ref_b, ref_a, v.reflection.x);
+    }
 
-    let z = zones(mask.xyz);
-    let t1en = step(0.5, enables(z, 1));
-    let t2en = step(0.5, enables(z, 2));
-    let t3en = step(0.5, enables(z, 3));
-    let t4en = step(0.5, enables(z, 0));
+    let z = zone(mask.xyz);
+    let t1en = has(z, IN_LIGHTS);
+    let t2en = has(z, IN_DAMAGE1);
+    let t3en = has(z, IN_DAMAGE2);
+    let t4en = has(z, IN_UNINSTALLED);
+    let mask_alpha = has(z, IN_BLOOD);
+    let intensity = f32(z >> 16u) / 65535.0;
     let paint = v.paint.xyz;
     // texen1[1][2] .. texen1[2][3]: the window zones.
-    let ref_en = z[6] + z[7] + z[8] + z[9] + z[10] + z[11];
-    let tex_ref = mix(ref_b, ref_a, v.reflection.x);
+    let ref_en = has(z, IN_WINDOW);
 
     if (SHADER == 4u) {
         // The skin as it is painted, lit first; what is worn off it is lit
         // apart, and the lamps are under the rust and the dents.
         let lit = light * tint;
-        let shiny = clamp(ref_en + z[16], 0.0, 1.0);
+        let shiny = has(z, IN_WINDOW | IN_BLACK);
         var glass = 0.4;
         var body = 0.3;
         if (REFLECT) {
@@ -294,8 +294,6 @@ fn fs_vehicle(in: VsOut) -> @location(0) vec4<f32> {
         col = mix(col, tex_ref / 4.0, (1.0 - shiny) * (0.05 + v.reflection.z * body));
         col = mix(col, lights.xyz, lights.a * t1en);
         col = mix(col, rust.xyz * vec3<f32>(1.1, 0.7, 0.5) * lit, rust.a * v.params.y);
-        let intensity = enables(z, 4);
-        let mask_alpha = step(0.5, enables(z, 5));
         let blood = vec4<f32>(d2o.rgb * light, d2o.a);
         col = add_blood(blood, d1o, intensity, mask_alpha * shiny, col);
         col = mix(col, d1s.xyz * lit, d1s.a * t2en);
@@ -320,10 +318,8 @@ fn fs_vehicle(in: VsOut) -> @location(0) vec4<f32> {
             col = mix(col, lights.xyz, lights.a * t1en);
         }
     } else {
-        let window_alpha = clamp(ref_en, 0.0, 1.0);
-        let front_alpha = clamp(z[0] + z[17] + z[18], 0.0, 1.0);
-        let tail_alpha = clamp(z[1] + z[19] + z[20] + z[21] + z[22], 0.0, 1.0);
-        let no_tint_alpha = clamp(window_alpha + front_alpha + tail_alpha, 0.0, 1.0);
+        let window_alpha = ref_en;
+        let no_tint_alpha = has(z, IN_WINDOW | IN_FRONT | IN_TAIL);
         if (SHADER == 1u) {
             col = mix(col, paint_hsv(col, paint), 1.0 - tex.a);
         }
@@ -336,8 +332,6 @@ fn fs_vehicle(in: VsOut) -> @location(0) vec4<f32> {
         if (SHADER == 2u) {
             paint_color = rgb2hsv(tex.rgb);
         }
-        let intensity = enables(z, 4);
-        let mask_alpha = step(0.5, enables(z, 5));
         col = add_blood(d2o, d1o, intensity, mask_alpha * window_alpha, col);
         col = add_damage(col, d1s, paint_color, t2en * (1.0 - no_tint_alpha));
         col = mix(col, d1s.xyz, d1s.a * t2en * no_tint_alpha);
@@ -348,9 +342,6 @@ fn fs_vehicle(in: VsOut) -> @location(0) vec4<f32> {
         col = col * light * tint;
         col = mix(col, lights.xyz, lights.a * t1en);
     }
-    // glAlphaFunc(GL_GREATER, 0).
-    if (!(v.paint.w > 0.0)) {
-        discard;
-    }
+    // glAlphaFunc(GL_GREATER, 0): the draws whose alpha is not are left out.
     return vec4<f32>(col, v.paint.w);
 }

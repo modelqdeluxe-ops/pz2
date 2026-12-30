@@ -48,12 +48,22 @@ pub const PALETTE_STRIDE: u64 = std::mem::size_of::<Palette>() as u64;
 pub const PLACE_STRIDE: u64 = std::mem::size_of::<PlaceUniforms>() as u64;
 const _: () = assert!(MODEL_STRIDE % 256 == 0 && PALETTE_STRIDE % 256 == 0 && PLACE_STRIDE % 256 == 0);
 
+/// Of length 1; 0 as it is.
+pub(crate) fn unit(v: [f32; 3]) -> [f32; 3] {
+    let long = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if long > 0.0 {
+        v.map(|x| x / long)
+    } else {
+        v
+    }
+}
+
 impl PlaceUniforms {
     fn new(p: &ModelPlace, flip_y: bool) -> Self {
         let light = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
         PlaceUniforms {
             mvp: p.mvp,
-            light_dir: p.lights.map(|l| light(l.direction)),
+            light_dir: p.lights.map(|l| light(unit(l.direction))),
             light_col: p.lights.map(|l| light(l.colour)),
             ambient: [p.ambient[0], p.ambient[1], p.ambient[2], if flip_y { -1.0 } else { 1.0 }],
             params: [p.target_depth, p.final_scale, 0.0, p.alpha],
@@ -196,7 +206,7 @@ pub fn shader(device: &wgpu::Device, label: &str, preamble: &str, model: &str, b
         .replace("PLACE(in.draw)", &place.replace("[draw]", "[in.draw]"))
         .replace("BONES(draw)", bones)
         .replace("TEXEL(", "texel(");
-    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
+    crate::program(device, wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
 }
 
 /// Every kind of mesh.

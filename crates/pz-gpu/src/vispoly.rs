@@ -86,7 +86,7 @@ impl VisPipelines {
         texture_layout: &wgpu::BindGroupLayout,
         depth_layout: &wgpu::BindGroupLayout,
     ) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::program(device, wgpu::ShaderModuleDescriptor {
             label: Some("visibility"),
             source: wgpu::ShaderSource::Wgsl(include_str!("vispoly.wgsl").into()),
         });

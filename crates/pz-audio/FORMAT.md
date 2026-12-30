@@ -34,6 +34,11 @@ file offset. `LCNT` in each list holds the u32 element count.
 * `WAIB` (single sound instrument): GUID, GUID of `WAV `.
 * `MUIB` (multi instrument): GUID. Its playlist is `PLST`: u32 play mode?,
   u32 ?, array of {instrument GUID, f32 weight %}.
+* `SPIB` (scatterer): GUID, u32 how many may sound at once, u32 how many in
+  all (33: without end), f32 ×2 the least and most seconds from one to the
+  next, u32 0 or 2 (they behave the same), f32 rate %, u32 ×2. Its playlist
+  holds one `MUIB`, whose base has the distance, moved with the side (5), the
+  height (6) and the distance (7) by random modulators. See below.
 * `EVTB` (event): GUID, parent GUID (snapshot record for snapshots), timeline
   GUID (`TLNB`), input bus (`IBSB`), master bus (`MBSB`), u32 max instances,
   u32 ?, u32 ?, u8 ?, array of parameter-sheet GUIDs (`PMLB`), u32 ×5 (last is
@@ -113,6 +118,19 @@ are linear-squared, linear, inverse (clamped at max), inverse-tapered
 (min of inverse and linear-squared) and custom (none); the 5.1 → stereo
 output downmix is L = FL + C/√2 + SL/√2. Extent spreading, sound size,
 elevation and gain smoothing are approximated (see `src/dsp/pan.rs`).
+
+### Scatterers
+
+Measured against the original with the wood's ambience:
+
+* The first plays when the timeline comes to the scatterer (after its own
+  delay) and the others after a wait drawn between the least and the most,
+  divided by the rate; going round starts it anew if it goes out of its place.
+* A random modulator moves a value by its amount of half the scale of the
+  property's `MAP`: 20 to 100 is written as 60 and 8.23 %.
+* A sound becomes a point at that place from the event: 1/distance with no
+  end, and (R−L)/(R+L) = lateral angle / 77.8°, at constant power.
+* A nested event is moved there instead, and its own spatializer does the rest.
 
 ### Measured behaviour (core DSPs driven through the oracle)
 

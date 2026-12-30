@@ -95,7 +95,7 @@ impl Fsr {
         if limits.max_compute_workgroups_per_dimension == 0 || limits.max_storage_buffers_per_shader_stage == 0 || device.adapter_info().backend == wgpu::Backend::Gl {
             return None;
         }
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("fsr"), source: wgpu::ShaderSource::Wgsl(include_str!("fsr.wgsl").into()) });
+        let module = crate::program(device, wgpu::ShaderModuleDescriptor { label: Some("fsr"), source: wgpu::ShaderSource::Wgsl(include_str!("fsr.wgsl").into()) });
         let pipeline = |entry: &str, formats: &[wgpu::TextureFormat]| {
             let targets: Vec<_> = formats.iter().map(|&format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })).collect();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

@@ -365,7 +365,8 @@ struct Batch {
     run: std::ops::Range<u32>,
     crowded: bool,
     /// A vehicle draw: its pipeline, mesh, uniform block and textures.
-    vehicle: Option<(vehicle::VehicleKey, u64, u32, [u32; 10])>,
+    /// Its pipeline, mesh, block and bones, and textures.
+    vehicle: Option<(vehicle::VehicleKey, u64, [u32; 2], [u32; 10])>,
     /// An outline draw (`ModelOutlines`).
     outline: Option<outline::Op>,
     /// A vision-cone draw (`VisibilityPolygon2`).
@@ -440,6 +441,17 @@ type Filter = (bool, bool, bool, bool);
 /// The least [`Gpu::set_world_scale`] takes.
 pub const MIN_WORLD_SCALE: f32 = 0.5;
 
+/// One of our own programs. wgpu counts the turns of each loop in case it
+/// has no end, which keeps the card's compiler from unrolling them; all of
+/// ours have one.
+pub(crate) fn program(device: &wgpu::Device, desc: wgpu::ShaderModuleDescriptor<'_>) -> wgpu::ShaderModule {
+    let mut checks = wgpu::ShaderRuntimeChecks::checked();
+    checks.force_loop_bounding = false;
+    // SAFETY: every loop of the `.wgsl` files here goes over a fixed range,
+    // whatever the numbers it works with are.
+    unsafe { device.create_shader_module_trusted(desc, checks) }
+}
+
 fn sampled_filter(uploaded: Filter, nearest: bool, repeat: bool) -> Filter {
     let (min, mag, mips, clamp) = uploaded;
     (min || nearest, mag || nearest, mips && !nearest, clamp && !repeat)
@@ -450,6 +462,8 @@ pub struct Gpu {
     /// Reaching it waits for the frame being sent.
     queue: sending::Queue,
     target: Target,
+    /// The window is minimised.
+    away: bool,
     /// Readable window target shared by screenshot frames and unavailable drawables.
     window_buffer: Option<wgpu::Texture>,
     /// The picture of the loading screen.
@@ -559,6 +573,7 @@ enum FrameBuffer {
     VisibilityVertices,
     Outlines,
     Vehicles,
+    VehicleBones,
     Models,
     Palettes,
     Places,
@@ -688,7 +703,11 @@ impl Gpu {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
     {
-        let surface = instance.create_surface(window).map_err(|e| GpuError::Surface(e.to_string()))?;
+        let make: Arc<presenter::Make> = {
+            let instance = instance.clone();
+            Arc::new(move || instance.create_surface(window.clone()).map_err(|e| e.to_string()))
+        };
+        let surface = make().map_err(GpuError::Surface)?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             // Laptops list the processor's own graphics first.
@@ -726,7 +745,7 @@ impl Gpu {
         let (device, queue) = device(&adapter)?;
         surface.configure(&device, &config);
         let unsynced = presenter::unsynced(&caps.present_modes, adapter.get_info().backend);
-        let window = presenter::WindowSurface { surface: Arc::new(surface), config: Arc::new(Mutex::new(config)), unsynced };
+        let window = presenter::WindowSurface::new(surface, config, unsynced, make);
         Ok((Self::build(device, queue, Target::Surface(window), format, width.max(1), height.max(1)), adapter))
     }
 
@@ -765,7 +784,7 @@ impl Gpu {
 
     fn build(device: wgpu::Device, queue: wgpu::Queue, target: Target, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
         let faults = Faults::watch(&device);
-        let module = |label: &str, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let module = |label: &str, src: String| program(&device, wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let sprite = module("default", include_str!("shader.wgsl").to_string());
         let world = include_str!("world.wgsl");
         let world_tile = module("tileWithDepth", format!("{world}\n{}", include_str!("world_tile.wgsl")));
@@ -850,7 +869,7 @@ impl Gpu {
                 wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
-        let mip_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mipmap"), source: wgpu::ShaderSource::Wgsl(include_str!("mipmap.wgsl").into()) });
+        let mip_module = program(&device, wgpu::ShaderModuleDescriptor { label: Some("mipmap"), source: wgpu::ShaderSource::Wgsl(include_str!("mipmap.wgsl").into()) });
         let mip_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("mipmap"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&mip_layout)], immediate_size: 0 })),
@@ -876,7 +895,7 @@ impl Gpu {
                 count: None,
             }],
         });
-        let sky_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("skybox"), source: wgpu::ShaderSource::Wgsl(include_str!("sky.wgsl").into()) });
+        let sky_module = program(&device, wgpu::ShaderModuleDescriptor { label: Some("skybox"), source: wgpu::ShaderSource::Wgsl(include_str!("sky.wgsl").into()) });
         let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("skybox"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&sky_layout)], immediate_size: 0 })),
@@ -906,6 +925,7 @@ impl Gpu {
             device,
             queue: sending::Queue::new(queue),
             target,
+            away: false,
             window_buffer: None,
             brand: None,
             format,
@@ -992,6 +1012,8 @@ impl Gpu {
     /// Back-buffer size changed (physical pixels).
     pub fn resize(&mut self, width: u32, height: u32) {
         let (width, height) = (width.max(1), height.max(1));
+        // An image that is still on its way to the window has to be there.
+        self.queue.wait();
         if (width, height) != (self.width, self.height) {
             self.window_buffer = None;
         }
@@ -1005,6 +1027,16 @@ impl Gpu {
             Target::Headless { texture } => *texture = headless_texture(&self.device, self.format, width, height),
         }
         self.depth_stencil = depth_stencil_view(&self.device, width, height);
+    }
+
+    /// Whether the window is minimised. The world is still drawn, as what is
+    /// drawn once is not asked for again, but nobody is shown it.
+    pub fn set_away(&mut self, away: bool) {
+        self.queue.wait();
+        self.away = away;
+        if let Target::Surface(window) = &self.target {
+            window.set_away(away);
+        }
     }
 
     /// `Core.OptionVSync`.
@@ -1249,7 +1281,7 @@ impl Gpu {
         if self.lost() {
             return;
         }
-        if self.presenter.is_some() {
+        if self.presenter.is_some() && !self.away {
             self.render_generating(segments, textures);
             return;
         }
@@ -1295,17 +1327,7 @@ impl Gpu {
         let Target::Surface(window) = &self.target else { return Ok(None) };
         // The image before this one has to be back.
         self.queue.wait();
-        let config = window.config.lock().unwrap_or_else(|p| p.into_inner());
-        match window.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Ok(Some(frame)),
-            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => Ok(None),
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                window.surface.configure(&self.device, &config);
-                Ok(None)
-            }
-            wgpu::CurrentSurfaceTexture::Lost => Err(GpuError::Surface("window surface lost".into())),
-            wgpu::CurrentSurfaceTexture::Validation => Err(GpuError::Surface("window surface validation failed".into())),
-        }
+        window.acquire(&self.device)
     }
 
     fn window_buffer(&mut self) -> &wgpu::Texture {
@@ -1573,7 +1595,7 @@ impl Gpu {
         self.hurry(late);
         let world = f.world_end.zip(f.world_view);
         let world_view = f.world_view;
-        let FrameBuilder { mut vertices, mut indices, mut globals, mut batches, passes, freed, mut model_blocks, mut run, vehicle_uniforms, outline_uniforms, sky, mut vis_vertices, vis_uniforms, mut w3d_vertices, w3d_uniforms, movers, .. } = f;
+        let FrameBuilder { mut vertices, mut indices, mut globals, mut batches, passes, freed, mut model_blocks, mut run, vehicle_uniforms, vehicle_palettes, outline_uniforms, sky, mut vis_vertices, vis_uniforms, mut w3d_vertices, w3d_uniforms, movers, .. } = f;
         let mut visbytes = vec![0u8; vis_uniforms.len().max(1) * vispoly::STRIDE as usize];
         for (i, u) in vis_uniforms.iter().enumerate() {
             let at = i * vispoly::STRIDE as usize;
@@ -1598,7 +1620,23 @@ impl Gpu {
             vbytes[at..at + std::mem::size_of::<vehicle::VehicleUniforms>()].copy_from_slice(bytemuck::bytes_of(u));
         }
         let vehbuf = self.frame_buffer(FrameBuffer::Vehicles, &vbytes, wgpu::BufferUsages::UNIFORM);
-        let vehbind = self.frame_block(FrameBuffer::Vehicles, "vehicles", &vehbuf, std::mem::size_of::<vehicle::VehicleUniforms>() as u64, |gpu| &gpu.vehicles.uniform_layout);
+        // One is bound for the parts that do not bend, too.
+        let mut bones = vec![0u8; vehicle_palettes.len().max(1) * vehicle::PALETTE_STRIDE as usize];
+        for (to, palette) in bones.chunks_exact_mut(vehicle::PALETTE_STRIDE as usize).zip(&vehicle_palettes) {
+            let palette: &[u8] = bytemuck::cast_slice(&palette[..palette.len().min(pz_render::model::MAX_BONES)]);
+            to[..palette.len()].copy_from_slice(palette);
+        }
+        let bonebuf = self.frame_buffer(FrameBuffer::VehicleBones, &bones, wgpu::BufferUsages::UNIFORM);
+        let vehbind = self.frame_bind(FrameBuffer::Vehicles, &[&vehbuf, &bonebuf], |gpu| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vehicles"),
+                layout: &gpu.vehicles.uniform_layout,
+                entries: &[(0, &vehbuf, std::mem::size_of::<vehicle::VehicleUniforms>() as u64), (1, &bonebuf, vehicle::PALETTE_SIZE)].map(|(binding, buffer, size)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer, offset: 0, size: wgpu::BufferSize::new(size) }),
+                }),
+            })
+        });
         model_blocks.fill();
         // Storage buffers are for the crowd's draws, which read them whole.
         let blocks_usage = if self.crowd.is_some() { wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE } else { wgpu::BufferUsages::UNIFORM };
@@ -1863,6 +1901,8 @@ impl Gpu {
             let mut bound: Option<pz_render::model::MeshKind> = None;
             // The crowd's meshes are, and its blocks and textures.
             let mut crowded = false;
+            // The part of a car drawn last, if nothing else was since.
+            let mut car: Option<(vehicle::VehicleKey, u64, [u32; 10])> = None;
             for b in &batches[pass_desc.batches.clone()] {
                 let prev = last.take();
                 let [sx, sy, sw, sh] = match b.scissor {
@@ -1878,6 +1918,38 @@ impl Gpu {
                 let same_place = |p: &Batch| moment.is_none() || p.mover == b.mover;
                 let same_viewport = prev.is_some_and(|(p, _, _)| (p.viewport, p.origin) == (b.viewport, b.origin) && same_place(p));
                 let same_scissor = prev.is_some_and(|(p, _, s)| s == scissor && same_place(p));
+                if let Some((key, mesh, [u, bones], ids)) = b.vehicle {
+                    let (Some(p), Some(m), Some(tex)) = (self.vehicles.pipelines.get(&key), self.vehicles.meshes.get(&mesh), self.vehicles.bind_groups.get(&ids)) else { continue };
+                    let before = car.replace((key, mesh, ids));
+                    if !(same_viewport && before.is_some()) {
+                        set_viewport(&mut pass, b, tw, th, px, pass_desc.target != PassTarget::Main);
+                    }
+                    if !(same_scissor && before.is_some()) {
+                        set_scissor(&mut pass, scissor, px);
+                    }
+                    if before.is_none_or(|c| c.0 != key) {
+                        pass.set_pipeline(p);
+                    }
+                    if let Some(mark) = b.mark {
+                        pass.set_stencil_reference(mark);
+                    }
+                    pass.set_bind_group(0, &vehbind, &[u * vehicle::VEHICLE_STRIDE as u32, bones * vehicle::PALETTE_STRIDE as u32]);
+                    if before.is_none_or(|c| c.2 != ids) {
+                        pass.set_bind_group(1, tex, &[]);
+                    }
+                    if before.is_none_or(|c| c.1 != mesh) {
+                        pass.set_vertex_buffer(0, m.vertices.slice(..));
+                        pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    }
+                    pass.draw_indexed(0..m.count, 0, 0..1);
+                    (bound, crowded) = (None, false);
+                    last = Some((b, white, scissor));
+                    continue;
+                }
+                let left_a_car = car.take().is_some();
+                // Nothing of a car's is the next one's.
+                let prev = prev.filter(|_| !left_a_car);
+                let (same_viewport, same_scissor) = (same_viewport && !left_a_car, same_scissor && !left_a_car);
                 let models = &run[b.run.start as usize..b.run.end as usize];
                 if let (Some(key), true, Some(c), Some(blocks)) = (b.model, b.crowded, &self.crowd, &crowd_blocks) {
                     let Some(p) = c.pipelines.get(&(key.pass, key.target, key.mark)) else { continue };
@@ -1944,7 +2016,7 @@ impl Gpu {
                     last = None;
                     continue;
                 }
-                if bound.take().is_some() | std::mem::take(&mut crowded) {
+                if bound.take().is_some() | std::mem::take(&mut crowded) | left_a_car {
                     pass.set_vertex_buffer(0, vbuf.slice(..));
                     pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 }
@@ -2003,23 +2075,6 @@ impl Gpu {
                     pass.set_vertex_buffer(0, w3vbuf.slice(..));
                     pass.draw(b.indices.clone(), 0..1);
                     pass.set_vertex_buffer(0, vbuf.slice(..));
-                    continue;
-                }
-                if let Some((key, mesh, u, ids)) = b.vehicle {
-                    let (Some(p), Some(m), Some(tex)) = (self.vehicles.pipelines.get(&key), self.vehicles.meshes.get(&mesh), self.vehicles.bind_groups.get(&ids)) else { continue };
-                    set_viewport(&mut pass, b, tw, th, px, pass_desc.target != PassTarget::Main);
-                    set_scissor(&mut pass, [sx, sy, sw, sh], px);
-                    pass.set_pipeline(p);
-                    if let Some(mark) = b.mark {
-                        pass.set_stencil_reference(mark);
-                    }
-                    pass.set_bind_group(0, &vehbind, &[u * vehicle::VEHICLE_STRIDE as u32]);
-                    pass.set_bind_group(1, tex, &[]);
-                    pass.set_vertex_buffer(0, m.vertices.slice(..));
-                    pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..m.count, 0, 0..1);
-                    pass.set_vertex_buffer(0, vbuf.slice(..));
-                    pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
                     continue;
                 }
                 let tex = match b.tex2 {
@@ -2516,6 +2571,8 @@ impl Gpu {
                 let at = f.batches.len();
                 f.passes.push(PassDesc { target: PassTarget::Sky(id, f.sky.len() - 1), clear: true, mips: Vec::new(), scene: None, wipe: Wipe::default(), batches: at..at });
             }
+            // glAlphaFunc(GL_GREATER, 0).
+            DrawCmd::VehicleModel(d) if d.uniforms.paint_color[3].is_nan() || d.uniforms.paint_color[3] <= 0.0 => {}
             DrawCmd::VehicleModel(d) => {
                 if !self.vehicles.meshes.contains_key(&d.base.mesh.id) {
                     let m = vehicle::upload(&self.device, &self.queue, &d.base.mesh);
@@ -2524,6 +2581,16 @@ impl Gpu {
                 let flip = f.target != PassTarget::Main;
                 f.vehicle_uniforms.push(vehicle::VehicleUniforms::new(d, flip));
                 let u = (f.vehicle_uniforms.len() - 1) as u32;
+                let bones = if d.base.palette.is_empty() {
+                    0
+                } else {
+                    // The first is of nobody.
+                    if f.vehicle_palettes.is_empty() {
+                        f.vehicle_palettes.push(Default::default());
+                    }
+                    f.vehicle_palettes.push(d.base.palette.clone());
+                    f.vehicle_palettes.len() as u32 - 1
+                };
                 let mark = f.mark(&d.base.mvp, Some(temporal::VEHICLE));
                 let key = vehicle::VehicleKey {
                     kind: vehicle::layout_kind(d.base.mesh.kind),
@@ -2534,7 +2601,7 @@ impl Gpu {
                     mark: mark.is_some(),
                 };
                 let ids = std::array::from_fn(|i| d.textures[i].as_ref().and_then(|t| t.id).unwrap_or(NO_TEXTURE));
-                f.push_vehicle(key, d.base.mesh.id, u, ids, &self.state);
+                f.push_vehicle(key, d.base.mesh.id, [u, bones], ids, &self.state);
                 f.batches.last_mut().expect("batch").mark = mark;
             }
             DrawCmd::OutlineBegin { width, height, clear } => {
@@ -3563,6 +3630,7 @@ struct FrameBuilder {
     /// The frame's sky renders' uniforms.
     sky: Vec<SkyUniforms>,
     vehicle_uniforms: Vec<vehicle::VehicleUniforms>,
+    vehicle_palettes: Vec<std::rc::Rc<Vec<[[f32; 4]; 4]>>>,
     mvp: [[f32; 4]; 4],
     viewport: (u32, u32),
     /// `glViewport`'s origin (GL window coordinates, bottom-left).
@@ -3613,6 +3681,7 @@ impl Default for FrameBuilder {
             run: Vec::new(),
             sky: Vec::new(),
             vehicle_uniforms: Vec::new(),
+            vehicle_palettes: Vec::new(),
             mvp: IDENTITY,
             viewport: (1, 1),
             origin: (0, 0),
@@ -3719,7 +3788,7 @@ impl FrameBuilder {
     }
 
     /// A vehicle draw as its own batch.
-    fn push_vehicle(&mut self, key: vehicle::VehicleKey, mesh: u64, uniform: u32, textures: [u32; 10], st: &GlState) {
+    fn push_vehicle(&mut self, key: vehicle::VehicleKey, mesh: u64, blocks: [u32; 2], textures: [u32; 10], st: &GlState) {
         self.drew_anywhere();
         if self.passes.last().is_none_or(|p| p.target != self.target) {
             let at = self.batches.len();
@@ -3734,7 +3803,7 @@ impl FrameBuilder {
             model: None,
             run: 0..0,
                     crowded: false,
-            vehicle: Some((key, mesh, uniform, textures)),
+            vehicle: Some((key, mesh, blocks, textures)),
             outline: None,
             vision: None,
             world3d: None,
