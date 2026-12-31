@@ -107,8 +107,11 @@ pub fn everyone() -> impl Iterator<Item = LuaGameCharacterRef> {
 
 /// Puts one there, or takes them away.
 pub fn set_other(i: usize, chr: Option<LuaGameCharacterRef>) {
+    let now = chr.clone();
     let old = STATICS.with(|s| s.borrow_mut().others.get_mut(i).map(|o| std::mem::replace(o, chr)));
-    drop(old);
+    if let Some(old) = old.flatten().filter(|old| now.is_none_or(|now| !std::rc::Rc::ptr_eq(old, &now))) {
+        crate::gone_characters::add(&old);
+    }
 }
 
 /// Snapshot the actions while local actors are accessible. The engine adds

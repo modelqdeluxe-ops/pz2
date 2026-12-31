@@ -222,6 +222,9 @@ impl<I: 'static> GameCharacter<I> {
         if self.update_character_before_actions(cx)? {
             self.update_player_after_actions(out, cx)?;
         }
+        // Only the players' chat is run (`flush_chat`): as with a zombie,
+        // what it was asked would pile up on every turn of its life.
+        self.chat.requests.clear();
         if cx.has_host_error() { return Ok(()); }
         if let Some(mut host) = cx.world.animal_host(self.id) {
             host.world.instance_manager_update();

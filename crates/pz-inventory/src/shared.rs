@@ -218,6 +218,7 @@ impl SharedContainer {
     /// Wraps it as a [`ContainerRef`].
     pub fn into_ref(self) -> ContainerRef {
         let container = Rc::new(RefCell::new(self));
+        crate::made::container(&container);
         observe_container(&container);
         container
     }
@@ -460,6 +461,7 @@ pub fn try_new_item(item: InventoryItem) -> Result<ItemRef, NewItemFailure> {
     use pz_entity::runtime_load::RuntimeHostError;
     let item = Rc::new(RefCell::new(item));
     item.borrow_mut().components.mark_bound();
+    crate::made::item(&item);
     observe_item(&item);
     let refs: Vec<_> = item
         .borrow()

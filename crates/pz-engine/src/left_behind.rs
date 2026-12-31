@@ -8,7 +8,7 @@
 //! on each frame.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Weak;
 use std::time::{Duration, Instant};
 
@@ -32,20 +32,15 @@ const fn time_for(waiting: usize) -> Duration {
 
 /// One that somebody holds, a script for instance, is asked about again
 /// after this many frames, and then after twice as many each time.
-const ASK_AGAIN: u32 = 600;
-const LONGEST: u32 = ASK_AGAIN << 6;
-
-struct Held {
-    square: Left,
-    at: u32,
-    wait: u32,
-}
+const ASK_AGAIN: u64 = 600;
+const LONGEST: u64 = ASK_AGAIN << 6;
 
 #[derive(Default)]
 struct Behind {
     waiting: VecDeque<SquareSlot>,
-    held: VecDeque<Held>,
-    frame: u32,
+    /// By the frame they are asked about again and what they waited for it.
+    held: BTreeMap<(u64, u64), Vec<Left>>,
+    frame: u64,
 }
 
 thread_local! {
@@ -65,11 +60,19 @@ pub(crate) fn add(mut squares: Vec<SquareSlot>) {
 pub(crate) fn step() {
     let start = Instant::now();
     let time = BEHIND.with_borrow_mut(|b| {
-        b.frame = b.frame.wrapping_add(1);
+        b.frame += 1;
         time_for(b.waiting.len())
     });
     while one_group() && start.elapsed() < time {}
     ask_again();
+    // And the bags and their things that somebody left, wherever it was.
+    let (containers, items) = pz_inventory::made::loose();
+    if !containers.is_empty() {
+        pz_lua_api::component_gc::let_go(&containers);
+    }
+    if !items.is_empty() {
+        pz_lua_api::component_gc::let_go(&items);
+    }
 }
 
 /// Ends all of them: nobody is playing any more.
@@ -105,30 +108,30 @@ fn one_group() -> bool {
 
 /// Those that are not alone: their things may hold each other, or somebody
 /// may hold them.
-fn look_closer(squares: Vec<Left>, wait: u32) {
+fn look_closer(mut squares: Vec<Left>, wait: u64) {
     if squares.is_empty() {
         return;
     }
     pz_lua_api::component_gc::let_go(&squares);
-    BEHIND.with_borrow_mut(|b| {
-        let at = b.frame.wrapping_add(wait);
-        b.held.extend(squares.into_iter().filter(|s| s.strong_count() != 0).map(|square| Held { square, at, wait }));
-    });
+    squares.retain(|s| s.strong_count() != 0);
+    if !squares.is_empty() {
+        BEHIND.with_borrow_mut(|b| b.held.entry((b.frame + wait, wait)).or_default().append(&mut squares));
+    }
 }
 
 fn ask_again() {
-    let (due, wait) = BEHIND.with_borrow_mut(|b| {
-        let mut due = Vec::new();
-        let mut wait = ASK_AGAIN;
-        // (The count of frames goes round.)
-        let is_due = |h: &&Held| b.frame.wrapping_sub(h.at) <= u32::MAX / 2;
-        while let Some(h) = b.held.front().filter(|h| due.len() < GROUP && is_due(h)) {
-            wait = wait.max(h.wait);
-            due.extend(b.held.pop_front().map(|h| h.square));
+    let due = BEHIND.with_borrow_mut(|b| {
+        let mut first = b.held.first_entry().filter(|first| first.key().0 <= b.frame)?;
+        let (wait, all) = (first.key().1, first.get_mut());
+        let due = all.split_off(all.len().saturating_sub(GROUP));
+        if all.is_empty() {
+            first.remove();
         }
-        (due, wait)
+        Some((due, wait))
     });
-    look_closer(due, (wait * 2).min(LONGEST));
+    if let Some((due, wait)) = due {
+        look_closer(due, (wait * 2).min(LONGEST));
+    }
 }
 
 #[cfg(test)]

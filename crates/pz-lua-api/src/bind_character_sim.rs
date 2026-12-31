@@ -910,6 +910,37 @@ pub(crate) fn forget_character(chr: &LuaGameCharacterRef) {
     drop(gone);
 }
 
+/// Lets go of the Lua objects of a character that has left the world, unless
+/// a script has one of them: with it, what it knows of the character stays.
+/// Whether they are gone. If the character comes back it is given others.
+pub(crate) fn let_go(chr: &LuaGameCharacterRef) -> bool {
+    let owner = Rc::as_ptr(chr) as usize;
+    let Ok(inventory) = chr.try_borrow().map(|c| c.items.inventory.clone()) else { return false };
+    let held = |value: &Value, others: usize| matches!(value, Value::Object(o) if Rc::strong_count(o) > 1 + others);
+    // What it carries knows whose it is, and that is one of them.
+    let is_parent = HANDLES.with_borrow(|h| {
+        let value = h.get(&(Handle::Character, owner, 0))?;
+        inventory.try_borrow().ok().map(|i| crate::bind_item_container::parent_of(&i).raw_equals(value))
+    });
+    let is_held = HANDLES.with_borrow(|h| {
+        h.iter().filter(|(id, _)| id.1 == owner).any(|(id, value)| {
+            held(value, usize::from(id.0 == Handle::Character && is_parent == Some(true)))
+        })
+    });
+    if is_held || crate::bind_body::is_held(chr) {
+        return false;
+    }
+    if is_parent == Some(true) {
+        let Ok(mut inventory) = inventory.try_borrow_mut() else { return false };
+        let old = inventory.parent.take();
+        drop(inventory);
+        drop(old);
+    }
+    forget_character(chr);
+    crate::bind_body::forget_character(chr);
+    true
+}
+
 /// Legacy infallible adapter; cold publication requires available character
 /// and inventory bodies. Native fallible producers use `try_character_value`.
 pub fn character_value(chr: &LuaGameCharacterRef) -> Value {

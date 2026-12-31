@@ -215,6 +215,10 @@ impl LiveAnimals {
             .cloned()
     }
 
+    pub(crate) fn has(&self, animal: &LuaGameCharacterRef) -> bool {
+        self.live.borrow().iter().any(|a| Rc::ptr_eq(a, animal))
+    }
+
     /// Puts an animal in the world. Its id is already set.
     pub fn enters(&self, animal: LuaGameCharacterRef) {
         {
@@ -244,6 +248,7 @@ impl LiveAnimals {
                 f.exists_in_world = false;
             }
         }
+        crate::gone_characters::add(&animal);
         Some(animal)
     }
 

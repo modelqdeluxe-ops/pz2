@@ -176,6 +176,7 @@ pub mod expose;
 #[cfg(test)]
 mod expose_clash_tests;
 pub mod global_objects;
+pub mod gone_characters;
 pub mod global_objects_save;
 pub mod lua_census;
 pub mod lua_manager;

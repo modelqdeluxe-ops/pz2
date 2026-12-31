@@ -155,3 +155,56 @@ fn many_take_several_frames_and_leaving_the_game_takes_them_all() {
     finish();
     assert!(gone.iter().all(|g| g.strong_count() == 0));
 }
+
+#[test]
+fn one_that_waits_long_does_not_keep_the_others_waiting() {
+    let make = || {
+        let slot = square(1, || ObjectKind::Object);
+        let held = slot.borrow().objects[0].ref_handle();
+        (weak(&slot), slot, held)
+    };
+    let (first, slot, _kept) = make();
+    add(vec![slot]);
+    // Asked about twice: the next time is far.
+    (0..ASK_AGAIN * 3 + 2).for_each(|_| step());
+    let (second, slot, held) = make();
+    add(vec![slot]);
+    step();
+    drop(held);
+    (0..ASK_AGAIN + 1).for_each(|_| step());
+    assert_eq!((first.strong_count() != 0, second.strong_count()), (true, 0));
+}
+
+#[test]
+fn a_copy_that_nobody_keeps_goes_with_its_bags_and_one_in_use_stays() {
+    pz_lua_api::component_gc::install_observers();
+    let new = |class| shared::new_item(InventoryItem::create(Rc::new(ItemTemplate::new(class, "Base", "Thing")), 1));
+    let inside_of = |bag: &shared::ItemRef| match &bag.borrow().kind {
+        pz_inventory::item::ItemKind::Container(bag) => bag.container.slot().unwrap().clone(),
+        _ => unreachable!(),
+    };
+    let crate_ = shared::SharedContainer::new(0, "crate").into_ref();
+    let bag = new(ItemClass::Container);
+    shared::add_item(&inside_of(&bag), &new(ItemClass::Normal));
+    shared::add_item(&crate_, &bag);
+    // What saving a chunk does: a copy with another bag, and it is dropped.
+    let copy = crate_.borrow().deep_clone();
+    let copied = copy.borrow().items[0].clone();
+    let gone = (Rc::downgrade(&copy), Rc::downgrade(&copied), Rc::downgrade(&inside_of(&copied)));
+    drop((copy, copied));
+    // And a bag alone, as that of a zombie that is gone.
+    let alone = new(ItemClass::Container);
+    shared::add_item(&inside_of(&alone), &new(ItemClass::Normal));
+    let thing = Rc::downgrade(&inside_of(&alone).borrow().items[0]);
+    drop(alone);
+    drop(bag);
+    // Those just made are kept until the end of the frame.
+    pz_inventory::component_host::drain_retired_components();
+    pz_lua_api::component_gc::retry_pending();
+    assert!(gone.0.strong_count() != 0 && gone.1.strong_count() != 0 && thing.strong_count() != 0);
+    (0..20).for_each(|_| step());
+    assert_eq!((gone.0.strong_count(), gone.1.strong_count(), gone.2.strong_count(), thing.strong_count()), (0, 0, 0, 0));
+    // The one in use has all it had.
+    let bag = crate_.borrow().items[0].clone();
+    assert_eq!(inside_of(&bag).borrow().items.len(), 1);
+}

@@ -895,6 +895,7 @@ fn drain_retired_host_owners() {
     }
     // After all that was held only for this frame has been let go.
     crate::left_behind::step();
+    pz_lua_api::gone_characters::step();
     let _ = pz_kahlua::gc::collect_pending();
 }
 

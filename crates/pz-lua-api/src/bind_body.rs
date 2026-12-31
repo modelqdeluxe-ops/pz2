@@ -98,6 +98,13 @@ pub fn body_part_value(chr: &LuaGameCharacterRef, index: usize) -> Value {
     })
 }
 
+/// Whether a script has one of the objects of a character.
+pub(crate) fn is_held(chr: &LuaGameCharacterRef) -> bool {
+    let owner = Rc::as_ptr(chr) as usize;
+    let held = |value: &Value| matches!(value, Value::Object(o) if Rc::strong_count(o) > 1);
+    HANDLES.with(|h| h.borrow().iter().any(|(id, value)| id.1 == owner && held(value)))
+}
+
 /// Lets go of the objects of a character that is gone.
 pub(crate) fn forget_character(chr: &LuaGameCharacterRef) {
     let owner = Rc::as_ptr(chr) as usize;

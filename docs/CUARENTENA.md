@@ -691,6 +691,10 @@ golpear y que la rueda no movía la cámara.
   (`pz-engine/src/left_behind.rs`). Las que tienen contenedores o cosas en el suelo, que también se sujetan entre sí, se miran por
   grupos (`pz_kahlua::gc::collect_among`), y la que un mod tiene en la mano se queda entera y se vuelve a mirar más tarde.
   Un contenedor abierto guarda su mueble tal cual y no dentro de un valor de Lua (`OfObject`), que el recolector no ve por dentro.
+- **Otras tres cosas que no se iban nunca**, y que en un servidor encendido todo el día se notan: las copias que se hacen de lo
+  que hay en los contenedores para guardarlo (una mochila y su interior se sujetan entre ellos; `pz-inventory/src/made.rs` los
+  repasa todos poco a poco), la lista de textos que cada animal pedía en cada vuelta y nadie recogía, y los personajes de los
+  animales y de los jugadores que se van (`pz-lua-api/src/gone_characters.rs`).
 
 Lo que cuesta, en ms por fotograma en 4 hilos de un Xeon a 2,1 GHz, compilado para probar, con los 63 mods y lo que necesitan:
 
@@ -706,6 +710,14 @@ La memoria, ida y vuelta en coche por el mismo tramo de 400 casillas con todos l
 |---|---|---|
 | Antes | 1,8 GB | sube unos 140 MB por minuto |
 | 24 | 1,8 GB | 1,8 GB |
+
+Y la del servidor con todos los mods y un invitado que no para de viajar (en Linux, sin las páginas de 2 MB, que ahí hacen que
+parezca que sube; Windows no las usa):
+
+| | 1 min | 4 min | 7 min | 9 min |
+|---|---|---|---|---|
+| Al empezar a mirarlo | | sube unos 25 MB por minuto | | |
+| 24 | 740 MB | 758 MB | 762 MB | 767 MB |
 
 ## Lo que contaron jugando la 22 (versión 23)
 

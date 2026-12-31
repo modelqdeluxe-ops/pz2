@@ -34,6 +34,7 @@ pub mod light;
 pub mod literature;
 pub mod row_read_flags;
 pub mod lua_table;
+pub mod made;
 pub mod moddata;
 pub mod model;
 pub mod naming;
