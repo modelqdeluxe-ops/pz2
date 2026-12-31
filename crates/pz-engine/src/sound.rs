@@ -80,7 +80,7 @@ fn studio_with_banks(game_dir: &Path) -> Arc<Mutex<pz_audio::studio::Studio>> {
     }
     println!("audio: {} ({})", studio.contents(), pz_audio::game_bank_dir(game_dir).display());
     studio.set_setups(setup_packets(game_dir, &studio.setups_wanted()));
-    if let Err(error) = studio.decode_in_background() {
+    if let Err(error) = studio.decode_in_background(if pz_jobs::cores() >= 8 { 2 } else { 1 }, pz_jobs::raise_priority) {
         eprintln!("audio: no decoding thread: {error}");
     }
     // What the music is made of, and what of the banks is not read.
@@ -176,14 +176,13 @@ impl Sound {
         if passed < Duration::from_secs(if self.times < 4 { 10 } else { 30 }) || self.times > 400 {
             return;
         }
+        // Not while a block is made: the frame does not wait for a line.
+        let Ok(mut studio) = self.studio.try_lock() else { return };
+        let ((events, voices), late, now) = (studio.playing(), studio.take_late(), studio.now_playing());
+        drop(studio);
         self.said = Instant::now();
         self.times += 1;
         let health = self.output.health();
-        let (events, voices, now) = {
-            let mut studio = pz_audio::studio::hold(&self.studio);
-            let (events, voices) = studio.playing();
-            (events, voices, studio.now_playing())
-        };
         println!(
             "audio: {events} events, {voices} voices, peak {:.1} dB, mixing {:.1} %, {} gaps, {} ms ahead, the device {} times late and {:.0} ms away at most",
             20.0 * health.peak.max(1e-6).log10(),
@@ -193,6 +192,7 @@ impl Sound {
             health.late,
             health.longest,
         );
+        println!("audio: {late}");
         for line in now.iter().take(40) { println!("audio:   {line}"); }
     }
 }

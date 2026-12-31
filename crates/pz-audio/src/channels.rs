@@ -5,6 +5,7 @@
 use crate::dsp::pan::{Pan, Rolloff};
 use crate::sound_file::SoundFile;
 use crate::studio::Pcm;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Output sample rate the mixer runs at.
@@ -37,18 +38,23 @@ struct Channel {
     done: bool,
 }
 
+impl Channel {
+    fn position_ms(&self) -> u32 {
+        (self.pos * 1000.0 / (self.step * OUTPUT_RATE)) as u32
+    }
+}
+
 #[derive(Default)]
 pub struct Channels {
     sounds: Vec<Option<Sound>>,
-    /// Slots with a generation, so a stale id never reaches a reused slot.
-    channels: Vec<(u32, Option<Channel>)>,
+    channels: BTreeMap<ChannelId, Channel>,
     /// Master channel group volume.
     pub master_volume: Option<f32>,
     pub non_bank_paused: bool,
 }
 
 pub type SoundId = usize;
-/// Slot in the low 32 bits, generation above.
+/// Never given twice.
 pub type ChannelId = u64;
 
 impl Channels {
@@ -69,10 +75,11 @@ impl Channels {
         }
     }
 
-    /// `System::playSound`: a new channel at full volume, inheriting its sound's mode.
-    pub fn play(&mut self, id: SoundId, paused: bool) -> Option<ChannelId> {
-        let s = self.sounds.get(id)?.as_ref()?;
-        let ch = Channel {
+    /// `System::playSound`: a new channel, `channel`, at full volume,
+    /// inheriting its sound's mode. False if there is no such sound.
+    pub fn play(&mut self, channel: ChannelId, id: SoundId, paused: bool) -> bool {
+        let Some(Some(s)) = self.sounds.get(id) else { return false };
+        self.channels.insert(channel, Channel {
             sound: s.pcm.clone(),
             step: s.rate as f64 / OUTPUT_RATE,
             pos: 0.0,
@@ -87,31 +94,12 @@ impl Channels {
             max_distance: 10000.0,
             non_bank: false,
             done: false,
-        };
-        let i = match self.channels.iter().position(|c| c.1.is_none()) {
-            Some(i) => i,
-            None => {
-                self.channels.push((0, None));
-                self.channels.len() - 1
-            }
-        };
-        let slot = &mut self.channels[i];
-        slot.0 = slot.0.wrapping_add(1);
-        slot.1 = Some(ch);
-        Some((slot.0 as u64) << 32 | i as u64)
-    }
-
-    fn slot(&self, id: ChannelId) -> Option<&Channel> {
-        let (g, c) = self.channels.get(id as u32 as usize)?;
-        (*g == (id >> 32) as u32).then_some(c.as_ref()?)
+        });
+        true
     }
 
     fn get(&mut self, id: ChannelId) -> Option<&mut Channel> {
-        let (g, c) = self.channels.get_mut(id as u32 as usize)?;
-        if *g != (id >> 32) as u32 {
-            return None;
-        }
-        c.as_mut().filter(|c| !c.done)
+        self.channels.get_mut(&id).filter(|c| !c.done)
     }
 
     pub fn set_volume(&mut self, id: ChannelId, v: f32) {
@@ -162,21 +150,21 @@ impl Channels {
         }
     }
     pub fn stop(&mut self, id: ChannelId) {
-        if self.slot(id).is_some() {
-            self.channels[id as u32 as usize].1 = None;
-        }
+        self.channels.remove(&id);
     }
     pub fn stop_all(&mut self) {
-        for c in &mut self.channels {
-            c.1 = None;
-        }
+        self.channels.clear();
     }
     pub fn is_playing(&self, id: ChannelId) -> bool {
-        self.slot(id).is_some_and(|c| !c.done)
+        self.channels.get(&id).is_some_and(|c| !c.done)
     }
     pub fn position_ms(&self, id: ChannelId) -> u32 {
-        self.slot(id)
-            .map_or(0, |c| (c.pos * 1000.0 / (c.step * OUTPUT_RATE)) as u32)
+        self.channels.get(&id).map_or(0, Channel::position_ms)
+    }
+
+    /// Those that play, and where each is, in milliseconds.
+    pub fn playing(&self) -> impl Iterator<Item = (ChannelId, u32)> + '_ {
+        self.channels.iter().map(|(id, c)| (*id, c.position_ms()))
     }
 
     /// Mix every playing channel into `out` (stereo, added). `relative`
@@ -184,8 +172,7 @@ impl Channels {
     pub fn mix(&mut self, out: &mut [f32], relative: impl Fn([f32; 3]) -> [f32; 3]) {
         let master = self.master_volume.unwrap_or(1.0);
         let frames = out.len() / 2;
-        for (_, slot) in &mut self.channels {
-            let Some(c) = slot else { continue };
+        for c in self.channels.values_mut() {
             if c.done || c.paused || (c.non_bank && self.non_bank_paused) {
                 continue;
             }
@@ -235,12 +222,8 @@ impl Channels {
         }
     }
 
-    /// Free the slots of finished channels (`is_playing` is then false).
+    /// Forget the finished channels (`is_playing` is then false).
     pub fn reap(&mut self) {
-        for (_, c) in &mut self.channels {
-            if c.as_ref().is_some_and(|c| c.done) {
-                *c = None;
-            }
-        }
+        self.channels.retain(|_, c| !c.done);
     }
 }

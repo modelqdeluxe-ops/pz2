@@ -332,7 +332,8 @@ fn core_channels_play_loop_pitch_and_stop() {
     let one = |n: usize| sound_file::decode(&wav16(1, 48000, &vec![16384; n])).unwrap();
     let mut c = Channels::default();
     let s = c.add_sound(one(100), false, false);
-    let ch = c.play(s, true).unwrap();
+    let ch = 1;
+    assert!(c.play(ch, s, true));
     let mut out = vec![0.0; 2 * 64];
     c.mix(&mut out, |p| p);
     assert!(out.iter().all(|&x| x == 0.0), "paused");
@@ -348,7 +349,8 @@ fn core_channels_play_loop_pitch_and_stop() {
     c.reap();
     assert!(!c.is_playing(ch));
     // A reused slot does not answer to the old id.
-    let ch2 = c.play(s, false).unwrap();
+    let ch2 = 2;
+    assert!(c.play(ch2, s, false));
     assert_ne!(ch, ch2);
     assert!(c.is_playing(ch2) && !c.is_playing(ch));
     c.set_looped(ch2, true);
@@ -367,7 +369,8 @@ fn core_channels_attenuate_in_3d() {
     let mut c = Channels::default();
     let s = c.add_sound(sound_file::decode(&wav16(1, 48000, &[16384; 64])).unwrap(), false, false);
     let level = |c: &mut Channels, pos: [f32; 3]| {
-        let ch = c.play(s, false).unwrap();
+        let ch = 3;
+        assert!(c.play(ch, s, false));
         c.set_3d(ch, true);
         c.set_min_max_distance(ch, 1.0, 100.0);
         c.set_position(ch, pos);

@@ -14,6 +14,7 @@ pub mod fsb5;
 #[cfg(feature = "output")]
 pub mod output;
 pub mod reader;
+pub mod remote;
 pub mod sound_file;
 pub mod riff;
 pub mod samples;

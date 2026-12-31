@@ -6,10 +6,50 @@
 //! a u16 size before each element, so newer runtimes can add fields: readers
 //! take the fields they know and skip the rest.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Guid(pub [u8; 16]);
+
+impl Hash for Guid {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let half = |k: usize| u64::from_le_bytes(std::array::from_fn(|i| self.0[k + i]));
+        state.write_u64(half(0) ^ half(8).rotate_left(32));
+    }
+}
+
+/// Hashes the ids of the banks, which are random already, and numbers of our
+/// own: the mixer looks up thousands in each block.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes { self.write_u64(u64::from(*b)); }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        let m = u128::from(self.0 ^ n) * 0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835;
+        self.0 = (m as u64) ^ ((m >> 64) as u64);
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(n.into());
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+
+pub type GuidMap<T> = HashMap<Guid, T, BuildHasherDefault<IdHasher>>;
+pub type GuidSet = HashSet<Guid, BuildHasherDefault<IdHasher>>;
 
 impl Guid {
     pub const NULL: Guid = Guid([0; 16]);

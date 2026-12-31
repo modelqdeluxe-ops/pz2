@@ -11,5 +11,7 @@ output = ["dep:cpal"]
 
 [dependencies]
 lewton = "0.10"
+symphonia-codec-vorbis = "0.5"
+symphonia-core = "0.5"
 memmap2 = "0.9"
 cpal = { version = "0.15", optional = true }

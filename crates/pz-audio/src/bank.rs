@@ -5,9 +5,8 @@
 //! See `FORMAT.md` for the layouts; fields whose meaning is not yet known
 //! keep a descriptive placeholder name.
 
-use crate::reader::{Guid, Reader, Result, Truncated};
+use crate::reader::{Guid, GuidMap, Reader, Result, Truncated};
 use crate::riff::Chunk;
-use std::collections::HashMap;
 
 /// The chunks of one object, by id.
 #[derive(Default, Debug, Clone)]
@@ -292,7 +291,7 @@ pub struct Crossing {
 }
 
 impl Crossing {
-    fn parse(b: &[u8], curves: &HashMap<Guid, Curve>) -> Result<Crossing> {
+    fn parse(b: &[u8], curves: &GuidMap<Curve>) -> Result<Crossing> {
         let mut r = Reader::new(b);
         let length = r.u32()?;
         r.u32()?;
@@ -1070,34 +1069,34 @@ pub mod property {
 /// Every object of one bank file.
 #[derive(Default, Debug)]
 pub struct BankModel {
-    pub events: HashMap<Guid, Event>,
-    pub parameters: HashMap<Guid, Parameter>,
-    pub parameter_sheets: HashMap<Guid, ParameterSheet>,
-    pub timelines: HashMap<Guid, Timeline>,
-    pub waveforms: HashMap<Guid, Waveform>,
-    pub instruments: HashMap<Guid, Instrument>,
-    pub buses: HashMap<Guid, (BusKind, Bus)>,
-    pub effects: HashMap<Guid, Effect>,
-    pub sends: HashMap<Guid, Send>,
-    pub controllers: HashMap<Guid, Controller>,
-    pub curves: HashMap<Guid, Curve>,
-    pub mappings: HashMap<Guid, Mapping>,
+    pub events: GuidMap<Event>,
+    pub parameters: GuidMap<Parameter>,
+    pub parameter_sheets: GuidMap<ParameterSheet>,
+    pub timelines: GuidMap<Timeline>,
+    pub waveforms: GuidMap<Waveform>,
+    pub instruments: GuidMap<Instrument>,
+    pub buses: GuidMap<(BusKind, Bus)>,
+    pub effects: GuidMap<Effect>,
+    pub sends: GuidMap<Send>,
+    pub controllers: GuidMap<Controller>,
+    pub curves: GuidMap<Curve>,
+    pub mappings: GuidMap<Mapping>,
     /// Automated properties of each object, keyed by the object's GUID.
-    pub properties: HashMap<Guid, Vec<Property>>,
+    pub properties: GuidMap<Vec<Property>>,
     /// Controllers each parameter sheet drives (`CTRO` of `PMLO`).
-    pub sheet_controllers: HashMap<Guid, Vec<Guid>>,
+    pub sheet_controllers: GuidMap<Vec<Guid>>,
     /// Controllers each timeline drives (`CTRO` of `TMLN`).
-    pub timeline_controllers: HashMap<Guid, Vec<Guid>>,
+    pub timeline_controllers: GuidMap<Vec<Guid>>,
     /// How many objects of the kinds that are not read the bank has.
     pub unread: Vec<(String, usize)>,
     /// The transitions of each timeline, with where they go.
-    pub transitions: HashMap<Guid, Vec<(Transition, u32)>>,
+    pub transitions: GuidMap<Vec<(Transition, u32)>>,
     /// The transitions that take their time, by their id.
-    pub crossings: HashMap<Guid, std::sync::Arc<Crossing>>,
-    pub modulators: HashMap<Guid, Modulator>,
-    pub sidechains: HashMap<Guid, Sidechain>,
-    pub snapshots: HashMap<Guid, Snapshot>,
-    pub vcas: HashMap<Guid, Vca>,
+    pub crossings: GuidMap<std::sync::Arc<Crossing>>,
+    pub modulators: GuidMap<Modulator>,
+    pub sidechains: GuidMap<Sidechain>,
+    pub snapshots: GuidMap<Snapshot>,
+    pub vcas: GuidMap<Vca>,
 }
 
 impl BankModel {
@@ -1192,7 +1191,7 @@ impl BankModel {
                 .insert(t.id, guid_list(o.get(b"CTRO"))?);
             m.timelines.insert(t.id, t);
         }
-        let markers: HashMap<Guid, (Guid, u32)> = m.timelines.values().flat_map(|t| t.markers.iter().map(|k| (k.id, (t.id, k.position)))).collect();
+        let markers: GuidMap<(Guid, u32)> = m.timelines.values().flat_map(|t| t.markers.iter().map(|k| (k.id, (t.id, k.position)))).collect();
         for t in transitions {
             if let Some(&(timeline, to)) = markers.get(&t.destination) { m.transitions.entry(timeline).or_default().push((t, to)); }
         }

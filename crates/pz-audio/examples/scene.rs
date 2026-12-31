@@ -1,7 +1,10 @@
 //! Plays a script of events offline into a 16-bit stereo WAV, to compare a
 //! whole scene with what another player makes of the same script.
 //!
-//! `cargo run -p pz-audio --release --example scene -- <game dir> <script> <out.wav>`
+//! `cargo run -p pz-audio --release --example scene -- <game dir> <script> <out.wav> [live]`
+//!
+//! With `live` it goes at the pace of the clock with the samples decoded
+//! meanwhile, as in the game, and says how much of the sound came late.
 //!
 //! One command a line, its arguments after `|`: `event|n|path`,
 //! `pos|n|x|y|z`, `param|n|name|value`, `gparam|name|value`, `vol|n|volume`,
@@ -28,7 +31,10 @@ fn main() {
     let mut ids = HashMap::new();
     let (mut at, mut forward, mut up) = ([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
     let mut left = 0.0f64;
+    let live = a.get(3).is_some_and(|w| w == "live");
+    if live { s.decode_in_background(2, || ()).unwrap(); }
     let began = std::time::Instant::now();
+    let mut busy = std::time::Duration::ZERO;
     for (k, line) in std::fs::read_to_string(&a[1]).unwrap().lines().enumerate() {
         let w: Vec<&str> = line.trim().split('|').collect();
         let f = |i: usize| w[i].parse::<f32>().unwrap_or_else(|_| panic!("line {}: {line}", k + 1));
@@ -60,13 +66,20 @@ fn main() {
                     left -= BLOCK as f64;
                     let from = out.len();
                     out.resize(from + BLOCK * 2, 0.0);
+                    if live {
+                        let due = std::time::Duration::from_secs_f64(from as f64 / 2.0 / f64::from(SAMPLE_RATE));
+                        std::thread::sleep(due.saturating_sub(began.elapsed()));
+                    }
+                    let mixing = std::time::Instant::now();
                     s.mix(&mut out[from..]);
+                    busy += mixing.elapsed();
                 }
             }
             _ => {}
         }
     }
-    eprintln!("{:.1} s of sound in {:.1} s; not read: {:?}", out.len() as f32 / 2.0 / SAMPLE_RATE as f32, began.elapsed().as_secs_f32(), s.unread());
+    eprintln!("{:.1} s of sound in {:.1} s; not read: {:?}", out.len() as f32 / 2.0 / SAMPLE_RATE as f32, busy.as_secs_f32(), s.unread());
+    if live { eprintln!("{}", s.take_late()); }
     let bytes = (out.len() * 2) as u32;
     let mut f = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
     f.write_all(b"RIFF").unwrap();

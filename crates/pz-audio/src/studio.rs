@@ -9,9 +9,10 @@
 
 use crate::automation::{self, value_of, Automation, Input, Life};
 use crate::dsp::Spread;
-use crate::bank::{property, BankModel, BusKind, Event, Instrument, InstrumentKind};
-use crate::reader::Guid;
-use crate::samples::{Clip, Decoding};
+use crate::bank::{property, BankModel, BusKind, Event, Instrument, InstrumentKind, Timeline};
+use crate::reader::{Guid, GuidMap, GuidSet};
+use crate::remote::Post;
+use crate::samples::{Clip, Decoding, Need};
 use crate::voice::{place_of, Layer, Spare, Voice, CUT, LONG_FADE, MIDDLE};
 use crate::vorbis_setup::SetupHeaders;
 use crate::BankFile;
@@ -23,8 +24,8 @@ pub const SAMPLE_RATE: u32 = 48000;
 
 /// How far ahead a timeline's samples are asked for, in frames.
 const FORESEEN: u32 = SAMPLE_RATE;
-/// Blocks a new event waits for its samples at most.
-const LONGEST_WAIT: u32 = 24;
+/// Blocks a new event waits for its samples at most: an eighth of a second.
+const LONGEST_WAIT: u32 = 6;
 
 pub fn db_to_gain(db: f32) -> f32 {
     if db <= -80.0 {
@@ -55,20 +56,20 @@ pub struct Studio {
     banks: Vec<LoadedBank>,
     samples: Decoding,
     /// Volumes the settings give each VCA.
-    vca_volumes: HashMap<Guid, f32>,
+    vca_volumes: GuidMap<f32>,
     /// How many times each event started since last asked, and how loud the
     /// loudest was.
     heard: BTreeMap<Guid, (usize, f32)>,
     /// Works on what nobody hears too: for the tests.
     thorough: bool,
-    muted_buses: HashSet<Guid>,
+    muted_buses: GuidSet,
     /// Buses whose events stand still.
-    paused_buses: HashSet<Guid>,
+    paused_buses: GuidSet,
     instances: BTreeMap<InstanceId, EventInstance>,
-    next_instance: InstanceId,
+    post: Arc<Post>,
     timeline_markers: Vec<(InstanceId, String, i32)>,
     rng: u64,
-    bus_buffers: HashMap<Guid, Signal>,
+    bus_buffers: GuidMap<Signal>,
     /// Paths of the loaded strings banks.
     strings: crate::strings::StringTable,
     /// Listener position, forward and up vectors.
@@ -78,40 +79,45 @@ pub struct Studio {
     parameter_commands: Option<Option<u32>>,
     /// Where each playlist that all instances share is, and what of the
     /// shuffled ones was played.
-    sequence: HashMap<Guid, usize>,
-    played: HashMap<Guid, Vec<usize>>,
-    global_params: HashMap<Guid, f32>,
+    sequence: GuidMap<usize>,
+    played: GuidMap<Vec<usize>>,
+    global_params: GuidMap<f32>,
     /// Where the global parameters that take their time are now.
-    global_now: HashMap<Guid, f32>,
+    global_now: GuidMap<f32>,
     /// How much some parameters may move in a second, up and down, and those
     /// that change by themselves.
-    seeks: HashMap<Guid, (f32, f32)>,
+    seeks: GuidMap<(f32, f32)>,
     drifting: Vec<Guid>,
     /// What each controller goes by.
-    drivers: HashMap<Guid, Driver>,
+    drivers: GuidMap<Driver>,
     /// The sidechains each effect listens to.
-    listeners: HashMap<Guid, Vec<Guid>>,
+    listeners: GuidMap<Vec<Guid>>,
     /// What each of them carried, and in which block.
-    sides: HashMap<Guid, (u64, Vec<f32>)>,
+    sides: GuidMap<(u64, Vec<f32>)>,
     /// The channels that any bus may send to and listen to (`TRANSCEIVER`).
     air: Vec<Air>,
     /// The buses of each event that listen to one of them.
-    ears: HashMap<Guid, Vec<(Guid, usize)>>,
+    ears: GuidMap<Vec<(Guid, usize)>>,
     /// Blocks and frames mixed so far.
     block: u64,
     clock: u64,
     /// What was put together from the banks, once it was needed.
-    moves: HashMap<Guid, Arc<Vec<Automation>>>,
-    strips: HashMap<Guid, Option<Arc<Strip>>>,
-    ranks: HashMap<Guid, u32>,
+    moves: GuidMap<Arc<Vec<Automation>>>,
+    strips: GuidMap<Option<Arc<Strip>>>,
+    ranks: GuidMap<u32>,
     /// The mixer's buses at work: some keep an echo of what they heard.
-    racks: HashMap<Guid, Rack>,
+    racks: GuidMap<Rack>,
     /// What the snapshots that play say of each object of the mixer: the
     /// property, its value and how much of it applies.
-    snapped: HashMap<Guid, Vec<(u32, f32, f32)>>,
+    snapped: GuidMap<Vec<(u32, f32, f32)>>,
     /// When each event last started, for those that have to wait.
-    last_start: HashMap<Guid, u64>,
+    last_start: GuidMap<u64>,
     spare: Spare,
+    /// Of the timeline being played: the instruments with something to do.
+    due: Vec<usize>,
+    scores: GuidMap<Arc<Score>>,
+    /// The parameters by their ID, once asked for.
+    known: HashMap<(u32, u32), Known, std::hash::BuildHasherDefault<crate::reader::IdHasher>>,
     spare_block: Vec<f32>,
     /// Loose sound files on FMOD core channels.
     pub channels: crate::channels::Channels,
@@ -273,7 +279,8 @@ impl Signal {
     }
 
     fn silent(&self) -> bool {
-        self.data.iter().all(|s| *s == 0.0)
+        let (blocks, rest) = self.data.as_chunks::<32>();
+        blocks.iter().all(|b| b.iter().fold(0, |any, s| any | (s.to_bits() << 1)) == 0) && rest.iter().all(|s| *s == 0.0)
     }
 
     /// Add `from` with a gain that goes from one value to another.
@@ -317,6 +324,30 @@ impl Signal {
     }
 }
 
+/// A parameter as the game sets it.
+#[derive(Clone, Copy)]
+struct Known {
+    id: Guid,
+    range: (f32, f32),
+    global: bool,
+}
+
+/// An event as its instances go through it.
+struct Score {
+    event: Event,
+    line: Option<Timeline>,
+    /// Those of each instrument on the timeline.
+    conditions: Vec<crate::bank::Conditions>,
+}
+
+/// The loudest sample of a block.
+fn peak_of(block: &[f32]) -> f32 {
+    let (eights, rest) = block.as_chunks::<8>();
+    let mut top = [0f32; 8];
+    for e in eights { for (t, s) in top.iter_mut().zip(e) { *t = if s.abs() > *t { s.abs() } else { *t }; } }
+    top.iter().chain(rest).fold(0.0, |m, s| m.max(s.abs()))
+}
+
 /// An instrument that plays while its conditions hold: on a parameter sheet,
 /// or on the timeline with conditions of its own.
 struct Trigger {
@@ -356,6 +387,7 @@ struct Scatter {
 
 pub struct EventInstance {
     pub event: Guid,
+    score: Arc<Score>,
     bank: usize,
     position: u64,
     started: bool,
@@ -404,20 +436,20 @@ pub struct EventInstance {
     /// Between two places of its timeline.
     crossing: Option<Passage>,
     /// Where its playlists that go in order are.
-    sequence: HashMap<Guid, usize>,
+    sequence: GuidMap<usize>,
     /// Set for nested events: their output joins the parent's track.
     parent: Option<InstanceId>,
     /// World position of the event (FMOD's left-handed axes).
     pub world_position: [f32; 3],
     /// Its own buses at work.
-    racks: HashMap<Guid, Rack>,
+    racks: GuidMap<Rack>,
     /// Those that were told what this block wants of them, and whether
     /// nothing comes out.
     tuned: Vec<(Guid, bool)>,
     /// Local parameter values by parameter GUID, and where those that take
     /// their time are now.
-    params: HashMap<Guid, f32>,
-    params_now: HashMap<Guid, f32>,
+    params: GuidMap<f32>,
+    params_now: GuidMap<f32>,
     /// The ones it shares with its owner.
     inherits: Vec<Guid>,
     /// Track in the owning event that receives this nested event.
@@ -470,6 +502,7 @@ pub struct EventInfo {
 }
 
 pub type InstanceId = usize;
+type InstanceSet = HashSet<InstanceId, std::hash::BuildHasherDefault<crate::reader::IdHasher>>;
 
 /// The studio, also after a fault of someone who held it: a sound that breaks
 /// must not take the game with it.
@@ -525,38 +558,41 @@ impl Studio {
         Studio {
             banks: Vec::new(),
             samples: Decoding::new(setups),
-            vca_volumes: HashMap::new(),
+            vca_volumes: Default::default(),
             heard: BTreeMap::new(),
             thorough: false,
-            muted_buses: HashSet::new(),
-            paused_buses: HashSet::new(),
+            muted_buses: Default::default(),
+            paused_buses: Default::default(),
             instances: BTreeMap::new(),
-            next_instance: 0,
+            post: Arc::default(),
             timeline_markers: Vec::new(),
             rng: 0x9e37_79b9_7f4a_7c15,
-            bus_buffers: HashMap::new(),
+            bus_buffers: Default::default(),
             listener: [[0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
             parameter_commands: None,
-            sequence: HashMap::new(),
-            played: HashMap::new(),
-            global_params: HashMap::new(),
-            global_now: HashMap::new(),
-            seeks: HashMap::new(),
+            sequence: Default::default(),
+            played: Default::default(),
+            global_params: Default::default(),
+            global_now: Default::default(),
+            seeks: Default::default(),
             drifting: Vec::new(),
-            drivers: HashMap::new(),
-            listeners: HashMap::new(),
-            sides: HashMap::new(),
+            drivers: Default::default(),
+            listeners: Default::default(),
+            sides: Default::default(),
             air: Vec::new(),
-            ears: HashMap::new(),
+            ears: Default::default(),
             block: 0,
             clock: 0,
-            moves: HashMap::new(),
-            strips: HashMap::new(),
-            ranks: HashMap::new(),
-            racks: HashMap::new(),
-            snapped: HashMap::new(),
-            last_start: HashMap::new(),
+            moves: Default::default(),
+            strips: Default::default(),
+            ranks: Default::default(),
+            racks: Default::default(),
+            snapped: Default::default(),
+            last_start: Default::default(),
             spare: Spare::default(),
+            due: Vec::new(),
+            scores: Default::default(),
+            known: Default::default(),
             spare_block: Vec::new(),
             channels: Default::default(),
             strings: crate::strings::StringTable::default(),
@@ -695,38 +731,42 @@ impl Studio {
         }
     }
 
-    /// Find the parameter with this ID among the events' parameter lists.
-    fn parameter_by_id(&self, id: (u32, u32)) -> Option<Guid> {
-        for b in &self.banks {
-            for e in b.model.events.values() {
-                if let Some(k) = e.parameter_ids.iter().position(|x| *x == id) {
-                    let sheet = e.parameter_sheets.get(k)?;
-                    return self.banks.iter().find_map(|b| b.model.parameter_sheets.get(sheet)).map(|s| s.parameter);
-                }
+    /// Finds the parameter with this ID among the events' parameter lists:
+    /// which, and the values it takes. The game sets thousands a second.
+    fn parameter_by_id(&mut self, id: (u32, u32)) -> Option<Known> {
+        if self.known.is_empty() {
+            let known = |p: &crate::bank::Parameter| Known { id: p.id, range: (p.minimum, p.maximum), global: p.flags & crate::bank::Parameter::GLOBAL != 0 };
+            let sheets = || self.banks.iter().flat_map(|b| b.model.events.values()).flat_map(|e| e.parameter_ids.iter().zip(&e.parameter_sheets));
+            let mut all: HashMap<(u32, u32), Known, _> = HashMap::default();
+            for (id, sheet) in sheets() {
+                if all.contains_key(id) { continue; }
+                let of = self.banks.iter().find_map(|b| b.model.parameter_sheets.get(sheet)).and_then(|s| self.find_parameter(&s.parameter));
+                if let Some(p) = of { all.insert(*id, known(p)); }
             }
+            self.known = all;
         }
-        None
+        self.known.get(&id).copied()
+    }
+
+    fn set_known(&mut self, id: Option<InstanceId>, p: Known, value: f32) {
+        let v = value.clamp(p.range.0, p.range.1);
+        if p.global || id.is_none() {
+            self.global_params.insert(p.id, v);
+        } else if let Some(i) = id.and_then(|id| self.instances.get_mut(&id)) {
+            i.params.insert(p.id, v);
+        }
     }
 
     /// `EventInstance::setParameterByID`.
     pub fn set_parameter_by_id(&mut self, id: InstanceId, pid: (u32, u32), value: f32) {
         if !value.is_finite() || !self.instances.contains_key(&id) { return; }
-        let Some(g) = self.parameter_by_id(pid) else { return };
-        let Some(p) = self.find_parameter(&g).cloned() else { return };
-        let v = value.clamp(p.minimum, p.maximum);
-        if p.flags & crate::bank::Parameter::GLOBAL != 0 {
-            self.global_params.insert(g, v);
-        } else if let Some(i) = self.instances.get_mut(&id) {
-            i.params.insert(g, v);
-        }
+        if let Some(p) = self.parameter_by_id(pid) { self.set_known(Some(id), p, value); }
     }
 
     /// `Studio::System::setParameterByID`.
     pub fn set_global_parameter_by_id(&mut self, pid: (u32, u32), value: f32) {
         if !value.is_finite() { return; }
-        let Some(g) = self.parameter_by_id(pid) else { return };
-        let Some(p) = self.find_parameter(&g).cloned() else { return };
-        self.global_params.insert(g, value.clamp(p.minimum, p.maximum));
+        if let Some(p) = self.parameter_by_id(pid) { self.set_known(None, p, value); }
     }
 
     /// Subscribe the instance to FMOD timeline marker callbacks.
@@ -770,30 +810,12 @@ impl Studio {
     pub fn set_parameter_by_name(&mut self, id: InstanceId, name: &str, value: f32) -> bool {
         if !value.is_finite() { return false; }
         let Some(i) = self.instances.get(&id) else { return false };
-        let e = self.banks[i.bank].model.events[&i.event].clone();
-        for sheet in &e.parameter_sheets {
-            let Some(s) = self
-                .banks
-                .iter()
-                .find_map(|b| b.model.parameter_sheets.get(sheet))
-            else {
-                continue;
-            };
-            let Some(p) = self.find_parameter(&s.parameter) else {
-                continue;
-            };
-            if p.name.eq_ignore_ascii_case(name) {
-                let v = value.clamp(p.minimum, p.maximum);
-                let pid = p.id;
-                if p.flags & crate::bank::Parameter::GLOBAL != 0 {
-                    self.global_params.insert(pid, v);
-                } else {
-                    self.instances.get_mut(&id).unwrap().params.insert(pid, v);
-                }
-                return true;
-            }
-        }
-        false
+        let score = i.score.clone();
+        let sheets = score.event.parameter_sheets.iter().filter_map(|s| self.banks.iter().find_map(|b| b.model.parameter_sheets.get(s)));
+        let found = sheets.filter_map(|s| self.find_parameter(&s.parameter)).find(|p| p.name.eq_ignore_ascii_case(name))
+            .map(|p| Known { id: p.id, range: (p.minimum, p.maximum), global: p.flags & crate::bank::Parameter::GLOBAL != 0 });
+        if let Some(p) = found { self.set_known(Some(id), p, value); }
+        found.is_some()
     }
 
     /// `Studio::System::setParameterByName` for global parameters.
@@ -937,6 +959,8 @@ impl Studio {
         self.seeks.clear();
         self.moves.clear();
         self.strips.clear();
+        self.scores.clear();
+        self.known.clear();
         self.ranks.clear();
         let models: Vec<&BankModel> = self.banks.iter().map(|b| &b.model).collect();
         for m in &models {
@@ -1048,9 +1072,10 @@ impl Studio {
         self.samples.set_setups(setups);
     }
 
-    /// Decode samples on their own thread instead of in [`Studio::mix`].
-    pub fn decode_in_background(&mut self) -> std::io::Result<()> {
-        self.samples.start()
+    /// Decode samples on `threads` of their own, each of which calls `begin`
+    /// first, instead of in [`Studio::mix`].
+    pub fn decode_in_background(&mut self, threads: usize, begin: fn()) -> std::io::Result<()> {
+        self.samples.start(threads, begin)
     }
 
     /// Events, samples and how they are coded, for the log.
@@ -1105,22 +1130,22 @@ impl Studio {
     }
 
     /// Ask for the samples an instrument can start, before it does.
-    fn foresee_instrument(&mut self, id: &Guid, depth: u32, out: &mut Vec<Arc<Clip>>) {
+    fn foresee_instrument(&mut self, id: &Guid, depth: u32, need: Need, out: &mut Vec<Arc<Clip>>) {
         if depth > 6 || out.len() >= 64 { return; }
         let Some((bank, inst)) = self.find_instrument(id) else { return };
         match &inst.kind {
             InstrumentKind::Single { waveform } => {
                 let Some(w) = self.banks[bank].model.waveforms.get(waveform) else { return };
                 let (file, subsound) = (self.banks[bank].file.clone(), w.subsound);
-                out.extend(self.samples.clip(bank, &file, subsound));
+                out.extend(self.samples.clip(bank, &file, subsound, need));
             }
             InstrumentKind::Multi { playlist } | InstrumentKind::Scatterer { playlist, .. } => {
                 let entries: Vec<Guid> = playlist.entries.iter().take(24).map(|e| e.0).collect();
-                for g in entries { self.foresee_instrument(&g, depth + 1, out); }
+                for g in entries { self.foresee_instrument(&g, depth + 1, need, out); }
             }
             InstrumentKind::Event { event, .. } => {
                 let event = *event;
-                self.foresee_event(&event, depth + 1, out);
+                self.foresee_event(&event, depth + 1, need, out);
             }
             _ => {}
         }
@@ -1128,19 +1153,19 @@ impl Studio {
 
     /// Ask for the samples an event starts with. Those a parameter chooses
     /// among are left for when it does.
-    fn foresee_event(&mut self, event: &Guid, depth: u32, out: &mut Vec<Arc<Clip>>) {
+    fn foresee_event(&mut self, event: &Guid, depth: u32, need: Need, out: &mut Vec<Arc<Clip>>) {
         let Some((bank, e)) = self.find_event(event) else { return };
         let mut starts = e.instruments.clone();
         if let Some(t) = self.banks[bank].model.timelines.get(&e.timeline) {
             starts.extend(t.instruments.iter().chain(&t.instruments_2).filter(|p| p.start < FORESEEN).map(|p| p.instrument));
         }
-        for g in starts { self.foresee_instrument(&g, depth, out); }
+        for g in starts { self.foresee_instrument(&g, depth, need, out); }
     }
 
     /// `EventDescription::loadSampleData`.
     pub fn load_sample_data(&mut self, event: &Guid) {
         if self.samples.in_background() {
-            self.foresee_event(event, 0, &mut Vec::new());
+            self.foresee_event(event, 0, Need::Maybe, &mut Vec::new());
         }
     }
 
@@ -1159,17 +1184,29 @@ impl Studio {
     }
 
     pub fn create_instance(&mut self, event: Guid) -> Option<InstanceId> {
+        self.find_event(&event)?;
+        let id = self.post.instance();
+        self.create_as(id, event);
+        Some(id)
+    }
+
+    /// The same, with the number it was already given.
+    pub(crate) fn create_as(&mut self, id: InstanceId, event: Guid) {
+        let _ = self.make_instance(id, event);
+    }
+
+    fn make_instance(&mut self, id: InstanceId, event: Guid) -> Option<()> {
         let (bank, e) = self.find_event(&event)?;
         let n = self.banks[bank]
             .model
             .timelines
             .get(&e.timeline)
             .map_or(0, |t| t.instruments.len() + t.instruments_2.len());
-        let id = self.next_instance;
-        self.next_instance = id.checked_add(1)?;
+        let score = self.score(bank, &event)?;
         let own = self.moves(&event);
         self.instances.insert(id, EventInstance {
             event,
+            score,
             bank,
             position: 0,
             started: false,
@@ -1199,13 +1236,13 @@ impl Studio {
             passed: None,
             sustaining: false,
             crossing: None,
-            sequence: HashMap::new(),
+            sequence: Default::default(),
             parent: None,
             world_position: [0.0; 3],
-            racks: HashMap::new(),
+            racks: Default::default(),
             tuned: Vec::new(),
-            params: HashMap::new(),
-            params_now: HashMap::new(),
+            params: Default::default(),
+            params_now: Default::default(),
             inherits: Vec::new(),
             parent_track: Guid::NULL,
             start_delay: 0,
@@ -1214,7 +1251,7 @@ impl Studio {
             timeline_finished: false,
             watch_markers: false,
         });
-        Some(id)
+        Some(())
     }
 
     pub fn start(&mut self, id: InstanceId) {
@@ -1223,7 +1260,7 @@ impl Studio {
         let seed = self.seed();
         let mut waiting = Vec::new();
         if self.samples.in_background() {
-            self.foresee_event(&event, 0, &mut waiting);
+            self.foresee_event(&event, 0, Need::Soon, &mut waiting);
         }
         let i = self.instances.get_mut(&id).unwrap();
         i.waiting = waiting;
@@ -1250,6 +1287,32 @@ impl Studio {
         self.heard.entry(event).or_default().0 += 1;
     }
 
+    /// What the game and the mixer leave each other.
+    pub(crate) fn post(&self) -> &Arc<Post> {
+        &self.post
+    }
+
+    /// Does what the game ordered while a block was being made.
+    pub(crate) fn obey_orders(&mut self) {
+        for order in self.post.take() { order(self); }
+    }
+
+    /// Leaves said how everything is, for when the game asks during the next.
+    fn tell_how_all_is(&self) {
+        self.post.tell(|told| {
+            told.instances.clear();
+            told.instances.extend(self.instances.iter().filter(|(_, i)| i.parent.is_none())
+                .map(|(id, i)| (*id, (i.state, (i.position * 1000 / u64::from(SAMPLE_RATE)) as i64))));
+            told.channels.clear();
+            told.channels.extend(self.channels.playing());
+        });
+    }
+
+    /// Every event of the banks.
+    pub(crate) fn events(&self) -> impl Iterator<Item = Guid> + '_ {
+        self.banks.iter().flat_map(|b| b.model.events.keys().copied())
+    }
+
     pub fn set_volume(&mut self, id: InstanceId, v: f32) {
         if let Some(i) = self.instances.get_mut(&id) { i.gain = v; }
     }
@@ -1273,7 +1336,7 @@ impl Studio {
 
     fn clip(&mut self, bank: usize, subsound: u32) -> Option<Arc<Clip>> {
         let file = self.banks[bank].file.clone();
-        self.samples.clip(bank, &file, subsound)
+        self.samples.clip(bank, &file, subsound, Need::Now)
     }
 
     /// The entry of its playlist an instrument plays now.
@@ -1472,7 +1535,7 @@ impl Studio {
                 Start::Wave { loop_count, trim, offset, bank, subsound, layers, delay_ms, track } => {
                     if let Some(clip) = self.clip(bank, subsound) {
                         // One that could not be decoded has nothing to play.
-                        if clip.frames == 0 || clip.audio().is_some_and(<[i16]>::is_empty) { continue; }
+                        if clip.is_empty() { continue; }
                         let (loop_start, loop_end) = clip.loop_points.unwrap_or((0, clip.frames));
                         let trim = if trim < clip.frames { trim } else { 0 };
                         let trim = trim + ((clip.frames - trim) as f32 * (offset * 0.01).clamp(0.0, 0.999)) as usize;
@@ -1616,7 +1679,7 @@ impl Studio {
     /// names the instruments of the timeline that depend on its parameter:
     /// those wait for the timeline to reach them.
     fn start_parameter_sheets(&mut self, id: InstanceId, event: &Event) {
-        let placed: HashSet<Guid> = self.banks[self.instances[&id].bank].model.timelines.get(&event.timeline).into_iter()
+        let placed: GuidSet = self.banks[self.instances[&id].bank].model.timelines.get(&event.timeline).into_iter()
             .flat_map(|t| t.instruments.iter().chain(&t.instruments_2)).map(|p| p.instrument).chain(event.instruments.iter().copied()).collect();
         let mut found = Vec::new();
         for sheet_id in &event.parameter_sheets {
@@ -1664,6 +1727,19 @@ impl Studio {
         for child in self.children(id, Some(serial)) { self.stop(child, false); }
     }
 
+    /// What the instances of an event share, made once.
+    fn score(&mut self, bank: usize, e: &Guid) -> Option<Arc<Score>> {
+        if let Some(s) = self.scores.get(e) { return Some(s.clone()); }
+        let model = &self.banks[bank].model;
+        let event = model.events.get(e)?.clone();
+        let line = model.timelines.get(&event.timeline).cloned();
+        let places = line.iter().flat_map(|t| t.instruments.iter().chain(&t.instruments_2));
+        let conditions = places.map(|p| self.find_instrument(&p.instrument).map(|(_, i)| i.base.conditions.clone()).unwrap_or_default()).collect();
+        let score = Arc::new(Score { event, line, conditions });
+        self.scores.insert(*e, score.clone());
+        Some(score)
+    }
+
     /// Goes on with the playlists whose entry has ended, `frames` later, and
     /// with those that play every so often.
     fn follow_repeats(&mut self, id: InstanceId, frames: usize) {
@@ -1707,7 +1783,7 @@ impl Studio {
 
     /// Runs what comes into an event's tracks through them and its master
     /// bus. What comes out, if anything does.
-    fn run_event_buses(&mut self, id: InstanceId, e: &Event, mut bufs: HashMap<Guid, Signal>, frames: usize, level: (f32, f32)) -> Option<Signal> {
+    fn run_event_buses(&mut self, id: InstanceId, e: &Event, mut bufs: GuidMap<Signal>, frames: usize, level: (f32, f32)) -> Option<Signal> {
         // The deepest first; each once, however many tracks there are.
         let mut pending: Vec<(usize, Guid)> = bufs.keys().filter(|g| **g != e.master_bus).map(|g| (self.depth(g), *g)).collect();
         while let Some(k) = (0..pending.len()).max_by_key(|&k| pending[k]) {
@@ -2074,12 +2150,18 @@ impl Studio {
     /// Playing instances that stand still in this block: those of a paused
     /// bus, and new ones whose first samples are still being decoded (their
     /// layers then start together), with everything nested in them.
-    fn held_instances(&mut self) -> HashSet<InstanceId> {
-        let mut held = HashSet::new();
+    fn held_instances(&mut self) -> InstanceSet {
+        let mut held = InstanceSet::default();
         for i in self.instances.values_mut().filter(|i| !i.started && i.state == PlaybackState::Playing) {
-            i.waiting.retain(|c| c.audio().is_none());
+            i.waiting.retain(|c| !c.begun());
             i.waited += 1;
             if i.waited > LONGEST_WAIT { i.waiting.clear(); }
+            // One block is what starting takes.
+            if !i.waiting.is_empty() && i.waited > 1 {
+                let late = &self.samples.late;
+                late.waits.fetch_add(u32::from(i.waited == 2), std::sync::atomic::Ordering::Relaxed);
+                late.waited.fetch_max(i.waited, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         let pausing = !self.paused_buses.is_empty();
         for (&id, i) in &self.instances {
@@ -2098,7 +2180,7 @@ impl Studio {
     /// still on their way out stays: they are mixed into it.
     fn forget_finished(&mut self) {
         let mut done = Vec::new();
-        let mut owners = HashSet::new();
+        let mut owners = InstanceSet::default();
         // Nested events come after their owners.
         for (&id, i) in self.instances.iter().rev() {
             if i.released && i.state == PlaybackState::Stopped && i.voices.is_empty() && i.tail == 0 && i.racks.values().all(Rack::settled) && !owners.contains(&id) {
@@ -2162,7 +2244,7 @@ impl Studio {
 
     /// Of the events that go on unheard when too many play, those that are.
     fn hush(&mut self) {
-        let mut crowds: HashMap<Guid, Vec<(f32, InstanceId)>> = HashMap::new();
+        let mut crowds: GuidMap<Vec<(f32, InstanceId)>> = Default::default();
         for (&id, i) in self.instances.iter().filter(|(_, i)| i.state == PlaybackState::Playing) {
             let e = &self.banks[i.bank].model.events[&i.event];
             if e.stealing != 1 || e.max_instances > 4096 { continue; }
@@ -2179,13 +2261,14 @@ impl Studio {
     pub fn mix(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
         if frames == 0 { return; }
+        self.obey_orders();
         self.block += 1;
         self.advance_parameters(frames);
         self.hush();
         let held = self.held_instances();
         self.instances.values_mut().for_each(|i| i.tuned.clear());
-        let mut tracks: BTreeMap<InstanceId, HashMap<Guid, Signal>> = BTreeMap::new();
-        let mut unheard = HashSet::new();
+        let mut tracks: BTreeMap<InstanceId, GuidMap<Signal>> = BTreeMap::new();
+        let mut unheard = InstanceSet::default();
         let mut cursor = 0;
         while let Some((&id, instance)) = self.instances.range(cursor..).next() {
             cursor = id + 1;
@@ -2221,13 +2304,14 @@ impl Studio {
         // automation and volume act on its own voices and its children together.
         while let Some((id, bufs)) = tracks.pop_last() {
             let i = &self.instances[&id];
-            let event = self.banks[i.bank].model.events[&i.event].clone();
+            let score = i.score.clone();
+            let event = &score.event;
             let (parent, target) = (i.parent, i.parent_track);
             let i = self.instances.get_mut(&id).unwrap();
             let to = i.level;
             let from = i.last_gain.replace(to).unwrap_or(to);
-            let Some(buf) = self.run_event_buses(id, &event, bufs, frames, (from, to)) else { continue };
-            let peak = buf.data.iter().fold(0f32, |m, s| m.max(s.abs()));
+            let Some(buf) = self.run_event_buses(id, event, bufs, frames, (from, to)) else { continue };
+            let peak = peak_of(&buf.data);
             let i = self.instances.get_mut(&id).unwrap();
             i.peak = i.peak.max(peak);
             let dst = if let Some(owner) = parent {
@@ -2243,7 +2327,7 @@ impl Studio {
             dst.add(&buf, (1.0, 1.0));
         }
         // A parent remains playing until its last nested event finishes.
-        let mut playing_parents = HashSet::new();
+        let mut playing_parents = InstanceSet::default();
         let mut over = Vec::new();
         for &id in self.instances.keys().rev() {
             let i = &self.instances[&id];
@@ -2261,17 +2345,16 @@ impl Studio {
         let listener = self.listener;
         self.channels.mix(out, |p| relative_to(listener, p));
         self.channels.reap();
+        self.tell_how_all_is();
     }
 
     /// A block of an event that plays: starts what its timeline comes to and
     /// what its parameters ask for, and plays it.
-    fn play_timeline(&mut self, id: InstanceId, frames: usize, tracks: &mut BTreeMap<InstanceId, HashMap<Guid, Signal>>, unheard: &mut HashSet<InstanceId>) {
+    fn play_timeline(&mut self, id: InstanceId, frames: usize, tracks: &mut BTreeMap<InstanceId, GuidMap<Signal>>, unheard: &mut InstanceSet) {
         let leading_silence = std::mem::take(&mut self.instances.get_mut(&id).unwrap().start_delay);
         let active_frames = frames - leading_silence;
-        let (bank, event) = {
-            let i = &self.instances[&id];
-            (i.bank, self.banks[i.bank].model.events[&i.event].clone())
-        };
+        let score = self.instances[&id].score.clone();
+        let event = &score.event;
         // Between two places it stands still until the next one comes in.
         let mut waits = 0;
         if let Some(c) = &mut self.instances.get_mut(&id).unwrap().crossing {
@@ -2283,23 +2366,17 @@ impl Studio {
         let first_block = !self.instances[&id].started;
         if first_block {
             self.instances.get_mut(&id).unwrap().started = true;
-            for g in event.instruments.clone() {
-                self.start_instrument(id, g, None, leading_silence);
+            for g in &event.instruments {
+                self.start_instrument(id, *g, None, leading_silence);
             }
-            self.start_parameter_sheets(id, &event);
+            self.start_parameter_sheets(id, event);
         }
-        self.update_triggers(id, &event, leading_silence);
+        self.update_triggers(id, event, leading_silence);
         // Timeline triggers within this block, how far it goes and the
         // jump it takes.
         let mut steps = active_frames as u64;
         let mut leap = None;
-        if let Some(t) = self.banks[bank]
-            .model
-            .timelines
-            .get(&event.timeline)
-            .filter(|_| !waiting)
-            .cloned()
-        {
+        if let Some(t) = score.line.as_ref().filter(|_| !waiting) {
             let pos = self.instances[&id].position;
             if self.instances[&id].watch_markers {
                 let end = pos + active_frames as u64;
@@ -2314,25 +2391,35 @@ impl Studio {
                 }
             }
             let relative = self.relative_of(id);
-            if let Some(at) = self.held_at(id, &event, pos, steps, relative) {
+            if let Some(at) = self.held_at(id, event, pos, steps, relative) {
                 steps = at - pos;
                 self.instances.get_mut(&id).unwrap().sustaining = true;
             } else {
                 self.instances.get_mut(&id).unwrap().sustaining = false;
                 // One at a time.
-                if self.instances[&id].crossing.is_none() { leap = self.next_jump(id, &event, pos, steps, relative); }
+                if self.instances[&id].crossing.is_none() { leap = self.next_jump(id, event, pos, steps, relative); }
             }
             let until = leap.map_or(pos + steps.max(1), |(at, ..)| at);
             let free = t.instruments.len();
-            for (k, p) in t.instruments.iter().chain(&t.instruments_2).enumerate() {
-                let conditions = self.find_instrument(&p.instrument).map(|(_, i)| i.base.conditions.clone()).unwrap_or_default();
+            let foresee = if self.samples.in_background() { pos + active_frames as u64 + u64::from(FORESEEN) } else { 0 };
+            // Most of a long timeline has nothing to do in a block.
+            let i = &self.instances[&id];
+            let mut due = std::mem::take(&mut self.due);
+            due.extend(t.instruments.iter().chain(&t.instruments_2).enumerate().filter(|(k, p)| {
+                let (start, end) = (u64::from(p.start), u64::from(p.start) + u64::from(p.length));
+                if i.triggered[*k] { return i.placed[*k].is_some() && (pos >= end || !score.conditions[*k].is_empty()); }
+                (pos <= start || pos < end) && (start < until || start < foresee && !i.foreseen[*k])
+            }).map(|(k, _)| k));
+            for k in due.drain(..) {
+                let p = if k < free { &t.instruments[k] } else { &t.instruments_2[k - free] };
+                let conditions = &score.conditions[k];
                 let (start, end) = (u64::from(p.start), u64::from(p.start) + u64::from(p.length));
                 if self.instances[&id].triggered[k] {
                     if let Some(serial) = self.instances[&id].placed[k] {
                         if pos >= end {
                             self.instances.get_mut(&id).unwrap().placed[k] = None;
                             if k < free { self.untrigger(id, serial); }
-                        } else if !conditions.is_empty() && !self.hold(id, &event, &conditions, relative) {
+                        } else if !conditions.is_empty() && !self.hold(id, event, conditions, relative) {
                             // One with conditions of its own stops with them.
                             self.stop_start(id, serial);
                             let i = self.instances.get_mut(&id).unwrap();
@@ -2342,11 +2429,11 @@ impl Studio {
                     continue;
                 }
                 if pos > start && pos >= end { continue; }
-                if self.samples.in_background() && !self.instances[&id].foreseen[k] && start < pos + active_frames as u64 + u64::from(FORESEEN) {
+                if start < foresee && !self.instances[&id].foreseen[k] {
                     self.instances.get_mut(&id).unwrap().foreseen[k] = true;
-                    self.foresee_instrument(&p.instrument, 0, &mut Vec::new());
+                    self.foresee_instrument(&p.instrument, 0, Need::Maybe, &mut Vec::new());
                 }
-                if start < until && self.hold(id, &event, &conditions, relative) {
+                if start < until && self.hold(id, event, conditions, relative) {
                     let late = pos.saturating_sub(start) as usize;
                     let offset = leading_silence + start.saturating_sub(pos) as usize;
                     let serial = if k < free {
@@ -2358,6 +2445,7 @@ impl Studio {
                     (i.triggered[k], i.placed[k]) = (true, Some(serial));
                 }
             }
+            self.due = due;
         }
         let inst = self.instances.get_mut(&id).unwrap();
         let now = inst.position + steps;
@@ -2367,14 +2455,10 @@ impl Studio {
         for rest in &mut inst.rests { rest.1 = rest.1.saturating_sub(active_frames + waits); }
         inst.rests.retain(|rest| rest.1 > 0);
         self.cross(id);
-        if let Some((at, to, how)) = leap { self.jump(id, &event, at, to, how); }
+        if let Some((at, to, how)) = leap { self.jump(id, event, at, to, how); }
         self.follow_repeats(id, frames);
         let inst = &self.instances[&id];
-        let end = self.banks[bank]
-            .model
-            .timelines
-            .get(&event.timeline)
-            .map_or(0, |t| t.end() as u64);
+        let end = score.line.as_ref().map_or(0, |t| t.end() as u64);
         // A persistent parameter event can start another layer after silence.
         let waiting_for_parameter = event.flags & 2 != 0 && inst.triggers.iter().any(|t| !t.once);
         if inst.voices.is_empty() && inst.repeats.is_empty() && inst.rests.is_empty() && inst.position >= end && !waiting_for_parameter && !inst.sustaining && inst.crossing.is_none()
@@ -2389,14 +2473,13 @@ impl Studio {
     /// Whether what an instance plays gets out of the event it is in, and of
     /// itself: it may be too far, or turned down by the rain that does not
     /// fall.
-    fn is_unheard(&mut self, id: InstanceId, e: &Event, rel: [f32; 3], unheard: &HashSet<InstanceId>) -> bool {
+    fn is_unheard(&mut self, id: InstanceId, e: &Event, rel: [f32; 3], unheard: &InstanceSet) -> bool {
         let i = &self.instances[&id];
         let (owner, track, hushed) = (i.parent, i.parent_track, i.hushed);
         let mut lost = hushed;
         if let Some(p) = owner {
-            let i = &self.instances[&p];
-            let of = self.banks[i.bank].model.events[&i.event].clone();
-            lost |= unheard.contains(&p) || self.way_is_mute(p, &of, track, rel);
+            let of = self.instances[&p].score.clone();
+            lost |= unheard.contains(&p) || self.way_is_mute(p, &of.event, track, rel);
         }
         self.way_is_mute(id, e, e.master_bus, rel) || lost
     }
@@ -2422,7 +2505,7 @@ impl Studio {
     }
 
     /// A block of what an instance has started, into its tracks.
-    fn play_voices(&mut self, id: InstanceId, frames: usize, tracks: &mut BTreeMap<InstanceId, HashMap<Guid, Signal>>, unheard: &mut HashSet<InstanceId>) {
+    fn play_voices(&mut self, id: InstanceId, frames: usize, tracks: &mut BTreeMap<InstanceId, GuidMap<Signal>>, unheard: &mut InstanceSet) {
         let i = self.instances.get_mut(&id).unwrap();
         if i.state != PlaybackState::Playing && i.voices.is_empty() && i.tail == 0 && i.racks.values().all(Rack::settled)
             && !self.instances.range(id + 1..).any(|(_, c)| c.parent == Some(id)) { return; }
@@ -2430,11 +2513,12 @@ impl Studio {
         i.life.age += frames as u64;
         i.layers.iter_mut().for_each(|l| l.life.age += frames as u64);
         let mut voices = std::mem::take(&mut i.voices);
-        let e = self.banks[i.bank].model.events[&i.event].clone();
+        let score = i.score.clone();
+        let e = &score.event;
         let rel = self.relative_of(id);
-        let lost = self.is_unheard(id, &e, rel, unheard) && !self.thorough;
+        let lost = self.is_unheard(id, e, rel, unheard) && !self.thorough;
         let master = self.strip(&e.master_bus);
-        let (level, semitones) = self.level_of(id, &e, rel, master.as_ref().map_or(&[], |m| &m.moves));
+        let (level, semitones) = self.level_of(id, e, rel, master.as_ref().map_or(&[], |m| &m.moves));
         let i = self.instances.get_mut(&id).unwrap();
         (i.level, i.semitones) = (level, semitones);
         if lost {
@@ -2449,7 +2533,7 @@ impl Studio {
             let ears = self.ears.get(&e.id).into_iter().flatten();
             let ears = ears.filter(|(_, channel)| self.air.get(*channel).is_some_and(|a| a.hear(self.block).is_some())).map(|(bus, _)| *bus);
             let ears: Vec<Guid> = ears.collect();
-            let ears: Vec<Guid> = ears.into_iter().filter(|bus| !self.way_is_mute(id, &e, *bus, rel) || self.thorough).collect();
+            let ears: Vec<Guid> = ears.into_iter().filter(|bus| !self.way_is_mute(id, e, *bus, rel) || self.thorough).collect();
             for bus in left.into_iter().chain(ears) {
                 let mono = self.strip(&bus).is_some_and(|s| s.mono);
                 tracks.entry(id).or_default().entry(bus).or_insert_with(|| Signal::new(if mono { 1 } else { 2 }, frames));
@@ -2468,20 +2552,20 @@ impl Studio {
                 }
             }
             let of = |layers: &[Layer], studio: &Studio| {
-                let mut input = |c: &Guid| studio.input_of(id, &e, rel, c);
+                let mut input = |c: &Guid| studio.input_of(id, e, rel, c);
                 layers.iter().map(|l| l.level(&mut input)).product::<f32>()
             };
             if v.gain.is_none() { v.gain = Some(of(&v.layers, self) * self.crossing_level(id, v.serial, &v.track, frames as u64)); }
             v.layers.iter_mut().for_each(|l| l.life.age += frames as u64);
             let gain = of(&v.layers, self) * self.crossing_level(id, v.serial, &v.track, 0);
-            let mut input = |c: &Guid| self.input_of(id, &e, rel, c);
+            let mut input = |c: &Guid| self.input_of(id, e, rel, c);
             let high = semitones + v.layers.iter().map(|l| l.semitones(&mut input)).sum::<f32>();
             let rate = if high == 0.0 { 1.0 } else { (high.clamp(-48.0, 48.0) / 12.0).exp2() };
             let track = if self.find_bus(&v.track).is_some() { v.track } else { e.master_bus };
             let (_, mute, mono) = match ways.iter().find(|w| w.0 == track) {
                 Some(w) => *w,
                 None => {
-                    let mute = lost || self.way_is_mute(id, &e, track, rel) && !self.thorough;
+                    let mute = lost || self.way_is_mute(id, e, track, rel) && !self.thorough;
                     let w = (track, mute, self.strip(&track).is_some_and(|s| s.mono));
                     ways.push(w);
                     w
@@ -2618,6 +2702,13 @@ impl Studio {
         let mut seen = HashSet::new();
         nested.retain(|e| seen.insert(*e));
         for event in nested { self.describe(event, depth + 1, out); }
+    }
+
+    /// How much sound came later than it was wanted since last asked.
+    pub fn take_late(&mut self) -> String {
+        let [holes, longest, waits, waited] = self.samples.late.take();
+        let ms = |blocks: u32| blocks as usize * 1024 * 1000 / SAMPLE_RATE as usize;
+        format!("{holes} holes in long sounds, {} ms at most, {waits} sounds waited for their samples, {} ms at most", ms(longest), ms(waited))
     }
 
     /// What plays now: events, voices.
@@ -2962,7 +3053,20 @@ mod lifetime_tests {
 #[cfg(test)]
 mod music_tests {
     use super::*;
-    use crate::bank::{Conditions, SustainPoint, Tempo, Transition, Bus, BusBody, BusKind, Instrument, InstrumentBase, Marker, Output, Parameter, ParameterRange, ParameterSheet, Placement, Playlist, Timeline, Waveform};
+
+
+    impl Studio {
+        /// An event that does nothing, for the tests of others.
+        pub(crate) fn add_empty_event(&mut self, id: Guid) {
+            let mut model = BankModel::default();
+            model.events.extend([(id, Event { id, ..event(1, 0, &[], 0).1 })]);
+            self.banks.push(LoadedBank { file: crate::samples::tests::steady_bank("empty", &[]), model });
+        }
+
+        pub(crate) fn volume(&self, id: InstanceId) -> Option<f32> {
+            self.instances.get(&id).map(|i| i.gain)
+        }
+    }    use crate::bank::{Conditions, SustainPoint, Tempo, Transition, Bus, BusBody, BusKind, Instrument, InstrumentBase, Marker, Output, Parameter, ParameterRange, ParameterSheet, Placement, Playlist, Timeline, Waveform};
 
     fn g(n: u32) -> Guid {
         Guid::parse(&format!("{n:08x}-0000-0000-0000-000000000000")).unwrap()

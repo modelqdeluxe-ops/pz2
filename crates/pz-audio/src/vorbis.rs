@@ -1,11 +1,12 @@
-//! Decoding FSB5 Vorbis samples with `lewton`.
+//! Decoding FSB5 Vorbis samples with `symphonia`.
 
 use crate::fsb5::{self, Sample};
 use crate::vorbis_setup::SetupHeaders;
-use lewton::audio::{read_audio_packet_generic, PreviousWindowRight};
-use lewton::header::{read_header_ident, read_header_setup, IdentHeader, SetupHeader};
-use lewton::samples::InterleavedSamples;
 use std::fmt;
+use symphonia_codec_vorbis::VorbisDecoder;
+use symphonia_core::audio::{AudioBufferRef, Signal};
+use symphonia_core::codecs::{CodecParameters, Decoder as _, DecoderOptions, CODEC_TYPE_VORBIS};
+use symphonia_core::formats::Packet;
 
 /// FMOD always encodes with 256/2048-sample blocks.
 const BLOCKSIZE_EXPS: (u8, u8) = (8, 11);
@@ -14,7 +15,7 @@ const BLOCKSIZE_EXPS: (u8, u8) = (8, 11);
 pub enum Error {
     NotVorbis,
     MissingSetup(u32),
-    Lewton(String),
+    Packet(String),
 }
 
 impl fmt::Display for Error {
@@ -22,7 +23,7 @@ impl fmt::Display for Error {
         match self {
             Error::NotVorbis => write!(f, "sample has no Vorbis data chunk"),
             Error::MissingSetup(c) => write!(f, "no Vorbis setup header with CRC {c:08x}"),
-            Error::Lewton(e) => write!(f, "vorbis: {e}"),
+            Error::Packet(e) => write!(f, "vorbis: {e}"),
         }
     }
 }
@@ -48,18 +49,65 @@ pub fn setup_crc(fsb: &[u8], s: &Sample) -> Option<u32> {
     Some(u32::from_le_bytes(c.get(0..4)?.try_into().ok()?))
 }
 
-/// The headers of a sample, from its setup packet.
-pub(crate) fn headers(setup: &[u8], channels: u8, rate: u32) -> Result<(IdentHeader, SetupHeader), Error> {
-    let ident = read_header_ident(&ident_packet(channels, rate)).map_err(|e| Error::Lewton(format!("{e:?}")))?;
-    let setup = read_header_setup(setup, channels, BLOCKSIZE_EXPS).map_err(|e| Error::Lewton(format!("{e:?}")))?;
-    Ok((ident, setup))
+/// The last place in the sample's own index at `frame` or before it: how many
+/// frames come before it, and the byte of its data to go on from. Those are
+/// the frames given once the packet there is read, and a decoder that starts
+/// with that one gives none for it.
+pub(crate) fn place_before(fsb: &[u8], s: &Sample, frame: usize) -> (usize, usize) {
+    let index = s.chunk(fsb, fsb5::chunk::VORBIS_DATA).and_then(|c| c.get(8..)).unwrap_or(&[]);
+    let index = index.as_chunks::<8>().0;
+    let at = |e: &[u8; 8]| {
+        let [a, b, c, d, e, f, g, h] = *e;
+        (u32::from_le_bytes([a, b, c, d]) as usize, u32::from_le_bytes([e, f, g, h]) as usize)
+    };
+    let after = index.partition_point(|e| at(e).0 <= frame);
+    let place = after.checked_sub(1).map_or((0, 0), |k| at(&index[k]));
+    if place.1 < s.data.len() { place } else { (0, 0) }
+}
+
+/// Decodes packets that share a setup packet, whatever sample they are of.
+pub(crate) struct PacketDecoder {
+    decoder: VorbisDecoder,
+    channels: usize,
+}
+
+impl PacketDecoder {
+    pub fn new(setup: &[u8], channels: u8, rate: u32) -> Result<PacketDecoder, Error> {
+        let mut headers = ident_packet(channels, rate);
+        headers.extend_from_slice(setup);
+        let mut params = CodecParameters::new();
+        params.for_codec(CODEC_TYPE_VORBIS).with_sample_rate(rate).with_extra_data(headers.into_boxed_slice());
+        let decoder = VorbisDecoder::try_new(&params, &DecoderOptions::default()).map_err(|e| Error::Packet(e.to_string()))?;
+        Ok(PacketDecoder { decoder, channels: channels.into() })
+    }
+
+    /// The next packet is the first of a sample.
+    pub fn restart(&mut self) {
+        self.decoder.reset();
+    }
+
+    /// Adds the packet's frames to `out`, interleaved. The first of a sample
+    /// has none.
+    pub fn decode(&mut self, packet: &[u8], out: &mut Vec<f32>) -> Result<(), Error> {
+        let decoded = self.decoder.decode(&Packet::new_from_slice(0, 0, 0, packet)).map_err(|e| Error::Packet(e.to_string()))?;
+        let AudioBufferRef::F32(block) = decoded else { return Ok(()) };
+        let from = out.len();
+        if block.frames() == 0 { return Ok(()); }
+        if self.channels == 1 {
+            out.extend_from_slice(block.chan(0));
+            return Ok(());
+        }
+        out.resize(from + block.frames() * self.channels, 0.0);
+        for c in 0..self.channels {
+            for (o, v) in out[from + c..].iter_mut().step_by(self.channels).zip(block.chan(c)) { *o = *v; }
+        }
+        Ok(())
+    }
 }
 
 /// Streaming decoder for one FSB5 Vorbis sample.
 pub struct Decoder<'a> {
-    ident: IdentHeader,
-    setup: SetupHeader,
-    pwr: PreviousWindowRight,
+    decoder: PacketDecoder,
     packets: Box<dyn Iterator<Item = &'a [u8]> + 'a>,
     /// Frames still to emit (decoding past the end is trimmed).
     remaining: u64,
@@ -72,11 +120,8 @@ impl<'a> Decoder<'a> {
         let crc = setup_crc(fsb, s).ok_or(Error::NotVorbis)?;
         let setup = setups.get(crc).ok_or(Error::MissingSetup(crc))?;
         let channels = s.channels as u8;
-        let (ident, setup) = headers(setup, channels, s.frequency)?;
         Ok(Decoder {
-            ident,
-            setup,
-            pwr: PreviousWindowRight::new(),
+            decoder: PacketDecoder::new(setup, channels, s.frequency)?,
             packets: Box::new(fsb5::vorbis_packets(&fsb[s.data.clone()])),
             remaining: s.frames as u64,
             channels: channels as u16,
@@ -90,10 +135,8 @@ impl<'a> Decoder<'a> {
             let Some(pkt) = self.packets.next() else {
                 return Ok(None);
             };
-            let out: InterleavedSamples<f32> =
-                read_audio_packet_generic(&self.ident, &self.setup, pkt, &mut self.pwr)
-                    .map_err(|e| Error::Lewton(format!("{e:?}")))?;
-            let mut v = out.samples;
+            let mut v = Vec::new();
+            self.decoder.decode(pkt, &mut v)?;
             if v.is_empty() {
                 continue;
             }

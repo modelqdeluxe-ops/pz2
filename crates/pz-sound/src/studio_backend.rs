@@ -1,5 +1,6 @@
 //! [`AudioBackend`] over `pz-audio`'s studio. The studio is shared with the
-//! output thread, so calls take its lock briefly.
+//! output thread, so calls go through a [`Remote`], which waits for no block
+//! of sound.
 //!
 //! Parameter descriptions get FMODManager's global indices: in the order
 //! names are first seen while walking every event (paths sorted), which is
@@ -11,13 +12,16 @@ use crate::backend::{
 };
 use pz_audio::channels::Channels;
 use pz_audio::reader::Guid;
-use pz_audio::studio::{self, hold, Studio};
+use pz_audio::remote::Remote;
+use pz_audio::studio::{self, Studio};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 pub struct StudioBackend {
-    pub studio: Arc<Mutex<Studio>>,
+    studio: Remote,
+    /// Buses and VCAs by their path.
+    mixer: HashMap<String, u64>,
     descriptions: HashMap<String, Option<Rc<EventDescription>>>,
     parameters: HashMap<String, ParameterDescription>,
     guids: HashMap<u64, Guid>,
@@ -51,14 +55,17 @@ fn address(g: &Guid) -> u64 {
 impl StudioBackend {
     /// A bus or VCA by its path; 0 if there is none.
     fn mixer_object(&mut self, path: &str) -> u64 {
-        let Some(g) = hold(&self.studio).mixer_object(path) else { return 0 };
+        if let Some(a) = self.mixer.get(path) { return *a; }
+        let Some(g) = self.studio.wait().mixer_object(path) else { return 0 };
         self.guids.insert(address(&g), g);
+        self.mixer.insert(path.to_string(), address(&g));
         address(&g)
     }
 
     pub fn new(studio: Arc<Mutex<Studio>>) -> Self {
         let mut b = StudioBackend {
-            studio,
+            studio: Remote::new(studio),
+            mixer: HashMap::new(),
             descriptions: HashMap::new(),
             parameters: HashMap::new(),
             guids: HashMap::new(),
@@ -71,7 +78,7 @@ impl StudioBackend {
 
     /// FMODManager's `parameterDescriptionMap`.
     fn index_parameters(&mut self) {
-        let s = hold(&self.studio);
+        let s = self.studio.wait();
         for path in s.event_paths() {
             let Some(g) = s.event_by_path(&path) else { continue };
             let Some(info) = s.event_info(&g) else { continue };
@@ -99,9 +106,9 @@ impl StudioBackend {
         self
     }
 
-    fn channel(&mut self, ch: ChannelHandle, f: impl FnOnce(&mut Channels, u64)) {
+    fn channel(&mut self, ch: ChannelHandle, f: impl FnOnce(&mut Channels, u64) + Send + 'static) {
         if ch != 0 {
-            f(&mut hold(&self.studio).channels, ch - 1);
+            self.studio.tell(move |s| f(&mut s.channels, ch - 1));
         }
     }
 
@@ -111,8 +118,8 @@ impl StudioBackend {
     }
 
     /// Every event path (`FMODManager.getEventPathList()`).
-    pub fn event_paths(&self) -> Vec<String> {
-        hold(&self.studio).event_paths()
+    pub fn event_paths(&mut self) -> Vec<String> {
+        self.studio.wait().event_paths()
     }
 }
 
@@ -121,7 +128,7 @@ impl AudioBackend for StudioBackend {
         if let Some(d) = self.descriptions.get(&path.to_lowercase()) {
             return d.clone();
         }
-        let s = hold(&self.studio);
+        let s = self.studio.wait();
         let d = s.event_by_path(path).and_then(|g| {
             let info = s.event_info(&g)?;
             let address = address(&g);
@@ -148,7 +155,7 @@ impl AudioBackend for StudioBackend {
 
     fn create_event_instance(&mut self, desc: &EventDescription) -> InstanceHandle {
         let Some(g) = self.guids.get(&desc.address).copied() else { return -1 };
-        match hold(&self.studio).create_instance(g) {
+        match self.studio.create_instance(g) {
             Some(i) => i as i64 + 1,
             None => -1,
         }
@@ -156,47 +163,47 @@ impl AudioBackend for StudioBackend {
 
     fn instance_set_volume(&mut self, inst: InstanceHandle, volume: f32) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).set_volume(i, volume);
+            self.studio.tell(move |s| s.set_volume(i, volume));
         }
     }
 
     fn instance_set_parameter_by_name(&mut self, inst: InstanceHandle, name: &str, value: f32) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).set_parameter_by_name(i, name, value);
+            self.studio.set_parameter_by_name(i, name, value);
         }
     }
 
     fn instance_start(&mut self, inst: InstanceHandle) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).start(i);
+            self.studio.start(i);
         }
     }
 
     fn instance_stop(&mut self, inst: InstanceHandle, immediate: bool) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).stop(i, immediate);
+            self.studio.stop(i, immediate);
         }
     }
 
     fn instance_key_off(&mut self, inst: InstanceHandle) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).key_off(i);
+            self.studio.tell(move |s| s.key_off(i));
         }
     }
 
     fn instance_release(&mut self, inst: InstanceHandle) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).release(i);
+            self.studio.tell(move |s| s.release(i));
         }
     }
 
     fn instance_playback_state(&mut self, inst: InstanceHandle) -> PlaybackState {
-        id(inst).map_or(PlaybackState::Stopped, |i| state(hold(&self.studio).state(i)))
+        id(inst).map_or(PlaybackState::Stopped, |i| state(self.studio.state(i)))
     }
 
     fn load_event_sample_data(&mut self, desc: &EventDescription) {
-        if let Some(g) = self.guids.get(&desc.address) {
-            hold(&self.studio).load_sample_data(g);
+        if let Some(g) = self.guids.get(&desc.address).copied() {
+            self.studio.tell(move |s| s.load_sample_data(&g));
         }
     }
 
@@ -205,14 +212,14 @@ impl AudioBackend for StudioBackend {
     }
 
     fn bus_set_mute(&mut self, bus: u64, mute: bool) {
-        if let Some(g) = self.guids.get(&bus) {
-            hold(&self.studio).set_bus_mute(*g, mute);
+        if let Some(g) = self.guids.get(&bus).copied() {
+            self.studio.tell(move |s| s.set_bus_mute(g, mute));
         }
     }
 
     fn bus_set_paused(&mut self, bus: u64, paused: bool) {
-        if let Some(g) = self.guids.get(&bus) {
-            hold(&self.studio).set_bus_paused(*g, paused);
+        if let Some(g) = self.guids.get(&bus).copied() {
+            self.studio.tell(move |s| s.set_bus_paused(g, paused));
         }
     }
 
@@ -221,14 +228,14 @@ impl AudioBackend for StudioBackend {
     }
 
     fn vca_set_volume(&mut self, vca: u64, volume: f32) {
-        if let Some(g) = self.guids.get(&vca) {
-            hold(&self.studio).set_vca_volume(*g, volume);
+        if let Some(g) = self.guids.get(&vca).copied() {
+            self.studio.tell(move |s| s.set_vca_volume(g, volume));
         }
     }
 
     fn listener_3d(&mut self, index: i32, pos: [f32; 3], _vel: [f32; 3], forward: [f32; 3], up: [f32; 3]) {
         if index == 0 {
-            hold(&self.studio).set_listener(pos, forward, up);
+            self.studio.tell(move |s| s.set_listener(pos, forward, up));
         }
     }
 
@@ -242,7 +249,7 @@ impl AudioBackend for StudioBackend {
             .and_then(|b| pz_audio::sound_file::decode(&b).ok());
         let h = match file {
             // The native createSound modes are 16 or 18: both include FMOD_3D.
-            Some(f) => hold(&self.studio).channels.add_sound(f, looped, true) as u64 + 1,
+            Some(f) => self.studio.wait().channels.add_sound(f, looped, true) as u64 + 1,
             None => 0,
         };
         self.sounds.insert(resolved, h);
@@ -252,16 +259,16 @@ impl AudioBackend for StudioBackend {
         if sound == 0 {
             return 0;
         }
-        hold(&self.studio).channels.play(sound as usize - 1, paused).map_or(0, |c| c + 1)
+        self.studio.play(sound as usize - 1, paused).map_or(0, |c| c + 1)
     }
     fn channel_set_volume(&mut self, ch: ChannelHandle, volume: f32) {
-        self.channel(ch, |c, i| c.set_volume(i, volume));
+        self.channel(ch, move |c, i| c.set_volume(i, volume));
     }
     fn channel_set_pitch(&mut self, ch: ChannelHandle, pitch: f32) {
-        self.channel(ch, |c, i| c.set_pitch(i, pitch));
+        self.channel(ch, move |c, i| c.set_pitch(i, pitch));
     }
     fn channel_set_mode(&mut self, ch: ChannelHandle, mode: u64) {
-        self.channel(ch, |c, i| {
+        self.channel(ch, move |c, i| {
             if mode & MODE_LOOP_NORMAL != 0 {
                 c.set_looped(i, true);
             }
@@ -274,86 +281,85 @@ impl AudioBackend for StudioBackend {
         });
     }
     fn channel_set_paused(&mut self, ch: ChannelHandle, paused: bool) {
-        self.channel(ch, |c, i| c.set_paused(i, paused));
+        self.channel(ch, move |c, i| c.set_paused(i, paused));
     }
     fn channel_is_playing(&mut self, ch: ChannelHandle) -> bool {
-        ch != 0 && hold(&self.studio).channels.is_playing(ch - 1)
+        ch != 0 && self.studio.is_playing(ch - 1)
     }
     fn channel_stop(&mut self, ch: ChannelHandle) {
-        self.channel(ch, |c, i| c.stop(i));
+        if ch != 0 { self.studio.stop_channel(ch - 1); }
     }
     fn master_channel_group_set_volume(&mut self, volume: f32) {
-        hold(&self.studio).channels.master_volume = Some(volume);
+        self.studio.tell(move |s| s.channels.master_volume = Some(volume));
     }
     fn master_channel_group_stop(&mut self) {
-        hold(&self.studio).stop_all();
+        self.studio.tell(Studio::stop_all);
     }
     fn channel_set_non_bank_group(&mut self, ch: ChannelHandle) {
         self.channel(ch, |c, i| c.set_non_bank(i));
     }
     fn non_bank_group_set_paused(&mut self, paused: bool) {
-        hold(&self.studio).channels.non_bank_paused = paused;
+        self.studio.tell(move |s| s.channels.non_bank_paused = paused);
     }
     fn channel_set_3d_attributes(&mut self, ch: ChannelHandle, pos: [f32; 3], _vel: [f32; 3]) {
-        self.channel(ch, |c, i| c.set_position(i, pos));
+        self.channel(ch, move |c, i| c.set_position(i, pos));
     }
     fn channel_set_3d_level(&mut self, ch: ChannelHandle, level: f32) {
-        self.channel(ch, |c, i| c.set_3d_level(i, level));
+        self.channel(ch, move |c, i| c.set_3d_level(i, level));
     }
     fn channel_set_3d_min_max_distance(&mut self, ch: ChannelHandle, min: f32, max: f32) {
-        self.channel(ch, |c, i| c.set_min_max_distance(i, min, max));
+        self.channel(ch, move |c, i| c.set_min_max_distance(i, min, max));
     }
     fn channel_position_ms(&mut self, ch: ChannelHandle) -> u32 {
         if ch == 0 {
             return 0;
         }
-        hold(&self.studio).channels.position_ms(ch - 1)
+        self.studio.position_ms(ch - 1)
     }
 
     fn instance_set_parameter_by_id(&mut self, inst: InstanceHandle, pid: (u32, u32), value: f32) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).set_parameter_by_id(i, pid, value);
+            self.studio.tell(move |s| s.set_parameter_by_id(i, pid, value));
         }
     }
 
     fn system_set_parameter_by_id(&mut self, pid: (u32, u32), value: f32) {
-        hold(&self.studio).set_global_parameter_by_id(pid, value);
+        self.studio.tell(move |s| s.set_global_parameter_by_id(pid, value));
     }
 
     fn instance_set_property(&mut self, inst: InstanceHandle, property: i32, value: f32) {
         let Some(i) = id(inst) else { return };
-        let mut s = hold(&self.studio);
         match property {
-            crate::backend::EVENT_PROPERTY_MINIMUM_DISTANCE => s.set_distance_override(i, Some(value), None),
-            crate::backend::EVENT_PROPERTY_MAXIMUM_DISTANCE => s.set_distance_override(i, None, Some(value)),
+            crate::backend::EVENT_PROPERTY_MINIMUM_DISTANCE => self.studio.tell(move |s| s.set_distance_override(i, Some(value), None)),
+            crate::backend::EVENT_PROPERTY_MAXIMUM_DISTANCE => self.studio.tell(move |s| s.set_distance_override(i, None, Some(value))),
             _ => {}
         }
     }
 
     fn instance_watch_timeline_markers(&mut self, handle: InstanceHandle) {
         if let Some(id) = id(handle) {
-            hold(&self.studio).watch_timeline_markers(id);
+            self.studio.tell(move |s| s.watch_timeline_markers(id));
         }
     }
 
     fn take_timeline_markers(&mut self) -> Vec<(InstanceHandle, String, i32)> {
-        hold(&self.studio).take_timeline_markers().into_iter()
+        self.studio.take_timeline_markers().into_iter()
             .map(|(id, name, ms)| (id as InstanceHandle + 1, name, ms)).collect()
     }
 
     fn instance_timeline_position(&mut self, inst: InstanceHandle) -> i64 {
-        id(inst).map_or(0, |i| hold(&self.studio).timeline_position_ms(i))
+        id(inst).map_or(0, |i| self.studio.timeline_position_ms(i))
     }
 
     fn instance_set_timeline_position(&mut self, inst: InstanceHandle, ms: i32) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).set_timeline_position_ms(i, ms);
+            self.studio.tell(move |s| s.set_timeline_position_ms(i, ms));
         }
     }
 
     fn instance_set_3d_position(&mut self, inst: InstanceHandle, x: f32, y: f32, z: f32) {
         if let Some(i) = id(inst) {
-            hold(&self.studio).set_position(i, [x, y, z]);
+            self.studio.tell(move |s| s.set_position(i, [x, y, z]));
         }
     }
 }

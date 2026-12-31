@@ -102,13 +102,17 @@ pub(crate) struct Voice {
     /// What puts it where its scatterer said.
     pub spot: Spot,
     ended: bool,
+    /// Blocks in a row there was not enough of it decoded for.
+    short: u32,
+    /// Some of it has been played.
+    begun: bool,
 }
 
 impl Voice {
     #[allow(clippy::too_many_arguments)]
     pub fn new(clip: Arc<Clip>, stream: Option<Arc<Stream>>, track: Guid, pos: usize, loops_left: i32, serial: u32, layers: Vec<Layer>, delay: usize, remaining: Option<usize>) -> Voice {
         let (loop_start, loop_end) = clip.loop_points.unwrap_or((0, clip.frames));
-        Voice { clip, stream, track, pos, loops_left, loop_start, loop_end, serial, layers, gain: None, leaving: None, delay, remaining, dies: None, between: None, spot: Spot::default(), ended: false }
+        Voice { clip, stream, track, pos, loops_left, loop_start, loop_end, serial, layers, gain: None, leaving: None, delay, remaining, dies: None, between: None, spot: Spot::default(), ended: false, short: 0, begun: false }
     }
 
     pub fn channels(&self) -> usize {
@@ -117,11 +121,9 @@ impl Voice {
 
     /// The next `n` frames of the sound, or those left of it.
     fn raw(&mut self, n: usize, into: &mut Vec<f32>, streamed: &mut Vec<i16>) {
-        let (step, ch) = (self.clip.channels, self.channels());
+        let step = self.clip.channels;
         let clip = self.clip.clone();
-        let Some(audio) = clip.audio() else { return };
-        let held = audio.len() / step;
-        let end = held.min(clip.frames);
+        let end = clip.kept();
         let add = |into: &mut Vec<f32>, from: &[i16]| {
             const ONE: f32 = 1.0 / 32768.0;
             match step {
@@ -138,19 +140,35 @@ impl Voice {
                 })),
             }
         };
+        // Up to `n` of the frames at hand from `pos` on.
+        let take = |pos: usize, n: usize, into: &mut Vec<f32>| {
+            let mut done = 0;
+            while done < n {
+                let have = clip.from(pos + done);
+                if have.is_empty() { break; }
+                let some = (n - done).min(have.len() / step);
+                add(into, &have[..some * step]);
+                done += some;
+            }
+            done
+        };
         let mut left = n;
         if clip.long && (self.stream.is_some() || self.ended) {
-            let from_start = left.min(held.saturating_sub(self.pos));
-            add(into, &audio[self.pos.min(held) * step..][..from_start * step]);
-            self.pos += from_start;
-            left -= from_start;
+            let from_start = left.min(end.saturating_sub(self.pos));
+            let some = take(self.pos, from_start, into);
+            self.pos += some;
+            left -= some;
+            if some < from_start { return self.wait(left, into); }
             let Some(stream) = self.stream.as_ref().filter(|_| left > 0) else { return };
             streamed.resize(left * step, 0);
             let (got, more) = stream.read(&mut streamed[..left * step]);
             add(into, &streamed[..got]);
-            if more {
-                // Short of data, the rest of the block is silent and its place kept.
-                into.resize(into.len() + (left - got / step) * ch, 0.0);
+            left -= got / step;
+            if more && left > 0 {
+                self.wait(left, into);
+            } else if more {
+                self.short = 0;
+                self.begun = true;
             } else {
                 self.stream = None;
                 self.ended = true;
@@ -161,10 +179,11 @@ impl Voice {
         while left > 0 {
             // The resampled audio may end a frame before its loop.
             let stop = if self.loops_left != 0 { self.loop_end.min(end) } else { end };
-            let some = left.min(stop.saturating_sub(self.pos));
-            add(into, &audio[self.pos * step..][..some * step]);
+            let due = left.min(stop.saturating_sub(self.pos));
+            let some = take(self.pos, due, into);
             self.pos += some;
             left -= some;
+            if some < due { return self.wait(left, into); }
             if self.pos < stop { break; }
             if self.loops_left == 0 || self.loop_start >= stop {
                 (self.ended, self.pos) = (true, clip.frames);
@@ -173,6 +192,19 @@ impl Voice {
             self.pos = self.loop_start;
             if self.loops_left > 0 { self.loops_left -= 1; }
         }
+        self.short = 0;
+        self.begun = true;
+    }
+
+    /// Short of data, the rest of the block is silent and its place kept,
+    /// but for one locked to its timeline.
+    fn wait(&mut self, frames: usize, into: &mut Vec<f32>) {
+        // Until its first frames come it has not begun, which is no hole.
+        self.begun |= !into.is_empty();
+        into.resize(into.len() + frames * self.channels(), 0.0);
+        self.short += 1;
+        if self.begun { self.clip.late.hole(self.short); }
+        if self.remaining.is_some() && self.stream.is_none() { self.pos += frames; }
     }
 
     /// Goes on for `frames` without being heard. `rate` is 1 at its own pitch.
@@ -190,7 +222,7 @@ impl Voice {
         if self.clip.long && self.stream.is_some() {
             spare.raw.clear();
             self.raw(steps, &mut spare.raw, &mut spare.streamed);
-        } else if self.clip.audio().is_some() || self.remaining.is_some() {
+        } else if self.clip.begun() || self.remaining.is_some() {
             self.pos += steps;
             while self.loops_left != 0 && self.pos >= self.loop_end && self.loop_end > self.loop_start {
                 self.pos -= self.loop_end - self.loop_start;
@@ -229,7 +261,7 @@ impl Voice {
         if let Some(d) = self.dies { n = n.min(d); }
         self.age(frames);
         if n == 0 { return; }
-        if self.clip.audio().is_none() {
+        if !self.clip.has(self.pos) && self.between.is_none() && self.short == 0 {
             // Still being decoded. A layer placed on the timeline keeps its
             // place in it; the others start whole a moment later.
             if self.remaining.is_some() { self.pos += (n as f32 * rate).round() as usize; }
@@ -306,7 +338,7 @@ impl Voice {
 
     /// Goes silent within `frames`.
     pub fn leave(&mut self, frames: usize) {
-        let audible = self.delay == 0 && self.clip.audio().is_some();
+        let audible = self.delay == 0 && self.clip.begun();
         let left = self.leaving.map_or(frames, |(left, _)| left.min(frames));
         self.leaving = Some(if audible { (left, self.leaving.map_or(frames, |l| l.1)) } else { (0, 1) });
     }
@@ -325,7 +357,7 @@ impl Voice {
 
     pub fn finished(&self) -> bool {
         self.leaving.is_some_and(|l| l.0 == 0) || self.ended || self.remaining == Some(0) || self.dies == Some(0)
-            || self.clip.audio().is_some_and(<[i16]>::is_empty)
+            || self.clip.is_empty()
     }
 }
 
