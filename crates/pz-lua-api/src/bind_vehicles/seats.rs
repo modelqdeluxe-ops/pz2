@@ -563,7 +563,8 @@ pub(super) fn register(b: &ClassBuilder) {
 /// The doors' locks and the horn.
 fn doors(b: &ClassBuilder) {
     // `canUnlockDoor(part, chr)` / `canLockDoor`: from inside always, from
-    // outside with the key.
+    // outside with the key or through its window, if there is a way: open,
+    // broken or without glass.
     fn can(v: &BaseVehicle, c: &NativeCall<'_>, lock: bool) -> bool {
         let Some(p) = vlua::part_from_value(&c.arg(1)) else { return false };
         let Some(door) = p.st().door else { return false };
@@ -572,12 +573,13 @@ fn doors(b: &ClassBuilder) {
         }
         let Some(chr) = chr_arg(c, 2) else { return false };
         let who = SeatedCharacter::handle(&chr);
-        v.seat_of(&who) != -1 || who.have_key(v.key_id()).is_some() || v.key_id() == -1
+        let through = || p.child_window().is_some_and(|w| w.st().window.is_some_and(|w| w.open) || w.condition() == 0 || !w.has_item());
+        v.seat_of(&who) != -1 || who.have_key(v.key_id()).is_some() || v.key_id() == -1 || through()
     }
     vmethod!(b, "canUnlockDoor", |v, c| Value::Bool(can(&v, c, false)));
     vmethod!(b, "canLockDoor", |v, c| Value::Bool(can(&v, c, true)));
     vmethod!(b, "canOpenDoor", |v, c| {
-        let open = vlua::part_from_value(&c.arg(1)).and_then(|p| p.st().door).is_some_and(|d| !d.locked);
+        let open = vlua::part_from_value(&c.arg(1)).and_then(|p| p.st().door).is_some_and(|d| !d.locked && !d.lock_broken);
         Value::Bool(open || can(&v, c, false))
     });
     vmethod!(b, "toggleLockedDoor", |v, c| {
