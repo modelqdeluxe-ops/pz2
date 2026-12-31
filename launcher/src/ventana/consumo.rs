@@ -66,6 +66,7 @@ pub fn tabla(de: De, mods: &[DeMod], alto: Option<f32>, scroll: &ScrollHandle) -
         .items_end()
         .gap(px(12.))
         .pb(px(8.))
+        .pr(px(6.))
         .border_b_1()
         .border_color(raya())
         .child(texto(12.5, FontWeight::SEMIBOLD, TENUE).flex_1().child("Mod"))

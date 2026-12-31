@@ -326,6 +326,7 @@ impl App {
         let fs = Rc::new(RefCell::new(pz_fs::GameFs::new(&self.launch.game_dir)));
         fs.borrow_mut().set_cache_dir(&self.launch.cache_dir);
         crate::boot::load_default_mods(&mut fs.borrow_mut(), true);
+        crate::guard::mods::these(crate::boot::named_mods(&mut fs.borrow_mut()));
         progress::step("guiones");
         pz_lua_api::bind_text::load_translator(&fs.borrow(), &self.core.borrow()).map_err(|e| format!("text init: {e}"))?;
         crate::boot::load_scripts(&self.launch.game_dir, &fs)?;

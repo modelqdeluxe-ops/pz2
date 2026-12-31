@@ -58,6 +58,13 @@ fn nombre(p: &Path) -> Option<String> {
     p.file_name()?.to_str().map(str::to_string)
 }
 
+/// Si es la copia que deja el motor del mundo de otro, al entrar en su servidor («… de otro 1a2b3c4d»). Se vuelve a él desde
+/// «Servidor», no como a una partida propia.
+fn de_otro(nombre: &str) -> bool {
+    let nombre = nombre.replace('_', " ");
+    nombre.rsplit_once(" de otro ").is_some_and(|(_, marca)| marca.len() == 8 && marca.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
 pub fn listar(datos: &Path) -> Vec<Partida> {
     let mut lista = Vec::new();
     for modo in carpetas(&datos.join("Saves")) {
@@ -67,6 +74,9 @@ pub fn listar(datos: &Path) -> Vec<Partida> {
             let cuando = |f: &str| std::fs::metadata(carpeta.join(f)).and_then(|m| m.modified()).ok();
             let Some(jugada) = cuando("map_t.bin").max(cuando("map_ver.bin")) else { continue };
             let (Some(m), Some(n)) = (nombre(&modo), nombre(&carpeta)) else { continue };
+            if de_otro(&n) {
+                continue;
+            }
             let foto = carpeta.join("thumb.png");
             lista.push(Partida {
                 modo: m,
@@ -109,6 +119,8 @@ mod tests {
         };
         crear("Sandbox/Vieja", 1_000);
         crear("Survival/Nueva", 9_000);
+        crear("Apocalypse/Los_Naufragos_de_otro_dc30b16a", 9_500);
+        assert!(!de_otro("La casa de otro") && !de_otro("La_casa_de_otro_vecino"));
         std::fs::create_dir_all(datos.join("Saves/Sandbox/a medias")).unwrap();
         std::fs::write(datos.join("Saves/Survival/Nueva/thumb.png"), b"x").unwrap();
         let lista = listar(&datos);
