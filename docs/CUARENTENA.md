@@ -685,6 +685,11 @@ golpear y que la rueda no movía la cámara.
 - **Muebles que se traspasan.** Es del original: una mesa o un sofá pegado a una ventana o a una valla baja deja pasar, o no se
   llegaría a la ventana (`IsoGridSquare.isAdjacentToWindow`). Empujando contra 280 muebles de tres casas, de frente y en diagonal,
   todos los demás frenan.
+- **La memoria crecía al recorrer el mapa**, tanto en el juego como en el servidor. Un objeto apunta a su casilla y la casilla a sus
+  objetos, así que al salir del mapa se sujetaban entre ellos y no se iban nunca: el original se lo deja al recolector de Java, que
+  para el juego para buscarlos. Aquí cada casilla se deshace ella sola una vez guardada, unas pocas en cada fotograma
+  (`pz-engine/src/left_behind.rs`). Las que tienen contenedores o cosas en el suelo, que también se sujetan entre sí, se miran por
+  grupos (`pz_kahlua::gc::collect_among`), y la que un mod tiene en la mano se queda entera y se vuelve a mirar más tarde.
 
 Lo que cuesta, en ms por fotograma en 4 hilos de un Xeon a 2,1 GHz, compilado para probar, con los 63 mods y lo que necesitan:
 
@@ -693,6 +698,13 @@ Lo que cuesta, en ms por fotograma en 4 hilos de un Xeon a 2,1 GHz, compilado pa
 | 1920×1080, reescalado y dos imágenes por fotograma | 9,3 | 6,6 |
 | Lo mismo, el fotograma más largo | 16 | 12 |
 | Abrir la ventana de los asientos, el fotograma más largo | 147 | 17 |
+
+La memoria, ida y vuelta en coche por el mismo tramo de 400 casillas con todos los mods, sin contar la de la gráfica:
+
+| | 1 min | 5 min |
+|---|---|---|
+| Antes | 1,8 GB | sube unos 140 MB por minuto |
+| 24 | 1,8 GB | 1,8 GB |
 
 ## Lo que contaron jugando la 22 (versión 23)
 
