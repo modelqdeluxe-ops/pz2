@@ -22,6 +22,10 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
 10. Que la actualización salga en **una ventana** y no se ponga sola (`launcher/src/ventana/novedad.rs`). Hecho en la 22.
 11. **Para la 23:** en la consola del launcher y en la del servidor, un apartado de mods: nombre, milisegundos, tirones y si va
     bien o da lag.
+12. **Para la 23, medido el 31 de diciembre:** la niebla. Con `FOG_INTENSITY` a 0,05, que casi no se ve, la tarjeta simulada tarda
+    unas 6 veces más por fotograma (55 → 320 ms; el procesador, igual): se dibujan muchas franjas encimadas y cada píxel lee 7
+    veces el ruido (`pz-gpu/src/fog.wgsl`). Falta medirlo en una tarjeta de verdad. El clima no sale de `--seed`: una medida
+    puede tocar con niebla y otra no.
 
 **La 21 está publicada** (30 de diciembre de 2026), desde `main`. El dueño la ha probado y sus fallos se corrigen en la 22: coches
 que se atravesaban, el juego congelado al minimizar, árboles cayendo cada minuto, sonidos tarde y tirones con muchos coches.
