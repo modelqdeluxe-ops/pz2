@@ -950,6 +950,8 @@ impl Studio {
             for s in m.sidechains.values().filter(|s| !s.bypass) {
                 for effect in &s.targets { self.listeners.entry(*effect).or_default().push(s.id); }
             }
+            // An instrument whose pitch follows one names the parameter itself.
+            self.drivers.extend(m.parameters.keys().map(|p| (*p, Driver::Parameter(*p))));
             for p in m.parameters.values() {
                 let Some((up, down)) = Automation::all_of(&p.id, &models).iter().find_map(Automation::seek) else { continue };
                 let whole = p.maximum - p.minimum;
@@ -1181,7 +1183,7 @@ impl Studio {
             next_serial: 0,
             parent_serial: 0,
             life: Life::default(),
-            layers: vec![Layer { moves: own, volume_db: 0.0, pitch: 0.0, life: Life::default(), place: None }],
+            layers: vec![Layer { moves: own, volume_db: 0.0, pitch: 0.0, follows: None, life: Life::default(), place: None }],
             level: 1.0,
             semitones: 0.0,
             last_gain: None,
@@ -1349,7 +1351,7 @@ impl Studio {
             let (side, height) = (now(self, property::SIDE, 0.0).to_radians(), now(self, property::HEIGHT, 0.0).to_radians());
             [side.sin() * height.cos(), height.sin(), side.cos() * height.cos()].map(|v| v * far)
         });
-        layers.push(Layer { moves: moves.clone(), volume_db: inst.base.volume_db, pitch: inst.base.pitch, life, place });
+        layers.push(Layer { moves: moves.clone(), volume_db: inst.base.volume_db, pitch: inst.base.pitch, follows: inst.base.follows, life, place });
         let track = match inst.base.output {
             Some(o) if track == Guid::NULL => o.target,
             _ => track,
@@ -2976,7 +2978,7 @@ mod music_tests {
         let conditions = when.iter().map(|&(p, min, max)| ParameterRange::closed(g(p), min, max)).collect::<Vec<_>>().into();
         let base = InstrumentBase {
             owner: Guid::NULL, volume_db: 0.0, pitch: 0.0, loop_count: loops, unknown_1c: 0, distance: 0.0, probability: 100.0,
-            delay_min: 0.0, delay_max: 0.0, max_voices: 0, conditions, conditions_known: true, output: None, left_trim: 0, start_offset: 0.0, raw: vec![],
+            delay_min: 0.0, delay_max: 0.0, max_voices: 0, conditions, conditions_known: true, output: None, left_trim: 0, start_offset: 0.0, follows: None, raw: vec![],
         };
         (g(id), Instrument { id: g(id), base, kind })
     }
@@ -3181,6 +3183,34 @@ mod music_tests {
         assert_eq!(level(&mut s, id, 6), 3.0 * calm);
         s.set_global_parameter("Danger", 0.0);
         assert_eq!(level(&mut s, id, 6), calm);
+    }
+
+    /// The recordings of an engine run faster with its revolutions: twice as
+    /// fast at twice the value they were made at, and so half as long.
+    #[test]
+    fn a_sound_runs_along_with_the_parameter_it_follows() {
+        let heard = |danger: f32, least: f32| {
+            let mut model = BankModel::default();
+            model.events.extend([event(10, 0, &[], LINE)]);
+            let mut one = wave(20, 0, 0, &[]);
+            one.1.base.follows = Some(crate::bank::Follow { parameter: g(DANGER), root: 4.0, least });
+            model.instruments.extend([one]);
+            model.timelines.insert(g(LINE), Timeline {
+                id: g(LINE), instruments: vec![Placement { instrument: g(20), start: 0, length: 40_000 }], instruments_2: vec![], sustain: vec![], markers: vec![], tempos: vec![],
+            });
+            let mut s = studio("follow", 8192, model);
+            s.wire();
+            s.set_global_parameter("Danger", danger);
+            let id = s.create_instance(g(10)).unwrap();
+            s.start(id);
+            let mut out = vec![0.0; 2 * 32_768];
+            out.chunks_exact_mut(2048).for_each(|b| s.mix(b));
+            out.chunks_exact(2).filter(|f| f[0].abs() > 0.01).count() as f32 / 8192.0
+        };
+        for (danger, least, long) in [(4.0, 0.0, 1.0), (8.0, 0.0, 0.5), (2.0, 0.0, 2.0), (8.0, 0.5, 1.0 / 1.5), (0.0, 0.5, 2.0)] {
+            let much = heard(danger, least);
+            assert!((much - long).abs() < 0.01, "at {danger} from {least}: {much} times as long and not {long}");
+        }
     }
 
     /// The creaks of a wood: one when its place comes and then one every so

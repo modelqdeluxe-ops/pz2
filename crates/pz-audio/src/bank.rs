@@ -503,6 +503,24 @@ impl From<Vec<ParameterRange>> for Conditions {
     }
 }
 
+/// A sound that runs faster or slower along with a parameter, as those of an
+/// engine do with its revolutions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    pub parameter: Guid,
+    /// Where it sounds as it was recorded.
+    pub root: f32,
+    /// How fast it runs with the parameter at nothing, 1 being as recorded.
+    pub least: f32,
+}
+
+impl Follow {
+    /// How fast it runs with the parameter at `v`.
+    pub fn rate(&self, v: f32) -> f32 {
+        (self.least + (1.0 - self.least) * v / self.root).max(0.0)
+    }
+}
+
 /// Fields shared by every instrument (`INST`).
 #[derive(Debug, Clone)]
 pub struct InstrumentBase {
@@ -526,6 +544,8 @@ pub struct InstrumentBase {
     pub left_trim: u32,
     /// How far into its sound it starts, in hundredths of it.
     pub start_offset: f32,
+    /// The parameter its pitch goes along with, if it does.
+    pub follows: Option<Follow>,
     pub raw: Vec<u8>,
 }
 
@@ -548,8 +568,12 @@ impl InstrumentBase {
         // How it steals voices, the trim, a random start and the auto pitch.
         let left_trim = tail.u32().and_then(|_| tail.u32()).unwrap_or(0);
         let start_offset = tail.f32().unwrap_or(0.0);
-        let _ = tail.u32();
+        let least = tail.f32().unwrap_or(0.0);
         let (conditions, conditions_known) = Conditions::read(&mut tail);
+        let mut follow = Reader::new(b);
+        follow.pos = 0x38;
+        let (parameter, root) = (follow.guid()?, follow.f32()?);
+        let follows = (parameter != Guid::NULL && root.is_finite() && root > 0.0).then_some(Follow { parameter, root, least });
         Ok(InstrumentBase {
             owner,
             volume_db,
@@ -566,6 +590,7 @@ impl InstrumentBase {
             output,
             left_trim,
             start_offset,
+            follows,
             raw: b.to_vec(),
         })
     }

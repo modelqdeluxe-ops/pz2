@@ -2,7 +2,7 @@
 //! and how loud its instrument has it now, and how it ends.
 
 use crate::automation::{value_of, way_out, Automation, Input, Life};
-use crate::bank::property;
+use crate::bank::{property, Follow};
 use crate::reader::Guid;
 use crate::samples::{Clip, Stream};
 use crate::dsp::pan::Spot;
@@ -26,6 +26,7 @@ pub(crate) struct Layer {
     pub moves: Arc<Vec<Automation>>,
     pub volume_db: f32,
     pub pitch: f32,
+    pub follows: Option<Follow>,
     pub life: Life,
     /// Where from its event a scatterer put it.
     pub place: Option<[f32; 3]>,
@@ -39,7 +40,11 @@ impl Layer {
     }
 
     pub fn semitones(&self, input: &mut dyn FnMut(&Guid) -> Option<Input>) -> f32 {
-        value_of(&self.moves, property::PITCH, self.pitch, &self.life, input)
+        let own = value_of(&self.moves, property::PITCH, self.pitch, &self.life, &mut *input);
+        match self.follows.and_then(|f| Some((f, input(&f.parameter)?))) {
+            Some((f, Input::Value(v))) => own + 12.0 * f.rate(v).max(1.0e-3).log2(),
+            _ => own,
+        }
     }
 
     /// How much of a snapshot it lets through.

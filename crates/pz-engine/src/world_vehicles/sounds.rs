@@ -80,6 +80,11 @@ pub struct VehicleSounds {
     playing: HashMap<i16, Playing>,
 }
 
+/// `VehicleSkid`: the original takes the least of nothing and what each wheel
+/// grips, so it never moves from here, and the brakes screech whenever they
+/// are used at speed.
+const SKID: f32 = 1.0;
+
 /// `VehicleRPM`: idling is always at 800, however fast this engine idles.
 fn rpm(engine_speed: f32, idle: f32) -> f32 {
     let speed = engine_speed.clamp(0.0, 7000.0);
@@ -93,12 +98,11 @@ pub(super) fn values(v: &BaseVehicle, before: &[f32; PARAMETERS.len()], around: 
     let pedals = st.ctrl.as_ref().map_or((false, false), |c| (c.is_gas || c.is_gas_r, c.is_break));
     let gear = st.transmission_number.index() as f32 + 1.0;
     let place = st.current;
-    let (mut grip, mut turned) = (1.0f32, 0.0f32);
+    let mut turned = 0.0f32;
     let script = v.script();
     let script = script.as_ref().map(|s| s.borrow());
     let wheels = script.as_ref().map_or(0, |s| s.wheel_count());
     for w in st.wheel_info.iter().take(wheels) {
-        grip = grip.min(w.skid_info);
         turned = turned.max(w.steering.abs());
     }
     drop(st);
@@ -120,7 +124,7 @@ pub(super) fn values(v: &BaseVehicle, before: &[f32; PARAMETERS.len()], around: 
             _ => before[4],
         },
         rpm(v.engine_speed() as f32, script.as_ref().map_or(750.0, |s| s.engine_idle_speed())),
-        ((1.0 - grip.clamp(0.0, 1.0)) * 100.0).round() / 100.0,
+        SKID,
         v.current_absolute_speed_kmh().floor(),
         if running { (turned.clamp(0.0, 1.0) * 100.0).floor() / 100.0 } else { 0.0 },
         f32::from(missing),

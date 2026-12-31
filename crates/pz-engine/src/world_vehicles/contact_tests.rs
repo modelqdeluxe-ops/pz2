@@ -279,11 +279,10 @@ fn an_engine_sounds_as_good_as_it_is() {
     } else {
         assert_eq!(of(&v)[1], 0.0, "without an engine it is the worst");
     }
-    v.st_mut().wheel_info.iter_mut().for_each(|w| w.skid_info = 1.0);
-    assert_eq!((of(&v)[4], of(&v)[6]), (7.0, 0.0));
+    // The brakes screech whatever the wheels grip.
     v.st_mut().wheel_info[0].skid_info = 0.754;
     v.st_mut().wheel_info[1].steering = -0.337;
-    assert_eq!((of(&v)[6], of(&v)[8]), (0.25, 0.33));
+    assert_eq!((of(&v)[4], of(&v)[6], of(&v)[8]), (7.0, 1.0, 0.33));
 }
 
 /// Opening the inventory asks for the car nearby while the map is being

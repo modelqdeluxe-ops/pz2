@@ -207,8 +207,10 @@ Field names and order as FModBankParser 1.2.0 (Apache-2.0) has them; no code of 
   kind does is told from what the commands of the banks point at (`Studio::obey`): the lowest that is for
   parameters sets them, a higher one adds; for events, one below it stops every instance and one above starts.
 * Conditions: u32 bytes, then u32 type each (0 parameter range: GUID, f32 min, f32 max, u32 flags).
-* `INST` after its output: i32 how it steals voices, u32 frames cut at the start, f32 random start %, f32 auto
-  pitch at the minimum, conditions.
+* `INST` at 0x38: the GUID of the parameter its pitch follows (or nothing) and f32 the root, the value at which it
+  sounds as recorded. After its output: i32 how it steals voices, u32 frames cut at the start, f32 random start %,
+  f32 how fast it runs with that parameter at nothing (`least`), conditions. It runs at least + (1 - least) * v / root:
+  every engine of the banks climbs with `VehicleRPM` this way.
 * `PLST`: u32 play mode (0 and 4 in order for each instance, 1 random, 2 shuffled, 3 in order for all), u32
   selection mode, entries {GUID, f32 weight}.
 
