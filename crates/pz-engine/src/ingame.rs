@@ -603,12 +603,12 @@ impl IngameState {
 
 /// Has read, while the game begins, what would be waited for the first time
 /// it is needed: the map of the world and the small pictures of the mods.
-fn read_for_later(fs: &mut pz_fs::GameFs) {
+fn read_for_later(fs: &std::cell::RefCell<pz_fs::GameFs>) {
     fn picture(path: &std::path::Path) -> bool {
         path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
     }
-    pz_lua_api::worldmap::read_ahead(fs);
-    let roots = fs.mod_roots();
+    pz_lua_api::worldmap::read_ahead(&fs.borrow());
+    let roots = fs.borrow_mut().mod_roots();
     let folders = roots.iter().flat_map(|root| ["textures", "ui"].map(|name| root.join("media").join(name)));
     pz_jobs::kept::keep_all(folders.map(|folder| (folder, picture as fn(&std::path::Path) -> bool)).collect());
 }
@@ -685,7 +685,7 @@ impl GameState for IngameState {
             if pz_lua_api::shared_world::is_dedicated() {
                 cx.lua.trigger_event("OnServerStarted", &[]);
             } else {
-                read_for_later(&mut cx.lua.fs.borrow_mut());
+                read_for_later(&cx.lua.fs);
                 cx.lua.trigger_event("OnGameStart", &[]);
                 cx.lua.trigger_event("OnLoad", &[]);
             }

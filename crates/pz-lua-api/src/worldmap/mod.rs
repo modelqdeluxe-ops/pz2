@@ -176,15 +176,16 @@ pub(crate) fn with_fs<R>(f: impl FnOnce(&pz_fs::GameFs) -> R) -> Option<R> {
 }
 
 /// Has the files of the map read while nobody looks at it: who opens it
-/// (`ISWorldMap:initDataAndStyle`) finds them read.
+/// (`ISWorldMap:initDataAndStyle`) finds them read. Which map it is has been
+/// settled by the world; if not, this is no place to do it.
 pub fn read_ahead(fs: &pz_fs::GameFs) {
-    match crate::bind_world::lua_world::lot_directories(fs) {
-        Ok(dirs) => {
-            let dirs: Vec<String> = dirs.iter().map(|dir| format!("media/maps/{dir}")).collect();
-            pz_worldmap::ahead::read_ahead(&dirs, |name| fs.get_string(name));
-        }
-        Err(error) => eprintln!("the files of the map: {error}"),
+    let map = crate::bind_core::shared_core().borrow().game_map.clone();
+    if map == "DEFAULT" {
+        return;
     }
+    let dirs = pz_world::map_files::lot_directories(fs, &map);
+    let dirs: Vec<String> = dirs.iter().map(|dir| format!("media/maps/{dir}")).collect();
+    pz_worldmap::ahead::read_ahead(&dirs, |name| fs.get_string(name));
 }
 
 /// `ZomboidFileSystem.instance.getString(name)`: the absolute path of a

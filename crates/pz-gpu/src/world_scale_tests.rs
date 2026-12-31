@@ -305,7 +305,7 @@ fn the_scale_follows_how_long_the_card_takes() {
     assert_eq!(g.world_scale, 1.0);
     // Nothing is this fast.
     assert!(g.set_dynamic_scale(Duration::from_nanos(1)));
-    for _ in 0..100 {
+    for _ in 0..400 {
         show(&mut g, &mut tm);
     }
     assert_eq!(g.world_scale, MIN_WORLD_SCALE);

@@ -159,10 +159,12 @@ impl Clock {
 
 /// How much of the screen's resolution there can be, a side.
 const STEPS: [f32; 5] = [1.0, 0.875, 0.75, 0.625, MIN_WORLD_SCALE];
-/// Frames looked at together, at the least, and milliseconds: on a screen of
-/// 240 a second it would otherwise change its mind four times as often, and
-/// what is seen would keep getting sharper and softer.
+/// Frames looked at together, at the least and at the most, and for how many
+/// milliseconds in between: on a screen of 240 a second it would otherwise
+/// change its mind four times as often, and what is seen would keep getting
+/// sharper and softer.
 const WINDOW: u32 = 30;
+const LONGEST_WINDOW: u32 = 4 * WINDOW;
 const WINDOW_MS: f32 = 480.0;
 /// Of a frame's time, what the card may take before there are fewer pixels,
 /// and what it should take then.
@@ -222,7 +224,7 @@ impl Governor {
         self.sum += ms;
         self.longest = self.longest.max(ms);
         self.frames += 1;
-        if self.frames < WINDOW.max((WINDOW_MS / self.budget) as u32) {
+        if self.frames < ((WINDOW_MS / self.budget) as u32).clamp(WINDOW, LONGEST_WINDOW) {
             return false;
         }
         // One long frame is something being loaded.
