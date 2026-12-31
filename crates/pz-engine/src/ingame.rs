@@ -767,6 +767,12 @@ impl GameState for IngameState {
             }
         }
         *cx.world = None;
+        crate::left_behind::finish();
+        if !cx.shutdown {
+            // The rest of the map holds itself in the same way, and with
+            // nobody playing it can all be looked for at once.
+            pz_kahlua::gc::request_collection();
+        }
         let retired_emitters = pz_lua_api::bind_audio::sound_system()
             .borrow_mut()
             .with_world_emitters(|pool, ctx| pool.stop_and_reset(ctx));

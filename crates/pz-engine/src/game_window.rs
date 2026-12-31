@@ -902,6 +902,7 @@ struct HostRetirementBoundary;
 impl Drop for HostRetirementBoundary {
     fn drop(&mut self) {
         drain_retired_host_owners();
+        crate::left_behind::finish();
     }
 }
 

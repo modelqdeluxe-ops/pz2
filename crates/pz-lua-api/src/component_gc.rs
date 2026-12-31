@@ -1334,6 +1334,34 @@ pub fn observe_object(object: &IsoObjectRef, native_class: &'static str) {
     let _ = register_object(object);
 }
 
+/// What a square of the map is made of: from it to its objects, what they
+/// hold and back. Not what they share with the rest, as the sprites.
+fn of_a_square(kind: std::any::TypeId) -> bool {
+    use std::any::TypeId;
+    [
+        TypeId::of::<IsoGridSquare>(),
+        TypeId::of::<IsoObject>(),
+        TypeId::of::<pz_world::world_objects::WorldObjects>(),
+        TypeId::of::<IsoWorldInventoryObject>(),
+        TypeId::of::<RuntimeSpriteInstance>(),
+        TypeId::of::<RuntimeComponent>(),
+        TypeId::of::<RuntimeAttributeInstance>(),
+        TypeId::of::<SharedContainer>(),
+        TypeId::of::<InventoryItem>(),
+    ]
+    .contains(&kind)
+}
+
+/// Ends the squares that left the map and that only their own things hold:
+/// the full containers, the things on the floor. Those that a script, or
+/// anybody else, still holds stay. Whether they could be looked at.
+pub fn let_go(squares: &[Weak<RefCell<IsoGridSquare>>]) -> bool {
+    /// More than this is not one square and its things.
+    const MOST: usize = 20_000;
+    let roots: Vec<usize> = squares.iter().map(|s| s.as_ptr() as usize).collect();
+    gc::collect_among(&roots, &of_a_square, MOST)
+}
+
 pub fn install_observers() {
     install_designation_observer();
     pz_inventory::shared::install_item_observer(Some(observe_item));

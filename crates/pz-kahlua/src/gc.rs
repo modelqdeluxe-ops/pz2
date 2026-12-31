@@ -255,7 +255,7 @@ pub fn collect_tables() -> CollectionResult {
         return CollectionResult::Deferred;
     }
     let _active = ActivePass;
-    let result = collect_registered_nodes();
+    let result = sweep(registered_nodes());
     // No collector-state borrow is held while values or node pins are dropped.
     // Those drops may register new nodes or queue a further collection.
     COLLECTOR.with(|collector| collector.borrow_mut().prune());
@@ -329,10 +329,60 @@ fn value_node(value: &Value) -> Option<NodeId> {
     }
 }
 
-fn collect_registered_nodes() -> Result<CollectionStats, ()> {
+/// [`collect_tables`] for the host owners that `roots` (the addresses of
+/// their allocations) lead to, going from one to another only through the
+/// kinds `within` says: a place that is left behind, not the whole world.
+/// What anything else still holds stays as it is, with all it leads to.
+///
+/// More than `most` of them is not a place, and nothing is done. Returns
+/// whether they were looked at.
+pub fn collect_among(roots: &[usize], within: &dyn Fn(TypeId) -> bool, most: usize) -> bool {
+    let deferred = COLLECTION_DEFERRALS.try_with(|depth| depth.get() != 0).unwrap_or(true)
+        || RETIREMENT_DRAIN_ACTIVE.try_with(Cell::get).unwrap_or(true);
+    let started = COLLECTOR.try_with(|collector| {
+        let mut collector = collector.borrow_mut();
+        !deferred && !std::mem::replace(&mut collector.active, true)
+    });
+    if !matches!(started, Ok(true)) {
+        return false;
+    }
+    let _active = ActivePass;
+    let (nodes, whole) = COLLECTOR.with(|collector| collector.borrow().nodes_among(roots, within, most));
+    // With no borrow of the collector: these pins may be the last ones.
+    whole && sweep(nodes).is_ok()
+}
+
+impl Collector {
+    /// The nodes of [`collect_among`], and whether they are all there.
+    fn nodes_among(&self, roots: &[usize], within: &dyn Fn(TypeId) -> bool, most: usize) -> (Vec<Node>, bool) {
+        let mut nodes = Vec::new();
+        let mut known = std::collections::HashSet::<usize, foldhash::fast::FixedState>::default();
+        let mut next = roots.to_vec();
+        while let Some(address) = next.pop() {
+            if !known.insert(address) {
+                continue;
+            }
+            let Some(pin) = self.hosts.get(address).and_then(|owner| owner.upgrade()) else { continue };
+            let mut visitor = TraceVisitor::default();
+            let seen = nodes.len() < most && pin.borrow().map(|guard| guard.trace(&mut visitor)).is_ok();
+            nodes.push(Node::Host(pin));
+            if !seen {
+                return (nodes, false);
+            }
+            next.extend(visitor.targets.iter().filter_map(|target| match target {
+                NodeId::Host(kind, address) if within(*kind) => Some(*address),
+                _ => None,
+            }));
+        }
+        (nodes, true)
+    }
+}
+
+/// Every node there is.
+fn registered_nodes() -> Vec<Node> {
     // Exactly one collector pin per allocation, including existing host owners.
     // No snapshots/cloned Values or Rc handles may add uncounted pins below.
-    let nodes: Vec<_> = COLLECTOR.with(|collector| {
+    COLLECTOR.with(|collector| {
         let mut collector = collector.borrow_mut();
         collector.prune();
         let mut nodes = Vec::new();
@@ -357,7 +407,11 @@ fn collect_registered_nodes() -> Result<CollectionStats, ()> {
                 .map(Node::Userdata),
         );
         nodes
-    });
+    })
+}
+
+/// Empties those of `nodes` that nothing but themselves holds.
+fn sweep(nodes: Vec<Node>) -> Result<CollectionStats, ()> {
     let indices: HashMap<_, _> = nodes
         .iter()
         .enumerate()

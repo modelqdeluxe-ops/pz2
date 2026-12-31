@@ -418,7 +418,18 @@ fn sandbox_vars(lua: &LuaManager) -> Option<pz_kahlua::TableRef> {
 /// next successful boundary or the cell's borrow-free shutdown.
 pub(crate) fn drain_retired_world_objects() {
     let retired = with_world(|world| world.cell.as_mut().map(IsoCell::take_retired_owners));
-    drop(retired);
+    if let Some(retired) = retired {
+        drop_retired(retired);
+    }
+    crate::left_behind::step();
+}
+
+/// Drops them. The squares are for the most part still in the map, and what
+/// is here is one more hold on them; those that another replaced end now.
+fn drop_retired(mut retired: pz_world::RetiredWorldOwners) {
+    for square in std::mem::take(&mut retired.squares) {
+        let _ = square.let_go();
+    }
 }
 
 impl IsoWorld {
@@ -756,14 +767,11 @@ impl IsoWorld {
                 };
                 let result = Some(f(streamer, cell, &mut ctx));
                 let mut chunks = streamer.take_retired_chunks();
-                // These terminal chunks have finished their last save. Keep
-                // whole square owners in the cell's retry queue, including
-                // never-installed squares still borrowed by a retained user.
-                // Move slots only; actual square fields remain untouched.
+                // These terminal chunks have finished their last save. Move
+                // slots only; actual square fields remain untouched, and
+                // each square ends later, when nobody uses it.
                 for chunk in &mut chunks {
-                    for square in chunk.take_square_owners_for_retirement() {
-                        cell.retire_square(square);
-                    }
+                    crate::left_behind::add(chunk.take_square_owners_for_retirement());
                 }
                 (result, cell.take_retired_owners(), chunks)
             });
@@ -772,7 +780,9 @@ impl IsoWorld {
         // A queued floor item may be the last owner of a bag's opaque Lua
         // parent. Its destructor can reenter WORLD and the sprite manager.
         // Both guards above must end before these payloads are destroyed.
-        drop(retired);
+        let (chunks, owners) = retired;
+        drop(chunks);
+        drop_retired(owners);
         result
     }
 

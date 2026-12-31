@@ -24,6 +24,7 @@ pub mod game_window;
 mod horde_tests;
 mod effort;
 mod eyes;
+mod left_behind;
 pub mod guard;
 pub mod ingame;
 pub mod iso_world;

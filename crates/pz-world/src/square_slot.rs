@@ -4,7 +4,7 @@
 //! independent archive allocation without pending host roots.
 use crate::{IsoGridSquare, ObjectSlot};
 use std::cell::{Cell, Ref, RefCell, RefMut};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 pub type SquareRef = Rc<RefCell<IsoGridSquare>>;
 pub type SquareObserver = fn(&SquareRef);
@@ -54,6 +54,39 @@ impl SquareSlot {
     }
     pub fn ptr_eq_ref(&self, other: &SquareRef) -> bool {
         Rc::ptr_eq(&self.square, other)
+    }
+    /// Ends a square that is no longer in the map. Its objects point at it
+    /// and it at them, so dropping it is not enough: they would hold each
+    /// other for ever. If somebody else holds the square or something of it,
+    /// it is left as it is and given back.
+    pub fn let_go(self) -> Option<Weak<RefCell<IsoGridSquare>>> {
+        let square = self.square;
+        let alone = |sq: &IsoGridSquare| {
+            // One still in the map, for the most part.
+            if Rc::strong_count(&square) > sq.objects.len() + 1 {
+                return false;
+            }
+            let mut pointing = 0;
+            for slot in &sq.objects {
+                let object = slot.owner_slot();
+                let Ok(o) = object.try_borrow() else { return false };
+                if Rc::strong_count(object) != 1 {
+                    return false;
+                }
+                pointing += usize::from(o.square_slot().is_some_and(|s| Rc::ptr_eq(s, &square)));
+            }
+            Rc::strong_count(&square) == pointing + 1
+        };
+        let Ok(mut sq) = square.try_borrow_mut() else { return Some(Rc::downgrade(&square)) };
+        // What was taken out of it before goes in any case.
+        let mut objects = sq.take_retired_objects();
+        let alone = alone(&sq);
+        if alone {
+            objects.append(&mut sq.objects);
+        }
+        drop(sq);
+        drop(objects);
+        (!alone).then(|| Rc::downgrade(&square))
     }
     pub fn try_archive_copy(&self) -> Result<Self, crate::SquareArchiveError> {
         crate::try_archive_copy_square(&self.square)
