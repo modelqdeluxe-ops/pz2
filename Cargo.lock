@@ -2638,6 +2638,7 @@ dependencies = [
  "pz-classfile",
  "pz-clipper",
  "pz-core",
+ "pz-jobs",
  "pz-joml",
  "pz-render",
  "pz-text",
