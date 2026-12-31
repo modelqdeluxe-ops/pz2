@@ -25,10 +25,10 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
     jugando la 22: el cristal de los coches, entrar por la ventana rota, lo que llevan los zombis muertos y el recuadro verde
     junto a las puertas del coche. Cómo está hecho cada uno, en [CUARENTENA.md](CUARENTENA.md) («versión 23»).
 
-**La 22 está publicada** (31 de diciembre de 2026), desde `main`, con todas las pruebas pasadas en Windows y Linux. El dueño y su
-amigo la probaron, y lo que contaron está corregido en la 23, hecha en la rama `rendimiento`. A `main` solo se lleva con permiso
-del dueño, porque publica: para la 23 lo dio el 31 de diciembre. **Falta un registro suyo de unos minutos jugando** en el PC del
-amigo para saber qué le limita dentro de la partida: el que mandó solo era del menú.
+**La 23 está publicada** (31 de diciembre de 2026), desde `main`, con todas las pruebas pasadas en Windows y Linux. Corrige lo que
+el dueño y su amigo contaron de la 22. Lo que cuenten de la 23 se hace en la rama `rendimiento`; a `main` solo se lleva con
+permiso del dueño, porque publica. **Falta un registro de unos minutos jugando** en el PC del amigo para saber qué le limita
+dentro de la partida: el que mandó solo era del menú.
 
 La actualización se prueba aquí con los archivos ya publicados: en una compilación de pruebas, `CUARENTENA_ORIGEN` dice de dónde
 bajarlos (`python3 -m http.server` en su carpeta), y `CUARENTENA_NUMERO` se compila con uno menos.
