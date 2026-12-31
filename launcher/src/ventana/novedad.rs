@@ -44,7 +44,7 @@ impl Launcher {
                 let dice = if n.falta_motor {
                     "A Majestic Z le falta una parte para poder jugar. Se descarga ahora y queda listo.".to_string()
                 } else {
-                    format!("Ha salido la versión {numero} de Majestic Z y tienes la {}. Tus partidas, servidores, mods y ajustes se quedan como están.", Self::version().trim_start_matches("Versión "))
+                    format!("Ha salido la versión {} de Majestic Z y tienes la {}. Tus partidas, servidores, mods y ajustes se quedan como están.", n.nombre(), Self::version().trim_start_matches("Versión "))
                 };
                 cuadro
                     .child(titular(24.).child(if n.falta_motor { "Falta terminar de instalar" } else { "Hay una actualización disponible" }))

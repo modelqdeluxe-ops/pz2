@@ -661,6 +661,32 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
+## Lo que contaron jugando la 25 (versión 25.5)
+
+- **El capó no enseñaba el estado del coche.** La ventana de mecánica busca el
+  coche entre las cosas que se mueven de la casilla (`getMovingObjects`), y ahí
+  no estaban los coches.
+- **Coches con la carrocería de otro.** A partir de la segunda partida sin
+  cerrar el programa, los modelos de coches volvían a numerarse desde el
+  principio y la tarjeta tenía guardados los de la partida anterior. Ahora cada
+  modelo lleva un número que no se repite (`pz-vehicle-render`, `NEXT_MESH`).
+  La máscara de los coches ya no se comprime: necesita los colores exactos.
+- **Hojas enteras encima de los coches y árboles negros.** Con DLSS, FSR o TAA,
+  la marca de lo que se mueve borraba la del círculo donde los árboles se ven a
+  través. Y un árbol cuya casilla no ha visto nadie toma la luz de las de al
+  lado en vez de dibujarse negro.
+- **Tirones al conducir rápido.** Dentro del fotograma se hacían de golpe:
+  leer y descomprimir la imagen de biomas de cada zona nueva (ahora la lee otro
+  hilo antes de llegar); reabrir los archivos del mapa en el borde de una zona
+  (quedan abiertos los cuatro últimos); generar los cuatro trozos de un bloque
+  (ahora uno por fotograma); y escribir en el disco las regiones y los zombis
+  del mapa, a los que el juego esperaba (los escribe el hilo de los guardados).
+- El registro dice por separado lo que cuesta cada parte de cargar el mapa, del
+  reloj y de guardar la partida. `PZ_HEADLESS_DRAW=n` dibuja uno de cada n
+  fotogramas en las pruebas sin ventana.
+- El nombre de la versión sale de `launcher/VERSION`; el número que compara el
+  launcher sigue siendo el de la publicación.
+
 ## Lo que contaron jugando la 24 (versión 25)
 
 - **El sonido se callaba un segundo entero.** Hay grabaciones con menos audio del que dicen: leer más allá tiraba el hilo de la

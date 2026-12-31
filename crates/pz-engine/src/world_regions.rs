@@ -321,6 +321,8 @@ mod tests {
             pz_lua_api::bind_world::set_meta_grid(Some(meta));
 
             let mut regions = IsoRegions::init_world(&save_dir, 13, false);
+            // It ends with the regions, once all is written.
+            regions.files = Some(std::sync::Arc::new(pz_jobs::files::Files::new().unwrap()));
             let mut job = JobChunkUpdate::new();
             job.add_chunk_from_file(&region_block(
                 0,

@@ -266,11 +266,13 @@ pub fn mip_bias_constant(target: TargetKind, bias: f32) -> [(&'static str, f64);
 }
 
 /// The stencil state of a draw that marks its pixels
-/// ([`crate::temporal::Mover::mark`]) or leaves them.
+/// ([`crate::temporal::Mover::mark`]) or leaves them. The last bit says where
+/// the trees are seen through, and stays: without it the leaves in front of a
+/// car were drawn whole over it, and only over it.
 pub fn mark(on: bool) -> wgpu::StencilState {
     let face = wgpu::StencilFaceState { compare: wgpu::CompareFunction::Always, fail_op: wgpu::StencilOperation::Keep, depth_fail_op: wgpu::StencilOperation::Keep, pass_op: wgpu::StencilOperation::Replace };
     match on {
-        true => wgpu::StencilState { front: face, back: face, read_mask: 0, write_mask: 0xFF },
+        true => wgpu::StencilState { front: face, back: face, read_mask: 0, write_mask: 0x7F },
         false => wgpu::StencilState { front: wgpu::StencilFaceState::IGNORE, back: wgpu::StencilFaceState::IGNORE, read_mask: 0, write_mask: 0 },
     }
 }

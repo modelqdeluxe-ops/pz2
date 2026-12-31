@@ -4,6 +4,7 @@
 //! `renderframetext` and `renderframeui`).
 
 use crate::effort::{share, spent, Work};
+use crate::guard::times;
 use crate::iso_world::IsoWorld;
 use crate::game_state::{state, GameState, StateAction, StateCx, StateRef};
 use crate::iso_world::{opt_bool, opt_f64, opt_int, sandbox};
@@ -236,7 +237,7 @@ impl IngameState {
         if let Some(w) = &cx.world {
             pz_lua_api::bind_climate::set_helicopter_active(w.meta_tracker.borrow().helicopter.active);
         }
-        pz_lua_api::bind_climate::update_game_time(&mut cx.lua.thread);
+        times::of("el reloj", || pz_lua_api::bind_climate::update_game_time(&mut cx.lua.thread));
         let snow = pz_lua_api::bind_climate::take_snow_effects();
         if let Some(w) = cx.world.as_mut() {
             w.apply_snow_effects(snow);
@@ -261,7 +262,7 @@ impl IngameState {
         if !self.paused {
             // TODO(port): `ScriptManager.instance.update()`.
             if let Some(w) = cx.world.as_mut() {
-                w.update_world_sounds(hearing);
+                times::of("lo que se oye", || w.update_world_sounds(hearing));
                 // `UpdateStuff` wraps `IsoFireManager.Update` in its own
                 // `catch (Exception)`: an `Err` is logged (`update_fire`
                 // does) and the frame goes on.
@@ -278,7 +279,7 @@ impl IngameState {
                 w.update_hearths(&sim);
                 crate::guard::part("las luces de las cosas", || w.update_lit());
                 // TODO(port): `RainManager.Update`, `Meta.instance.update`,
-                w.update_meta(&sim);
+                times::of("los ruidos lejanos", || w.update_meta(&sim));
                 // TODO(port): `RainManager.Update`,
                 // `VirtualZombieManager.instance.update`.
                 // `MapCollisionData.updateMain` +
@@ -287,8 +288,8 @@ impl IngameState {
                 // `PolygonalMap2.instance.updateMain()`), in one
                 // `try { .. } catch (Throwable)`: a population `Err` (logged)
                 // skips the pathfinder's pass, `LootRespawn` and the rest go on.
-                if w.update_population(&sim).is_ok() {
-                    w.update_pathfinding();
+                if times::of("los zombis del mapa", || w.update_population(&sim)).is_ok() {
+                    times::of("los caminos", || w.update_pathfinding());
                 }
                 w.update_flies_sound(
                     &sim,
@@ -297,9 +298,9 @@ impl IngameState {
                 );
             }
             let rules = pz_lua_api::loot_respawn::LootRespawn::current();
-            pz_lua_api::loot_respawn::update(&mut cx.lua.thread, &rules);
+            times::of("reponer los muebles", || pz_lua_api::loot_respawn::update(&mut cx.lua.thread, &rules));
             // `CraftLogicSystem`, by the steps of `EntitySimulation`.
-            pz_lua_api::machines::step(&mut cx.lua.thread);
+            times::of("las maquinas", || pz_lua_api::machines::step(&mut cx.lua.thread));
             // TODO(port): the vehicle sound `Manager`, `AnimEventEmulator`,
             // `BodyDamageSync`, `VirtualVehicleManager.update`,
             // `LoopedRangedWeaponSounds`, `CorpseFlies`.

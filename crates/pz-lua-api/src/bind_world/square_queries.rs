@@ -556,7 +556,8 @@ pub(super) fn register(b: &ClassBuilder) {
     });
     // `getMovingObjects()`: the characters whose moving square this is
     // (`movingObjects`), as a copy: players, animals and, while the engine
-    // has them at hand, zombies.
+    // has them at hand, zombies. And the vehicles that stand on it, which are
+    // kept by chunk: the mechanics window closes when its own is not there.
     get(b, "getMovingObjects", |c| {
         let (x, y, z) = self_square(c)?;
         let ids = with_square(x, y, z, |square| Ok(square.moving_objects.clone()))?;
@@ -567,6 +568,12 @@ pub(super) fn register(b: &ClassBuilder) {
                 items.push(v);
             }
         }
+        cell(|cell| {
+            let vehicles = pz_vehicles::cell_link::chunk_vehicles(cell, x.div_euclid(8), y.div_euclid(8)).unwrap_or_default();
+            let here = |v: &pz_vehicles::VehicleRef| !v.st().removed_from_world && (v.xi(), v.yi(), v.zi()) == (x, y, z);
+            items.extend(vehicles.iter().filter(|v| here(v)).map(pz_vehicles::lua::vehicle_value));
+            Ok(())
+        })?;
         Ok(crate::bind_java_util::list_value(items))
     });
     // `getAnimals()`: those on it, but the ones that hang from a hook.

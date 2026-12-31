@@ -201,6 +201,41 @@ fn who_walks_is_followed_apart_from_the_ground() {
     assert!(right < untold * 0.6, "{right} against {untold}");
 }
 
+/// The trees are not drawn where they are seen through, not even over who
+/// moves there, who is still told apart.
+#[test]
+fn who_moves_leaves_the_trees_seen_through() {
+    let (Some(mut g), Some(mut plain)) = (gpu(Some((2.0, Wrong::Nothing))), gpu(Some((2.0, Wrong::Nothing)))) else { return };
+    let body = body();
+    // More than the marks there are: they begin again.
+    let movers = (0..300).map(|n| (n, [1040.0 + (n % 20) as f32 * 12.0, 740.0 + (n / 20) as f32 * 9.0])).collect();
+    let w = World { camera: [1000.0, 700.0], zoom: 1.0, movers };
+    let mut leaves = frame(&w, &body);
+    let first = leaves.cmds.iter().position(|c| matches!(c, DrawCmd::Mover(Some(_)))).unwrap();
+    let last = leaves.cmds.iter().rposition(|c| matches!(c, DrawCmd::Mover(None))).unwrap() + 1;
+    let all = |shader| {
+        let (w, h) = (W as f32, H as f32);
+        DrawCmd::WorldSprite(pz_render::Sprite { texture: None, x: [0.0, w, w, 0.0], y: [0.0, 0.0, h, h], u: [0.0; 4], v: [0.0; 4], color: [0xFF00_FF00; 4], flipped: false }, shader)
+    };
+    let stencil = |on: bool| if on { DrawCmd::GlEnable(gl::STENCIL_TEST) } else { DrawCmd::GlDisable(gl::STENCIL_TEST) };
+    let after = [stencil(true), DrawCmd::StencilOp(gl::KEEP, gl::KEEP, gl::KEEP), DrawCmd::StencilFunc(gl::NOTEQUAL, 128, 128), all(WorldShader::Default { z: 0.0 }), stencil(false)];
+    leaves.cmds.splice(last..last, after);
+    let before = [
+        stencil(true), DrawCmd::StencilMask(0xFF), DrawCmd::StencilOp(gl::KEEP, gl::KEEP, gl::REPLACE), DrawCmd::StencilFunc(gl::ALWAYS, 128, 0xFF),
+        DrawCmd::ColorMask(false, false, false, false), DrawCmd::DepthMask(false), all(WorldShader::Default { z: 0.0 }), DrawCmd::DepthMask(true), DrawCmd::ColorMask(true, true, true, true),
+        stencil(false),
+    ];
+    leaves.cmds.splice(first..first, before);
+    let mut show = |g: &mut Gpu, dl: &DrawList| {
+        g.render_frame(&[(FrameParams { clear: Some([0.0, 0.0, 0.0, 1.0]), ..FrameParams::ui(W, H) }, dl)], &mut TextureManager::new());
+        assert!(g.error().is_none(), "{:?}", g.error());
+        g.read_pixels()
+    };
+    for _ in 0..3 {
+        assert!(show(&mut g, &leaves) == show(&mut plain, &frame(&w, &body)), "leaves over who moves");
+    }
+}
+
 /// The zoom changes a little every frame while the wheel turns.
 #[test]
 fn a_zoom_is_followed() {

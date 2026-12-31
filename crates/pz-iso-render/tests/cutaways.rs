@@ -6,6 +6,7 @@ use std::rc::Rc;
 use pz_iso_render::alpha::{WallDraw, WallSide};
 use pz_iso_render::cell::Layer;
 use pz_iso_render::cutaways::{BuildingDef, Drawn, GridWorld, CUTAWAY_N, CUTAWAY_W};
+use pz_render::DrawCmd;
 use pz_iso_render::world::{BuildingId, SpriteFlags, TileType};
 use pz_iso_render::{CutawayPlayer, CutawayView, Cutaways, ObjectKind, RenderObject, RenderSquare, SpriteInfo};
 
@@ -374,4 +375,35 @@ fn trees_on_hidden_squares_are_not_drawn() {
     let plain = pass(None);
     let cut = pass(Some(CutawayView { state: &st, world: &w }));
     assert!(cut < plain, "{cut} {plain}");
+}
+
+#[test]
+fn a_tree_whose_foot_nobody_has_seen_is_lit_as_what_is_next_to_it() {
+    let mut tm = pz_render::TextureManager::new();
+    let tex = tm.texture_from_pixels("tree", 128, 256, [255u8; 4].repeat(128 * 256), 0);
+    let mut w = GridWorld::default();
+    ground(&mut w, 0, 0, 24, 24);
+    let day = pz_iso_render::color::ColorInfo { r: 0.8, g: 0.8, b: 0.8, a: 1.0 };
+    let night = pz_iso_render::color::ColorInfo { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+    for s in w.squares.values_mut() {
+        (s.light_info, s.cut.seen) = (day, true);
+    }
+    w.square_mut(9, 9, 0).objects.push(RenderObject::new(ObjectKind::Tree, Some(sprite(|s| s.texture = Some(tex.clone())))));
+    let cam = pz_iso_render::Camera::centred(12.0, 12.0, 0.0, 256, 128, 1.0);
+    let colours = |w: &GridWorld| {
+        let st = Cutaways::new().update(w, &CutawayPlayer::at(1.5, 1.5, 0.0));
+        let r = pz_iso_render::ChunkRenderer::new(cam, &NoMaps, (256, 128)).with_cutaways(Some(CutawayView { state: &st, world: w }));
+        let mut out = Vec::new();
+        r.render_translucent(&w.squares.values().collect::<Vec<_>>(), 0, &mut out);
+        out.iter().filter_map(|c| if let DrawCmd::ProjectedQuad { color, .. } = c { Some(*color) } else { None }).collect::<Vec<_>>()
+    };
+    let lit = colours(&w);
+    assert!(!lit.is_empty());
+    (w.square_mut(9, 9, 0).light_info, w.square_mut(9, 9, 0).cut.seen) = (night, false);
+    assert_eq!(colours(&w), lit);
+    // Where nobody has been there is nothing to take it from.
+    for s in w.squares.values_mut() {
+        (s.light_info, s.cut.seen) = (night, false);
+    }
+    assert_ne!(colours(&w), lit);
 }

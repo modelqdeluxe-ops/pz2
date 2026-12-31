@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pz_core::debug::{self, StackElement};
 
@@ -12,6 +12,35 @@ use crate::map_files::{header_name, lotpack_name, LotHeader, MapFiles, LOTPACK_M
 
 /// Squares per chunk level times the 64 supported levels (-32..=31).
 pub const OFFSET_TABLE_LEN: usize = 4096;
+
+/// How many files are kept open: the most cells that meet in a place.
+const KEPT_OPEN: usize = 4;
+
+/// A lotpack that is being read.
+struct Open {
+    path: PathBuf,
+    version: i32,
+    file: BufferedRandomAccessFile<File>,
+}
+
+impl Open {
+    /// Opens it, and leaves it past the version.
+    fn new(path: PathBuf) -> io::Result<Open> {
+        let mut file = BufferedRandomAccessFile::open(&path, 4096)?;
+        let mut magic = [0u8; 4];
+        file.read_into(&mut magic)?;
+        let mut version = 0;
+        if magic == LOTPACK_MAGIC {
+            version = file.read_int_le()?;
+            if !(0..=1).contains(&version) {
+                return Err(io::Error::other(format!("Unsupported version {version}")));
+            }
+        } else {
+            file.seek(0)?;
+        }
+        Ok(Open { path, version, file })
+    }
+}
 
 pub struct IsoLot {
     pub max_level: i32,
@@ -26,9 +55,9 @@ pub struct IsoLot {
     pub info: Option<String>,
     /// Index of the `MapFiles` the data came from.
     pub map_files: usize,
-    in_file: Option<BufferedRandomAccessFile<File>>,
-    last_used_path: PathBuf,
-    version: i32,
+    /// The files of the last cells, open: at the edge of one the chunks of
+    /// both are asked for in turns.
+    open: Vec<Open>,
 }
 
 impl Default for IsoLot {
@@ -42,9 +71,7 @@ impl Default for IsoLot {
             data: Vec::new(),
             info: None,
             map_files: 0,
-            in_file: None,
-            last_used_path: PathBuf::new(),
-            version: 0,
+            open: Vec::new(),
         }
     }
 }
@@ -121,32 +148,23 @@ impl IsoLot {
             .get(&lotpack_name(c_x, c_y))
             .ok_or_else(|| io::Error::other("NullPointerException"))?;
         let abs = std::path::absolute(pack).unwrap_or_else(|_| pack.clone());
-        if self.in_file.is_none() || self.last_used_path != abs {
-            self.in_file = None;
-            let mut f = BufferedRandomAccessFile::open(Path::new(&abs), 4096)?;
-            self.last_used_path = abs;
-            let mut magic = [0u8; 4];
-            f.read_into(&mut magic)?;
-            if magic == LOTPACK_MAGIC {
-                self.version = f.read_int_le()?;
-                if self.version < 0 || self.version > 1 {
-                    return Err(io::Error::other(format!(
-                        "Unsupported version {}",
-                        self.version
-                    )));
+        let i = match self.open.iter().position(|o| o.path == abs) {
+            Some(i) => i,
+            None => {
+                let opened = Open::new(abs)?;
+                if self.open.len() == KEPT_OPEN {
+                    self.open.remove(0);
                 }
-            } else {
-                f.seek(0)?;
-                self.version = 0;
+                self.open.push(opened);
+                self.open.len() - 1
             }
-            self.in_file = Some(f);
-        }
-        let f = self.in_file.as_mut().unwrap();
+        };
+        let Open { version, file: f, .. } = &mut self.open[i];
         let mut skip = 0;
         let lwx = self.wx - c_x * 32;
         let lwy = self.wy - c_y * 32;
         let index = (lwx * 32 + lwy) as i64;
-        f.seek(((if self.version >= 1 { 8 } else { 0 }) + 4 + index * 8) as u64)?;
+        f.seek(((if *version >= 1 { 8 } else { 0 }) + 4 + index * 8) as u64)?;
         let pos = f.read_int_le()?;
         f.seek(pos as u32 as u64)?;
         self.data.clear();

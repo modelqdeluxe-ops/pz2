@@ -941,7 +941,7 @@ impl Native {
                 .collect();
         }
         let path = self.cell_file(c);
-        let ok = match DataInput::open(&path) {
+        let ok = match self.gs.read_file(&path) {
             Ok(mut inp) => match self.cell_read(c, &mut inp, &path) {
                 Ok(()) => true,
                 Err(e) => {
@@ -1076,7 +1076,7 @@ impl Native {
             out.write_float(ch.last_repop);
         }
         let path = self.cell_file(c);
-        if let Err(e) = out.save(&path) {
+        if let Err(e) = self.gs.write_file(path.clone(), out) {
             self.write_log(2, format!("failed to open for writing: {} ({e})", path.display()));
         }
     }
@@ -1314,7 +1314,7 @@ impl Native {
     /// `ZombieIDFile::load`.
     fn id_file_load(&mut self) {
         self.id_saved = 0;
-        let Ok(mut inp) = DataInput::open(&self.zpop_file("zpop_ids.bin")) else { return };
+        let Ok(mut inp) = self.gs.read_file(&self.zpop_file("zpop_ids.bin")) else { return };
         let Ok(v) = inp.read_short() else { return };
         if !(1..=7).contains(&v) {
             self.write_log(2, format!("ZPOP: cannot read zpop_ids.bin: unknown file version \"{v}\""));
@@ -1336,12 +1336,21 @@ impl Native {
         }
         let v = self.id_counter;
         let path = self.zpop_file("zpop_ids.bin");
-        let mut tmp = path.clone().into_os_string();
-        tmp.push(".tmp");
         let mut out = DataOutput::default();
         out.write_short(7);
         out.write_int(v as i32);
-        if out.save(std::path::Path::new(&tmp)).is_err() || std::fs::rename(&tmp, &path).is_err() {
+        let written = match &self.gs.files {
+            Some(files) => {
+                files.write_whole(path.clone(), out.into_bytes());
+                true
+            }
+            None => {
+                let mut tmp = path.clone().into_os_string();
+                tmp.push(".tmp");
+                std::fs::write(&tmp, out.into_bytes()).is_ok() && std::fs::rename(&tmp, &path).is_ok()
+            }
+        };
+        if !written {
             self.write_log(2, format!("ZPOP: cannot write {}", path.display()));
             return false;
         }
@@ -1382,7 +1391,7 @@ impl Native {
                 lead.save(&mut out);
             }
         }
-        if out.save(&self.zpop_file("zpop_virtual.bin")).is_err() {
+        if self.gs.write_file(self.zpop_file("zpop_virtual.bin"), out).is_err() {
             return false;
         }
         self.worker.vz_dirty = false;
@@ -1392,7 +1401,7 @@ impl Native {
     /// `VirtualZombieFile::load`.
     fn virtual_file_load(&mut self) {
         let path = self.zpop_file("zpop_virtual.bin");
-        let Ok(mut inp) = DataInput::open(&path) else { return };
+        let Ok(mut inp) = self.gs.read_file(&path) else { return };
         if let Err(e) = self.virtual_file_read(&mut inp) {
             self.write_log(2, format!("ZPOP: cannot read zpop_virtual.bin: {e}"));
         }

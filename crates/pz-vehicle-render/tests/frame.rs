@@ -355,6 +355,10 @@ fn car_with_open_door_and_headlights_next_to_the_player() {
     let mut load_tex2 = |p: &str, f: i32| loader.tm.borrow_mut().shared_texture_flags(&fs, p, f);
     let mut set = VehicleModelSet::create(&v, &source, &mut load_tex2, &|_, _| None);
     assert!(set.body.is_some(), "body model");
+    // The next game reads its own: the card must not take them for these.
+    let next_game = MediaVehicleModels::new(&media, sm.clone(), false, &load_tex);
+    let next = VehicleModelSet::create(&v, &next_game, &mut load_tex2, &|_, _| None);
+    assert_ne!(set.body.as_ref().map(|b| b.mesh.id), next.body.as_ref().map(|b| b.mesh.id));
     assert_eq!(set.parts.len(), 7, "doors, hood and wheels");
     set.update_animations(1.0);
     set.update_animations(1.0);

@@ -300,8 +300,8 @@ impl McdCell {
     }
 
     /// `Cell::load(path)`: reads a `chunkdata` file into the chunks.
-    fn load_file(&mut self, path: &std::path::Path) -> bool {
-        let Ok(mut inp) = DataInput::open(path) else { return false };
+    fn load_file(&mut self, path: &std::path::Path, gs: &GameState) -> bool {
+        let Ok(mut inp) = gs.read_file(path) else { return false };
         self.read_chunks(&mut inp).is_ok()
     }
 
@@ -383,14 +383,14 @@ impl McdCell {
         self.loaded = true;
         self.chunks = vec![McdChunk::empty(); 1024];
         let path = self.file_name(gs);
-        self.has_data = self.load_file(&path);
+        self.has_data = self.load_file(&path, gs);
         if self.has_data {
             return;
         }
         let Some(mc) = meta.get_cell_data(self.x as i32, self.y as i32) else { return };
         match mc.chunkdata.len() {
             0 => {}
-            1 => self.has_data = self.load_file(&mc.chunkdata[0]),
+            1 => self.has_data = self.load_file(&mc.chunkdata[0], gs),
             _ => {
                 let mut buf = vec![BIT_NULL; 0x10000];
                 for f in &mc.chunkdata {
@@ -417,7 +417,7 @@ impl McdCell {
         for ch in &self.chunks {
             ch.save(&mut out);
         }
-        let _ = out.save(&self.file_name(gs));
+        let _ = gs.write_file(self.file_name(gs), out);
     }
 
     /// `Cell::unload()`.

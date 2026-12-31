@@ -10,6 +10,7 @@
 //! The cell is `pz_lua_api::bind_world`'s; nothing here calls into Lua
 //! while it is borrowed.
 
+use crate::guard::times;
 use crate::effort::{share, spent, Work};
 use crate::iso_world::{IsoWorld, StandardRand};
 use crate::sim::FrameSim;
@@ -1173,9 +1174,11 @@ impl IsoWorld {
                 *to = Some(PlayerPos::moved(x, y, x, y));
             }
         }
-        for p in players.iter().flatten() {
-            self.woods_around((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32, false);
-        }
+        times::of("los bosques del mapa", || {
+            for p in players.iter().flatten() {
+                self.woods_around((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32, false);
+            }
+        });
         let start = std::time::Instant::now();
         // A row of chunks is spread over the frames until the next one. If
         // there are more it takes more of the frame: in a car the map must
@@ -1185,7 +1188,7 @@ impl IsoWorld {
         let time = self.streamer_time.map(|time| share(Work::Map, time.mul_f32((1.0 + behind).min(3.0))));
         self.map_until = time.map(|time| start + time);
         self.with_stream(|s, cell, ctx| {
-            for (n, p) in players.iter().enumerate().take(s.num_players()) {
+            times::of("quitar una fila del mapa", || for (n, p) in players.iter().enumerate().take(s.num_players()) {
                 if let Some(p) = p {
                     if !s.chunk_map(n).ignore {
                         let ahead = pz_lua_api::bind_players::player(n).filter(|p| !p.borrow().is_dead()).map_or((0.0, 0.0), |p| look_ahead(&p));
@@ -1193,19 +1196,19 @@ impl IsoWorld {
                         s.process_chunk_pos(n, to, cell, ctx);
                     }
                 }
-            }
+            });
             // Taking a row out of the map is part of the frame's share.
             let serve = match time {
                 // The rest is for putting on the map what has been served.
                 Some(time) => Serve::JobsWithin(STREAMER_JOBS_PER_FRAME, time.mul_f32(0.6).saturating_sub(start.elapsed())),
                 None => Serve::Jobs(STREAMER_JOBS_PER_FRAME),
             };
-            s.serve(&players, serve, ctx);
+            times::of("leer el mapa", || s.serve(&players, serve, ctx));
         });
-        if let Err(error) = self.activate_streamed_chunks(lua, self.map_until) {
+        if let Err(error) = times::of("poner el mapa", || self.activate_streamed_chunks(lua, self.map_until)) {
             self.log_update_error(error);
         }
-        self.hand_off_events();
+        times::of("estrenar el mapa", || self.hand_off_events());
         // It has another turn later on, so it is not counted as served.
         spent(Work::Map, start.elapsed(), time.is_some_and(|time| start.elapsed() >= time));
     }
@@ -1372,11 +1375,11 @@ impl IsoWorld {
         // went on: what is left is counted anew.
         let start = std::time::Instant::now();
         self.map_until = self.map_until.map(|_| start + share(Work::Map, std::time::Duration::from_micros(1500)));
-        if let Err(error) = self.activate_streamed_chunks(lua, self.map_until) {
+        if let Err(error) = times::of("poner el mapa", || self.activate_streamed_chunks(lua, self.map_until)) {
             self.log_update_error(error);
         }
         spent(Work::Map, start.elapsed(), self.map_until.is_some_and(|until| std::time::Instant::now() >= until));
-        self.fill_new_chunks_in_time(lua);
+        times::of("llenar los muebles", || self.fill_new_chunks_in_time(lua));
         crate::guard::part("las historias", || {
             if crate::net::is_guest() {
                 return;
@@ -1389,7 +1392,7 @@ impl IsoWorld {
         for bit in pz_lua_api::stories::take_bits() {
             self.bit_flies(bit.at, bit.speed, bit.unseen, pz_characters::character::context::GibletKind::A);
         }
-        self.hand_off_events();
+        times::of("estrenar el mapa", || self.hand_off_events());
         self.process_remove_items();
         for error in pz_lua_api::bind_process_items::process_items(&mut lua.thread, sim.multiplier) {
             self.log_update_error(error);
@@ -2224,7 +2227,7 @@ impl IsoWorld {
             sim.calendar_millis,
             &mut self.rand,
         );
-        self.update_dbs(sim)?;
+        times::of("guardar al jugador", || self.update_dbs(sim))?;
         // TODO(port): `AnimalZones.updateVirtualAnimals`,
         // `AnimalTracksDefinitions.loadTracksDefinitions`.
         Ok(())
@@ -4255,7 +4258,7 @@ impl IsoWorld {
                 let map = self.hot_saved.map.take();
                 self.hot_saved.at = Some(now);
                 self.hot_saved.map_at = Some(now);
-                self.hot_save_ancillary(map);
+                times::of("guardar la partida", || self.hot_save_ancillary(map));
             }
         } else if self.hot_saved.wanted && due(self.hot_saved.at, HOT_SAVE_EVERY) {
             self.hot_saved.wanted = false;
@@ -4263,7 +4266,7 @@ impl IsoWorld {
                 self.hot_saved.map = Some(Default::default());
             } else {
                 self.hot_saved.at = Some(now);
-                self.hot_save_ancillary(None);
+                times::of("guardar la partida", || self.hot_save_ancillary(None));
             }
         }
     }
@@ -5527,6 +5530,7 @@ impl IsoWorld {
         if let Some(p) = self.population.as_mut() {
             p.stop();
         }
+        self.wait_for_files();
         self.pathfind = None;
         let pending = self
             .streamer

@@ -85,7 +85,7 @@ impl DataOutput {
         self.buf.extend_from_slice(s);
     }
 
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        std::fs::write(path, &self.buf)
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.buf
     }
 }

@@ -43,7 +43,7 @@ use std::rc::Rc;
 
 use pz_classfile::Jar;
 use pz_fs::GameFs;
-use pz_world::chunk::{BrandNewHook, ChunkLoadEnv, ChunksCache, IsoChunk};
+use pz_world::chunk::{BrandNewHook, ChunkLoadEnv, ChunksCache, Generating, IsoChunk};
 use pz_world::IsoMetaGrid;
 
 pub use gen::WorldGen;
@@ -200,12 +200,27 @@ impl BrandNewHook for WorldGenHook {
         meta: &IsoMetaGrid,
         env: &mut ChunkLoadEnv<'_>,
     ) {
-        if let Err(e) = self.gen.generate_chunks(chunks, meta, env) {
-            self.gen.errors.push(format!(
-                "generateChunks {},{}: {e}",
-                chunks.min_chunk_x(),
-                chunks.min_chunk_y()
-            ));
+        let mut so_far = Generating::default();
+        while self.generate_next(chunks, meta, env, &mut so_far) {}
+    }
+
+    fn generate_next(
+        &mut self,
+        chunks: &mut ChunksCache,
+        meta: &IsoMetaGrid,
+        env: &mut ChunkLoadEnv<'_>,
+        so_far: &mut Generating,
+    ) -> bool {
+        match self.gen.generate_next(chunks, meta, env, so_far) {
+            Ok(more) => more,
+            Err(e) => {
+                self.gen.errors.push(format!(
+                    "generateChunks {},{}: {e}",
+                    chunks.min_chunk_x(),
+                    chunks.min_chunk_y()
+                ));
+                false
+            }
         }
     }
 

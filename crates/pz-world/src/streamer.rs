@@ -1374,8 +1374,15 @@ impl ChunkStreamer {
     /// step of it if the game waits.
     fn build_block(&mut self, ctx: &mut StreamCtx<'_>) {
         let Some(mut block) = self.block.take() else { return };
-        let (meta, mut env, hook) = brand_new_env(ctx);
-        while block.chunks.load_next(meta, &mut env, &mut self.lots) {
+        let (meta, mut env, mut hook) = brand_new_env(ctx);
+        loop {
+            let hook: Option<&mut dyn BrandNewHook> = match &mut hook {
+                Some(hook) => Some(&mut **hook),
+                None => None,
+            };
+            if !block.chunks.load_next(meta, &mut env, &mut self.lots) && !block.chunks.generate_next(meta, &mut env, hook) {
+                break;
+            }
             if self.by_pieces {
                 self.block = Some(block);
                 return;

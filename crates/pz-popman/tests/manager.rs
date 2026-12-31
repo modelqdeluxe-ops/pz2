@@ -204,8 +204,19 @@ fn chunk_load_makes_zombies_real_and_unload_stores_them() {
     assert_eq!(host.created.len(), 1);
 
     m.save();
-    assert!(dir.join("w/zpop/zpop_0_0.bin").exists());
-    assert!(dir.join("w/zpop/zpop_ids.bin").exists());
+    let names = ["w/zpop/zpop_0_0.bin", "w/zpop/zpop_ids.bin"];
+    let written = names.map(|name| std::fs::read(dir.join(name)).unwrap());
+
+    // The same from the thread that writes for the game.
+    names.iter().for_each(|name| std::fs::remove_file(dir.join(name)).unwrap());
+    let files = Arc::new(pz_jobs::files::Files::new().unwrap());
+    let library = m.library.get();
+    library.gs.files = Some(files.clone());
+    library.id_saved = 0;
+    m.save();
+    files.flush();
+    assert_eq!(names.map(|name| std::fs::read(dir.join(name)).unwrap()), written);
+    assert!(files.take_errors().is_empty());
     m.stop();
 }
 

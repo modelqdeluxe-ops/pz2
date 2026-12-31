@@ -60,6 +60,8 @@ pub struct GameState {
     /// clock for every square a zombie looks at, and only tells apart times
     /// a second or more from each other.
     pub pass_time: Option<i64>,
+    /// Who writes the library's files, so that nobody waits for the disk.
+    pub files: Option<std::sync::Arc<pz_jobs::files::Files>>,
 }
 
 /// Where the library reads the time.
@@ -85,6 +87,7 @@ impl Default for GameState {
             world_age_hours: 0.0,
             clock: std::sync::Arc::new(system_millis),
             pass_time: None,
+            files: None,
         }
     }
 }
@@ -98,6 +101,24 @@ pub fn system_millis() -> i64 {
 }
 
 impl GameState {
+    /// A file as it is, or as it is going to be once it is written.
+    fn read_file(&self, path: &std::path::Path) -> std::io::Result<stream::DataInput> {
+        match self.files.as_ref().and_then(|f| f.unwritten(path)) {
+            Some(bytes) => Ok(stream::DataInput::from_bytes(bytes.to_vec())),
+            None => stream::DataInput::open(path),
+        }
+    }
+
+    fn write_file(&self, path: PathBuf, out: stream::DataOutput) -> std::io::Result<()> {
+        match &self.files {
+            Some(files) => {
+                files.write(path, out.into_bytes());
+                Ok(())
+            }
+            None => std::fs::write(path, out.into_bytes()),
+        }
+    }
+
     pub fn now(&self) -> i64 {
         self.pass_time.unwrap_or_else(|| (self.clock)())
     }

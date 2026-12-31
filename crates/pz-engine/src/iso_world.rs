@@ -1069,11 +1069,9 @@ impl IsoWorld {
             // No more than what the host has around us.
             crate::net::with_guest(|g| g.width()).map_or(own, |hosts| own.min(hosts))
         };
-        self.regions = Some(Rc::new(RefCell::new(IsoRegions::init_world(
-            &self.save_dir,
-            chunk_grid_width,
-            no_save,
-        ))));
+        let mut regions = IsoRegions::init_world(&self.save_dir, chunk_grid_width, no_save);
+        regions.files = self.files.clone();
+        self.regions = Some(Rc::new(RefCell::new(regions)));
         // `BentFences.init()` (empty): the registry reads the sandbox's
         // `ZombieLore.FenceThumpersRequired` / `FenceDamageMultiplier`.
         {
@@ -1842,7 +1840,8 @@ end
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u32);
-        let native = pz_popman::native::Native::new(seed);
+        let mut native = pz_popman::native::Native::new(seed);
+        native.gs.files = self.files.clone();
         let outfits = &self.outfit_names;
         let origins = pz_lua_api::bind_world::lua_world::take_spawn_origins();
         self.population = look_at_world(|w| {

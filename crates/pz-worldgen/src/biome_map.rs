@@ -91,6 +91,9 @@ pub struct BiomeMap {
     maps: Vec<String>,
     fs: std::rc::Rc<GameFs>,
     cache: RefCell<RasterCache>,
+    /// Those of the cells next to one that was asked for, which another
+    /// thread reads: the game does not wait for them when somebody gets there.
+    coming: RefCell<HashMap<(i32, i32), pz_jobs::Job<Option<BiomeRaster>>>>,
 }
 
 impl BiomeMap {
@@ -106,7 +109,15 @@ impl BiomeMap {
             maps: maps.iter().map(|s| s.to_string()).collect(),
             fs,
             cache: RefCell::new(HashMap::new()),
+            coming: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// What reads a cell's raster, from the first map that has it.
+    fn reading(&self, (cx, cy): (i32, i32)) -> impl FnOnce() -> Option<BiomeRaster> + Send + 'static {
+        let of_map = |m: &String| self.fs.resolve(&format!("media/maps/{m}/maps/biomemap_{cx}_{cy}.png"));
+        let files: Vec<_> = self.maps.iter().filter_map(of_map).collect();
+        move || BiomeRaster::from_png(files.iter().find(|p| p.exists())?).ok()
     }
 
     /// `getRaster(cell)`: the first map's `biomemap_X_Y.png`, or `None`.
@@ -114,15 +125,19 @@ impl BiomeMap {
         if let Some(r) = self.cache.borrow().get(&(cx, cy)) {
             return r.clone();
         }
-        let mut r = None;
-        for m in &self.maps {
-            let rel = format!("media/maps/{m}/maps/biomemap_{cx}_{cy}.png");
-            if let Some(p) = self.fs.resolve(&rel).filter(|p| p.exists()) {
-                r = BiomeRaster::from_png(&p).ok().map(std::rc::Rc::new);
-                break;
+        let began = self.coming.borrow_mut().remove(&(cx, cy));
+        let r = match began.map(|job| job.wait()) {
+            Some(Some(read)) => read,
+            _ => self.reading((cx, cy))(),
+        }
+        .map(std::rc::Rc::new);
+        self.cache.borrow_mut().insert((cx, cy), r.clone());
+        let (cache, mut coming) = (self.cache.borrow(), self.coming.borrow_mut());
+        for next in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))) {
+            if !cache.contains_key(&next) {
+                coming.entry(next).or_insert_with(|| pz_jobs::background(self.reading(next)));
             }
         }
-        self.cache.borrow_mut().insert((cx, cy), r.clone());
         r
     }
 
@@ -142,5 +157,33 @@ impl BiomeMap {
     /// `getEntry(pixel)`.
     pub fn entry(&self, pixel: i32) -> Option<&BiomeMapEntry> {
         self.entries.get(&pixel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cells_next_to_one_are_read_before_they_are_asked_for() {
+        let dir = std::env::temp_dir().join(format!("pz-biomes-{}", std::process::id()));
+        let maps = dir.join("media/maps/Here/maps");
+        std::fs::create_dir_all(&maps).unwrap();
+        for (x, red) in [(4, 10), (5, 20)] {
+            let file = std::fs::File::create(maps.join(format!("biomemap_{x}_7.png"))).unwrap();
+            let mut png = png::Encoder::new(file, 256, 256);
+            png.set_color(png::ColorType::Rgb);
+            png.write_header().unwrap().write_image_data(&[red, 1, 2].repeat(256 * 256)).unwrap();
+        }
+        let fs = std::rc::Rc::new(GameFs::new(&dir));
+        let map = BiomeMap::new(fs, &["Missing", "Here"], HashMap::new());
+        assert_eq!(map.zones(4 * 32 + 1, 7 * 32, BiomeBand::Biome), Some(vec![10; 64]));
+        assert_eq!(map.coming.borrow().len(), 8);
+        assert_eq!(map.zones(5 * 32, 7 * 32 + 3, BiomeBand::Biome), Some(vec![20; 64]));
+        assert_eq!(map.zones(5 * 32, 7 * 32 + 3, BiomeBand::Zone), Some(vec![1; 64]));
+        assert_eq!(map.zones(6 * 32, 7 * 32, BiomeBand::Biome), None);
+        assert!(map.cache.borrow().keys().all(|c| !map.coming.borrow().contains_key(c)));
+        drop(map);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

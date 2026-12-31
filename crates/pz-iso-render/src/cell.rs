@@ -380,13 +380,26 @@ impl ChunkRenderer<'_> {
         ctx.out.push(DrawCmd::DepthFunc(gl::ALWAYS));
     }
 
+    /// The light of a tree on `sq`: the square's, which is none at all until
+    /// somebody sees it. The tree before it may hide its foot for good while
+    /// all around is seen, and then it stood black in a sunny field: it takes
+    /// the light next to it.
+    fn tree_light(&self, sq: &RenderSquare) -> ColorInfo {
+        let own = sq.light_info;
+        let (Some(cv), false) = (self.cutaways.as_ref(), sq.cut.seen || own.r + own.g + own.b > 0.0) else { return own };
+        let around = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)));
+        let seen = around.filter_map(|(dx, dy)| cv.world.square(sq.x + dx, sq.y + dy, sq.z)).filter(|s| s.cut.seen).map(|s| s.light_info);
+        let bright = |c: &ColorInfo| c.r + c.g + c.b;
+        seen.max_by(|a, b| bright(a).total_cmp(&bright(b))).unwrap_or(own)
+    }
+
     /// `IsoTree.render` in the per-frame pass: the trunk/base texture and
     /// the first attached sprite's (foliage) texture as one billboard, lit
     /// by the square. The trunk of a very big tree that gives way stays.
     fn add_tree(&self, trees: &mut crate::trees::Trees, sq: &RenderSquare, obj: &RenderObject) {
         let base = obj.sprite.as_ref().and_then(|s| s.texture.clone());
         let foliage = obj.attached.first().and_then(|a| a.sprite.texture.clone());
-        let c = sq.light_info;
+        let c = self.tree_light(sq);
         let (x, y, z) = (sq.x as f32, sq.y as f32, sq.z as f32);
         let color = [c.r, c.g, c.b, c.a];
         let sway = obj.render_effect.as_deref().copied();

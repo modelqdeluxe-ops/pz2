@@ -93,7 +93,7 @@ impl Mover {
     /// The mark of the frame's `n`th one in the stencil buffer. Two that
     /// share theirs are told apart by their boxes.
     pub fn mark(n: usize) -> u32 {
-        (n % 255) as u32 + 1
+        (n % 127) as u32 + 1
     }
 }
 

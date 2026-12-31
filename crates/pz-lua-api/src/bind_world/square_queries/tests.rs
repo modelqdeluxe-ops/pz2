@@ -336,6 +336,19 @@ fn moving_objects_of_a_square() {
 }
 
 #[test]
+fn a_vehicle_is_among_the_moving_objects_of_its_square() {
+    // `ISVehicleMechanics:update` closes the window of a vehicle that is not.
+    let mut f = Fixture::new();
+    let car = pz_vehicles::BaseVehicle::new();
+    car.set_position(1.5, 1.2, 0.0);
+    with_world(|world| world.cell.as_mut().unwrap().chunks.get_mut(&(0, 0)).unwrap().vehicles.add(pz_vehicles::cell_link::handle(&car)));
+    f.thread.globals().rawset(pz_kahlua::Value::str("car"), pz_vehicles::lua::vehicle_value(&car));
+    f.run("local l = a:getMovingObjects(); assert(l:size() == 1 and l:get(0) == car and l:indexOf(car) == 0)");
+    car.set_position(2.5, 1.2, 0.0);
+    f.run("assert(a:getMovingObjects():indexOf(car) == -1)");
+}
+
+#[test]
 fn static_moving_objects_are_the_square_corpses() {
     let mut f = Fixture::new();
     crate::bind_item_container::register(&mut f.thread);

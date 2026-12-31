@@ -875,6 +875,16 @@ impl ItemFactory for EngineVehicleItems {
     }
 }
 
+/// A picture of a vehicle. The one that says what each part of its paint is
+/// goes to the card as it is: compressed, its colours are no longer those.
+fn paint(tm: &mut TextureManager, fs: &GameFs, path: &str, flags: i32) -> Option<Texture> {
+    if flags & pz_render::flags::COMPRESS == 0 {
+        tm.shared_texture_flags(fs, path, 0)
+    } else {
+        tm.shared_texture(fs, path)
+    }
+}
+
 /// Per-vehicle model entry cached in [`VehicleRenderStore`].
 struct VehicleModelEntry {
     weak: Weak<BaseVehicle>,
@@ -1543,9 +1553,7 @@ impl WorldVehicles {
         };
 
         let tm_cell = RefCell::new(tm);
-        let load_tex = |path: &str, _flags: i32| -> Option<Texture> {
-            tm_cell.borrow_mut().shared_texture(fs, path)
-        };
+        let load_tex = |path: &str, flags: i32| -> Option<Texture> { paint(&mut tm_cell.borrow_mut(), fs, path, flags) };
         // Load with `reflections: false` (`_noreflect`) until SkyBox textures are wired.
         let model_source = MediaVehicleModels::with_cache(&media, sm.clone(), false, &load_tex, store.read.clone());
         let item_part_model = |_part: &PartRef, _model_id: &str| -> Option<String> { None };
@@ -1574,9 +1582,7 @@ impl WorldVehicles {
                 continue;
             }
             let entry = store.models.entry(key).or_insert_with(|| {
-                let mut load_tex_mut = |path: &str, _flags: i32| -> Option<Texture> {
-                    tm_cell.borrow_mut().shared_texture(fs, path)
-                };
+                let mut load_tex_mut = |path: &str, flags: i32| -> Option<Texture> { paint(&mut tm_cell.borrow_mut(), fs, path, flags) };
                 VehicleModelEntry {
                     weak: Rc::downgrade(v),
                     set: VehicleModelSet::create(

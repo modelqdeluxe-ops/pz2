@@ -341,6 +341,8 @@ pub struct IsoRegions {
     /// `cacheDir`: the save's `isoregiondata` directory; `None` keeps
     /// everything in memory.
     dir: Option<PathBuf>,
+    /// Who writes them, so that the game does not wait for the disk.
+    pub files: Option<std::sync::Arc<pz_jobs::files::Files>>,
     /// `Core.getInstance().isNoSave()`.
     pub no_save: bool,
     /// `IsoChunkMap.chunkGridWidth`.
@@ -367,6 +369,7 @@ impl IsoRegions {
             main: 0,
             wrtmg: Default::default(),
             dir: None,
+            files: None,
             no_save: false,
             chunk_grid_width,
             debug_load_all_chunks: false,
@@ -861,7 +864,7 @@ impl IsoRegions {
                 for &h in &self.thread_discovered_chunks {
                     put_i32(&mut b, h);
                 }
-                if std::fs::write(dir.join(HEADER_FILE), &b).is_ok() {
+                if self.write(dir.join(HEADER_FILE), b) {
                     self.last_thread_discovered_chunks_size = self.thread_discovered_chunks.len();
                 }
             }
@@ -877,7 +880,18 @@ impl IsoRegions {
             return;
         };
         for (cx, cy, bytes) in j.chunk_files() {
-            let _ = std::fs::write(dir.join(chunk_file_name(cx, cy)), bytes);
+            self.write(dir.join(chunk_file_name(cx, cy)), bytes.to_vec());
+        }
+    }
+
+    /// Whether it is written, or going to be.
+    fn write(&self, path: PathBuf, bytes: Vec<u8>) -> bool {
+        match &self.files {
+            Some(files) => {
+                files.write(path, bytes);
+                true
+            }
+            None => std::fs::write(path, bytes).is_ok(),
         }
     }
 

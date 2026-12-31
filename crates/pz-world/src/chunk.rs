@@ -29,7 +29,7 @@ use crate::sprite::{PropertyContainer, SurfaceInfo};
 use crate::square::IsoDirections;
 
 mod brand_new;
-pub use brand_new::{
+pub use brand_new::{Generating, 
     finish_brand_new, get_corner_of_generation, load_brand_new, load_brand_new_cached, BrandNewBlock, BrandNewHook, ChunksCache,
 };
 

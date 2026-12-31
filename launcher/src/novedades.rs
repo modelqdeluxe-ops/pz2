@@ -10,11 +10,15 @@ use std::time::Duration;
 const REPO: Option<&str> = option_env!("CUARENTENA_REPO");
 /// El número de esta compilación.
 const NUMERO: Option<&str> = option_env!("CUARENTENA_NUMERO");
+/// Cómo se llama para quien juega («25.5»): el número solo dice cuál es más nueva.
+const NOMBRE: Option<&str> = option_env!("CUARENTENA_NOMBRE");
 const TAMANO_MAX: u64 = 1 << 30;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Novedad {
     pub numero: u64,
+    #[serde(default)]
+    nombre: Option<String>,
     /// El .zip con el launcher y el motor. (`archivo` y `sha256`, que también vienen, son para los
     /// launchers hasta la compilación 19, que solo saben cambiarse por otro .exe.)
     pub paquete: String,
@@ -33,9 +37,16 @@ pub fn repositorio() -> &'static str {
 }
 
 pub fn version() -> String {
-    match NUMERO {
+    match NOMBRE.or(NUMERO) {
         Some(n) => format!("{} · compilación {n}", env!("CARGO_PKG_VERSION")),
         None => format!("{} · sin publicar", env!("CARGO_PKG_VERSION")),
+    }
+}
+
+impl Novedad {
+    pub fn nombre(&self) -> String {
+        let limpio = self.nombre.as_ref().filter(|n| !n.is_empty() && n.len() < 12 && n.chars().all(|c| c.is_ascii_digit() || c == '.'));
+        limpio.cloned().unwrap_or_else(|| self.numero.to_string())
     }
 }
 
@@ -179,6 +190,8 @@ mod tests {
         };
         assert_eq!(sirve(&j(8, "MajesticZ.zip"), 7, false).map(|n| (n.numero, n.falta_motor)), Some((8, false)));
         assert_eq!(sirve(&j(7, "MajesticZ.zip"), 7, false), None);
+        let con = |nombre: &str| sirve(&j(8, "MajesticZ.zip").replacen('{', &format!(r#"{{"nombre": "{nombre}", "#), 1), 7, false).unwrap().nombre();
+        assert_eq!([con("7.5"), con("<b>"), sirve(&j(8, "MajesticZ.zip"), 7, false).unwrap().nombre()], ["7.5", "8", "8"]);
         assert_eq!(sirve(&j(7, "MajesticZ.zip"), 7, true).map(|n| (n.numero, n.falta_motor)), Some((7, true)));
         assert_eq!(sirve(&j(6, "MajesticZ.zip"), 7, true), None);
         assert_eq!(sirve(&j(9, "../otro.zip"), 7, false), None);

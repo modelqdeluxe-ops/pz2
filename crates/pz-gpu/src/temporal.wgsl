@@ -68,7 +68,8 @@ fn vs_mover(@builtin(vertex_index) i: u32, @location(0) box: vec4<f32>, @locatio
 
 @fragment
 fn fs_mover(in: Mover) -> @location(0) vec2<f32> {
-    if textureLoad(marks, vec2<i32>(in.pos.xy), 0).r != in.mark {
+    // The last bit is not of the marks.
+    if (textureLoad(marks, vec2<i32>(in.pos.xy), 0).r & 0x7Fu) != in.mark {
         discard;
     }
     return motion(in.pos.xy, in.own);

@@ -849,7 +849,9 @@ impl App {
                 }
             } else {
                 crate::guard::times::apart(|| gpu.settle());
-                crate::guard::part("la grafica", || gpu.render_frame(&frame, &mut tm.borrow_mut()));
+                if self.window.is_some() || is_drawn() {
+                    crate::guard::part("la grafica", || gpu.render_frame(&frame, &mut tm.borrow_mut()));
+                }
             }
             if record_gpu_fault(&mut self.error, gpu.error()) {
                 drop(collection_deferral);
@@ -870,6 +872,16 @@ impl App {
         drop(collection_deferral);
         drain_retired_host_owners();
     }
+}
+
+/// Without a window, whether this frame is drawn: one of every
+/// `PZ_HEADLESS_DRAW`. For measuring the game itself where the processor has
+/// to draw too.
+fn is_drawn() -> bool {
+    static EVERY: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    static AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let every = *EVERY.get_or_init(|| std::env::var("PZ_HEADLESS_DRAW").ok().and_then(|n| n.parse().ok()).unwrap_or(1));
+    AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % every.max(1) == 0
 }
 
 /// Stop the frame at the same first-failure boundary as other engine errors.

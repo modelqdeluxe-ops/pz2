@@ -3,7 +3,7 @@
 //! part model (`BaseVehicle.ModelInfo` with its render transform and
 //! animation player), loaded from the model scripts.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -118,15 +118,21 @@ fn txt_mesh(data: &[u8], is_static: bool, id: u64) -> Option<pz_model::ModelMesh
 }
 
 /// The models read so far. Whoever draws keeps it between frames: a model
-/// is read from the disk once, and no two meshes share an id.
+/// is read from the disk once.
+#[derive(Default)]
 pub struct ModelCache {
     models: RefCell<HashMap<String, Option<Rc<VehicleModel>>>>,
     /// The programs of the mods read so far.
     programs: RefCell<HashMap<String, Option<(VehicleShader, bool)>>>,
     /// The meshes other threads are reading.
     reading: RefCell<HashMap<String, pz_jobs::Job<Option<MeshRead>>>>,
-    next_id: Cell<u64>,
 }
+
+/// The number of the next mesh. The card keeps by its number each one it has
+/// drawn, whatever game it was of: numbers that began again with each game
+/// dressed the cars of the second with the bodies of the first. They sit
+/// apart from those of the characters' meshes.
+static NEXT_MESH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
 
 /// A mesh just read, which can still go from one thread to another.
 struct MeshRead {
@@ -161,13 +167,6 @@ impl MeshToRead {
             None => txt_mesh(&data, self.is_static, 0)?,
         };
         Some(MeshRead { mesh: Rc::try_unwrap(read.mesh).ok()?, transform: read.transform, skinning: read.skinning })
-    }
-}
-
-impl Default for ModelCache {
-    fn default() -> Self {
-        // Vehicle mesh ids sit apart from the character resources' ids.
-        ModelCache { models: RefCell::default(), programs: RefCell::default(), reading: RefCell::default(), next_id: Cell::new(1 << 40) }
     }
 }
 
@@ -211,9 +210,7 @@ impl<'a> MediaVehicleModels<'a> {
             Some(job) => job.wait().flatten()?,
             None => self.mesh_of(&ms)?.read()?,
         };
-        let id = self.cache.next_id.get();
-        self.cache.next_id.set(id + 1);
-        read.mesh.id = id;
+        read.mesh.id = NEXT_MESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let shader = modify_shader_name(ms.shader_name(), self.reflections);
         let texture = ms.texture_name().and_then(|t| {
             let p = texture_path(t);

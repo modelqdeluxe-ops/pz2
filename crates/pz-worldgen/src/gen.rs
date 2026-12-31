@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use pz_world::cell_loader::{do_tile_object_creation, ObjectEnv};
-use pz_world::chunk::ChunksCache;
+use pz_world::chunk::{ChunksCache, Generating};
 use pz_world::chunk::{ChunkGenerationStatus, ChunkLoadEnv, IsoChunk, IsoGridSquare};
 use pz_world::objects::{IsoObject, ObjectId, ObjectKind};
 use pz_world::sprite::SpriteIdx;
@@ -348,29 +348,43 @@ impl WorldGen {
         meta: &IsoMetaGrid,
         env: &mut ChunkLoadEnv<'_>,
     ) -> JResult<()> {
-        let mut tbd: ToBeDone = vec![vec![None; BLOCK]; FeatureType::ALL.len()];
-        let (min_x, min_y) = (chunks.min_chunk_x(), chunks.min_chunk_y());
-        for x in min_x..min_x + GENERATION_SIZE {
-            for y in min_y..min_y + GENERATION_SIZE {
-                let ch = chunks.get(x, y).ok_or_else(|| npe("chunk of the block"))?;
-                let empty = has_empty_squares_on_level_zero(ch);
-                let mut ctx = Ctx {
-                    chunks: &mut *chunks,
-                    meta,
-                    env: &mut *env,
-                    to_be_done: &mut tbd,
-                };
-                if empty {
-                    self.gen_random_chunk(&mut ctx, (x, y))?;
-                    continue;
-                }
-                self.gen_map_chunk(&mut ctx, (x, y))?;
-                let ch = chunks.get_mut(x, y).expect("chunk");
-                self.clean_chunk(ch, env.sprites, "Sand", "vegetation_groundcover_01")?;
-                self.clean_chunk(ch, env.sprites, "Road_*", "vegetation_groundcover_01")?;
-            }
-        }
+        let mut so_far = Generating::default();
+        while self.generate_next(chunks, meta, env, &mut so_far)? {}
         Ok(())
+    }
+
+    /// [`Self::generate_chunks`] a chunk at a time. Whether there are more.
+    pub fn generate_next(
+        &mut self,
+        chunks: &mut ChunksCache,
+        meta: &IsoMetaGrid,
+        env: &mut ChunkLoadEnv<'_>,
+        so_far: &mut Generating,
+    ) -> JResult<bool> {
+        if so_far.done == 0 {
+            so_far.to_be_done = vec![vec![None; BLOCK]; FeatureType::ALL.len()];
+        }
+        let x = chunks.min_chunk_x() + so_far.done / GENERATION_SIZE;
+        let y = chunks.min_chunk_y() + so_far.done % GENERATION_SIZE;
+        so_far.done += 1;
+        let more = so_far.done < GENERATION_SIZE * GENERATION_SIZE;
+        let ch = chunks.get(x, y).ok_or_else(|| npe("chunk of the block"))?;
+        let empty = has_empty_squares_on_level_zero(ch);
+        let mut ctx = Ctx {
+            chunks: &mut *chunks,
+            meta,
+            env: &mut *env,
+            to_be_done: &mut so_far.to_be_done,
+        };
+        if empty {
+            self.gen_random_chunk(&mut ctx, (x, y))?;
+            return Ok(more);
+        }
+        self.gen_map_chunk(&mut ctx, (x, y))?;
+        let ch = chunks.get_mut(x, y).expect("chunk");
+        self.clean_chunk(ch, env.sprites, "Sand", "vegetation_groundcover_01")?;
+        self.clean_chunk(ch, env.sprites, "Road_*", "vegetation_groundcover_01")?;
+        Ok(more)
     }
 
     fn at(&self, chunks: &ChunksCache, ch: (i32, i32), x: i32, y: i32) -> At {

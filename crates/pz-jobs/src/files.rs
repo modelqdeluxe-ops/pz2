@@ -20,6 +20,8 @@ struct State {
     /// The contents not yet in the disk, `waiting`'s and the one being
     /// written.
     contents: HashMap<PathBuf, Arc<Vec<u8>>>,
+    /// Those that are written aside and take the place of the old one.
+    whole: HashSet<PathBuf>,
     errors: Vec<(PathBuf, io::Error)>,
     stop: bool,
 }
@@ -45,8 +47,9 @@ impl Shared {
                 continue;
             };
             let bytes = state.contents[&path].clone();
+            let whole = state.whole.remove(&path);
             drop(state);
-            let r = write(&path, &bytes);
+            let r = if whole { write_whole(&path, &bytes) } else { write(&path, &bytes) };
             state = lock(&self.state);
             // Not if there is something newer to write.
             if state.contents.get(&path).is_some_and(|b| Arc::ptr_eq(b, &bytes)) {
@@ -72,10 +75,24 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
+/// The old one is there until the new one is complete.
+fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut aside = path.to_owned().into_os_string();
+    aside.push(".tmp");
+    write(Path::new(&aside), bytes)?;
+    std::fs::rename(&aside, path)
+}
+
 /// See the module. Dropping it waits until everything is written.
 pub struct Files {
     shared: Arc<Shared>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Files {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Files({} to write)", lock(&self.shared.state).contents.len())
+    }
 }
 
 impl Files {
@@ -89,11 +106,24 @@ impl Files {
     /// Writes `path` soon, and the directory it goes in. A file given again
     /// before its turn is written once, as it is now.
     pub fn write(&self, path: PathBuf, bytes: Vec<u8>) {
+        self.give(path, bytes, false);
+    }
+
+    /// [`Self::write`], but the file is never there by halves: it is written
+    /// aside, and takes the place of the old one.
+    pub fn write_whole(&self, path: PathBuf, bytes: Vec<u8>) {
+        self.give(path, bytes, true);
+    }
+
+    fn give(&self, path: PathBuf, bytes: Vec<u8>, whole: bool) {
         let mut state = lock(&self.shared.state);
         while state.waiting.len() >= MOST {
             state = self.shared.wait(state);
         }
         state.contents.insert(path.clone(), Arc::new(bytes));
+        if whole {
+            state.whole.insert(path.clone());
+        }
         if !state.waiting.contains(&path) {
             state.waiting.push_back(path);
         }
@@ -229,6 +259,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pz-jobs-files-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_file_written_whole_takes_the_place_of_the_old_one() {
+        let dir = dir("whole");
+        let path = dir.join("ids.bin");
+        let files = Files::new().unwrap();
+        files.write_whole(path.clone(), vec![1]);
+        files.write_whole(path.clone(), vec![2, 3]);
+        files.flush();
+        assert_eq!(std::fs::read(&path).unwrap(), [2, 3]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert!(files.take_errors().is_empty());
+        drop(files);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

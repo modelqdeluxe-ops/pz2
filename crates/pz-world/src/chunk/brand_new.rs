@@ -170,6 +170,19 @@ pub trait BrandNewHook {
         env: &mut ChunkLoadEnv<'_>,
     );
 
+    /// [`Self::generate_chunks`] a chunk of the block at a time, in the same
+    /// order and with the same result. Whether there is more to do.
+    fn generate_next(
+        &mut self,
+        chunks: &mut ChunksCache,
+        meta: &IsoMetaGrid,
+        env: &mut ChunkLoadEnv<'_>,
+        _so_far: &mut Generating,
+    ) -> bool {
+        self.generate_chunks(chunks, meta, env);
+        false
+    }
+
     /// `Basements.getInstance().onNewChunkLoaded(chunk)`: spawns the
     /// basements placed over `chunk` (`NewMapBinaryFile.SpawnBasementInChunk`).
     /// Only the requested chunk gets this call.
@@ -232,15 +245,27 @@ pub fn load_brand_new_cached(
     block.finish(meta, env, gen)
 }
 
+/// How far the world generation of a block is.
+#[derive(Default)]
+pub struct Generating {
+    /// The chunks done.
+    pub done: i32,
+    /// What the generator has left for the chunks to come, by kind of
+    /// feature and square of the block.
+    pub to_be_done: Vec<Vec<Option<String>>>,
+}
+
 /// [`load_brand_new_cached`] a chunk of the block at a time.
 pub struct BrandNewBlock {
     wanted: (i32, i32),
     chunks: ChunksCache,
+    /// `None` once all of it is generated.
+    generating: Option<Generating>,
 }
 
 impl BrandNewBlock {
     pub fn new(wx: i32, wy: i32) -> Self {
-        BrandNewBlock { wanted: (wx, wy), chunks: ChunksCache::default() }
+        BrandNewBlock { wanted: (wx, wy), chunks: ChunksCache::default(), generating: Some(Generating::default()) }
     }
 
     /// Loads one more from the map files. Whether there was one left.
@@ -254,6 +279,16 @@ impl BrandNewBlock {
         let mut c = IsoChunk::new(i, j);
         load_cell_binary_chunk(meta, i, j, &mut c, env, cache);
         self.chunks.put(i, j, c);
+        true
+    }
+
+    /// With the four loaded, generates one more. Whether there was one left.
+    pub fn generate_next(&mut self, meta: &IsoMetaGrid, env: &mut ChunkLoadEnv<'_>, gen: Option<&mut dyn BrandNewHook>) -> bool {
+        let Some(so_far) = &mut self.generating else { return false };
+        let more = gen.is_some_and(|g| g.do_worldgen() && g.generate_next(&mut self.chunks, meta, env, so_far));
+        if !more {
+            self.generating = None;
+        }
         true
     }
 
@@ -279,17 +314,21 @@ impl BrandNewBlock {
     /// [`Self::finish`] when no chunk of it is wanted yet: the four of them,
     /// without [`finish_brand_new`].
     pub fn finish_unwanted(
-        self,
+        mut self,
         meta: &IsoMetaGrid,
         env: &mut ChunkLoadEnv<'_>,
-        gen: Option<&mut dyn BrandNewHook>,
+        mut gen: Option<&mut dyn BrandNewHook>,
     ) -> Vec<IsoChunk> {
-        let mut chunks = self.chunks;
-        if let Some(g) = gen {
-            if g.do_worldgen() {
-                g.generate_chunks(&mut chunks, meta, env);
+        loop {
+            let gen: Option<&mut dyn BrandNewHook> = match &mut gen {
+                Some(g) => Some(&mut **g),
+                None => None,
+            };
+            if !self.generate_next(meta, env, gen) {
+                break;
             }
         }
+        let mut chunks = self.chunks;
         chunks
             .order
             .iter()

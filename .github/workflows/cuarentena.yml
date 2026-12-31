@@ -43,6 +43,10 @@ jobs:
       - name: Número de la versión
         run: echo "NUMERO=$((GITHUB_RUN_NUMBER + 19))" >> "$GITHUB_ENV"
 
+      # Cómo se llama para quien juega. El número solo sirve para saber cuál es más nueva.
+      - name: Nombre de la versión
+        run: echo "NOMBRE=$(tr -d '\r\n' < launcher/VERSION)" >> "$GITHUB_ENV"
+
       - name: Rust estable
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
@@ -85,6 +89,7 @@ jobs:
         env:
           CUARENTENA_REPO: ${{ github.repository }}
           CUARENTENA_NUMERO: ${{ env.NUMERO }}
+          CUARENTENA_NOMBRE: ${{ env.NOMBRE }}
         run: |
           # Solo apunta su SHA-256: el motor va a su lado, no dentro.
           export CUARENTENA_MOTOR="$GITHUB_WORKSPACE/target/dist/pz-client.exe"
@@ -143,8 +148,8 @@ jobs:
           python -m zipfile -l MajesticZ.zip
           cp MajesticZ/MajesticZ.exe MajesticZ/LICENCIAS.txt .
           huella() { sha256sum "$1" | cut -d' ' -f1; }
-          printf '{"numero": %s, "archivo": "MajesticZ.exe", "sha256": "%s", "paquete": "MajesticZ.zip", "sha256_paquete": "%s"}\n' \
-            "$NUMERO" "$(huella MajesticZ.exe)" "$(huella MajesticZ.zip)" > version.json
+          printf '{"numero": %s, "nombre": "%s", "archivo": "MajesticZ.exe", "sha256": "%s", "paquete": "MajesticZ.zip", "sha256_paquete": "%s"}\n' \
+            "$NUMERO" "$NOMBRE" "$(huella MajesticZ.exe)" "$(huella MajesticZ.zip)" > version.json
           cat version.json
           ls -la
 
@@ -182,7 +187,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           (cd salida && jq -r '"\(.sha256)  \(.archivo)", "\(.sha256_paquete)  \(.paquete)"' version.json | sha256sum -c)
-          notas="Compilación $(jq .numero salida/version.json) ($GITHUB_SHA). Descarga MajesticZ.zip, descomprímelo entero y abre MajesticZ.exe. Necesitas tu copia de Project Zomboid (build 42)."
+          notas="Versión $(jq -r .nombre salida/version.json) ($GITHUB_SHA). Descarga MajesticZ.zip, descomprímelo entero y abre MajesticZ.exe. Necesitas tu copia de Project Zomboid (build 42)."
           if gh release view majestic-z >/dev/null 2>&1; then
             # Primero el programa y al final version.json: quien mire a medias no ve una versión que aún no está.
             gh release upload majestic-z salida/MajesticZ.zip salida/MajesticZ.exe salida/LICENCIAS.txt --clobber
