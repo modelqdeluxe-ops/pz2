@@ -893,6 +893,8 @@ fn drain_retired_host_owners() {
     for fault in pz_lua_api::bind_designation::take_native_class_faults() {
         eprintln!("designation native class registration: {fault}");
     }
+    // After all that was held only for this frame has been let go.
+    crate::left_behind::step();
     let _ = pz_kahlua::gc::collect_pending();
 }
 

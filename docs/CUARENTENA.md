@@ -690,6 +690,7 @@ golpear y que la rueda no movía la cámara.
   para el juego para buscarlos. Aquí cada casilla se deshace ella sola una vez guardada, unas pocas en cada fotograma
   (`pz-engine/src/left_behind.rs`). Las que tienen contenedores o cosas en el suelo, que también se sujetan entre sí, se miran por
   grupos (`pz_kahlua::gc::collect_among`), y la que un mod tiene en la mano se queda entera y se vuelve a mirar más tarde.
+  Un contenedor abierto guarda su mueble tal cual y no dentro de un valor de Lua (`OfObject`), que el recolector no ve por dentro.
 
 Lo que cuesta, en ms por fotograma en 4 hilos de un Xeon a 2,1 GHz, compilado para probar, con los 63 mods y lo que necesitan:
 

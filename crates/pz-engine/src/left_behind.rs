@@ -88,8 +88,18 @@ fn one_group() -> bool {
     if group.is_empty() {
         return false;
     }
+    let mut carried = Vec::new();
+    for square in &group {
+        let square = square.ref_handle();
+        let corpses = square.try_borrow().map_or_else(|_| Vec::new(), |s| s.static_moving.to_vec());
+        carried.extend(corpses.iter().filter_map(pz_lua_api::bind_dead_body::leaves));
+    }
     let tangled: Vec<Left> = group.into_iter().filter_map(SquareSlot::let_go).collect();
     look_closer(tangled, ASK_AGAIN);
+    carried.retain(|things| things.strong_count() != 0);
+    if !carried.is_empty() {
+        pz_lua_api::component_gc::let_go(&carried);
+    }
     true
 }
 

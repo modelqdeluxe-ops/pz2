@@ -801,6 +801,34 @@ pub fn object_value(object: &IsoObjectRef) -> LuaResult<Value> {
 
 /// [`object_value`] of one read from the objects of the square `read_from`.
 pub(crate) fn given_value(object: &IsoObjectRef, read_from: Option<[i32; 3]>) -> LuaResult<Value> {
+    value_of(object, read_from, read_from.is_some())
+}
+
+/// The object of the map a container is of, as the container keeps it.
+pub(crate) struct OfObject {
+    object: IsoObjectRef,
+    read_from: Option<[i32; 3]>,
+}
+
+impl OfObject {
+    pub(crate) fn of(value: &Value) -> Option<Self> {
+        let Value::Object(value) = value else { return None };
+        let value = value.as_any().downcast_ref::<LuaWorldObject>()?;
+        Some(Self { object: Rc::clone(&value.object), read_from: value.read_from.get() })
+    }
+
+    pub(crate) fn slot(&self) -> &IsoObjectRef {
+        &self.object
+    }
+
+    /// Its Lua object: the one it was, while anybody holds it.
+    pub(crate) fn value(&self) -> LuaResult<Value> {
+        value_of(&self.object, self.read_from, false)
+    }
+}
+
+/// `again`: it was read from there now, and not when it was kept.
+fn value_of(object: &IsoObjectRef, read_from: Option<[i32; 3]>, again: bool) -> LuaResult<Value> {
     let mut class = class_of(object)?;
     // An inconsistent adopted body must not be returned with its old class as
     // a successfully validated receiver.
@@ -823,7 +851,7 @@ pub(crate) fn given_value(object: &IsoObjectRef, read_from: Option<[i32; 3]>) ->
             // The one of the last time it was asked for, or its place.
             if let Some(there) = cache.get_mut(key) {
                 if let Some(value) = there.0.upgrade().filter(|value| Rc::ptr_eq(&value.object, object)) {
-                    if read_from.is_some() {
+                    if again {
                         value.read_from.set(read_from);
                     }
                     return Ok((value, true));

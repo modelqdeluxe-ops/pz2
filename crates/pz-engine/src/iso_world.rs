@@ -421,7 +421,6 @@ pub(crate) fn drain_retired_world_objects() {
     if let Some(retired) = retired {
         drop_retired(retired);
     }
-    crate::left_behind::step();
 }
 
 /// Drops them. The squares are for the most part still in the map, and what

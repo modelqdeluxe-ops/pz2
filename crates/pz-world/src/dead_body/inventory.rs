@@ -93,6 +93,11 @@ impl PartialEq for CorpseInventory {
 }
 
 impl IsoDeadBody {
+    /// The live container, if somebody has asked for it.
+    pub fn known_container(&self) -> Option<ContainerRef> {
+        self.runtime.as_ref().map(|r| r.container.clone())
+    }
+
     /// `getContainer()`: the live container, made from the saved one on the
     /// first call. `None` when the corpse has no container.
     pub fn runtime_container(&mut self) -> Option<ContainerRef> {

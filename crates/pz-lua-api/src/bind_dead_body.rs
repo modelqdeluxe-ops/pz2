@@ -16,7 +16,7 @@ use std::rc::{Rc, Weak};
 
 use pz_kahlua::{LuaError, LuaObject, LuaResult, NativeCall, Thread, Value};
 use pz_characters::worn_items::WornItems;
-use pz_inventory::shared::ItemRef;
+use pz_inventory::shared::{ItemRef, SharedContainer};
 use pz_scripts::ScriptResult;
 use pz_world::dead_body::inventory::CorpseInventory;
 use pz_world::save::visual::DeadBodyRef;
@@ -85,6 +85,27 @@ pub fn outline_of(body: &DeadBodyRef, player: usize, now: (i64, i64)) -> Option<
         }
         Some((shown, blinks))
     })
+}
+
+/// A corpse that leaves with its square. Once somebody has looked at its
+/// things, they know whose they are and it would stay for them: they forget
+/// it, if nobody has them in hand. What it carried is given to be let go too.
+pub fn leaves(body: &DeadBodyRef) -> Option<Weak<RefCell<SharedContainer>>> {
+    let things = body.try_borrow().ok()?.known_container()?;
+    let mut inside = things.try_borrow_mut().ok()?;
+    let pointing = inside.items.iter().filter(|i| {
+        i.try_borrow().is_ok_and(|i| i.container_slot().is_some_and(|c| Rc::ptr_eq(c, &things)))
+    });
+    // The corpse's, and the one here.
+    let alone = Rc::strong_count(&things) == pointing.count() + 2;
+    let parent = inside.parent.take_if(|p| {
+        alone && p.downcast_ref::<crate::bind_item_container::LuaRef>().is_some_and(|p| {
+            matches!(&p.0, Value::Object(o) if o.as_any().is::<LuaDeadBody>() && Rc::strong_count(o) == 1)
+        })
+    });
+    drop(inside);
+    drop(parent);
+    Some(Rc::downgrade(&things))
 }
 
 /// The corpse behind a Lua value, if it is an `IsoDeadBody`.

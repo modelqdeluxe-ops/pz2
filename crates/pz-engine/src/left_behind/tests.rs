@@ -65,6 +65,68 @@ fn what_lies_on_the_floor_goes_too() {
     assert_eq!((gone.strong_count(), object.strong_count()), (0, 0));
 }
 
+/// A square with a crate with something in it, that a script has opened.
+fn square_with_crate() -> (SquareSlot, shared::ContainerRef) {
+    let slot = square(1, || ObjectKind::Object);
+    let object = slot.borrow().objects[0].ref_handle();
+    let inside = shared::SharedContainer::new(0, "crate").into_ref();
+    shared::observe_container(&inside);
+    shared::add_item(&inside, &shared::new_item(InventoryItem::create(Rc::new(ItemTemplate::new(ItemClass::Normal, "Base", "Nails")), 1)));
+    object.borrow_mut().runtime_containers =
+        Some(pz_world::object_containers::RuntimeContainers { main: Some(inside.clone()), secondary: Vec::new() });
+    let value = pz_lua_api::bind_world_object::object_value(&object).unwrap();
+    pz_lua_api::bind_item_container::set_parent(&inside, value.clone());
+    assert!(pz_lua_api::bind_item_container::parent_of(&inside.borrow()).raw_equals(&value));
+    // As every frame does when it ends.
+    pz_inventory::component_host::drain_retired_components();
+    pz_lua_api::component_gc::retry_pending();
+    (slot, inside)
+}
+
+#[test]
+fn a_full_container_goes_with_its_furniture() {
+    let (slot, inside) = square_with_crate();
+    let (gone, things) = (weak(&slot), Rc::downgrade(&inside));
+    drop(inside);
+    add(vec![slot]);
+    step();
+    assert_eq!((gone.strong_count(), things.strong_count()), (0, 0));
+}
+
+#[test]
+fn a_corpse_that_somebody_looked_at_goes_with_what_it_carried() {
+    let slot = square(1, || ObjectKind::Object);
+    let mut body = pz_world::save::visual::IsoDeadBody::for_tests(1.0, 2.0, 0.0);
+    body.container = Some(pz_inventory::container::ItemContainer::new(Some("inventorymale")));
+    let body = Rc::new(RefCell::new(body));
+    slot.borrow_mut().push_corpse(body.clone());
+    let things = body.borrow_mut().runtime_container().unwrap();
+    shared::add_item(&things, &shared::new_item(InventoryItem::create(Rc::new(ItemTemplate::new(ItemClass::Normal, "Base", "Nails")), 1)));
+    let value = pz_lua_api::bind_dead_body::dead_body_value(&body);
+    pz_lua_api::bind_item_container::set_parent(&things, value);
+    pz_inventory::component_host::drain_retired_components();
+    let (gone, carried) = (Rc::downgrade(&body), Rc::downgrade(&things));
+    drop((body, things));
+    add(vec![slot]);
+    step();
+    assert_eq!((gone.strong_count(), carried.strong_count()), (0, 0));
+}
+
+#[test]
+fn an_open_container_keeps_its_furniture() {
+    let (slot, inside) = square_with_crate();
+    let gone = weak(&slot);
+    add(vec![slot]);
+    (0..ASK_AGAIN * 2).for_each(|_| step());
+    // Nobody holds the object's Lua value: it is made again.
+    let parent = pz_lua_api::bind_item_container::parent_of(&inside.borrow());
+    assert!(!parent.is_nil() && parent.raw_equals(&pz_lua_api::bind_item_container::parent_of(&inside.borrow())));
+    assert_eq!(gone.upgrade().unwrap().borrow().objects.len(), 1);
+    drop((parent, inside));
+    (0..ASK_AGAIN * 4).for_each(|_| step());
+    assert_eq!(gone.strong_count(), 0);
+}
+
 #[test]
 fn one_that_a_script_holds_waits_for_it() {
     let slot = square(2, || ObjectKind::Object);

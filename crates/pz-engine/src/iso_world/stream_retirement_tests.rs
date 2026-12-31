@@ -79,6 +79,7 @@ impl Fixture {
         pz_inventory::component_host::drain_retired_components();
         pz_kahlua::gc::drain_retired_table_values();
         pz_lua_api::component_gc::retry_pending();
+        crate::left_behind::step();
         pz_kahlua::gc::request_collection();
         pz_kahlua::gc::collect_pending()
     }

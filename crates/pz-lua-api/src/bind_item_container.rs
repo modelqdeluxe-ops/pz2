@@ -171,7 +171,21 @@ pub fn container_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<ContainerRef> {
 /// `setParent(parent)` from the engine: the parent's Lua object (`nil`
 /// for none).
 pub fn set_parent(c: &ContainerRef, parent: Value) {
-    c.borrow_mut().parent = (!parent.is_nil()).then(|| Rc::new(LuaRef(parent)) as Rc<dyn Any>);
+    let parent = kept(parent);
+    c.borrow_mut().parent = parent;
+}
+
+/// What a container keeps of its parent. An object of the map owns its
+/// containers: it is kept itself, for the collector to see that they hold
+/// each other, which it could not through a Lua value.
+fn kept(parent: Value) -> Option<Rc<dyn Any>> {
+    if parent.is_nil() {
+        return None;
+    }
+    Some(match crate::bind_world_object::OfObject::of(&parent) {
+        Some(object) => Rc::new(object),
+        None => Rc::new(LuaRef(parent)),
+    })
 }
 
 /// A parent that is a character (or another object answering for the
@@ -208,6 +222,9 @@ fn lua_ref(r: &Option<Rc<dyn Any>>) -> Value {
     };
     if let Some(l) = p.downcast_ref::<LuaRef>() {
         return l.0.clone();
+    }
+    if let Some(o) = p.downcast_ref::<crate::bind_world_object::OfObject>() {
+        return o.value().unwrap_or(Value::Nil);
     }
     p.downcast_ref::<LuaParent>()
         .map_or(Value::Nil, |l| l.value.clone())
@@ -1751,6 +1768,7 @@ pub(crate) fn on_fluid_update(item: &ItemRef) -> pz_entity::runtime_load::HostRe
             Some(parent) => {
                 if let Some(vehicle) = vehicle::parent_value(&container) { vehicle }
                 else if let Some(parent) = parent.downcast_ref::<LuaRef>() { parent.0.clone() }
+                else if let Some(parent) = parent.downcast_ref::<crate::bind_world_object::OfObject>() { parent.value().unwrap_or(Value::Nil) }
                 else if let Some(parent) = parent.downcast_ref::<LuaParent>() { parent.value.clone() }
                 else { return Err(RuntimeHostError::Unsupported {
                     operation: "actual fluid ItemContainer parent type", kind: Some(pz_entity::ComponentType::FluidContainer),
@@ -3747,7 +3765,7 @@ pub fn register(thread: &mut Thread) {
                 let mut s = SharedContainer::new(id, &kind);
                 let grid = c.arg(at + 1);
                 s.source_grid = (!grid.is_nil()).then(|| Rc::new(LuaRef(grid)) as Rc<dyn Any>);
-                s.parent = (!p.is_nil()).then(|| Rc::new(LuaRef(p)) as Rc<dyn Any>);
+                s.parent = kept(p);
                 s
             }
         };

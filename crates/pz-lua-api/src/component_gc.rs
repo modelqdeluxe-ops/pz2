@@ -298,8 +298,8 @@ impl TraceDescriptor<InventoryItem> for ItemDescriptor {
 }
 
 /// Every list slot is a separate owning edge, including aliases between
-/// main items, includingObsoleteItems, and containingItem. Opaque parent/grid
-/// wrappers retain their prior conservative ownership; never call getters or
+/// main items, includingObsoleteItems, and containingItem. A parent that is an
+/// object of the map is one more; other opaque parent/grid wrappers retain their prior conservative ownership; never call getters or
 /// trace through those wrappers as if their Values were direct container slots.
 pub struct ContainerDescriptor;
 impl TraceDescriptor<SharedContainer> for ContainerDescriptor {
@@ -315,6 +315,12 @@ impl TraceDescriptor<SharedContainer> for ContainerDescriptor {
         }
         if let Some(item) = &container.inventory_container {
             visitor.owner(item);
+        }
+        // (One that two containers share would count twice.)
+        if let Some(parent) = container.parent.as_ref().filter(|p| Rc::strong_count(p) == 1) {
+            if let Some(object) = parent.downcast_ref::<crate::bind_world_object::OfObject>() {
+                visitor.owner(object.slot());
+            }
         }
     }
     fn detach(container: &mut SharedContainer) -> Option<Box<dyn std::any::Any>> {
@@ -1352,13 +1358,14 @@ fn of_a_square(kind: std::any::TypeId) -> bool {
     .contains(&kind)
 }
 
-/// Ends the squares that left the map and that only their own things hold:
-/// the full containers, the things on the floor. Those that a script, or
-/// anybody else, still holds stay. Whether they could be looked at.
-pub fn let_go(squares: &[Weak<RefCell<IsoGridSquare>>]) -> bool {
+/// Ends the squares that left the map, or the containers whose owner is gone,
+/// that only their own things hold: the full containers, the things on the
+/// floor. Those that a script, or anybody else, still holds stay. Whether
+/// they could be looked at.
+pub fn let_go<T>(them: &[Weak<RefCell<T>>]) -> bool {
     /// More than this is not one square and its things.
     const MOST: usize = 20_000;
-    let roots: Vec<usize> = squares.iter().map(|s| s.as_ptr() as usize).collect();
+    let roots: Vec<usize> = them.iter().map(|s| s.as_ptr() as usize).collect();
     gc::collect_among(&roots, &of_a_square, MOST)
 }
 
