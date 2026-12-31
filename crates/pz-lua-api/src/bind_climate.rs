@@ -874,6 +874,9 @@ pub fn register(mgr: &mut LuaManager) {
 pub fn register_with(thread: &mut Thread, constants: &[(&'static str, Vec<(String, Value)>)]) {
     global(thread, "getGameTime", |c| Ok(c.push(handle(Obj::GameTime))));
     global(thread, "getClimateManager", |c| Ok(c.push(handle(Obj::Climate))));
+    // `getWorld():getClimateManager()`: the same one, as some mods ask for it.
+    crate::expose::expose_class(thread, "zombie.iso.IsoWorld", Some("java.lang.Object"))
+        .method("getClimateManager", |c| Ok(c.push(handle(Obj::Climate))));
     global(thread, "getClimateMoon", |c| Ok(c.push(handle(Obj::Moon))));
     register_game_time(thread);
     register_climate_manager(thread);

@@ -53,6 +53,11 @@ pub struct Pace {
 pub(crate) const DEAR: f64 = 0.4;
 pub(crate) const CALM_FPS: f64 = 30.0;
 
+/// The one under the mouse, or one that moves by itself, goes on every frame
+/// if it costs less than this, in ms; if not, this many times a second.
+pub(crate) const HANDY: f64 = 0.8;
+pub(crate) const HELD_FPS: f64 = 60.0;
+
 /// The state of [`crate::UIManager::render_in_turns`] between frames.
 #[derive(Default)]
 pub struct Rounds {

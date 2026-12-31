@@ -14,6 +14,18 @@ pub struct Tarjeta {
     pub fsr: bool,
     /// Los fotogramas que se enseñan como mucho por cada uno dibujado.
     pub imagenes: u32,
+    /// Con qué la mueve el motor si nadie elige, y con qué puede moverla: `vulkan`, `dx12`, `opengl`.
+    pub api: String,
+    pub apis: Vec<String>,
+}
+
+impl Tarjeta {
+    /// Lo que se le puede pedir si el jugador ha elegido `api`: el DLSS solo va con Vulkan, y con OpenGL no hay ni
+    /// escalado ni generación de fotogramas.
+    pub fn con(&self, api: &str) -> Tarjeta {
+        let api = if self.apis.iter().any(|a| a == api) { api } else { self.api.as_str() };
+        Tarjeta { dlss: self.dlss && api == "vulkan", fsr: self.fsr && api != "opengl", ..self.clone() }
+    }
 }
 
 /// El nombre, sin lo que añade el controlador.
@@ -31,6 +43,8 @@ fn leer(dicho: &str) -> Option<Tarjeta> {
         dlss: de("dlss") == Some("yes"),
         fsr: de("fsr") == Some("yes"),
         imagenes: de("images").and_then(|n| n.parse().ok()).unwrap_or(1).clamp(1, crate::ajustes::IMAGENES_MAX),
+        api: de("api").unwrap_or_default().to_string(),
+        apis: de("apis").unwrap_or_default().split_whitespace().map(String::from).collect(),
     })
 }
 
@@ -53,8 +67,11 @@ mod tests {
 
     #[test]
     fn se_entiende_lo_que_dice_el_motor() {
-        let t = leer("card: NVIDIA GeForce RTX 4070 Laptop GPU\ndiscrete: yes\nrtx: 40\ndlss: yes\nfsr: yes\nimages: 2\n").unwrap();
-        assert_eq!(t, Tarjeta { nombre: "NVIDIA GeForce RTX 4070".into(), rtx: 40, dedicada: true, dlss: true, fsr: true, imagenes: 2 });
+        let t = leer("card: NVIDIA GeForce RTX 4070 Laptop GPU\ndiscrete: yes\nrtx: 40\ndlss: yes\nfsr: yes\nimages: 2\napi: vulkan\napis: vulkan dx12 opengl\n").unwrap();
+        let apis = ["vulkan", "dx12", "opengl"].map(String::from).to_vec();
+        assert_eq!(t, Tarjeta { nombre: "NVIDIA GeForce RTX 4070".into(), rtx: 40, dedicada: true, dlss: true, fsr: true, imagenes: 2, api: "vulkan".into(), apis });
+        let puede = |api: &str| (t.con(api).dlss, t.con(api).fsr);
+        assert_eq!([puede("auto"), puede("vulkan"), puede("dx12"), puede("opengl")], [(true, true), (true, true), (false, true), (false, false)]);
         let t = leer("card: Intel(R) HD Graphics 2500\ndlss: no\nfsr: no\nimages: 2\n").unwrap();
         assert_eq!((t.nombre.as_str(), t.dlss, t.fsr, t.imagenes), ("Intel HD Graphics 2500", false, false, 2));
         assert_eq!(leer("card: AMD Radeon RX 6600 (RADV NAVI23)\nimages: 99").unwrap(), Tarjeta { nombre: "AMD Radeon RX 6600".into(), imagenes: 4, ..Default::default() });

@@ -113,7 +113,7 @@ impl FirearmStats {
             rack_after_shoot: s.is_some_and(|s| s.rack_after_shoot),
             manually_remove_spent_rounds: s.is_some_and(|s| s.manually_remove_spent_rounds),
             ammo_per_shoot: 1,
-            max_ammo: s.map_or(0, |s| s.max_ammo),
+            max_ammo: item.template.max_ammo.unwrap_or_else(|| s.map_or(0, |s| s.max_ammo)),
             ammo_type: s.and_then(|s| s.ammo_type.clone()),
             physics_object: s.and_then(|s| s.physics_object.clone()),
             splat_number: s.map_or(2, |s| s.splat_number),

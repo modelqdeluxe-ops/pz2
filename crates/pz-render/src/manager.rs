@@ -286,6 +286,8 @@ impl TextureManager {
         let path = known.clone().unwrap_or_else(|| name.to_string());
         if !fs.validate_prefix(&path) {
             eprintln!("Failed to load shared texture: {name}: invalid prefix");
+            // It will not be there the next time either.
+            self.null_textures.insert(name.to_string());
             return None;
         }
         if known.is_none() && fs.resolve(&path).is_none() {

@@ -902,7 +902,11 @@ impl WorldRender {
         objects: &mut FrameObjects,
         jobs: &mut Vec<DrawCmd>,
     ) {
-        let with_shadows = pz_lua_api::bind_core::shared_core().try_borrow().map_or(true, |c| c.get_option_corpse_shadows());
+        let (with_shadows, blink) = pz_lua_api::bind_core::shared_core()
+            .try_borrow()
+            .map_or((true, 1.0), |c| (c.get_option_corpse_shadows(), c.blink_alpha));
+        let ui = pz_lua_api::bind_character_sim::outline::ui_frame_times();
+        let ui = (ui.render, ui.update);
         let p = v.player as i32;
         let world_age_days = (pz_lua_api::bind_climate::shared_game_time()
             .borrow()
@@ -927,8 +931,8 @@ impl WorldRender {
                 })
                 .collect();
             let vert_light = self.lighting.drawn_light(&self.world, p, (sx, sy, sz)).map(|l| l.vert_light);
-            for body in &sq.static_moving {
-                let Ok(mut body) = body.try_borrow_mut() else {
+            for owner in &sq.static_moving {
+                let Ok(mut body) = owner.try_borrow_mut() else {
                     continue;
                 };
                 let rgb = vert_light
@@ -952,6 +956,13 @@ impl WorldRender {
                 match models.render_corpse(&mut body, &input, cam, jobs) {
                     Ok(Some(d)) => {
                         objects.corpses.extend(d.draws);
+                        // The one whose things are looked at.
+                        let outline = pz_lua_api::bind_dead_body::outline_of(owner, v.player, ui);
+                        if let (Some((colour, blinks)), Some((entry, at))) = (outline, &d.entry) {
+                            use pz_iso_render::object_outline::{outline_color, ObjectOutline};
+                            let colour = outline_color(colour, blinks.then_some(blink));
+                            objects.object_outlines.push(ObjectOutline::corpse(entry, cam, *at, colour));
+                        }
                         if with_shadows {
                             objects.corpse_shadows.push(d.shadow);
                         }

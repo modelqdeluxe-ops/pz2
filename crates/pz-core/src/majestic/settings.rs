@@ -35,6 +35,8 @@ pub const SETTINGS: &[Setting] = &[
     // The same while another window has the keyboard.
     ("idle_fps", &["none", "60", "30", "15", "5"], "30"),
     ("vsync", ON_OFF, "off"),
+    // What the card is driven through, from the next start on.
+    ("graphics", &["auto", "vulkan", "dx12", "opengl"], "auto"),
     ("fullscreen", ON_OFF, "on"),
     // Of the whole screen: the one Windows has, or another of those the
     // monitor can be put in, with its hertz.

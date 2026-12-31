@@ -146,6 +146,8 @@ pub struct ItemTemplate {
     pub min_sight_range: f32,
     pub max_sight_range: f32,
     pub magazine_type: Option<String>,
+    /// `setMaxAmmo()`: what this one holds, whatever its script says.
+    pub max_ammo: Option<i32>,
     /// `Item.getStaticModel()` / `worldStaticModel` (resolved model script
     /// names).
     pub static_model: Option<String>,
@@ -437,6 +439,7 @@ impl ItemTemplate {
             min_sight_range: 2.0,
             max_sight_range: 6.0,
             magazine_type: None,
+            max_ammo: None,
             static_model: None,
             world_static_model: None,
             static_models_by_index: None,
@@ -649,6 +652,7 @@ impl ItemTemplate {
             min_sight_range: item.min_sight_range,
             max_sight_range: item.max_sight_range,
             magazine_type: item.magazine_type.clone(),
+            max_ammo: None,
             static_model: item.static_model.clone(),
             world_static_model: item.world_static_model.clone(),
             static_models_by_index: item.static_models_by_index.clone().map(Rc::new),

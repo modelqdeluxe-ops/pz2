@@ -208,6 +208,15 @@ fn loc_path_from_value(v: &Value) -> Option<String> {
 }
 
 fn lookup_media_entry(data_key: &'static str, entry_class: &'static str, v: &Value) -> Value {
+    if let Some(keys) = keys_of(data_key) {
+        return match v {
+            Value::Object(o) => {
+                let id = o.to_lua_string();
+                keys.into_iter().find(|k| k.location.id() == id)
+            }
+            _ => None,
+        }.map_or(Value::Nil, |k| crate::bind_registry::key_value(entry_class, Some(&k)));
+    }
     let Some(path) = loc_path_from_value(v) else {
         return Value::Nil;
     };
@@ -224,7 +233,17 @@ fn lookup_media_entry(data_key: &'static str, entry_class: &'static str, v: &Val
         .unwrap_or(Value::Nil)
 }
 
+/// What is in one of the script manager's own registries.
+fn keys_of(name: &str) -> Option<Vec<Rc<pz_scripts::registry::RegistryKey>>> {
+    let sm = crate::bind_registry::shared_script_manager();
+    let keys = sm.registries.get(name)?.borrow().values().to_vec();
+    Some(keys)
+}
+
 fn registry_values(data_key: &'static str, entry_class: &'static str) -> Vec<Value> {
+    if let Some(keys) = keys_of(data_key) {
+        return keys.iter().map(|k| crate::bind_registry::key_value(entry_class, Some(k))).collect();
+    }
     let Some(tables) = on_create_data::maybe_tables() else {
         return Vec::new();
     };
@@ -512,6 +531,9 @@ fn register_registries(thread: &mut Thread) {
     }
 
     let regs = expose_class(thread, REGISTRIES_CLASS, Some("java.lang.Object"));
+    for &(class, name) in crate::bind_registry::KEY_CLASSES {
+        regs.field(&name.to_ascii_uppercase(), Value::Object(Rc::new(LuaRegistry { data_key: name, entry_class: class })));
+    }
     for &(field, data_key, entry_class) in DATA_REGISTRIES {
         regs.field(
             field,

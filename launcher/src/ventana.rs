@@ -86,6 +86,8 @@ pub struct Launcher {
     sin_elegir: bool,
     juego: Option<PathBuf>,
     build: Option<String>,
+    /// El logo de siempre, de la copia del juego del jugador.
+    logo: Option<PathBuf>,
     partidas: Vec<Partida>,
     estado: Juego,
     actualizacion: Actualizacion,
@@ -129,6 +131,7 @@ impl Launcher {
             sin_elegir: !majestic::chosen(&rutas::datos()),
             juego: None,
             build: None,
+            logo: None,
             partidas: Vec::new(),
             estado: Juego::Parado,
             actualizacion: Actualizacion::Buscando(novedad),
@@ -184,6 +187,7 @@ impl Launcher {
     fn buscar_juego(&mut self) {
         self.juego = self.ajustes.juego.as_deref().and_then(steam::carpeta_del_juego).or_else(steam::buscar);
         self.build = self.juego.as_deref().and_then(steam::build_de_steam);
+        self.logo = self.juego.as_ref().map(|j| j.join("media/launcher/logoProjectZomboid.png")).filter(|l| l.is_file());
     }
 
     /// Pregunta al motor qué tarjeta hay; sin él, o a medio actualizar, no hay a quién.
@@ -264,7 +268,7 @@ impl Launcher {
         match pagina {
             Pagina::Partidas => {
                 self.partidas = partidas::listar(&rutas::datos());
-                self.mods.releer();
+                self.mods.releer_aparte();
             }
             Pagina::Mods => self.mods.abrir(),
             Pagina::Servidor => self.abrir_servidores(),

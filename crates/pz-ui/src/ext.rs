@@ -28,6 +28,12 @@ pub trait UIElementExt: Any {
     fn super_classes(&self) -> &'static [&'static str];
     fn as_any(&self) -> &dyn Any;
 
+    /// It moves by itself, or with something else than what is under the
+    /// mouse: it is drawn on every frame.
+    fn is_lively(&self) -> bool {
+        false
+    }
+
     /// `render()`.
     fn render(&self, el: &UIElement, t: &mut Thread) {
         el.render_base(t)

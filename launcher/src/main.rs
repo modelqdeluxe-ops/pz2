@@ -121,6 +121,14 @@ fn main() {
         _ => {}
     }
     novedades::limpiar();
+    // Mientras se abre un servidor o se prepara la carga rápida no queda un núcleo libre, y esta ventana casi no hace nada:
+    // va delante, y así los clics se atienden al momento.
+    #[cfg(windows)]
+    // SAFETY: del propio hilo, que siempre vale.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
     gpui_platform::application().with_assets(Recursos).run(|cx: &mut App| {
         cx.text_system().add_fonts(LETRAS.iter().map(|l| Cow::Borrowed(*l)).collect()).expect("las letras del launcher");
         let pedido = (1280., 800.);

@@ -145,6 +145,8 @@ pub struct CorpseSquare {
 pub struct CorpseDraw {
     pub draws: Vec<DrawCmd>,
     pub shadow: ShadowRequest,
+    /// Its picture and where it lies, for its outline.
+    pub entry: Option<(pz_iso_render::atlas::AtlasEntry, [f32; 3])>,
 }
 
 /// `diedBoneTransforms` from the saved position, rotation and scale.
@@ -323,7 +325,8 @@ impl WorldModels {
             let t = &self.corpses.atlas.bodies[&key];
             let draws = corpse_world_draw(t, cam, &spec.dead, sq.light);
             let shadow = corpse_shadow(&spec.dead, Some(t), [sq.light[0], sq.light[1], sq.light[2]]);
-            return Ok(Some(CorpseDraw { draws, shadow }));
+            let entry = t.entry.clone().map(|e| (e, [spec.dead.x, spec.dead.y, spec.dead.z]));
+            return Ok(Some(CorpseDraw { draws, shadow, entry }));
         }
         let female = body.female;
         let zombie = body.was_zombie;
@@ -552,7 +555,8 @@ impl WorldModels {
         let t = &self.corpses.atlas.bodies[&key];
         let draws = corpse_world_draw(t, cam, &dead, sq.light);
         let shadow = corpse_shadow(&dead, Some(t), [sq.light[0], sq.light[1], sq.light[2]]);
-        Ok(Some(CorpseDraw { draws, shadow }))
+        let entry = t.entry.clone().map(|e| (e, [dead.x, dead.y, dead.z]));
+        Ok(Some(CorpseDraw { draws, shadow, entry }))
     }
 }
 

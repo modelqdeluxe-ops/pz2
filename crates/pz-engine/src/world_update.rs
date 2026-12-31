@@ -2397,31 +2397,34 @@ impl IsoWorld {
     }
 
     fn interaction_noise(&mut self, lua: &mut LuaManager, request: pz_world_states::WorldSoundRequest, kind: NoiseKind) {
-        let (source, receiver) = if let Some(id) = request.source {
-            if let Some(player) = local_players().into_iter().flatten().find(|p| p.borrow().id == id) {
-                let source = player.borrow().sound_source();
-                (Some(source), Some(character_value(&player)))
-            } else if let Some(zombie) = crate::by_id::of(&self.zombies, id) {
-                // Real zombies currently have no persistent Lua userdata.
-                (Some(zombie.sound_source()), None)
-            } else {
-                self.log_update_error(format!("WorldSoundManager.addSound: missing character {id}"));
-                return;
-            }
-        } else {
-            (None, Some(Value::Nil))
+        use pz_lua_api::bind_zombie::{emit_world_sound, register_world_sound};
+        let Some(id) = request.source else {
+            let made = emit_world_sound(&mut lua.thread, request.with_source(None), Value::Nil, kind);
+            return self.noise_made(made.map(|_| ()));
         };
+        if let Some(player) = local_players().into_iter().flatten().find(|p| p.borrow().id == id) {
+            let source = player.borrow().sound_source();
+            let made = emit_world_sound(&mut lua.thread, request.with_source(Some(source)), character_value(&player), kind);
+            return self.noise_made(made.map(|_| ()));
+        }
+        let Some(zombie) = crate::by_id::of(&self.zombies, id) else {
+            return self.log_update_error(format!("WorldSoundManager.addSound: missing character {id}"));
+        };
+        let request = request.with_source(Some(zombie.sound_source()));
+        // A horde makes many of them: the zombie is only fetched for Lua when
+        // somebody there listens.
+        if lua.events.callbacks("OnWorldSound") == 0 {
+            return self.noise_made(register_world_sound(request, kind).map(|_| ()));
+        }
+        let mut made = Ok(());
+        self.with_character_value(id, |zombie| {
+            made = emit_world_sound(&mut lua.thread, request, zombie, kind).map(|_| ());
+        });
+        self.noise_made(made);
+    }
 
-        let request = request.with_source(source);
-        let result = if let Some(receiver) = receiver {
-            pz_lua_api::bind_zombie::emit_world_sound(&mut lua.thread, request, receiver, kind)
-        } else {
-            if lua.events.callbacks("OnWorldSound") > 0 {
-                self.log_update_error("unsupported: OnWorldSound for a zombie without Lua userdata".into());
-            }
-            pz_lua_api::bind_zombie::register_world_sound(request, kind)
-        };
-        if let Err(error) = result {
+    fn noise_made(&mut self, made: pz_kahlua::LuaResult<()>) {
+        if let Err(error) = made {
             self.log_update_error(format!("WorldSoundManager.addSound: {error}"));
         }
     }

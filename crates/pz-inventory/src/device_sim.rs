@@ -353,6 +353,10 @@ pub struct DeviceRuntime {
     pub is_stopping_media: bool,
     pub stop_media_counter: f32,
     pub radio_loop_sound: i64,
+    /// When its hum was last begun. With more sets on than may sound at once
+    /// each one takes the place of another, that begins again at once and
+    /// takes it from the next: a set waits before it tries again.
+    pub hum_begun: Option<std::time::Instant>,
     pub do_trigger_world_sound: bool,
     pub listen_cnt: i32,
     pub next_static_sound: f32,
@@ -377,6 +381,7 @@ impl Default for DeviceRuntime {
             is_stopping_media: false,
             stop_media_counter: 0.0,
             radio_loop_sound: 0,
+            hum_begun: None,
             do_trigger_world_sound: false,
             listen_cnt: 0,
             next_static_sound: 0.0,
@@ -740,8 +745,11 @@ impl DeviceData {
             loop_sound = "VehicleRadioStatic";
         }
         let restart = self.runtime.radio_loop_sound == 0
-            || self.runtime.signal_counter <= 0.0 && !a.is_playing(e, loop_sound);
+            || self.runtime.signal_counter <= 0.0
+                && !a.is_playing(e, loop_sound)
+                && self.runtime.hum_begun.is_none_or(|b| b.elapsed().as_secs() >= 5);
         if restart {
+            self.runtime.hum_begun = Some(std::time::Instant::now());
             if self.runtime.radio_loop_sound > 0 {
                 a.stop_or_trigger_sound(e, self.runtime.radio_loop_sound);
                 if !self.is_television {

@@ -38,6 +38,13 @@ struct Ring {
     /// microseconds, since last asked.
     peak: AtomicU32,
     busy: AtomicU32,
+    /// Times the device was left without sound because its thread came after
+    /// what it had been given was over, and the longest it took, in
+    /// microseconds, since last asked.
+    late: AtomicU32,
+    longest: AtomicU32,
+    /// The device is gone, and with it the sound.
+    lost: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -51,6 +58,9 @@ impl Ring {
             gaps: AtomicU32::new(0),
             peak: AtomicU32::new(0),
             busy: AtomicU32::new(0),
+            late: AtomicU32::new(0),
+            longest: AtomicU32::new(0),
+            lost: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         }
     }
@@ -209,6 +219,31 @@ pub struct Health {
     pub mixing: f32,
     /// Milliseconds kept ready.
     pub ahead: u32,
+    /// Times the device's own thread came too late, and the longest it was
+    /// away, in milliseconds.
+    pub late: u32,
+    pub longest: f32,
+}
+
+/// When the device's thread comes, and whether it was in time.
+struct Watch {
+    ring: Arc<Ring>,
+    rate: u32,
+    last: Option<Instant>,
+    /// Frames the device holds: the most it has asked for.
+    holds: usize,
+}
+
+impl Watch {
+    fn came(&mut self, now: Instant, frames: usize) {
+        if let Some(last) = self.last.replace(now) {
+            let away = now.saturating_duration_since(last);
+            self.ring.longest.fetch_max(away.as_micros().min(u128::from(u32::MAX)) as u32, Ordering::Relaxed);
+            let held = Duration::from_secs_f64(self.holds as f64 / f64::from(self.rate.max(1)));
+            if away > held { self.ring.late.fetch_add(1, Ordering::Relaxed); }
+        }
+        self.holds = self.holds.max(frames);
+    }
 }
 
 /// Keeps the device stream alive; dropping it stops playback.
@@ -315,11 +350,20 @@ impl Output {
             peak: f32::from_bits(ring.peak.swap(0, Ordering::Relaxed)),
             mixing: ring.busy.swap(0, Ordering::Relaxed) as f32 / 1e6,
             ahead: (ring.ahead.load(Ordering::Relaxed) * 1000 / SAMPLE_RATE as usize) as u32,
+            late: ring.late.swap(0, Ordering::Relaxed),
+            longest: ring.longest.swap(0, Ordering::Relaxed) as f32 / 1000.0,
         }
     }
 
-    /// Plays `studio` from here on. The mixing thread calls `begin` first
-    /// (for its priority).
+    /// The device went away: nothing is heard until it is started again.
+    pub fn lost(&self) -> bool {
+        self.ring.lost.load(Ordering::Relaxed)
+    }
+
+    /// Plays `studio` from here on. The mixing thread calls `begin` first,
+    /// and so does the device's (for their priority): cpal asks for its own,
+    /// but gives the thread's number where Windows wants its handle, and
+    /// it stays like any other.
     pub fn start(studio: Arc<Mutex<Studio>>, begin: fn()) -> Result<Output, String> {
         let host = cpal::default_host();
         let device = host
@@ -340,15 +384,22 @@ impl Output {
         };
         let waker = mixer.thread().clone();
         let mut feeder = Feeder::new(ring.clone(), device_rate);
+        let mut watch = Watch { ring: ring.clone(), rate: device_rate, last: None, holds: 0 };
+        let gone = ring.clone();
         // From here on dropping it ends the thread.
         let mut output = Output { stream: None, ring, mixer: Some(mixer), device_rate, device_channels, device_name, device_format };
         let ch = device_channels.max(1) as usize;
-        let err = |e| eprintln!("pz-audio: output stream error: {e}");
+        let err = move |e| {
+            eprintln!("pz-audio: output stream error: {e}");
+            if matches!(e, cpal::StreamError::DeviceNotAvailable) { gone.lost.store(true, Ordering::Relaxed); }
+        };
         macro_rules! stream {
             ($t:ty, $convert:expr) => {
                 device.build_output_stream(
                     &config.into(),
                     move |data: &mut [$t], _: &cpal::OutputCallbackInfo| {
+                        if watch.last.is_none() { begin(); }
+                        watch.came(Instant::now(), data.len() / ch);
                         for frame in data.chunks_mut(ch) {
                             let [l, r] = feeder.frame();
                             for (k, s) in frame.iter_mut().enumerate() {
@@ -411,6 +462,19 @@ mod tests {
         assert!(first <= 3, "{first}");
         for (i, &v) in heard[first..].iter().enumerate() { assert_eq!(v, ((i + 1) % 1000) as f32); }
         assert_eq!(ring.gaps.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_device_left_without_sound_is_told() {
+        let ring = Arc::new(Ring::new());
+        let mut watch = Watch { ring: ring.clone(), rate: 48_000, last: None, holds: 0 };
+        let begun = Instant::now();
+        // 20 ms the first time, then 10 ms every 10 ms.
+        for i in 0..50u64 { watch.came(begun + Duration::from_millis(i * 10), if i == 0 { 960 } else { 480 }); }
+        assert_eq!(ring.late.load(Ordering::Relaxed), 0);
+        watch.came(begun + Duration::from_millis(990), 960);
+        assert_eq!(ring.late.load(Ordering::Relaxed), 1);
+        assert_eq!(ring.longest.load(Ordering::Relaxed), 500_000);
     }
 
     #[test]

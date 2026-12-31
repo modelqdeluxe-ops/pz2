@@ -402,7 +402,6 @@ impl Launcher {
                 .text_color(c(if l.importante && entero { TINTA } else { SUAVE }))
                 .child(if l.texto.is_empty() { " ".to_string() } else { l.texto.clone() })
         });
-        let todo = s.registro.iter().map(|l| l.texto.as_str()).collect::<Vec<_>>().join("\n");
         div()
             .flex()
             .flex_col()
@@ -443,7 +442,10 @@ impl Launcher {
                     )
                     .child(
                         con_icono(boton("copiar-registro", Tono::Normal, 38.), "copiar", Tono::Normal, "Copiar todo")
-                            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(todo.clone()))),
+                            .on_click(cx.listener(|yo, _, _, cx| {
+                                let todo = yo.servidores.registro.iter().map(|l| l.texto.as_str()).collect::<Vec<_>>().join("\n");
+                                cx.write_to_clipboard(ClipboardItem::new_string(todo));
+                            })),
                     )
                     .child(con_icono(boton("abrir-registros", Tono::Normal, 38.), "carpeta", Tono::Normal, "Abrir la carpeta").on_click(move |_, _, cx| cx.reveal_path(&carpeta))),
             )

@@ -665,7 +665,7 @@ fn weapon(cx: &mut Cx<'_>, item: &ItemRef, layout: &mut Layout) -> LuaResult<()>
             .add_item()
             .label(&tr("Tooltip_weapon_Unusable_at_max_exertion"), bad(cx));
     }
-    let max_ammo = sv(&it, |s| s.max_ammo);
+    let max_ammo = it.template.max_ammo.unwrap_or_else(|| sv(&it, |s| s.max_ammo));
     let magazine = it.template.magazine_type.clone();
     if max_ammo > 0 {
         let mut current = it.current_ammo_count.to_string();

@@ -148,6 +148,7 @@ impl Turns {
                 crate::guard::times::start();
                 self.saved = Instant::now();
                 served::say("fase", &["abierto"]);
+                pz_keeper::computer::keeps_pace();
             }
             if playing {
                 self.obey(app);

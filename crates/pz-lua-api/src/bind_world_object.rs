@@ -897,6 +897,15 @@ pub(crate) fn set_world_item(item: &pz_inventory::shared::ItemRef, value: &Value
     Ok(())
 }
 
+/// Those that are entities to the game and never carry a component: people,
+/// zombies, animals, bodies, cars and squares.
+fn is_bare_entity(value: &Rc<dyn pz_kahlua::LuaObject>) -> bool {
+    let class = value.class_name();
+    class.starts_with("zombie.characters.")
+        || class.starts_with("zombie.vehicles.")
+        || matches!(class, "zombie.iso.objects.IsoDeadBody" | "zombie.iso.IsoMovingObject" | "zombie.iso.IsoGridSquare")
+}
+
 /// GameEntity dispatch uses the real allocation belonging to each userdata.
 /// An encoded or unsupported component authority is never component absence.
 pub(crate) fn fluid_component(value: &Value) -> LuaResult<Option<ComponentRef>> {
@@ -920,6 +929,9 @@ pub(crate) fn fluid_component(value: &Value) -> LuaResult<Option<ComponentRef>> 
                 .try_borrow()
                 .map_err(|_| borrowed("inventory fluid component getter"))?;
             return body.get_fluid_ref().map_err(runtime_error);
+        }
+        if is_bare_entity(value) {
+            return Ok(None);
         }
     }
     Err(unsupported(
@@ -948,6 +960,9 @@ pub(crate) fn has_component(value: &Value, kind: pz_entity::ComponentType) -> Lu
                 .try_borrow()
                 .map_err(|_| borrowed("inventory hasComponent"))?;
             return Ok(present(body.components.runtime().presence(kind)));
+        }
+        if is_bare_entity(value) {
+            return Ok(false);
         }
     }
     Err(unsupported(

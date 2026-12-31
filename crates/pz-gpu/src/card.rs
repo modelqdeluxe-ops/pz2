@@ -1,6 +1,7 @@
 //! What a graphics card can be asked for: the launcher offers no more than
 //! this, and the engine does no more whatever it is asked.
 
+use crate::api::Api;
 use crate::{GpuError, MAX_MULTIPLIER};
 
 const NVIDIA: u32 = 0x10DE;
@@ -14,14 +15,13 @@ pub struct Card {
     pub discrete: bool,
     /// Driven through OpenGL: an old one, without compute shaders.
     pub old: bool,
+    /// What it is driven through.
+    pub api: Api,
 }
 
 impl Card {
     pub fn find() -> Result<Card, GpuError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() };
-        let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| GpuError::NoAdapter(e.to_string()))?;
-        Ok(Card::of(&adapter.get_info()))
+        Api::Best.card().map(|info| Card::of(&info))
     }
 
     pub(crate) fn of(info: &wgpu::AdapterInfo) -> Card {
@@ -30,6 +30,7 @@ impl Card {
             vendor: info.vendor,
             discrete: info.device_type == wgpu::DeviceType::DiscreteGpu,
             old: info.backend == wgpu::Backend::Gl,
+            api: Api::of(info.backend),
         }
     }
 
@@ -53,9 +54,9 @@ impl Card {
         }
     }
 
-    /// Whether NVIDIA's DLSS is for it.
+    /// Whether NVIDIA's DLSS is for it: through Vulkan.
     pub fn dlss(&self) -> bool {
-        self.rtx().is_some() && !self.old
+        self.rtx().is_some() && self.api == Api::Vulkan
     }
 
     /// Whether AMD's FSR 3.1 is for it.
@@ -80,7 +81,7 @@ mod tests {
     use super::*;
 
     fn card(name: &str, vendor: u32) -> Card {
-        Card { name: name.into(), vendor, discrete: true, old: false }
+        Card { name: name.into(), vendor, discrete: true, old: false, api: Api::Vulkan }
     }
 
     #[test]
@@ -101,7 +102,9 @@ mod tests {
         assert_eq!(of("NVIDIA GeForce GTX 1660 SUPER", NVIDIA), (None, false, 2));
         assert_eq!(of("AMD Radeon RX 7800 XT", 0x1002), (None, false, 2));
         assert_eq!(of("Intel(R) HD Graphics 2500", 0x8086), (None, false, 2));
-        let through_gl = Card { old: true, ..card("NVIDIA GeForce RTX 4070/PCIe/SSE2", 0) };
+        let through_gl = Card { old: true, api: Api::OpenGl, ..card("NVIDIA GeForce RTX 4070/PCIe/SSE2", 0) };
         assert_eq!((through_gl.rtx(), through_gl.dlss(), through_gl.fsr()), (Some(40), false, false));
+        let through_dx = Card { api: Api::DirectX12, ..card("NVIDIA GeForce RTX 4070", NVIDIA) };
+        assert_eq!((through_dx.rtx(), through_dx.dlss(), through_dx.fsr()), (Some(40), false, true));
     }
 }

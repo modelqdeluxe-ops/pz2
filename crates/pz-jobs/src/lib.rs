@@ -154,13 +154,20 @@ fn lower_priority() {
     }
 }
 
-/// For a thread that does little and cannot be late: the sound.
+/// For a thread that does little and cannot be late: the sound. Windows
+/// keeps a part of the processor for those that say so, above whatever any
+/// other program does.
 pub fn raise_priority() {
     #[cfg(windows)]
-    // SAFETY: the calling thread's own pseudo handle, which is always valid.
+    // SAFETY: the calling thread's own pseudo handle, which is always valid,
+    // and a name that ends in zero.
     unsafe {
-        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
+        use windows_sys::Win32::System::Threading::{AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        let kind: Vec<u16> = "Pro Audio".encode_utf16().chain([0]).collect();
+        let mut index = 0;
+        // Kept until the thread ends.
+        AvSetMmThreadCharacteristicsW(kind.as_ptr(), &mut index);
     }
 }
 

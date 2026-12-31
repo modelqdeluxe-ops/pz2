@@ -59,6 +59,8 @@ pub struct Servidores {
     mods: Activos,
     ofertas: Option<Ofertas>,
     preguntando: Option<ofertas::Pregunta>,
+    /// Las que dijo el motor la última vez aún no se han leído.
+    por_leer: bool,
     /// Con qué mods se preguntó.
     dichas_con: Vec<String>,
     hoja: usize,
@@ -138,7 +140,7 @@ fn como_esta(e: Option<&Estado>, encendiendo: bool) -> (SharedString, u32) {
 
 impl Launcher {
     pub(super) fn abrir_servidores(&mut self) {
-        self.mods.releer();
+        self.mods.releer_aparte();
         self.releer_servidores();
         self.abrir_amigos();
         if self.servidores.elegido.is_none() {
@@ -178,9 +180,9 @@ impl Launcher {
         let Some(este) = s.este().cloned() else { return };
         s.reglas = servidor::reglas(&este.carpeta);
         s.mods = Activos::cargar(&este.datos());
-        // Las que tenga dichas son de los mods que llevaba: al cambiarlos se vuelven a pedir.
-        s.ofertas = ofertas::dichas(&este.carpeta);
+        // Las que tenga dichas son de los mods que llevaba: se leen al ir a verlas, y al cambiarlos se vuelven a pedir.
         s.dichas_con = s.mods.mods.clone();
+        s.por_leer = true;
         s.copias = servidor::copias(&este.carpeta);
         if let (Some(m), false) = (&s.mirada, s.creando()) {
             m.mirar(Some(este.carpeta));
@@ -192,6 +194,12 @@ impl Launcher {
         let s = &mut self.servidores;
         let Some(este) = s.este() else { return };
         let al_dia = s.dichas_con == s.mods.mods;
+        let leidas = (s.por_leer && al_dia).then(|| ofertas::dichas(&este.carpeta)).flatten();
+        s.por_leer = false;
+        if leidas.is_some() {
+            s.ofertas = leidas;
+            return;
+        }
         if al_dia && (s.ofertas.is_some() || s.preguntando.is_some()) {
             return;
         }
@@ -655,7 +663,7 @@ impl Launcher {
         };
         let dato = |que: &'static str| div().flex().items_center().gap(px(12.)).child(texto(14., FontWeight::NORMAL, SUAVE).w(px(150.)).child(que));
         let puede = matches!(self.estado, Juego::Parado) && self.juego.is_some() && e.fase != Fase::Cerrando;
-        let mods = Activos::cargar(&este.datos()).mods;
+        let mods = self.servidores.mods.mods.clone();
         let entrar = Entrada { direccion: format!("127.0.0.1:{}", e.puerto), contrasena: este.plan.password.clone(), nombre: String::new(), mods: Some(mods) };
         let nombre = este.plan.name.clone();
         panel()

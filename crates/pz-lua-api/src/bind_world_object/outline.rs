@@ -30,10 +30,25 @@ fn shift_index(c: &NativeCall<'_>, i: usize) -> usize {
     (int_arg(c, i) & 31) as usize
 }
 
+/// The receiver, when it is a corpse.
+pub(super) fn body_of(c: &NativeCall<'_>) -> Option<std::rc::Rc<crate::bind_dead_body::LuaDeadBody>> {
+    match c.arg(0) {
+        Value::Object(o) => o.as_any().is::<crate::bind_dead_body::LuaDeadBody>().then(|| {
+            let any: std::rc::Rc<dyn std::any::Any> = o;
+            any.downcast().ok()
+        })?,
+        _ => None,
+    }
+}
+
 fn with_outline<R>(
     c: &NativeCall<'_>,
     f: impl FnOnce(&mut ObjectOutlineState) -> R,
 ) -> LuaResult<R> {
+    if let Some(body) = body_of(c) {
+        let mut outline = body.outline.try_borrow_mut().map_err(|_| super::borrowed("IsoDeadBody outline"))?;
+        return Ok(f(&mut outline));
+    }
     let obj_ref = receiver_object(c)?;
     let done = f(&mut obj_ref
         .try_borrow_mut()

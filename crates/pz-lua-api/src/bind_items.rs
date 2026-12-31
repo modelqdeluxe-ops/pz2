@@ -1245,10 +1245,14 @@ fn register_inventory_item(thread: &mut Thread) {
     ));
     get!(b, "getMaxAmmo", |i| {
         let sm = crate::bind_registry::shared_script_manager();
-        Value::from(
-            pz_characters::character::items::script_item(&sm, &i)
-                .map_or(0, |s| s.borrow().max_ammo),
-        )
+        Value::from(i.template.max_ammo.unwrap_or_else(|| {
+            pz_characters::character::items::script_item(&sm, &i).map_or(0, |s| s.borrow().max_ammo)
+        }))
+    });
+    b.method("setMaxAmmo", |c| {
+        let n = int_arg(c, 1);
+        Rc::make_mut(&mut this(c)?.borrow_mut().template).max_ammo = Some(n);
+        Ok(0)
     });
     b.method("setCurrentAmmoCount", |c| {
         let n = int_arg(c, 1);
@@ -1842,6 +1846,11 @@ fn register_weapon(thread: &mut Thread) {
     get!(b, "getMagazineType", |i| opt_str(
         i.template.magazine_type.as_deref()
     ));
+    b.method("setMagazineType", |c| {
+        let kind = str_arg(c, 1).map(|s| s.to_string());
+        Rc::make_mut(&mut this(c)?.borrow_mut().template).magazine_type = kind;
+        Ok(0)
+    });
     get!(b, "usesExternalMagazine", |i| Value::Bool(i.template.magazine_type.is_some()));
     get!(b, "isRoundChambered", |i| weapon(&i, |x| Value::from(
         x.round_chambered

@@ -75,6 +75,14 @@ impl LuaObject for SoundManagerObject {
 /// `SoundManager.instance` that `getSoundManager()` returns.
 pub struct SharedHudSound;
 
+/// Where who plays is, or lies: the sounds of the interface come from there,
+/// as those of furniture have a place of their own.
+fn player_place() -> Option<[f32; 3]> {
+    let player = crate::bind_players::player(0)?;
+    let player = player.try_borrow().ok()?;
+    Some([player.vars.x, player.vars.y, player.vars.z])
+}
+
 impl crate::hud::host::HudSound for SharedHudSound {
     fn pause_sound_and_music(&mut self, keep_music: bool) {
         sound_system().borrow_mut().with(|m, ctx| m.pause_sound_and_music(keep_music, false, ctx));
@@ -86,7 +94,7 @@ impl crate::hud::host::HudSound for SharedHudSound {
         sound_system().borrow().manager.set_music_state(state);
     }
     fn play_ui_sound(&mut self, name: &str) {
-        sound_system().borrow_mut().with(|m, ctx| m.play_ui_sound(name, None, ctx));
+        sound_system().borrow_mut().with(|m, ctx| m.play_ui_sound(name, player_place(), ctx));
     }
 }
 
@@ -458,7 +466,7 @@ fn register_sound_manager(thread: &mut Thread) {
     b.method("playUISound", |c| {
         sm_this(c)?;
         let name = str_arg(c, 1).unwrap_or_else(|| Rc::from(""));
-        let r = sound_system().borrow_mut().with(|m, ctx| m.play_ui_sound(&name, None, ctx));
+        let r = sound_system().borrow_mut().with(|m, ctx| m.play_ui_sound(&name, player_place(), ctx));
         Ok(num(c, r as f64))
     });
     b.method("stopUISound", |c| {

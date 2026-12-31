@@ -30,6 +30,8 @@ pub(crate) const ISO_MOVING_OBJECT: &str = "zombie.iso.IsoMovingObject";
 
 pub struct LuaDeadBody {
     pub body: DeadBodyRef,
+    /// `setOutlineHighlight` and the like: the one whose things are looked at.
+    pub(crate) outline: RefCell<pz_world::objects::ObjectOutlineState>,
 }
 
 impl LuaObject for LuaDeadBody {
@@ -61,11 +63,28 @@ pub fn dead_body_value(body: &DeadBodyRef) -> Value {
         if cache.len() == cache.capacity() {
             cache.retain(|_, v| v.strong_count() != 0);
         }
-        let v = Rc::new(LuaDeadBody { body: body.clone() });
+        let v = Rc::new(LuaDeadBody { body: body.clone(), outline: RefCell::default() });
         cache.insert(key, Rc::downgrade(&v));
         v
     });
     Value::Object(value)
+}
+
+/// The colour a corpse is outlined in for `player`, and whether it blinks.
+/// `now` is when the interface last drew and updated: an outline it asked
+/// for in passing lasts as long as it goes on asking.
+pub fn outline_of(body: &DeadBodyRef, player: usize, now: (i64, i64)) -> Option<(u32, bool)> {
+    USERDATA.with(|cache| {
+        let known = cache.borrow().get(&(Rc::as_ptr(body) as usize))?.upgrade()?;
+        let mut outline = known.outline.try_borrow_mut().ok()?;
+        let shown = outline.shown(player, true)?;
+        let blinks = outline.is_blink(player);
+        outline.render_last(player, true, now);
+        if outline.painted_once & (1 << player) != 0 {
+            outline.set_painted(Some(player), false, false);
+        }
+        Some((shown, blinks))
+    })
 }
 
 /// The corpse behind a Lua value, if it is an `IsoDeadBody`.

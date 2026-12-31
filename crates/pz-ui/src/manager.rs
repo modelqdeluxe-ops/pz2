@@ -19,7 +19,7 @@
 
 use crate::element::UIElement;
 use crate::sprite::SpriteRenderer;
-use crate::turns::{Beside, Kept, Pace, Rounds, Waiting, CALM_FPS, DEAR, NEARLY};
+use crate::turns::{Beside, Kept, Pace, Rounds, Waiting, CALM_FPS, DEAR, HANDY, HELD_FPS, NEARLY};
 use crate::text::TextRenderer;
 use pz_kahlua::{LuaResult, Thread, Value};
 use pz_render::Blend;
@@ -1040,13 +1040,21 @@ impl UIManager {
             .enumerate()
             .map(|(i, part)| {
                 let held = match part {
-                    Part::Element(el) => over == Some(i) || el.is_capture(),
-                    Part::Event(..) => true,
+                    Part::Element(el) => over == Some(i) || el.is_capture() || el.is_lively(),
+                    Part::Event(..) => false,
                 };
+                let event = matches!(part, Part::Event(..));
                 let seen = shape(part);
                 with_kept(part, |k| Waiting {
                     turn: k.draw,
-                    every: if !held && k.draw.cost > DEAR { every.max(1000.0 / CALM_FPS) } else { every },
+                    every: match k.draw.cost {
+                        // What is being used answers at once, whatever the
+                        // rest have to wait.
+                        cost if held && cost < HANDY => 1.0,
+                        _ if held => every.min(1000.0 / HELD_FPS),
+                        cost if !event && cost > DEAR => every.max(1000.0 / CALM_FPS),
+                        _ => every,
+                    },
                     now: resized || k.shape != Some(seen) || (pace.pressed && held),
                 })
             })

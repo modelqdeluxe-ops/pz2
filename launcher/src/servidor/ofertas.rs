@@ -231,8 +231,10 @@ fn pedir(motor: &Path, carpeta: &Path, hijo: &Mutex<Hijo>) -> Result<Ofertas, St
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // Abre el motor entero: que no se note en lo que se esté haciendo.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        orden.creation_flags(CREATE_NO_WINDOW);
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        orden.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
     let mut errores = {
         let mut hijo = hijo.lock().unwrap_or_else(|e| e.into_inner());

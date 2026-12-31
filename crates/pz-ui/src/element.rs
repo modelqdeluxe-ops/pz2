@@ -399,6 +399,10 @@ impl UIElement {
     pub fn set_render_clipped_children(&self, b: bool) {
         self.st_mut().render_clipped_children = b;
     }
+    /// [`UIElementExt::is_lively`](crate::UIElementExt::is_lively).
+    pub fn is_lively(&self) -> bool {
+        self.ext_dyn().is_some_and(UIElementExt::is_lively)
+    }
     pub fn is_capture(&self) -> bool {
         self.st().capture
     }

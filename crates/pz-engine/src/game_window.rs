@@ -36,7 +36,7 @@ pub struct Launch {
     pub start: Start,
 }
 
-pub use pz_gpu::{card::Card, UpscaleQuality, Upscaling};
+pub use pz_gpu::{api, card::Card, UpscaleQuality, Upscaling};
 
 /// The most images shown for each frame drawn.
 pub const MAX_IMAGES_PER_FRAME: u32 = pz_gpu::MAX_MULTIPLIER;

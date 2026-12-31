@@ -76,15 +76,13 @@ impl Launcher {
             (Juego::Parado, None) => Some(("No está en este equipo".into(), SOBRE_ROJO)),
             _ => None,
         };
-        // El de siempre, de la copia del juego del jugador.
-        let logo = self.juego.as_ref().map(|j| j.join("media/launcher/logoProjectZomboid.png")).filter(|l| l.is_file());
         panel()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(10.))
             .p(px(14.))
-            .child(match logo {
+            .child(match self.logo.clone() {
                 Some(l) => div().child(img(l).w(px(144.)).h(px(96.)).object_fit(ObjectFit::Contain)),
                 None => titular(17.).child("Project Zomboid"),
             })

@@ -1633,6 +1633,39 @@ fn register_vector3f(thread: &mut Thread) {
     b.method("x", |c| Ok(c.push(this_vec3(c, |v| v.x.get())? as f64)));
     b.method("y", |c| Ok(c.push(this_vec3(c, |v| v.y.get())? as f64)));
     b.method("z", |c| Ok(c.push(this_vec3(c, |v| v.z.get())? as f64)));
+    // `get(component)`, by its number, and `get(dest)`, which fills another.
+    b.method("get", |c| {
+        let v = this_vec3(c, |v| v.get())?;
+        let to = c.arg(1);
+        if is_num(&to) {
+            let i = to.as_num().unwrap_or(-1.0);
+            if !(0.0..3.0).contains(&i) {
+                return Err(LuaError::Runtime { message: String::new(), class: "java.lang.IllegalArgumentException" });
+            }
+            return Ok(c.push(f64::from(v[i as usize])));
+        }
+        if let Value::Object(o) = &to {
+            match o.as_any().downcast_ref::<Vector3f>() {
+                Some(other) => other.set(v),
+                None => {
+                    if let Some(field) = o.as_any().downcast_ref::<VecView>() { field.put(v)?; }
+                }
+            }
+        }
+        Ok(c.push(to))
+    });
+    b.method("setComponent", |c| {
+        let (i, value) = (crate::expose::int_arg(c, 1), f32_arg(c, 2));
+        if !(0..3).contains(&i) {
+            return Err(LuaError::Runtime { message: String::new(), class: "java.lang.IllegalArgumentException" });
+        }
+        this_vec3(c, |s| {
+            let mut v = s.get();
+            v[i as usize] = value;
+            s.set(v);
+        })?;
+        Ok(c.push(c.arg(0)))
+    });
     b.method("set", |c| {
         let v = xyz(c, 1)?;
         this_vec3(c, |s| s.set(v))?;

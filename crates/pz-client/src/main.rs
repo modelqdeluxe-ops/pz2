@@ -26,10 +26,26 @@
 //! there is an RTX card (and the build has it), `--fsr QUALITY` with AMD's
 //! FSR 3.1 on any card with compute shaders, `--show-fps` puts the frame
 //! rate in the window title and `--fullscreen` covers the monitor without a
-//! border. `--card` tells the card there is and what it can be asked for.
+//! border. `--graphics auto|vulkan|dx12|opengl` says what to drive the card
+//! through: by itself, the best there is for it. `--card` tells the card there is and what it can be asked for.
 //! `--prepare` leaves ready what makes the first start slow, and ends.
 //! `--size WIDTHxHEIGHT`, `--vsync on|off` and `--max-fps N` (0: no limit)
 //! replace what the game's own options say.
+
+/// On a laptop with two graphics cards OpenGL goes to the one that saves
+/// power, and never asks which; their drivers look for these in the program
+/// and give the other. Vulkan and DirectX 12 are asked for it by name.
+#[cfg(windows)]
+mod the_powerful_card {
+    #[used]
+    #[no_mangle]
+    #[allow(non_upper_case_globals)]
+    pub static NvOptimusEnablement: u32 = 1;
+    #[used]
+    #[no_mangle]
+    #[allow(non_upper_case_globals)]
+    pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+}
 
 mod install;
 mod main_screen;
@@ -99,6 +115,9 @@ fn tell_card() {
             println!("dlss: {}", yes(card.dlss()));
             println!("fsr: {}", yes(card.fsr()));
             println!("images: {}", card.most_images());
+            println!("api: {}", card.api.name());
+            let there: Vec<&str> = pz_engine::game_window::api::there_are().into_iter().map(|a| a.name()).collect();
+            println!("apis: {}", there.join(" "));
         }
         Err(e) => eprintln!("card: {e}"),
     }
@@ -146,6 +165,7 @@ fn main() {
     }
     let cache_told = told.iter().rposition(|a| a == "--cache-dir").and_then(|at| told.get(at + 1));
     pz_engine::majestic::open(&cache_told.map_or_else(|| install::home_dir().join("Zomboid-rs"), PathBuf::from));
+    pz_engine::game_window::api::choose(pz_engine::game_window::api::Api::named(pz_engine::majestic::get("graphics").unwrap_or_default()));
     let mut args = told.into_iter();
     let mut game_dir = None;
     let mut headless_frames = None;
@@ -220,6 +240,14 @@ fn main() {
             "--card" => {
                 tell_card();
                 return;
+            }
+            "--graphics" => {
+                let value = option_value(&mut args, &a);
+                let api = pz_engine::game_window::api::Api::named(&value);
+                if api.name() != value {
+                    usage_error("--graphics takes auto, vulkan, dx12 or opengl");
+                }
+                pz_engine::game_window::api::choose(api);
             }
             "--show-fps" => display.show_fps = true,
             "--tell-mods" => pz_engine::guard::mods::tell(true),

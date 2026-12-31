@@ -724,7 +724,7 @@ fn rows(cx: &mut Cx<'_>, item: &ItemRef, tip: &Tip<'_>, layout: &mut Layout) -> 
         let s = script(&it);
         let s = s.as_ref().map(|s| s.borrow());
         (
-            s.as_ref().map_or(0, |s| s.max_ammo),
+            it.template.max_ammo.unwrap_or_else(|| s.as_ref().map_or(0, |s| s.max_ammo)),
             s.as_ref()
                 .and_then(|s| s.ammo_type.as_ref().map(|k| k.item_key.clone())),
             s.as_ref().and_then(|s| s.gun_type.clone()),

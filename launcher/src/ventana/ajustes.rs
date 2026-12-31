@@ -191,7 +191,9 @@ impl Launcher {
     }
 
     fn ajustes_de_rendimiento(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let t = self.tarjeta.as_ref();
+        let elegida = majestic::get("graphics").unwrap_or("auto");
+        let con_esa = self.tarjeta.as_ref().map(|t| t.con(elegida));
+        let t = con_esa.as_ref();
         let (dlss, fsr) = (t.is_some_and(|t| t.dlss), t.is_some_and(|t| t.fsr));
         let mut filas = vec![
             self.perfiles(cx),
@@ -205,6 +207,7 @@ impl Launcher {
                 ),
             ),
         ];
+        filas.extend(self.con_que_dibuja(elegida, cx));
         // Con DLSS o FSR el tamaño lo ponen ellos.
         let ampliada = majestic::get("upscale") != Some("off") && (dlss || fsr);
         if !ampliada {
@@ -253,6 +256,23 @@ impl Launcher {
             ));
         }
         filas
+    }
+
+    /// Con qué habla el juego con la tarjeta: solo lo que este equipo tiene, y si hay entre qué elegir.
+    fn con_que_dibuja(&self, elegida: &str, cx: &mut Context<Self>) -> Option<Div> {
+        const NOMBRES: [(&str, &str); 3] = [("vulkan", "Vulkan"), ("dx12", "DirectX 12"), ("opengl", "OpenGL")];
+        let t = self.tarjeta.as_ref()?;
+        let hay: Vec<(&'static str, &'static str)> = NOMBRES.into_iter().filter(|(a, _)| t.apis.iter().any(|b| a == b)).collect();
+        let sola = hay.iter().find(|(a, _)| *a == t.api)?.1;
+        if hay.len() < 2 { return None; }
+        let que_hace = match elegida {
+            "vulkan" => "Vulkan: la más rápida en tarjetas modernas, y la única con la que va el DLSS.".to_string(),
+            "dx12" => "DirectX 12: la de Windows. Pruébala si con Vulkan ves fallos en la imagen. A cambio, no hay DLSS; el FSR y la generación de fotogramas sí van.".to_string(),
+            "opengl" => "OpenGL: la de las tarjetas con años. Pruébala si las otras fallan. A cambio, en una tarjeta moderna da menos FPS y no hay DLSS, FSR ni generación de fotogramas.".to_string(),
+            _ => format!("Automática: Majestic Z ha mirado tu equipo y usa {sola}, la que mejor le va. Cámbiala solo si ves fallos en la imagen."),
+        };
+        let opciones: Vec<_> = std::iter::once(("auto", "Automática")).chain(hay).collect();
+        Some(fila_de_opciones("Tecnología gráfica", format!("{que_hace} El cambio se nota la próxima vez que abras el juego."), self.entre("graphics", &opciones, cx)))
     }
 
     fn ajustes_de_pantalla(&self, cx: &mut Context<Self>) -> Vec<Div> {

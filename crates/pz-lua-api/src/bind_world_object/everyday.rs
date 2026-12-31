@@ -113,6 +113,11 @@ fn player_and(c: &NativeCall<'_>, values: usize) -> (Option<usize>, usize) {
 }
 
 fn painted(c: &NativeCall<'_>, f: impl FnOnce(&mut ObjectOutlineState)) -> LuaResult<()> {
+    if let Some(body) = super::outline::body_of(c) {
+        let mut outline = body.outline.try_borrow_mut().map_err(|_| borrowed("IsoDeadBody"))?;
+        f(&mut outline);
+        return Ok(());
+    }
     let object = receiver_object(c)?;
     f(&mut object.try_borrow_mut().map_err(|_| borrowed("IsoObject"))?.outline);
     pz_world::object_slot::outline_changed(&object);

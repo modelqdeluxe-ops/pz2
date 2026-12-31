@@ -23,6 +23,17 @@ pub fn goes_behind() {
     }
 }
 
+/// The world is open: this program goes no longer behind the others, or those
+/// who play in it would notice.
+pub fn keeps_pace() {
+    #[cfg(windows)]
+    // SAFETY: plain calls, about this program.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, NORMAL_PRIORITY_CLASS};
+        SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+    }
+}
+
 /// `ends` is called when the computer is being turned off, or whoever uses it
 /// signs out, and it is waited for: it gives back once all is saved.
 pub fn tells_the_end(ends: impl Fn() + Send + 'static) {

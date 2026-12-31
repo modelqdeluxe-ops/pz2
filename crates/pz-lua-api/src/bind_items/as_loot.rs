@@ -160,7 +160,8 @@ pub(crate) fn set_uses(item: &ItemRef, uses: i32) {
 
 /// `getMaxAmmo()`.
 fn most_rounds(item: &ItemRef) -> i32 {
-    script(item, |s| s.max_ammo).unwrap_or(0)
+    let own = item.borrow().template.max_ammo;
+    own.unwrap_or_else(|| script(item, |s| s.max_ammo).unwrap_or(0))
 }
 
 /// `HandWeapon.getMagazineType()`, if it takes one.

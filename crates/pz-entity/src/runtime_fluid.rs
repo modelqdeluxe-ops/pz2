@@ -137,12 +137,8 @@ impl RuntimeFluidState {
         force: bool,
         owner: Option<&EntityOwner>,
     ) -> Result<FluidRecalcOutcome, RuntimeError> {
-        if !self.initialized && !force {
-            return Err(RuntimeError::UnsupportedRuntime(
-                "FluidContainer caches must be initialized before publication",
-            ));
-        }
-        if !body.cache_invalidated && !force {
+        // The first who asks of one that came from a save has them made.
+        if self.initialized && !body.cache_invalidated && !force {
             return Ok(FluidRecalcOutcome {
                 recalculated: false,
                 owner: None,

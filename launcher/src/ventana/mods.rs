@@ -18,6 +18,8 @@ pub struct Mods {
     /// El grupo que se mira; sin él, todos.
     grupo: Option<Grupo>,
     descarga: Option<EnMarcha>,
+    /// Lo que hay en el disco, que se mira en un hilo aparte.
+    mirando: Option<Receiver<BTreeMap<u64, Vec<Mod>>>>,
     /// Los que su autor ha cambiado desde que se bajaron.
     nuevos: Vec<u64>,
     buscando: Option<Receiver<Vec<u64>>>,
@@ -37,13 +39,24 @@ struct EnMarcha {
 impl Mods {
     pub fn releer(&mut self) {
         self.hay = mods::instalados(&taller::carpetas());
+        self.mirando = None;
         self.activos = Activos::cargar(&rutas::datos());
+    }
+
+    /// Lo mismo sin hacer esperar a la ventana: mientras se mira el disco se enseña lo que ya se sabía.
+    pub fn releer_aparte(&mut self) {
+        self.activos = Activos::cargar(&rutas::datos());
+        let (a, visto) = channel();
+        std::thread::spawn(move || {
+            let _ = a.send(mods::instalados(&taller::carpetas()));
+        });
+        self.mirando = Some(visto);
     }
 
     /// Al entrar en la página.
     pub fn abrir(&mut self) {
         self.por_quitar = None;
-        self.releer();
+        self.releer_aparte();
         if !self.buscado {
             self.buscado = true;
             let (a, nuevos) = channel();
@@ -91,6 +104,11 @@ impl Launcher {
             self.mods.nuevos = nuevos;
             self.mods.buscando = None;
             algo = true;
+        }
+        if let Some(hay) = self.mods.mirando.as_ref().and_then(|b| b.try_recv().ok()) {
+            algo |= self.mods.hay != hay;
+            self.mods.hay = hay;
+            self.mods.mirando = None;
         }
         let Some(m) = &mut self.mods.descarga else { return algo };
         let pasos: Vec<Paso> = m.descarga.pasos.try_iter().collect();

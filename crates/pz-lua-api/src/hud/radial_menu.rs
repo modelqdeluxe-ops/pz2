@@ -270,6 +270,11 @@ impl UIElementExt for RadialMenu {
         self
     }
 
+    /// It opens growing, and what it marks follows the mouse or the stick.
+    fn is_lively(&self) -> bool {
+        true
+    }
+
     /// `update()` (no `super.update()`): forget a disconnected joypad.
     fn update(&self, _el: &UIElement, _t: &mut Thread) {
         self.drop_disconnected_joypad();

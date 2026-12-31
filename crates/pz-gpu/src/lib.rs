@@ -22,6 +22,7 @@
 //! coordinates address them the way GL's bottom-up framebuffers are
 //! addressed.
 
+pub mod api;
 mod atlas;
 pub mod card;
 mod combiner;
@@ -635,9 +636,23 @@ impl Gpu {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
     {
-        let instance = wgpu::Instance::new(unchecked(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))));
-        let (gpu, _) = Self::on_window(&instance, window, width, height, request_device)?;
-        Ok(gpu)
+        let start = |api: api::Api| {
+            let asked = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+            let instance = wgpu::Instance::new(unchecked(api.only(asked)));
+            Self::on_window(&instance, window.clone(), width, height, request_device)
+        };
+        let mut why = Vec::new();
+        for api in api::to_try() {
+            match start(api) {
+                Ok((mut gpu, _)) => {
+                    gpu.refused.extend(why);
+                    return Ok(gpu);
+                }
+                Err(e) if api != api::Api::Best => why.push((api.name(), e.to_string())),
+                Err(e) => return Err(e),
+            }
+        }
+        unreachable!("the best there is comes last")
     }
 
     /// [`Gpu::new`] with the world enlarged as `how` says. Where that is not
@@ -646,11 +661,14 @@ impl Gpu {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
     {
+        // NVIDIA's works through no other.
+        let through_vulkan = matches!(api::chosen(), api::Api::Best | api::Api::Vulkan);
         let how = match how {
-            Upscaling::Best(quality) if card::Card::find().is_ok_and(|c| c.dlss()) => Upscaling::Dlss(quality),
+            Upscaling::Best(quality) if through_vulkan && card::Card::find().is_ok_and(|c| c.dlss()) => Upscaling::Dlss(quality),
             how => how,
         };
         let (quality, refused) = match how {
+            Upscaling::Dlss(quality) if !through_vulkan => (quality, Some(("DLSS", "it works through Vulkan, and another was chosen".to_string()))),
             Upscaling::Dlss(quality) => match Self::with_dlss(window.clone(), width, height, quality) {
                 Ok(gpu) => return Ok(gpu),
                 Err(why) => (quality, Some(("DLSS", why))),
@@ -778,7 +796,11 @@ impl Gpu {
     /// Renders into an offscreen RGBA8 texture, read with
     /// [`Gpu::read_pixels`].
     pub fn new_headless(width: u32, height: u32) -> Result<Self, GpuError> {
-        let instance = wgpu::Instance::new(unchecked(wgpu::InstanceDescriptor::new_without_display_handle_from_env()));
+        Self::headless_through(api::to_try()[0], width, height)
+    }
+
+    fn headless_through(api: api::Api, width: u32, height: u32) -> Result<Self, GpuError> {
+        let instance = wgpu::Instance::new(unchecked(api.only(wgpu::InstanceDescriptor::new_without_display_handle_from_env())));
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
         let (device, queue) = request_device(&adapter)?;
@@ -794,7 +816,7 @@ impl Gpu {
     /// card a window would use, and lets them go: the driver keeps what it
     /// compiled, and the game finds it done. Gives how many there are.
     pub fn prepare_pipelines(file: std::path::PathBuf) -> Result<usize, GpuError> {
-        let instance = wgpu::Instance::new(unchecked(wgpu::InstanceDescriptor::new_without_display_handle_from_env()));
+        let instance = wgpu::Instance::new(unchecked(api::to_try()[0].only(wgpu::InstanceDescriptor::new_without_display_handle_from_env())));
         let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() };
         let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| GpuError::NoAdapter(e.to_string()))?;
         let (device, queue) = request_device(&adapter)?;

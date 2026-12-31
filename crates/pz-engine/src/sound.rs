@@ -101,7 +101,7 @@ pub fn install(game_dir: &Path, cache_dir: &Path, fs: Rc<RefCell<pz_fs::GameFs>>
     let studio = studio_with_banks(game_dir);
     let output = pz_audio::output::Output::start(studio.clone(), pz_jobs::raise_priority)?;
     println!("audio: playing on {:?}, {} Hz, {} channels, {:?}", output.device_name, output.device_rate, output.device_channels, output.device_format);
-    let sound = Sound { output, studio: studio.clone(), said: Instant::now(), times: 0 };
+    let sound = Sound { output, studio: studio.clone(), said: Instant::now(), tried: Instant::now(), times: 0 };
     let backend = backend_with_game_fs(studio, fs.clone());
     let count = backend.parameter_count();
     install_system(Box::new(backend), count, cache_dir, fs, core);
@@ -153,12 +153,25 @@ pub struct Sound {
     output: pz_audio::output::Output,
     studio: Arc<Mutex<pz_audio::studio::Studio>>,
     said: Instant,
+    /// When a device that went away was last looked for.
+    tried: Instant,
     times: u32,
 }
 
 impl Sound {
-    /// Writes a line every few seconds after the start, then twice a minute.
+    /// Writes a line every few seconds after the start, then twice a minute,
+    /// and plays on another device when the one there was goes away.
     pub fn follow(&mut self) {
+        if self.output.lost() && self.tried.elapsed() > Duration::from_secs(2) {
+            self.tried = Instant::now();
+            match pz_audio::output::Output::start(self.studio.clone(), pz_jobs::raise_priority) {
+                Ok(output) => {
+                    println!("audio: the device went away; playing on {:?}, {} Hz", output.device_name, output.device_rate);
+                    self.output = output;
+                }
+                Err(error) => println!("audio: the device went away and there is no other yet: {error}"),
+            }
+        }
         let passed = self.said.elapsed();
         if passed < Duration::from_secs(if self.times < 4 { 10 } else { 30 }) || self.times > 400 {
             return;
@@ -172,11 +185,13 @@ impl Sound {
             (events, voices, studio.now_playing())
         };
         println!(
-            "audio: {events} events, {voices} voices, peak {:.1} dB, mixing {:.1} %, {} gaps, {} ms ahead",
+            "audio: {events} events, {voices} voices, peak {:.1} dB, mixing {:.1} %, {} gaps, {} ms ahead, the device {} times late and {:.0} ms away at most",
             20.0 * health.peak.max(1e-6).log10(),
             100.0 * health.mixing / passed.as_secs_f32(),
             health.gaps,
             health.ahead,
+            health.late,
+            health.longest,
         );
         for line in now.iter().take(40) { println!("audio:   {line}"); }
     }
