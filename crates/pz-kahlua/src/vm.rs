@@ -269,6 +269,9 @@ pub struct Thread {
     /// Metatables for non-table values, keyed by type: `"string"` for
     /// strings, the Java class name for engine objects (`classMetatables`).
     pub class_metatables: TableRef,
+    pub(crate) methods: crate::methods::Methods,
+    /// `"__index"`, asked for on the way to every inherited field.
+    pub(crate) index: (Value, crate::table::Wanted),
     /// Engine-wide host state reachable from native callbacks.
     pub host: Option<Box<dyn std::any::Any>>,
     /// Sink for `print` and Lua error dumps (`DebugType.Lua` log stream).
@@ -308,6 +311,16 @@ impl NativeCall<'_> {
             self.thread.stack.get(self.base + i).cloned().unwrap_or_default()
         } else {
             Value::Nil
+        }
+    }
+    /// [`Self::arg`] to look at only.
+    #[inline]
+    pub fn arg_ref(&self, i: usize) -> &Value {
+        const NIL: &Value = &Value::Nil;
+        if i < self.nargs {
+            self.thread.stack.get(self.base + i).unwrap_or(NIL)
+        } else {
+            NIL
         }
     }
     /// Push a return value; returns 1 so `return Ok(call.push(v))` mirrors

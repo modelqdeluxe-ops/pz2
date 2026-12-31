@@ -347,6 +347,19 @@ impl TableRef {
         self.lookup(|body| body.map.get(&NameRef(key)))
     }
 
+    /// The changes of the tables [`Self::lookup`] goes through are counted
+    /// from now on.
+    pub(crate) fn watch(&self) {
+        let mut current = self.clone();
+        for _ in 0..1000 {
+            current.0.watch();
+            match current.try_metatable() {
+                Ok(Some(next)) => current = next,
+                _ => return,
+            }
+        }
+    }
+
     /// What `own` finds in the table or the first of its metatables.
     fn lookup(
         &self,

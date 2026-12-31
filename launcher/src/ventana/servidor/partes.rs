@@ -392,7 +392,7 @@ impl Launcher {
         let s = &self.servidores;
         let carpeta = s.este().map(|e| e.carpeta.join(plan::LOGS)).unwrap_or_default();
         let entero = s.registro_entero;
-        let vistas: Vec<&Linea> = s.registro.iter().rev().filter(|l| entero || l.importante).take(300).collect();
+        let vistas: Vec<&Linea> = s.registro.iter().rev().filter(|l| entero || l.importante).take(LINEAS_A_LA_VISTA).collect();
         let nada = vistas.is_empty();
         let lineas = vistas.into_iter().rev().map(|l| {
             div()

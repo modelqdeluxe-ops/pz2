@@ -132,7 +132,8 @@ thread_local! {
     /// Generations of the meta grid and of the cell, for stale handles.
     static META_GEN: Cell<u64> = const { Cell::new(0) };
     static CELL_GEN: Cell<u64> = const { Cell::new(0) };
-    static HANDLES: RefCell<HashMap<Key, Weak<Handle>>> = RefCell::default();
+    static KEPT: RefCell<Vec<Option<Rc<Handle>>>> = const { RefCell::new(Vec::new()) };
+    static HANDLES: RefCell<rustc_hash::FxHashMap<Key, Weak<Handle>>> = RefCell::default();
 }
 
 // A Lua call can unwind to an interpreter drain while this actual WORLD
@@ -391,21 +392,40 @@ impl LuaObject for FreeRect {
     }
 }
 
+/// How many squares keep their object ([`obj`]): a power of two.
+const SQUARES_KEPT: usize = 1 << 13;
+
 fn obj(key: Key) -> Value {
+    // Nobody holds the square a mod went by, and it will ask for it again
+    // the next time it goes over all those around.
+    let Key::Square(x, y, z) = key else { return Value::Object(handle(key)) };
+    let place = (x as usize & 63) | (y as usize & 63) << 6 | (z as usize & 1) << 12;
+    KEPT.with_borrow_mut(|kept| {
+        if kept.is_empty() {
+            kept.resize(SQUARES_KEPT, None);
+        }
+        let there = &mut kept[place];
+        match there {
+            Some(h) if h.key == key && h.generation == key.generation() => {}
+            _ => *there = Some(handle(key)),
+        }
+        Value::Object(there.clone().expect("just put"))
+    })
+}
+
+fn handle(key: Key) -> Rc<Handle> {
     HANDLES.with(|h| {
         let mut h = h.borrow_mut();
-        if let Some(rc) = h.get(&key).and_then(Weak::upgrade) {
-            return Value::Object(rc);
+        let generation = key.generation();
+        if let Some(rc) = h.get(&key).and_then(Weak::upgrade).filter(|h| h.generation == generation) {
+            return rc;
         }
         if h.len() == h.capacity() {
             h.retain(|_, w| w.strong_count() > 0);
         }
-        let rc = Rc::new(Handle {
-            key,
-            generation: key.generation(),
-        });
+        let rc = Rc::new(Handle { key, generation });
         h.insert(key, Rc::downgrade(&rc));
-        Value::Object(rc)
+        rc
     })
 }
 
@@ -467,14 +487,14 @@ fn wrong(c: &NativeCall<'_>, i: usize, want: &str) -> LuaError {
 }
 
 fn room_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<usize> {
-    match key_of(&c.arg(i))? {
+    match key_of(c.arg_ref(i))? {
         Key::Room(r) => Ok(r as usize),
         _ => Err(wrong(c, i, "zombie.iso.RoomDef")),
     }
 }
 
 fn building_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<usize> {
-    match key_of(&c.arg(i))? {
+    match key_of(c.arg_ref(i))? {
         Key::Building(b) => Ok(b as usize),
         _ => Err(wrong(c, i, "zombie.iso.BuildingDef")),
     }
@@ -490,7 +510,7 @@ pub fn square_coords(v: &Value) -> Option<(i32, i32, i32)> {
 }
 
 fn square_arg(c: &NativeCall<'_>, i: usize) -> LuaResult<(i32, i32, i32)> {
-    match key_of(&c.arg(i))? {
+    match key_of(c.arg_ref(i))? {
         Key::Square(x, y, z) => Ok((x, y, z)),
         _ => Err(wrong(c, i, "zombie.iso.IsoGridSquare")),
     }
@@ -557,7 +577,7 @@ pub(crate) fn with_cell_square_mut<R>(
 /// about none that is not there.
 fn square_exists(x: i32, y: i32, z: i32) -> bool {
     with_world_state_cell(|w| {
-        w.try_borrow().map_or(true, |w| w.cell.as_ref().is_some_and(|c| c.get_grid_square(x, y, z).is_some()))
+        w.try_borrow().map_or(true, |w| w.cell.as_ref().is_some_and(|c| c.has_grid_square(x, y, z)))
     })
 }
 
@@ -1015,7 +1035,7 @@ fn meta_object<R>(
     c: &NativeCall<'_>,
     f: impl FnOnce(&mut pz_world::MetaObject) -> R,
 ) -> LuaResult<R> {
-    match key_of(&c.arg(0))? {
+    match key_of(c.arg_ref(0))? {
         Key::MetaObject(r, i) => grid(|g| {
             let objs = &mut g.room_defs[r as usize].objects;
             let len = objs.len();
@@ -1029,7 +1049,7 @@ fn meta_object<R>(
 
 fn register_meta_object(thread: &mut Thread) {
     let b = expose_class(thread, "zombie.iso.MetaObject", Some("java.lang.Object"));
-    get(&b, "getRoom", |c| match key_of(&c.arg(0))? {
+    get(&b, "getRoom", |c| match key_of(c.arg_ref(0))? {
         Key::MetaObject(r, _) => Ok(obj(Key::Room(r))),
         _ => Err(wrong(c, 0, "zombie.iso.MetaObject")),
     });
@@ -1413,7 +1433,7 @@ fn chunk_data_from_tile(g: &mut IsoMetaGrid, x: i32, y: i32) -> Option<(i32, i32
 }
 
 fn self_meta_chunk(c: &NativeCall<'_>) -> LuaResult<(i32, i32)> {
-    match key_of(&c.arg(0))? {
+    match key_of(c.arg_ref(0))? {
         Key::MetaChunk(x, y) => Ok((x, y)),
         _ => Err(wrong(c, 0, "zombie.iso.IsoMetaChunk")),
     }
@@ -1562,7 +1582,7 @@ fn register_meta_chunk(thread: &mut Thread) {
 // ---------------------------------------------------------------- IsoMetaCell
 
 fn self_meta_cell(c: &NativeCall<'_>) -> LuaResult<(i32, i32)> {
-    match key_of(&c.arg(0))? {
+    match key_of(c.arg_ref(0))? {
         Key::MetaCell(x, y) => Ok((x, y)),
         _ => Err(wrong(c, 0, "zombie.iso.IsoMetaCell")),
     }
@@ -1645,7 +1665,7 @@ fn register_meta_cell(thread: &mut Thread) {
 // ---------------------------------------------------------------- IsoMetaGrid
 
 fn self_meta_grid(c: &NativeCall<'_>) -> LuaResult<()> {
-    match key_of(&c.arg(0))? {
+    match key_of(c.arg_ref(0))? {
         Key::MetaGrid => Ok(()),
         _ => Err(wrong(c, 0, "zombie.iso.IsoMetaGrid")),
     }
@@ -1899,7 +1919,7 @@ fn register_meta_grid(thread: &mut Thread) {
 // ---------------------------------------------------------------- IsoCell
 
 fn self_cell(c: &NativeCall<'_>) -> LuaResult<()> {
-    match key_of(&c.arg(0))? {
+    match key_of(c.arg_ref(0))? {
         Key::Cell => Ok(()),
         _ => Err(wrong(c, 0, "zombie.iso.IsoCell")),
     }
@@ -2020,7 +2040,7 @@ fn register_iso_cell(thread: &mut Thread, drag_event: Option<Rc<RefCell<crate::e
 // ---------------------------------------------------------------- IsoChunk
 
 fn chunk<R>(c: &NativeCall<'_>, f: impl FnOnce(&pz_world::IsoChunk) -> R) -> LuaResult<R> {
-    match key_of(&c.arg(0))? {
+    match key_of(c.arg_ref(0))? {
         Key::Chunk(wx, wy) => cell(|cl| {
             let ch = cl
                 .chunks
@@ -2150,7 +2170,7 @@ pub(crate) fn building_at(x: i32, y: i32, z: i32) -> Option<usize> {
 
 /// Whether that square of the map is loaded.
 pub(crate) fn is_there(x: i32, y: i32, z: i32) -> bool {
-    look_at_world(|w| w.cell.as_ref().is_some_and(|c| c.get_grid_square(x, y, z).is_some()))
+    look_at_world(|w| w.cell.as_ref().is_some_and(|c| c.has_grid_square(x, y, z)))
 }
 
 fn square_building(x: i32, y: i32, z: i32) -> LuaResult<Option<usize>> {
@@ -2366,7 +2386,7 @@ fn register_grid_square(thread: &mut Thread) {
 // ---------------------------------------------------------------- IsoWorld
 
 fn self_world(c: &NativeCall<'_>) -> LuaResult<()> {
-    match key_of(&c.arg(0))? {
+    match key_of(c.arg_ref(0))? {
         Key::World => Ok(()),
         _ => Err(wrong(c, 0, "zombie.iso.IsoWorld")),
     }

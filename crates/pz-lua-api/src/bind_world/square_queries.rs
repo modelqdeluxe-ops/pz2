@@ -97,13 +97,35 @@ fn with_square<R>(
 }
 
 pub fn square_object_value(owner: &pz_world::IsoObjectRef, (x, y, z): (i32, i32, i32)) -> LuaResult<Value> {
-    let value = crate::bind_world_object::object_value(owner)?;
+    let value = crate::bind_world_object::given_value(owner, Some([x, y, z]))?;
     if crate::bind_world_object::may_hold(owner)? {
         let square = crate::bind_world::square_value(x, y, z);
         crate::bind_world_object::adopt_square(&value, owner, &square)?;
     }
-    crate::bind_world_object::remember_square(&value, [x, y, z]);
     Ok(value)
+}
+
+/// `ArrayList` of the objects `choose` takes from the square. Mods ask for
+/// it of every square around, one after another: the room to do it in is
+/// always the same.
+fn object_list(c: &NativeCall<'_>, choose: impl FnOnce(&pz_world::IsoGridSquare, &mut Vec<pz_world::IsoObjectRef>)) -> LuaResult<Value> {
+    thread_local!(static ROOM: Cell<Vec<pz_world::IsoObjectRef>> = const { Cell::new(Vec::new()) });
+    let (x, y, z) = self_square(c)?;
+    let mut objects = ROOM.take();
+    let chosen = with_square(x, y, z, |square| {
+        choose(square, &mut objects);
+        Ok(())
+    });
+    let mut items = Vec::with_capacity(objects.len());
+    let made = chosen.and_then(|()| {
+        for object in &objects {
+            items.push(square_object_value(object, (x, y, z))?);
+        }
+        Ok(())
+    });
+    objects.clear();
+    ROOM.set(objects);
+    made.map(|()| crate::bind_java_util::list_value(items))
 }
 
 /// The Lua object of the moving object with `id`: a local player
@@ -376,15 +398,7 @@ pub(super) fn register(b: &ClassBuilder) {
     // `getObjects()`: the square's main object list in order, as a
     // snapshot ArrayList.
     get(b, "getObjects", |c| {
-        let (x, y, z) = self_square(c)?;
-        let objects = with_square(x, y, z, |square| {
-            Ok(square.objects.iter().map(|slot| slot.ref_handle()).collect::<Vec<_>>())
-        })?;
-        let items = objects
-            .iter()
-            .map(|object| square_object_value(object, (x, y, z)))
-            .collect::<LuaResult<Vec<_>>>()?;
-        Ok(crate::bind_java_util::list_value(items))
+        object_list(c, |square, out| out.extend(square.objects.iter().map(|slot| slot.ref_handle())))
     });
     // `switchLight(on)`: every lamp of the square.
     get(b, "switchLight", |c| {

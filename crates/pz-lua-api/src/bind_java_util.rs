@@ -169,10 +169,10 @@ struct Live<R, W> {
 /// the elements as last loaded from the owner.
 pub struct JavaList {
     pub items: RefCell<Vec<Value>>,
-    live: Option<Live<ListRead, ListWrite>>,
+    live: Option<Box<Live<ListRead, ListWrite>>>,
     transient_snapshot: bool,
     snapshot_depth: Cell<usize>,
-    peek: Option<Peek>,
+    peek: Option<Box<Peek>>,
 }
 
 /// How a live list answers about one element without loading them all.
@@ -301,7 +301,7 @@ impl JavaList {
         read: impl Fn() -> Vec<Value> + 'static,
         write: Option<ListWrite>,
     ) -> Self {
-        JavaList { live: Some(Live { read: Box::new(read), write }), ..Self::new(Vec::new()) }
+        JavaList { live: Some(Box::new(Live { read: Box::new(read), write })), ..Self::new(Vec::new()) }
     }
 
     /// Opt a live queue view into operation-scoped mirrors. Ordinary live
@@ -322,7 +322,7 @@ impl JavaList {
         find: impl Fn(&Value) -> Option<usize> + 'static,
     ) -> Self {
         assert!(self.live.is_some());
-        self.peek = Some(Peek { len: Box::new(len), at: Box::new(at), find: Box::new(find) });
+        self.peek = Some(Box::new(Peek { len: Box::new(len), at: Box::new(at), find: Box::new(find) }));
         self
     }
 
@@ -400,7 +400,7 @@ impl JavaList {
     }
 
     fn check_writable(&self) -> LuaResult<()> {
-        match &self.live {
+        match self.live.as_deref() {
             Some(Live { write: None, .. }) => Err(unsupported()),
             _ => Ok(()),
         }
@@ -408,7 +408,7 @@ impl JavaList {
 
     /// Store a live list's mutated elements back in its owner.
     fn commit(&self) -> LuaResult<()> {
-        if let Some(Live { write: Some(w), .. }) = &self.live {
+        if let Some(Live { write: Some(w), .. }) = self.live.as_deref() {
             let v = self.items.borrow().clone();
             w(v)?;
         }

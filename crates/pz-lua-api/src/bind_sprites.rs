@@ -103,7 +103,7 @@ impl LuaObject for ManagerObj {
 /// weak cache gives name and ID lookups the same Lua identity.
 struct SpriteRegistry {
     manager: Rc<RefCell<IsoSpriteManager>>,
-    handles: RefCell<HashMap<(SpriteKey, bool), Weak<SpriteObj>>>,
+    handles: RefCell<rustc_hash::FxHashMap<(SpriteKey, bool), Weak<SpriteObj>>>,
 }
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
@@ -287,13 +287,13 @@ fn loose_idx(loose: &crate::ghost_tiles::LooseSprite) -> LuaResult<Option<Sprite
 }
 
 fn self_sprite(c: &NativeCall<'_>, props: bool) -> LuaResult<SpriteObj> {
-    if let Value::Object(o) = c.arg(0) {
+    if let Value::Object(o) = c.arg_ref(0) {
         if let Some(loose) = o.as_any().downcast_ref::<crate::ghost_tiles::LooseSprite>().filter(|_| !props) {
             let idx = loose_idx(loose)?.ok_or_else(|| LuaError::runtime("IsoSprite has no texture yet"))?;
             return Ok(SpriteObj { owner: SPRITES.with_borrow(Clone::clone), body: ObjectSprite::Tile(idx), props });
         }
     }
-    match c.arg(0) {
+    match c.arg_ref(0) {
         Value::Object(o) => match o.as_any().downcast_ref::<SpriteObj>() {
             Some(s) if s.props == props => Ok(SpriteObj { owner: s.owner.clone(), body: s.body.retained(), props }),
             _ => Err(LuaError::runtime(format!(
@@ -368,8 +368,8 @@ pub fn register(thread: &mut Thread) {
     });
     s.method("getName", |c| {
         let sprite = self_sprite(c, false)?;
-        let n = sprite.edit(|_, _, s| Ok(s.name.clone()))?;
-        Ok(c.push(n.map_or(Value::Nil, |n| Value::str(&n))))
+        let name = sprite.edit(|_, _, s| Ok(s.name.as_deref().map_or(Value::Nil, Value::str)))?;
+        Ok(c.push(name))
     });
     // `getType()`: the kind of tile it is (`IsoObjectType`).
     s.method("getType", |c| {

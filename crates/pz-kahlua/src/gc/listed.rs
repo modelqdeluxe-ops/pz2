@@ -4,7 +4,7 @@
 //! second and keeps hundreds of thousands; going through them all, however
 //! seldom, stopped it for a moment.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{BorrowMutError, Cell, RefCell, RefMut};
 use std::rc::Rc;
 
 use super::NodeId;
@@ -138,12 +138,29 @@ macro_rules! listed_cell {
     ($name:ident, $type:ty, $list:ident) => {
         pub struct $name {
             place: Place<$name>,
+            /// Whether [`changes`] counts what is done to it.
+            watched: Cell<bool>,
             value: RefCell<$type>,
         }
         impl $name {
             /// One the collector does not know of.
             pub(crate) fn unlisted(value: $type) -> Rc<Self> {
-                Rc::new($name { place: Place::nowhere(), value: RefCell::new(value) })
+                Rc::new($name { place: Place::nowhere(), watched: Cell::new(false), value: RefCell::new(value) })
+            }
+
+            // In front of those of the `RefCell`: nothing changes without
+            // going through here.
+            #[inline]
+            pub(crate) fn try_borrow_mut(&self) -> Result<RefMut<'_, $type>, BorrowMutError> {
+                if self.watched.get() {
+                    CHANGES.set(CHANGES.get() + 1);
+                }
+                self.value.try_borrow_mut()
+            }
+
+            #[inline]
+            pub(crate) fn borrow_mut(&self) -> RefMut<'_, $type> {
+                self.try_borrow_mut().expect("already borrowed")
             }
         }
         impl std::ops::Deref for $name {
@@ -155,6 +172,20 @@ macro_rules! listed_cell {
         }
         listed!($name, $list);
     };
+}
+
+thread_local!(static CHANGES: Cell<u64> = const { Cell::new(0) });
+
+/// How many times a watched table has been, or may have been, changed.
+#[inline]
+pub(crate) fn changes() -> u64 {
+    CHANGES.get()
+}
+
+impl TableCell {
+    pub(crate) fn watch(&self) {
+        self.watched.set(true);
+    }
 }
 
 listed_cell!(TableCell, Table, TABLES);

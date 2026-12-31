@@ -1356,8 +1356,10 @@ fn wrap_exception(e: LuaError) -> LuaError {
     })
 }
 
+const SPECIAL: &[u8] = b"^$*+?.([%-";
+
 fn no_special_chars(p: &[u16]) -> bool {
-    !p.iter().any(|&c| c < 0x100 && b"^$*+?.([%-".contains(&(c as u8)))
+    !p.iter().any(|&c| c < 0x100 && SPECIAL.contains(&(c as u8)))
 }
 
 /// Java `String.indexOf(target, from)` over code units.
@@ -1377,10 +1379,24 @@ fn find_aux(c: &mut NativeCall<'_>, find: bool) -> LuaResult<usize> {
 
 fn find_aux_inner(c: &mut NativeCall<'_>, find: bool) -> LuaResult<usize> {
     let f = if find { "find" } else { "match" };
-    let source = units_kept(&string_arg(c, 1, f)?);
-    let pattern = units(&string_arg(c, 2, f)?);
+    let (source, pattern) = (string_arg(c, 1, f)?, string_arg(c, 2, f)?);
     let i = opt_number_arg(c, 3);
     let plain = opt_arg(c, 4).truthy();
+    // Whether a name has a word in it, asked of everything around: letters
+    // that are all bytes need nothing made of them.
+    if find && i.is_none_or(|i| i as i32 == 1) && source.is_ascii() && pattern.is_ascii() && !source.is_empty()
+        && (plain || !pattern.bytes().any(|b| SPECIAL.contains(&b)))
+    {
+        return Ok(match source.find(&*pattern) {
+            Some(at) => {
+                c.push((at + 1) as f64);
+                1 + c.push((at + pattern.len()) as f64)
+            }
+            None => c.push(Value::Nil),
+        });
+    }
+    let source = units_kept(&source);
+    let pattern = units(&pattern);
     let n = source.len() as i32;
     let mut init = match i {
         None => 0,

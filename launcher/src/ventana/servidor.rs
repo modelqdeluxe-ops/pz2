@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 const LINEAS_MAX: usize = 1000;
+/// Cuántas se dibujan: cada una se mide otra vez con cada repaso de la ventana. Las demás salen al copiarlo todo.
+const LINEAS_A_LA_VISTA: usize = 150;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Parte {

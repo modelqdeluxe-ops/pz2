@@ -92,8 +92,8 @@ pub struct ClassBuilder {
 /// Simple name as Kahlua derives it: after the last '.', with '$' kept for
 /// nested classes in the global alias (`clazz.getSimpleName()`).
 pub fn simple_name(fqn: &str) -> &str {
-    let leaf = fqn.rsplit('.').next().unwrap_or(fqn);
-    leaf.rsplit('$').next().unwrap_or(leaf)
+    let from = fqn.bytes().rposition(|b| b == b'.' || b == b'$').map_or(0, |last| last + 1);
+    &fqn[from..]
 }
 
 /// Create (or fetch) the exposure tables for class `fqn` with superclass
@@ -261,12 +261,12 @@ pub fn global(
 
 /// Downcast `self` (argument 0) of a method call.
 pub fn this<T: 'static>(c: &NativeCall<'_>) -> LuaResult<Rc<dyn LuaObject>> {
-    match c.arg(0) {
-        Value::Object(o) if o.as_any().is::<T>() => Ok(o),
+    match c.arg_ref(0) {
+        Value::Object(o) if o.as_any().is::<T>() => Ok(o.clone()),
         other => Err(LuaError::runtime(format!(
             "Expected object of type {} but got {}",
             std::any::type_name::<T>(),
-            pz_kahlua::stdlib::java_class_name(&other)
+            pz_kahlua::stdlib::java_class_name(other)
         ))),
     }
 }
@@ -280,14 +280,14 @@ pub fn with_this<T: 'static, R>(c: &NativeCall<'_>, f: impl FnOnce(&T) -> R) -> 
 /// Kahlua's Lua->Java numeric conversion for `int` parameters
 /// (`Double.intValue()`); missing or non-numeric arguments become 0.
 pub fn int_arg(c: &NativeCall<'_>, i: usize) -> i32 {
-    match pz_kahlua::exec::raw_tonumber(&c.arg(i)) {
+    match pz_kahlua::exec::raw_tonumber(c.arg_ref(i)) {
         Some(d) => d as i32,
         None => 0,
     }
 }
 
 pub fn num_arg(c: &NativeCall<'_>, i: usize) -> f64 {
-    pz_kahlua::exec::raw_tonumber(&c.arg(i)).unwrap_or(0.0)
+    pz_kahlua::exec::raw_tonumber(c.arg_ref(i)).unwrap_or(0.0)
 }
 
 pub fn bool_arg(c: &NativeCall<'_>, i: usize) -> bool {

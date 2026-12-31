@@ -119,7 +119,7 @@ impl WeakRecord for ClassStamp {
 
 /// Weak metadata is pruned only before capacity growth, not on every world
 /// allocation or cache hit. Surviving live entries reserve geometrically.
-pub(crate) fn prune_for_insert<K: Eq + std::hash::Hash, V>(cache: &mut HashMap<K, V>, alive: impl Fn(&V) -> bool) {
+pub(crate) fn prune_for_insert<K: Eq + std::hash::Hash, V, S: std::hash::BuildHasher>(cache: &mut HashMap<K, V, S>, alive: impl Fn(&V) -> bool) {
     if cache.len() != cache.capacity() {
         return;
     }
@@ -796,12 +796,17 @@ fn register_special_tooltip(object: &crate::expose::ClassBuilder) {
 }
 
 pub fn object_value(object: &IsoObjectRef) -> LuaResult<Value> {
+    given_value(object, None)
+}
+
+/// [`object_value`] of one read from the objects of the square `read_from`.
+pub(crate) fn given_value(object: &IsoObjectRef, read_from: Option<[i32; 3]>) -> LuaResult<Value> {
     let mut class = class_of(object)?;
     // An inconsistent adopted body must not be returned with its old class as
     // a successfully validated receiver.
     if let Ok(body) = object.try_borrow() {
         let now = body.kind.native_class_name();
-        if now != class {
+        if !std::ptr::eq(now, class) && now != class {
             ensure_class(object, now)?;
             class = class_of(object)?;
         }
@@ -812,16 +817,22 @@ pub fn object_value(object: &IsoObjectRef) -> LuaResult<Value> {
                 .try_borrow_mut()
                 .map_err(|_| borrowed("world userdata cache"))?;
             let key = Rc::as_ptr(object) as usize;
-            if let Some(value) = cache.get(key).and_then(|v| v.0.upgrade()) {
-                if Rc::ptr_eq(&value.object, object) {
+            let make = || {
+                Rc::new(LuaWorldObject { object: Rc::clone(object), class, read_from: Cell::new(read_from) })
+            };
+            // The one of the last time it was asked for, or its place.
+            if let Some(there) = cache.get_mut(key) {
+                if let Some(value) = there.0.upgrade().filter(|value| Rc::ptr_eq(&value.object, object)) {
+                    if read_from.is_some() {
+                        value.read_from.set(read_from);
+                    }
                     return Ok((value, true));
                 }
+                let value = make();
+                there.0 = Rc::downgrade(&value);
+                return Ok((value, false));
             }
-            let value = Rc::new(LuaWorldObject {
-                object: Rc::clone(object),
-                class,
-                read_from: Cell::new(None),
-            });
+            let value = make();
             cache.insert(key, WorldUserdata(Rc::downgrade(&value)));
             Ok((value, false))
         })

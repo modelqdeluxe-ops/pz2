@@ -9,6 +9,7 @@ pub mod forgive;
 pub mod exec;
 pub mod gc;
 pub mod java_io;
+mod methods;
 pub mod native_list;
 pub mod number;
 pub mod pack;

@@ -42,6 +42,7 @@ pub use host::{
     register_existing, traceable, RegistrationError, TraceDescriptor, TracePayload, TraceVisitor,
 };
 pub use listed::{TableCell, UpValueCell};
+pub(crate) use listed::changes;
 pub(crate) use listed::{list, Listed, Place};
 pub use userdata::{register_userdata, TraceDeferred, UserdataDescriptor};
 pub use weak_table::{WeakRecord, WeakTable};

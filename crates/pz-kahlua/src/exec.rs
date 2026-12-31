@@ -200,6 +200,12 @@ impl Thread {
             open_upvalues: Vec::new(),
             env,
             class_metatables: TableRef::new(),
+            methods: Default::default(),
+            index: {
+                let name = Value::str("__index");
+                let wanted = Wanted::new(&name);
+                (name, wanted)
+            },
             host: None,
             out: Box::new(|s| println!("{s}")),
             log: Box::new(|s| eprintln!("{s}")),
@@ -662,6 +668,18 @@ impl Thread {
 
     /// The same, `wanted` being the constant's where the key is one.
     fn table_get_wanted(&mut self, table: &Value, key: &Value, wanted: Option<&Wanted>) -> LuaResult<Value> {
+        if let (Some(wanted), Value::Str(name)) = (wanted, key) {
+            let class = match table {
+                Value::Object(o) => o.class_name(),
+                Value::Str(_) => "java.lang.String",
+                _ => "",
+            };
+            if !class.is_empty() {
+                if let Some(method) = self.methods.get(&self.class_metatables, class, name, wanted) {
+                    return Ok(method);
+                }
+            }
+        }
         let mut inherited: Option<Value> = None;
         for _ in 0..MAX_INDEX_RECURSION {
             let cur = inherited.as_ref().unwrap_or(table);
@@ -675,7 +693,10 @@ impl Thread {
                     return Ok(r);
                 }
             }
-            let meta = self.get_meta_op(cur, "__index")?;
+            let meta = match self.raw_metatable(cur)? {
+                Some(m) => m.try_rawget_constant(&self.index.0, &self.index.1).map_err(table_access_error)?,
+                None => Value::Nil,
+            };
             if meta.is_nil() {
                 if matches!(cur, Value::Table(_)) {
                     if let (Value::Object(o), Value::Str(k), Some(h)) = (table, key, self.on_missing_member.as_mut()) {

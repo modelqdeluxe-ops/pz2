@@ -126,8 +126,10 @@ pub fn register(thread: &mut Thread) {
         Ok(c.push(result))
     });
     global(thread, "instanceof", |c| {
-        let name = str_arg(c, 1).unwrap_or_else(|| std::rc::Rc::from(""));
-        let r = instance_of(&c.arg(0), &name);
+        let r = match c.arg_ref(1) {
+            Value::Str(name) => instance_of(c.arg_ref(0), name),
+            _ => instance_of(c.arg_ref(0), &str_arg(c, 1).unwrap_or_else(|| std::rc::Rc::from(""))),
+        };
         Ok(c.push(r))
     });
     // Tables report their `Type` field; engine objects their Java simple
