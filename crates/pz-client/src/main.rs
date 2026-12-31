@@ -17,6 +17,8 @@
 //!
 //! `--host PORT` opens the game to others, who enter with
 //! `--join ADDRESS[:PORT]`; both take `--password P` and `--name N`.
+//! `--mods FILE` begins with the mods of a list like those of the saves, the
+//! ones of the game that is going to be joined.
 //!
 //! `--frame-gen N` shows N images for each frame of the world drawn (the
 //! ones between are generated), `--world-scale PERCENT` draws the world
@@ -150,6 +152,7 @@ fn main() {
     let mut only_prepare = false;
     let mut cache_dir = None;
     let mut workshop = Vec::new();
+    let mut mods: Option<PathBuf> = None;
     let mut png_out: Option<PathBuf> = None;
     let mut new_game: Option<String> = None;
     let mut load_game: Option<String> = None;
@@ -175,6 +178,7 @@ fn main() {
             "--game-dir" => game_dir = Some(PathBuf::from(option_value(&mut args, &a))),
             "--png" => png_out = Some(PathBuf::from(option_value(&mut args, &a))),
             "--cache-dir" => cache_dir = Some(PathBuf::from(option_value(&mut args, &a))),
+            "--mods" => mods = Some(PathBuf::from(option_value(&mut args, &a))),
             "--workshop" => workshop.push(PathBuf::from(option_value(&mut args, &a))),
             "--headless-frames" => {
                 let value = option_value(&mut args, &a);
@@ -266,7 +270,7 @@ fn main() {
                 println!(
                     "pz-client [--game-dir DIR] [--cache-dir DIR] [--workshop DIR]... [--prepare] [--headless-frames N] [--png OUT] \
                      [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss|--fsr off|native|quality|balanced|performance|ultra] [--card] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps monitor|N] [--view all|cone] \
-                     [--host PORT | --join ADDRESS[:PORT]] [--password P] [--name N] \
+                     [--host PORT | --join ADDRESS[:PORT] [--mods FILE]] [--password P] [--name N] \
                      [--choose-mode MODE | --new-game NAME [--game-mode MODE] [--map MAP] [--spawn X,Y,Z] [--seed S] | --load-game MODE/NAME]"
                 );
                 return;
@@ -309,7 +313,7 @@ fn main() {
     // This copy takes the place of another that had to be loaded again: what
     // was asked of that one was done, and it left what comes now.
     if pz_engine::again::comes_back() {
-        (new_game, load_game, host, join, choose_mode) = (None, None, None, None, None);
+        (new_game, load_game, host, join, choose_mode, mods) = (None, None, None, None, None, None);
     }
     if host.is_some() && join.is_some() {
         usage_error("--host and --join exclude each other");
@@ -329,7 +333,12 @@ fn main() {
                 std::process::exit(1)
             }));
         }
-        (None, Some(address)) => net::set_plan(Some(Plan::Join { address, password, name })),
+        (None, Some(address)) => {
+            net::set_plan(Some(Plan::Join { address, password, name }));
+            if let Some(file) = &mods {
+                pz_engine::again::begins_with(file);
+            }
+        }
         (None, None) => {}
     }
     let start = match (new_game, load_game) {

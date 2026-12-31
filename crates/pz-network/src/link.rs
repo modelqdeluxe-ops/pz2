@@ -11,6 +11,7 @@ use std::time::Duration;
 use crate::client::{ClientEvent, ConnectError, RakClient};
 use crate::host::{HostEvent, PeerId, RakHost};
 use crate::raknet::{id, Reliability};
+use crate::sign::Board;
 
 /// How a message travels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,7 @@ fn guid() -> u64 {
 enum Order {
     Send(PeerId, Way, Vec<u8>),
     Drop(PeerId),
+    Hang(Board),
 }
 
 /// The open game of who hosts.
@@ -88,6 +90,7 @@ impl Table {
                             host.drop_peer(who);
                             here.retain(|p| *p != who);
                         }
+                        Ok(Order::Hang(board)) => host.board = board,
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => return,
                     }
@@ -126,6 +129,13 @@ impl Table {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// What is told from now on to who asks without coming in.
+    pub fn hang(&self, board: Board) {
+        if let Some(o) = &self.orders {
+            let _ = o.send(Order::Hang(board));
+        }
     }
 
     pub fn news(&self) -> Vec<HostEvent> {

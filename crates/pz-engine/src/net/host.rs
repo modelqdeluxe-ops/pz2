@@ -9,6 +9,7 @@ use pz_lua_api::LuaManager;
 use pz_network::door::{Door, Opening};
 use pz_network::host::{HostEvent, PeerId};
 use pz_network::link::{Table, Way};
+use pz_network::sign::{Board, Sign};
 
 use super::sky::{Clock, Sky, Thunder};
 use pz_lua_api::shared_world::Blast;
@@ -61,6 +62,13 @@ struct Visitor {
 
 pub struct Host {
     table: Table,
+    /// It has a password.
+    locked: bool,
+    /// The mods it is played with, and what hangs at the port, for who asks
+    /// without coming in.
+    mods: Vec<String>,
+    board: Board,
+    hung: Instant,
     name: String,
     visitors: Vec<Visitor>,
     turn: u32,
@@ -123,7 +131,27 @@ impl Host {
         let now = Instant::now();
         // Who watches over a server asks for it, once for all its turns.
         let router = house.is_none().then(|| Opening::ask(table.port()));
-        Ok(Self { table, room, house, router, door: Door::Asking, helicopter: false, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new(), dismissed: Vec::new(), packing: Vec::new() })
+        let mut host = Self { table, locked: !password.is_empty(), mods: pz_lua_api::savefile::active_mods_by_id("currentGame").mods, board: Board::default(), hung: now, room, house, router, door: Door::Asking, helicopter: false, name, visitors: Vec::new(), turn: 0, beat: now, sky: now, sky_for_all: true, own: None, looked: now, zones: Default::default(), bodies: Default::default(), to_go_off: Vec::new(), dismissed: Vec::new(), packing: Vec::new() };
+        host.hang();
+        Ok(host)
+    }
+
+    fn hang(&mut self) {
+        self.hung = Instant::now();
+        // Who hosts from their own game plays too.
+        let own = u32::from(self.house.is_none());
+        let name = match &self.house {
+            Some(house) => house.name().to_string(),
+            None if self.name.is_empty() => "Partida de un amigo".into(),
+            None => format!("Partida de {}", self.name),
+        };
+        let here = self.visitors.iter().filter(|v| v.place.is_some()).count() as u32;
+        let sign = Sign { name, resting: false, playing: here + own, room: self.room as u32 + own, locked: self.locked };
+        let board = Board::new(&sign, &self.mods);
+        if self.board != board {
+            self.board = board.clone();
+            self.table.hang(board);
+        }
     }
 
     pub fn port(&self) -> u16 {
@@ -212,6 +240,9 @@ impl Host {
         let door = self.router.as_ref().map_or(Door::Asking, Opening::door);
         if std::mem::replace(&mut self.door, door) != door {
             super::lobby::tells_the_door(lua, door, self.port());
+        }
+        if self.hung.elapsed().as_secs() >= 2 {
+            self.hang();
         }
         for news in self.table.news() {
             match news {

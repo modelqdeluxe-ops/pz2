@@ -25,6 +25,7 @@ pub mod outside;
 pub mod packets;
 pub mod raknet;
 pub mod server;
+pub mod sign;
 
 /// Bytes nobody can guess: the standard library seeds its maps with chance
 /// of the system's.

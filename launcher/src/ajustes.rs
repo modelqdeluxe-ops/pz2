@@ -44,8 +44,26 @@ pub enum Inicio {
     Cargar(String),
     /// El menú, abierto ya en ese modo ([`crate::partidas::MODOS`]).
     Modo(&'static str),
-    /// Dentro de un servidor de este equipo.
-    Servidor { puerto: u16, contrasena: String },
+    /// Dentro de un servidor, de este equipo o de un amigo.
+    Servidor(Entrada),
+}
+
+/// Lo que hace falta para entrar en un servidor.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entrada {
+    pub direccion: String,
+    pub contrasena: String,
+    /// Cómo se llama allí el jugador; vacío, como el juego quiera.
+    pub nombre: String,
+    /// Los mods con los que se juega en él, si se saben: el juego se carga ya con ellos.
+    pub mods: Option<Vec<String>>,
+}
+
+impl Entrada {
+    /// Donde se le dejan al motor.
+    pub fn lista_de_mods() -> PathBuf {
+        crate::rutas::launcher().join("entrar")
+    }
 }
 
 impl Ajustes {
@@ -83,10 +101,15 @@ pub fn argumentos(juego: &Path, datos: &Path, inicio: &Inicio) -> Vec<OsString> 
         Inicio::Menu => {}
         Inicio::Cargar(clave) => a.extend(["--load-game".into(), clave.into()]),
         Inicio::Modo(modo) => a.extend(["--choose-mode".into(), modo.into()]),
-        Inicio::Servidor { puerto, contrasena } => {
-            a.extend(["--join".into(), format!("127.0.0.1:{puerto}").into()]);
-            if !contrasena.is_empty() {
-                a.extend(["--password".into(), contrasena.into()]);
+        Inicio::Servidor(e) => {
+            a.extend(["--join".into(), (&e.direccion).into()]);
+            for (que, valor) in [("--password", &e.contrasena), ("--name", &e.nombre)] {
+                if !valor.is_empty() {
+                    a.extend([que.into(), valor.into()]);
+                }
+            }
+            if e.mods.is_some() {
+                a.extend(["--mods".into(), Entrada::lista_de_mods().join("mods.txt").into()]);
             }
         }
     }
@@ -137,6 +160,11 @@ mod tests {
         assert_eq!(texto(&Inicio::Menu), "--game-dir /juego --cache-dir /datos");
         assert_eq!(texto(&Inicio::Cargar("Sandbox/Casa".into())), "--game-dir /juego --cache-dir /datos --load-game Sandbox/Casa");
         assert_eq!(texto(&Inicio::Modo("Sandbox")), "--game-dir /juego --cache-dir /datos --choose-mode Sandbox");
+        let mut e = Entrada { direccion: "10.0.0.2:16261".into(), ..Entrada::default() };
+        assert_eq!(texto(&Inicio::Servidor(e.clone())), "--game-dir /juego --cache-dir /datos --join 10.0.0.2:16261");
+        (e.contrasena, e.nombre, e.mods) = ("clave".into(), "Ana".into(), Some(Vec::new()));
+        let largo = texto(&Inicio::Servidor(e));
+        assert!(largo.contains("--join 10.0.0.2:16261 --password clave --name Ana --mods ") && largo.ends_with("mods.txt"), "{largo}");
     }
 
     #[test]

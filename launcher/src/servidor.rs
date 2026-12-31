@@ -4,8 +4,12 @@
 #[allow(dead_code)]
 #[path = "../../crates/pz-keeper/src/control.rs"]
 pub mod control;
+pub mod amigos;
 pub mod mirada;
 pub mod ofertas;
+#[allow(dead_code)]
+#[path = "../../crates/pz-network/src/sign.rs"]
+pub mod sign;
 #[allow(dead_code)]
 #[path = "../../crates/pz-keeper/src/plan.rs"]
 pub mod plan;

@@ -12,6 +12,7 @@ const KNOWN: &str = "conocidos.txt";
 #[derive(Clone)]
 pub struct House {
     folder: PathBuf,
+    name: String,
     room: usize,
     only_allowed: bool,
     allowed: Vec<String>,
@@ -33,12 +34,13 @@ fn mark(key: &str) -> String {
 impl House {
     pub fn new(folder: &Path, plan: &Plan) -> Self {
         let known = names(&folder.join(KNOWN)).iter().filter_map(|l| l.split_once('\t')).map(|(n, m)| (n.to_string(), m.to_string())).collect();
-        let mut house = Self { folder: folder.to_path_buf(), room: 0, only_allowed: false, allowed: Vec::new(), banned: Vec::new(), admins: Vec::new(), greeting: String::new(), known };
+        let mut house = Self { folder: folder.to_path_buf(), name: String::new(), room: 0, only_allowed: false, allowed: Vec::new(), banned: Vec::new(), admins: Vec::new(), greeting: String::new(), known };
         house.read_again(plan);
         house
     }
 
     pub fn read_again(&mut self, plan: &Plan) {
+        self.name = plan.name.trim().to_string();
         self.room = plan.players.min(super::ROOM as u32) as usize;
         self.only_allowed = plan.only_allowed;
         self.allowed = names(&self.folder.join(plan::ALLOWED));
@@ -49,6 +51,11 @@ impl House {
 
     pub fn greeting(&self) -> Option<&str> {
         Some(self.greeting.as_str()).filter(|g| !g.is_empty())
+    }
+
+    /// What the server is called.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn room(&self) -> usize {

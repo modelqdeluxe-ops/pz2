@@ -679,7 +679,7 @@ mod tests {
             let van = crate::mods::cambiar(&suyos, &[], f.id, true);
             for m in &van {
                 let de = hay.iter().find(|(_, l)| l.iter().any(|x| x.id == *m)).map(|(a, _)| *a).unwrap();
-                assert!(de == f.id || catalogo::el_que_trae(m) == Some(de), "{m} no está en APOYOS");
+                assert!(de == f.id || catalogo::el_que_trae(m) == Some(de), "{m} no está en TRAEN");
             }
             println!("{} {}: en Steam {dice:?}, aquí {:?}, van {van:?}", f.id, f.nombre, f.necesita);
         }

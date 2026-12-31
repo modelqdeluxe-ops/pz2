@@ -132,22 +132,77 @@ pub const TODOS: [Ficha; 63] = [
     ficha(SIMPLE_UI, "Simple UI API", Librerias, 1, "Ventanas para otros mods."),
 ];
 
-/// Los mods en los que se apoyan otros, por el nombre con el que se los pide, y su artículo.
-const APOYOS: [(&str, u64); 9] = [
-    ("damnlib", DAMN),
-    ("KATTAJ1_ClothesCore", KATTAJ1),
-    ("MoodleFramework", ESTADOS),
-    ("NeatUI_Framework", NEAT_UI),
-    ("42UIAPI", SIMPLE_UI),
-    ("CompanionDogs", PERROS),
-    ("Neat_Crafting", NEAT_FABRICAR),
-    ("Neat_Building", NEAT_CONSTRUIR),
-    ("DesertCargo", ROPA_1993),
+/// Los mods que trae cada artículo, por el nombre con el que los apunta el juego y los piden otros.
+#[rustfmt::skip]
+const TRAEN: [(u64, &[&str]); 63] = [
+    (2447729538, &["FH"]),
+    (2459400130, &["DynamicTraits"]),
+    (2553809727, &["KillCount"]),
+    (2846036306, &["92nissanGTR"]),
+    (2875059598, &["herbalist_nobiofuel", "herbalist"]),
+    (2937786633, &["69mini_PitbullSpecial", "69mini_MrBean", "69mini_ItalianJob", "69mini"]),
+    (2953621037, &["CBTS"]),
+    (3171167894, &["damnlibGlass", "damnlib"]),
+    (3330403100, &["KI5trailers"]),
+    (3371613588, &["SLDarkerSnow"]),
+    (3379334330, &["82porsche911"]),
+    (3387640099, &["BiggerCharacterAvatarMedium", "BiggerCharacterAvatarLarge", "BiggerCharacterAvatarExtraLarge"]),
+    (3396446795, &["MoodleFramework"]),
+    (3418143319, &["42UIAPI"]),
+    (3447272250, &["66pontiacLeMans"]),
+    (3447775367, &["Drink_Smart"]),
+    (3451167732, &["ModernStatus"]),
+    (3470422050, &["KATTAJ1_ClothesCore"]),
+    (3470426196, &["KATTAJ1_Military"]),
+    (3478633453, &["04vwTouran"]),
+    (3480305133, &["twistonfirestatsmpstable", "twistonfirestats"]),
+    (3502080466, &["Neat_Crafting"]),
+    (3508537032, &["NeatUI_Framework"]),
+    (3536052310, &["Neat_Building_UIOnly", "Neat_Building_Railings", "Neat_Building_Buildables_SESCompat", "Neat_Building"]),
+    (3540503606, &["Neat_Crafting_AddonXP", "Neat_Building_AddonXP"]),
+    (3571222611, &["twistdarkermap"]),
+    (3576056135, &["BetterGeneratorInfo"]),
+    (3615135168, &["ZVirusVaccine42BETA", "ResearchLabInternProfession"]),
+    (3631989559, &["69charger"]),
+    (3647735736, &["95impreza"]),
+    (3656190498, &["ReactiveSE"]),
+    (3658756227, &["DBD_NearbyAnimals"]),
+    (3670064951, &["KI5campers"]),
+    (3687353319, &["HardwoodsPolicePack"]),
+    (3688594206, &["SpearTrapsFix"]),
+    (3698715963, &["ChevalDeFriseFix"]),
+    (3717082142, &["ChaosMod"]),
+    (3726526329, &["78lamboCountach"]),
+    (3730833846, &["76chryslerNewYorker"]),
+    (3739210444, &["CutThatTree"]),
+    (3739256322, &["RetroDashboard"]),
+    (3740052292, &["CompanionDogs"]),
+    (3749026793, &["CVI"]),
+    (3755993986, &["GasPumpIndicator"]),
+    (3756938756, &["69fordMustangExtra", "69fordMustang"]),
+    (3766571591, &["70chevelle"]),
+    (3774826484, &["JumboTreeIndoorFix"]),
+    (3775657408, &["CompanionDogsPomeranian"]),
+    (3778147509, &["42_20_2_ToDoList"]),
+    (3779327129, &["CompanionDogsLabrador"]),
+    (3779907776, &["CatsMod"]),
+    (3783094058, &["VanillaOutfitsExpanded"]),
+    (3784677588, &["Tuna_GunRacks"]),
+    (3786970737, &["ExhaustivePowerReworkZB", "ExhaustivePowerRework"]),
+    (3788393574, &["RVVFX"]),
+    (3808944882, &["SurvivorBriefing"]),
+    (3810071828, &["ImmersiveSnow"]),
+    (3814472954, &["DesertCargo", "ClothingJava1993"]),
+    (3820938264, &["67chevyImpala"]),
+    (3822813865, &["KnoxPacks"]),
+    (3824394933, &["OffTheRackBags1993"]),
+    (3830018449, &["SuperOl3gContextMenuIcons"]),
+    (3850288327, &["PlanksToGround"]),
 ];
 
-/// El artículo que trae el mod `id`, si es de los que otros piden.
+/// El artículo de la lista que trae el mod `id`.
 pub fn el_que_trae(id: &str) -> Option<u64> {
-    APOYOS.iter().find(|(m, _)| *m == id).map(|(_, a)| *a)
+    TRAEN.iter().find(|(_, mods)| mods.contains(&id)).map(|(a, _)| *a)
 }
 
 /// La ficha del artículo `id`.
@@ -185,6 +240,15 @@ mod tests {
         for (g, nombre) in Grupo::TODOS {
             assert!(TODOS.iter().any(|f| f.grupo == g), "«{nombre}» está vacío");
         }
+    }
+
+    #[test]
+    fn se_sabe_que_trae_cada_uno() {
+        for f in &TODOS {
+            let trae = TRAEN.iter().find(|(a, _)| *a == f.id).map_or(&[][..], |(_, m)| m);
+            assert!(!trae.is_empty() && f.activa.iter().all(|m| trae.contains(m)), "{}", f.nombre);
+        }
+        assert_eq!((el_que_trae("damnlib"), el_que_trae("Damnlib"), el_que_trae("")), (Some(DAMN), None, None));
     }
 
     #[test]

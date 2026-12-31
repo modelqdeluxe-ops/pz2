@@ -6,6 +6,7 @@ mod inicio;
 mod jugar;
 mod marco;
 mod mods;
+mod novedad;
 mod servidor;
 mod solicitar;
 
@@ -86,6 +87,7 @@ pub struct Launcher {
     partidas: Vec<Partida>,
     estado: Juego,
     actualizacion: Actualizacion,
+    novedad: novedad::Aviso,
     precarga: Precarga,
     /// Qué parte de los ajustes se mira.
     apartado: ajustes::Apartado,
@@ -124,6 +126,7 @@ impl Launcher {
             partidas: Vec::new(),
             estado: Juego::Parado,
             actualizacion: Actualizacion::Buscando(novedad),
+            novedad: novedad::Aviso::default(),
             precarga: Precarga::Falta,
             apartado: ajustes::Apartado::pedido(),
             consola: Vec::new(),
@@ -441,8 +444,11 @@ impl Launcher {
             }
             Actualizacion::Nada | Actualizacion::Hay(_) => {}
         }
+        self.buscar_novedades();
         algo |= self.atender_mods();
         algo |= self.atender_servidores();
+        algo |= self.atender_amigos(cx);
+        self.seguir_entrando(cx);
         algo |= self.atender_precarga();
         if algo {
             if self.pagina == Pagina::Consola {
@@ -646,6 +652,8 @@ impl Render for Launcher {
                     .child(pagina),
             )
             .children(self.cuadro_de_solicitud(window, cx))
+            .children(self.cuadro_de_mods_que_faltan(cx))
+            .children(self.cuadro_de_novedad(cx))
             .children(self.cuadro_de_cierre(cx))
     }
 }

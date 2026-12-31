@@ -1,11 +1,12 @@
 //! La página de los servidores: tener un mundo encendido mientras el launcher esté abierto, se juegue o no.
+mod amigos;
 mod crear;
 mod partes;
 mod reglas;
 
 use super::campo::{Campo, Escrito};
 use super::{con_icono, parrafo, Juego, Launcher};
-use crate::ajustes::Inicio;
+use crate::ajustes::{Entrada, Inicio};
 use crate::estilo::*;
 use crate::mods::Activos;
 use crate::servidor::mirada::{Estado, Fase, Linea, Mirada, Noticia};
@@ -69,6 +70,7 @@ pub struct Servidores {
     campos: HashMap<String, Entity<Campo>>,
     /// Lo que se ha pedido y falta confirmar.
     por_confirmar: Option<String>,
+    amigos: amigos::Amigos,
     encendiendo: Vec<(PathBuf, Receiver<Result<(), String>>)>,
     /// Los mapas que ya se ofrecieron al que se crea.
     mapas_vistos: Vec<String>,
@@ -135,6 +137,7 @@ impl Launcher {
     pub(super) fn abrir_servidores(&mut self) {
         self.mods.releer();
         self.releer_servidores();
+        self.abrir_amigos();
         if self.servidores.elegido.is_none() {
             self.servidores.elegido = self.servidores.hay.first().map(|s| s.carpeta.clone());
         }
@@ -146,6 +149,7 @@ impl Launcher {
         self.recoger_lo_escrito(cx);
         self.servidores.mirada = None;
         self.servidores.por_confirmar = None;
+        self.dejar_amigos();
         self.servidores.campos.clear();
     }
 
@@ -386,7 +390,7 @@ impl Launcher {
         if self.servidores.creando() {
             return self.pagina_de_crear(window, cx);
         }
-        let Some(este) = self.servidores.este().cloned() else { return self.sin_servidores(cx) };
+        let Some(este) = self.servidores.este().cloned() else { return self.sin_servidores(window, cx) };
         let parte = self.servidores.parte.unwrap_or(Parte::Resumen);
         let contenido = match parte {
             Parte::Resumen => self.resumen(&este, cx),
@@ -410,7 +414,8 @@ impl Launcher {
             }))
         }));
         let dice = "Tu mundo en línea: tus amigos entran cuando quieran, estés tú jugando o no.";
-        let todo = div().flex().flex_col().gap(px(16.)).child(self.lista_de_servidores(cx).flex_none()).child(div().flex().flex_none().child(partes)).child(contenido);
+        let de_amigos = (parte == Parte::Resumen).then(|| self.servidores_de_amigos(window, cx));
+        let todo = div().flex().flex_col().gap(px(16.)).child(self.lista_de_servidores(cx).flex_none()).child(div().flex().flex_none().child(partes)).child(contenido).children(de_amigos);
         if parte == Parte::Reglas {
             Self::hoja_fija("Servidor", dice, todo)
         } else {
@@ -418,7 +423,8 @@ impl Launcher {
         }
     }
 
-    fn sin_servidores(&self, cx: &mut Context<Self>) -> Div {
+    fn sin_servidores(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let de_amigos = self.servidores_de_amigos(window, cx);
         let ventaja = |dibujo: &str, titulo: &'static str, dice: &'static str| {
             panel()
                 .flex()
@@ -454,7 +460,8 @@ impl Launcher {
                             .when(puede, |d| d.on_click(cx.listener(|yo, _, _, cx| yo.empezar_servidor(cx)))),
                     ),
                 )
-                .when(!puede, |d| d.child(texto(14., FontWeight::MEDIUM, SOBRE_ROJO).child("Antes hay que tener Project Zomboid instalado en este equipo."))),
+                .when(!puede, |d| d.child(texto(14., FontWeight::MEDIUM, SOBRE_ROJO).child("Antes hay que tener Project Zomboid instalado en este equipo.")))
+                .child(de_amigos),
         )
     }
 
@@ -645,7 +652,9 @@ impl Launcher {
         };
         let dato = |que: &'static str| div().flex().items_center().gap(px(12.)).child(texto(14., FontWeight::NORMAL, SUAVE).w(px(150.)).child(que));
         let puede = matches!(self.estado, Juego::Parado) && self.juego.is_some() && e.fase != Fase::Cerrando;
-        let entrar = Inicio::Servidor { puerto: e.puerto, contrasena: este.plan.password.clone() };
+        let mods = Activos::cargar(&este.datos()).mods;
+        let entrar = Entrada { direccion: format!("127.0.0.1:{}", e.puerto), contrasena: este.plan.password.clone(), nombre: String::new(), mods: Some(mods) };
+        let nombre = este.plan.name.clone();
         panel()
             .flex()
             .flex_col()
@@ -661,7 +670,7 @@ impl Launcher {
                     .child(
                         con_icono(boton("entrar-yo", Tono::Principal, 44.), "jugar", Tono::Principal, "Entrar yo")
                             .when(!puede, |d| d.opacity(0.45).cursor_default())
-                            .when(puede, |d| d.on_click(cx.listener(move |yo, _, _, cx| yo.jugar(entrar.clone(), cx)))),
+                            .when(puede, |d| d.on_click(cx.listener(move |yo, _, _, cx| yo.entrar_en(nombre.clone(), entrar.clone(), cx)))),
                     ),
             )
             .when(!e.fuera.is_empty(), |d| {

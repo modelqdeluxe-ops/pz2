@@ -139,6 +139,17 @@ pub fn comes_back() -> bool {
     true
 }
 
+/// Who joins from the launcher begins with the mods of the server, that are
+/// known already: `file` has them as a save has its own. Without it the game
+/// would be loaded with those that are on, and then again.
+pub fn begins_with(file: &Path) {
+    let Some(list) = pz_fs::mods::read_active_mods(file) else {
+        return eprintln!("{} no se puede leer", file.display());
+    };
+    let again = Again { list: "currentGame".into(), mods: list.mods, maps: list.map_order, plan: net::plan(), ..Again::default() };
+    CAME.with(|c| *c.borrow_mut() = Some(again));
+}
+
 /// `ZomboidFileSystem.loadMods(activeMods)`'s list, when it is not the usual.
 pub(crate) fn mods_to_load(fs: &mut pz_fs::GameFs) -> Option<Vec<String>> {
     CAME.with(|c| {

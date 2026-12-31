@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use pz_network::raknet::offline::OfflineMessage;
 use pz_network::raknet::{id, PROTOCOL_VERSION};
+use pz_network::sign::Board;
 
 /// The same caller gets up a server once in this time.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -22,8 +23,9 @@ pub struct Porter {
 }
 
 impl Porter {
-    /// `knock` is called when somebody wants to come in.
-    pub fn stand(port: u16, knock: impl Fn(SocketAddr) + Send + 'static) -> io::Result<Self> {
+    /// `knock` is called when somebody wants to come in, and `board` is what
+    /// is told to who only asks.
+    pub fn stand(port: u16, board: Board, knock: impl Fn(SocketAddr) + Send + 'static) -> io::Result<Self> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
         // Only if the one who calls to stop is not heard.
         socket.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -39,8 +41,12 @@ impl Porter {
                     // Windows says so of one who is gone; the rest is no news.
                     continue;
                 };
+                if let Some(page) = board.answer(&room[..n]) {
+                    let _ = socket.send_to(page, from);
+                    continue;
+                }
                 let answer = match OfflineMessage::decode(&room[..n]) {
-                    Ok(Some(OfflineMessage::UnconnectedPing { time, .. })) => OfflineMessage::UnconnectedPong { time, server_guid: guid, data: Vec::new() },
+                    Ok(Some(OfflineMessage::UnconnectedPing { time, .. })) => OfflineMessage::UnconnectedPong { time, server_guid: guid, data: board.said().to_vec() },
                     Ok(Some(OfflineMessage::OpenConnectionRequest1 { protocol: PROTOCOL_VERSION, .. })) => {
                         if told.is_none_or(|t| t.elapsed() > AGAIN) {
                             told = Some(Instant::now());
@@ -79,7 +85,7 @@ mod tests {
     #[test]
     fn who_calls_gets_it_up() {
         let (tell, knocks) = std::sync::mpsc::channel();
-        let porter = Porter::stand(0, move |_| {
+        let porter = Porter::stand(0, Board::default(), move |_| {
             let _ = tell.send(());
         }).unwrap();
         let port = porter.port;
@@ -98,7 +104,10 @@ mod tests {
         let start = Instant::now();
         drop(porter);
         assert!(start.elapsed() < Duration::from_secs(1));
-        let _table = Table::open(port, b"clave", 4).unwrap();
+        // Another test may have it for a moment.
+        let _table = (0..200)
+            .find_map(|_| Table::open(port, b"clave", 4).map_err(|_| std::thread::sleep(Duration::from_millis(20))).ok())
+            .unwrap();
         let (is_in, times) = guest.join().unwrap();
         assert!(is_in && times > 0);
     }

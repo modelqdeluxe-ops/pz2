@@ -1,5 +1,5 @@
 //! El motor: encontrarlo, arrancarlo y seguir lo que dice.
-use crate::ajustes::{argumentos, Inicio};
+use crate::ajustes::{argumentos, Entrada, Inicio};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -120,6 +120,10 @@ pub fn arrancar(motor: &Path, juego: &Path, inicio: &Inicio) -> Result<Partida, 
     let registros = crate::rutas::launcher().join("registros");
     let _ = std::fs::create_dir_all(&registros);
     let _ = std::fs::rename(registros.join("ultimo.log"), registros.join("anterior.log"));
+    if let Inicio::Servidor(Entrada { mods: Some(mods), .. }) = inicio {
+        let lista = crate::mods::Activos::solo_mods(mods.clone());
+        lista.guardar_en_partida(&Entrada::lista_de_mods()).map_err(|e| format!("No se pudieron apuntar los mods del servidor: {e}"))?;
+    }
     let mut orden = Command::new(motor);
     orden
         .args(argumentos(juego, &datos, inicio))

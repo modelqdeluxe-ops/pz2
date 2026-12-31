@@ -30,6 +30,8 @@ struct EnMarcha {
     descarga: Descarga,
     ids: Vec<u64>,
     paso: Paso,
+    /// Es para entrar en un servidor: en las partidas de este jugador siguen apagados.
+    para_entrar: bool,
 }
 
 impl Mods {
@@ -102,13 +104,15 @@ impl Launcher {
             }
         }
         let Some(fin) = fin else { return algo };
+        let para_entrar = m.para_entrar;
         self.mods.descarga = None;
         self.mods.releer();
         self.mods.nuevos.retain(|n| !fin.bien.contains(n));
         // Lo que se instala se activa; lo que ya estaba y solo se pone al día sigue como estaba.
-        for id in &fin.bien {
+        for id in fin.bien.iter().filter(|_| !para_entrar) {
             self.cambiar_mod(*id, true);
         }
+        self.ya_bajados(para_entrar);
         self.error = match (fin.error, fin.mal.as_slice()) {
             (Some(e), _) => Some(e),
             (None, []) => None,
@@ -142,8 +146,33 @@ impl Launcher {
             return;
         }
         self.error = None;
-        self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), Vec::new()), ids, paso: Paso::Preparando });
+        self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), Vec::new()), ids, paso: Paso::Preparando, para_entrar: false });
         cx.notify();
+    }
+
+    /// Los de un servidor. `false` si ya se está bajando otra cosa.
+    pub(super) fn bajar_para_entrar(&mut self, ids: Vec<u64>) -> bool {
+        let libre = self.mods.descarga.is_none();
+        if libre {
+            self.error = None;
+            self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), Vec::new()), ids, paso: Paso::Preparando, para_entrar: true });
+        }
+        libre
+    }
+
+    /// Por dónde va esa descarga: cuántos, de cuántos, y cuál.
+    pub(super) fn bajando_para_entrar(&self) -> Option<(usize, usize, &'static str)> {
+        let m = self.mods.descarga.as_ref().filter(|m| m.para_entrar)?;
+        Some(match m.paso {
+            Paso::Bajando { hechos, total, ahora } => (hechos, total, ahora.and_then(catalogo::de).map_or("", |f| f.nombre)),
+            _ => (0, m.ids.len(), ""),
+        })
+    }
+
+    pub(super) fn parar_descarga(&self) {
+        if let Some(m) = &self.mods.descarga {
+            m.descarga.parar();
+        }
     }
 
     /// Lo que le falte a uno ya instalado.
@@ -151,7 +180,7 @@ impl Launcher {
         if self.mods.descarga.is_none() {
             self.error = None;
             let ids = self.con_lo_que_falta(&[id]);
-            self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), vec![id]), ids, paso: Paso::Preparando });
+            self.mods.descarga = Some(EnMarcha { descarga: taller::bajar(ids.clone(), vec![id]), ids, paso: Paso::Preparando, para_entrar: false });
             cx.notify();
         }
     }

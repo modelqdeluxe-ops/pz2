@@ -3,6 +3,7 @@
 //! rest of the world is asked what address it sees, and both together say
 //! whether anybody can come and what to give them ([`code`]).
 
+pub use crate::sign::{code, from_code};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
@@ -179,41 +180,6 @@ pub fn answers(at: SocketAddr) -> bool {
     let ask = OfflineMessage::UnconnectedPing { time: 7, client_guid: 0, open_only: false }.encode();
     let said = talk(at, &ask, Duration::from_millis(500));
     said.is_some_and(|s| matches!(OfflineMessage::decode(&s), Ok(Some(OfflineMessage::UnconnectedPong { time: 7, .. }))))
-}
-
-/// Without those that are taken for others when they are read aloud.
-const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const START: &str = "MZ";
-
-/// The address of a server as something short to send to a friend.
-pub fn code(at: SocketAddrV4) -> String {
-    let mut bytes = [0u8; 8];
-    bytes[1..5].copy_from_slice(&at.ip().octets());
-    bytes[5..7].copy_from_slice(&at.port().to_be_bytes());
-    bytes[7] = check(&bytes[1..7]);
-    let all = u64::from_be_bytes(bytes);
-    let letters: Vec<u8> = (0..12).rev().map(|i| LETTERS[(all >> (i * 5) & 31) as usize]).collect();
-    letters.chunks(4).fold(START.to_string(), |s, four| s + "-" + &String::from_utf8_lossy(four))
-}
-
-/// What [`code`] said, however it was written.
-pub fn from_code(text: &str) -> Option<SocketAddrV4> {
-    let clean: String = text.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_uppercase();
-    let letters = clean.strip_prefix(START).filter(|l| l.len() == 12)?;
-    let all = letters.bytes().try_fold(0u64, |all, c| {
-        let c = match c {
-            b'O' => b'0',
-            b'I' | b'L' => b'1',
-            c => c,
-        };
-        Some(all << 5 | LETTERS.iter().position(|l| *l == c)? as u64)
-    })?;
-    let b = all.to_be_bytes();
-    (b[7] == check(&b[1..7]) && b[0] == 0).then(|| SocketAddrV4::new(Ipv4Addr::new(b[1], b[2], b[3], b[4]), u16::from_be_bytes([b[5], b[6]])))
-}
-
-fn check(bytes: &[u8]) -> u8 {
-    bytes.iter().fold(0x5a, |h, b| (h ^ b).wrapping_mul(31).rotate_left(3))
 }
 
 #[cfg(test)]

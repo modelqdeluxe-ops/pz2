@@ -314,6 +314,13 @@ pub(crate) fn turn(lua: &mut LuaManager) {
             return;
         }
     };
+    if let Some(Plan::Join { address, password, name }) = LOBBY.with(|l| l.borrow().asked.clone()) {
+        // The launcher has them at hand from now on.
+        let friend = pz_network::sign::Friend { address, password, player: name, name: String::new() };
+        if let Err(e) = pz_network::sign::joined(&folder(), friend) {
+            eprintln!("No se pudo apuntar el servidor: {e}");
+        }
+    }
     let lacks = mods_lacked(&mut lua.fs.borrow_mut(), &folder().join("Saves"), &mode, &name);
     if !lacks.is_empty() {
         it_ended(&told_lacks(&lacks));

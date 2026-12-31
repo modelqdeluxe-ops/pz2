@@ -8,6 +8,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender,
 use std::time::{Duration, Instant};
 
 use pz_network::outside::{self, State, Way};
+use pz_network::sign::{Board, Sign};
 
 use crate::control::Desk;
 use crate::journal::Journal;
@@ -138,6 +139,16 @@ struct Keeper {
     /// The time and the processor it had used the last time it was asked.
     measured: Option<(u32, Instant, f64)>,
     stops: bool,
+}
+
+/// The mods its world is played with, as the game writes them.
+fn mods_on(folder: &Path) -> Vec<String> {
+    let text = std::fs::read(folder.join(plan::DATA).join("mods/default.txt")).unwrap_or_default();
+    let of = |line: &str| {
+        let (_, id) = line.split_once('=').filter(|(key, _)| key.trim() == "mod")?;
+        Some(id.trim().trim_end_matches(',').trim_start_matches('\\').to_string()).filter(|id| !id.is_empty())
+    };
+    String::from_utf8_lossy(&text).lines().filter_map(of).collect()
 }
 
 /// Keeps the server in `folder` on until it is turned off, or until `leash`
@@ -321,13 +332,20 @@ impl Keeper {
         }
     }
 
+    /// What is told to who asks at the port while the world is not open.
+    fn board(&self) -> Board {
+        let Plan { name, password, players, .. } = &self.plan;
+        let sign = Sign { name: name.clone(), resting: true, playing: 0, room: *players, locked: !password.is_empty() };
+        Board::new(&sign, &mods_on(&self.folder))
+    }
+
     /// Answers at the port in the place of the world.
     fn stand(&mut self) {
         if self.porter.is_some() || self.stops {
             return;
         }
         let tell = self.tell.clone();
-        match Porter::stand(self.plan.port, move |from| drop(tell.send(News::Knock(from.ip().to_string())))) {
+        match Porter::stand(self.plan.port, self.board(), move |from| drop(tell.send(News::Knock(from.ip().to_string())))) {
             Ok(porter) => self.porter = Some(porter),
             Err(e) => self.journal.event(&format!("El puerto {} está ocupado por otro programa: {e}", self.plan.port)),
         }
@@ -363,9 +381,19 @@ impl Keeper {
         };
         let entry = child.stdin.take();
         if let (Some(out), Some(errors)) = (child.stdout.take(), child.stderr.take()) {
-            let (tell, gone, more) = (self.tell.clone(), self.tell.clone(), self.tell.clone());
-            hear(out, move |l| tell.send(News::Line(number, l)).is_ok(), move || drop(gone.send(News::Gone(number))));
-            hear(errors, move |l| more.send(News::Line(number, l)).is_ok(), || {});
+            let (tell, more) = (self.tell.clone(), self.tell.clone());
+            // It is gone once both are over: the last it said tells why.
+            let left = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(2));
+            let over = || {
+                let (left, gone) = (left.clone(), self.tell.clone());
+                move || {
+                    if left.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
+                        let _ = gone.send(News::Gone(number));
+                    }
+                }
+            };
+            hear(out, move |l| tell.send(News::Line(number, l)).is_ok(), over());
+            hear(errors, move |l| more.send(News::Line(number, l)).is_ok(), over());
         }
         self.run = Some(Run { number, child, entry, asked_to_close: None });
         self.heard = Instant::now();
@@ -674,6 +702,7 @@ impl Keeper {
             "relee" => {
                 let read = Plan::read(&self.folder);
                 let done = read.is_ok();
+                let told = self.board();
                 if let Ok(plan) = read {
                     let (port, router) = (self.plan.port, self.plan.router);
                     self.plan = plan;
@@ -683,7 +712,7 @@ impl Keeper {
                         }
                         self.way_asked = None;
                     }
-                    if port != self.plan.port && self.porter.take().is_some() {
+                    if (port != self.plan.port || told != self.board()) && self.porter.take().is_some() {
                         self.stand();
                     }
                 }

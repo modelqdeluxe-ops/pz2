@@ -50,6 +50,8 @@ pub struct RakHost {
     next: PeerId,
     start: Instant,
     timeout: Duration,
+    /// What is told to who asks without coming in.
+    pub board: crate::sign::Board,
 }
 
 impl RakHost {
@@ -67,6 +69,7 @@ impl RakHost {
             next: 1,
             start: Instant::now(),
             timeout: Duration::from_secs(30),
+            board: Default::default(),
         })
     }
 
@@ -174,6 +177,10 @@ impl RakHost {
 
     fn arrived(&mut self, data: &[u8], from: SocketAddr, events: &mut Vec<HostEvent>) {
         if !is_connected(data) {
+            if let Some(page) = self.board.answer(data) {
+                let _ = self.socket.send_to(page, from);
+                return;
+            }
             if let Ok(Some(message)) = OfflineMessage::decode(data) {
                 self.knock(message, from, data.len());
             }
@@ -242,7 +249,7 @@ impl RakHost {
         let refuse = |id| OfflineMessage::Refused { id, server_guid: self.guid };
         let reply = match message {
             OfflineMessage::UnconnectedPing { time, .. } => {
-                OfflineMessage::UnconnectedPong { time, server_guid: self.guid, data: Vec::new() }
+                OfflineMessage::UnconnectedPong { time, server_guid: self.guid, data: self.board.said().to_vec() }
             }
             OfflineMessage::OpenConnectionRequest1 { protocol, .. } if protocol != PROTOCOL_VERSION => {
                 OfflineMessage::IncompatibleProtocolVersion { protocol: PROTOCOL_VERSION, server_guid: self.guid }
