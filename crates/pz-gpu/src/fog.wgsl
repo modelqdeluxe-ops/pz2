@@ -72,7 +72,9 @@ fn ss(e0: f32, e1: f32, x: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
-fn fog_noise(fcoord: vec2<f32>) -> f32 {
+// `bias`: how many levels of the noise's to go down, for a target with fewer
+// pixels than the picture it is for.
+fn fog_noise(fcoord: vec2<f32>, bias: f32) -> f32 {
     let si = screen_info();
     let sc = scaling_info();
     let scaling = 0.0008;
@@ -86,14 +88,14 @@ fn fog_noise(fcoord: vec2<f32>) -> f32 {
     var amplitude = 0.5;
     var amp_tot = amplitude;
 
-    var tex1 = noise(uv2);
+    var tex1 = textureSampleBias(noise_tex, noise_sampler, uv2, bias);
     value = value + amplitude * tex1.r;
     amplitude = amplitude * 0.5;
     amp_tot = amp_tot + amplitude;
 
     scaling_mod = 0.00070;
     uv2 = vec2<f32>(uv.x + sc.x * scaling_mod, uv.y + sc.y * scaling_mod);
-    tex1 = noise(uv2);
+    tex1 = textureSampleBias(noise_tex, noise_sampler, uv2, bias);
     value = value + amplitude * tex1.g;
     amplitude = amplitude * 0.5;
     amp_tot = amp_tot + amplitude;
@@ -102,7 +104,7 @@ fn fog_noise(fcoord: vec2<f32>) -> f32 {
     uv2 = vec2<f32>(uv.x + sc.x * scaling_mod, uv.y + sc.y * scaling_mod);
 
     uv2 = uv2 * 3.0;
-    tex1 = noise(uv2);
+    tex1 = textureSampleBias(noise_tex, noise_sampler, uv2, bias);
     value = value + amplitude * tex1.b;
 
     value = 0.5 + 0.50 * (value / amp_tot);
@@ -198,7 +200,7 @@ fn fs_fog(in: VsOut) -> @location(0) vec4<f32> {
     let layer_alpha = si.w;
 
     let border_alpha = alpha_borders(coord, fcoord);
-    let n = fog_noise(fcoord);
+    let n = fog_noise(fcoord, 0.0);
 
     if (texture_info_x() >= 1.0) {
         let alp = clamp(texture_info_z() * alpha * border_alpha * layer_alpha, 0.0, 1.0);
@@ -211,4 +213,128 @@ fn fs_fog(in: VsOut) -> @location(0) vec4<f32> {
 
     let c = color_info();
     return vec4<f32>(n * c.r, n * c.g, n * c.b, alp);
+}
+
+// --- The fog of the world's buffer, in three steps (`fog.rs`) ---
+//
+// Every row paints a pixel with the same colour, and what they let through
+// multiplies: it is counted in a buffer with half the pixels each way, and
+// laid over the world once.
+
+// The depth of the world, or in `fs_fog_row` what `fs_fog_base` left.
+@group(2) @binding(0) var under_tex: texture_2d<f32>;
+// What is let through, and how far what is under it is.
+@group(3) @binding(0) var sum_tex: texture_2d<f32>;
+
+// The whole viewport, from corners in clip space.
+@vertex
+fn vs_fog_whole(@location(0) pos: vec2<f32>) -> VsOut {
+    var o: VsOut;
+    o.pos = vec4<f32>(pos, 0.0, 1.0);
+    o.frag = target_pixel(o.pos);
+    return o;
+}
+
+struct Place {
+    coord: vec2<f32>,
+    fcoord: vec2<f32>,
+};
+
+fn place(at: vec2<f32>) -> Place {
+    var frag = at;
+    if (g.extra > 0.0) {
+        frag.y = g.extra - frag.y;
+    }
+    let si = screen_info();
+    let ci = camera_info();
+    let zoom = si.z;
+    return Place((vec2<f32>(frag.x - ci.x, frag.y - ci.y) * zoom) / si.xy, vec2<f32>(frag.x / (si.x / zoom), 1.0 - frag.y / (si.y / zoom)));
+}
+
+struct Base {
+    // The noise, and how dense a whole row is.
+    @location(0) fog: vec4<f32>,
+    @location(1) sum: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+// What is the same for every row.
+@fragment
+fn fs_fog_base(in: VsOut) -> Base {
+    let at = min(vec2<i32>(in.pos.xy) * 2, vec2<i32>(textureDimensions(under_tex)) - 1);
+    let depth = textureLoad(under_tex, at, 0).x;
+    let p = place(in.frag);
+    let pi = param_info();
+    let n = fog_noise(p.fcoord, -1.0);
+    let dense = max(0.0, (n - 0.50) / 0.50) * texture_info_z() * alpha_circle(pi.z, pi.w, p.coord, screen_info().z);
+    return Base(vec4<f32>(n, dense, 0.0, 0.0), vec4<f32>(1.0, depth, 0.0, 0.0), depth);
+}
+
+// `alpha_borders`, without looking up the noise where it changes nothing.
+fn row_borders(coord: vec2<f32>, fcoord: vec2<f32>, level: f32) -> f32 {
+    let si = screen_info();
+    let ri = rectangle_info();
+    let pi = param_info();
+    let ci = camera_info();
+    let dim = ri.zw / si.xy;
+    let p = vec2<f32>((coord.x - ri.x / si.x) / dim.x, (1.0 - ri.y / si.y - coord.y) / dim.y);
+    let sides = ((32.0 * texture_info_w()) / si.x) / dim.x;
+    let across = min(p.x, 1.0 - p.x) / sides;
+    if (min(across, min(p.y, 1.0 - p.y)) <= 0.0) {
+        return 0.0;
+    }
+    let world = vec2<f32>(fcoord.x * si.x, fcoord.y * si.y) + world_offset().xy;
+    var border = min(across, 1.0);
+    // The top is ragged up to its height, and the bottom to its own.
+    if (p.y < pi.x) {
+        let n = textureSampleLevel(noise_tex, noise_sampler, world * 0.00035 + ci.w, level - 11.480).a;
+        border = min(border, p.y / (pi.x - (pi.x * 0.5) * n));
+    }
+    if (1.0 - p.y < pi.y) {
+        let n = textureSampleLevel(noise_tex, noise_sampler, world * 0.00035 + ci.w + 0.5, level - 11.480).a;
+        border = min(border, (1.0 - p.y) / (pi.y - (pi.y * 0.5) * n));
+    }
+    if (border < 1.0) {
+        let n = textureSampleLevel(noise_tex, noise_sampler, world * 0.00085 + ci.w, level - 10.200).a;
+        border = border + (1.0 - border) * (n * border);
+    }
+    return border * border;
+}
+
+// How much one row hides: what was let through is multiplied by the rest.
+@fragment
+fn fs_fog_row(in: VsOut) -> @location(0) vec4<f32> {
+    // How many texels of the noise there are from one of the world's pixels
+    // to the next, for a noise as large as the screen: half a pixel of this
+    // buffer.
+    let step = abs(dpdx(in.frag.x)) * 0.5 * screen_info().z * f32(textureDimensions(noise_tex).x);
+    let dense = textureLoad(under_tex, vec2<i32>(in.pos.xy), 0).g * screen_info().w;
+    if (dense < 0.0002) {
+        return vec4<f32>(0.0);
+    }
+    let p = place(in.frag);
+    return vec4<f32>(clamp(dense * row_borders(p.coord, p.fcoord, log2(step)), 0.0, 1.0), 0.0, 0.0, 0.0);
+}
+
+// Lays it over the world. Of the four nearest pixels, those as far as this
+// one count most, so that the fog in front of a wall does not stain what is
+// before it.
+@fragment
+fn fs_fog_over(in: VsOut) -> @location(0) vec4<f32> {
+    let last = vec2<i32>(textureDimensions(sum_tex)) - 1;
+    let at = in.pos.xy * 0.5 - 0.5;
+    let first = floor(at);
+    let f = at - first;
+    let i = vec2<i32>(first);
+    let depth = textureLoad(under_tex, vec2<i32>(in.pos.xy), 0).x;
+    let a = textureLoad(sum_tex, clamp(i, vec2<i32>(0), last), 0).rg;
+    let b = textureLoad(sum_tex, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), last), 0).rg;
+    let c = textureLoad(sum_tex, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), last), 0).rg;
+    let d = textureLoad(sum_tex, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), last), 0).rg;
+    let off = abs(vec4<f32>(a.g, b.g, c.g, d.g) - depth);
+    let near = vec4<f32>((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    let weights = (near + 0.001) / (off + 0.0004);
+    let through = dot(vec4<f32>(a.r, b.r, c.r, d.r), weights) / dot(weights, vec4<f32>(1.0));
+    let n = textureSampleLevel(noise_tex, noise_sampler, in.pos.xy * 0.5 / vec2<f32>(last + 1), 0.0).r;
+    return vec4<f32>(n * color_info(), 1.0 - through);
 }

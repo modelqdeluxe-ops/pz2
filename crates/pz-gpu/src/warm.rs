@@ -54,7 +54,7 @@ impl Key {
     /// Whether a frame can go without it until it is built: people, cars,
     /// water, fire and fog. Without the rest there is no world.
     pub fn can_wait(&self) -> bool {
-        !matches!(self, Key::Sprite(k) if !matches!(k.program, Program::Surface(_) | Program::Particles(_) | Program::Fog | Program::FogCircle))
+        !matches!(self, Key::Sprite(k) if !matches!(k.program, Program::Surface(_) | Program::Particles(_) | Program::Fog | Program::FogBase | Program::FogRow | Program::FogOver | Program::FogCircle))
     }
 
     /// What it draws into.
@@ -141,6 +141,9 @@ by_place!(Program:
     Program::Distance,
     Program::Cursor,
     Program::ProjectedOutline,
+    Program::FogBase,
+    Program::FogRow,
+    Program::FogOver,
 );
 
 impl<T: Code> Code for Option<T> {
@@ -416,7 +419,7 @@ mod tests {
         ];
         // Every program, by its number.
         keys.extend((0..).map_while(|n| Program::get(&mut [n].into_iter())).map(|program| Key::Sprite(PipeKey { program, ..plain })));
-        assert_eq!(keys.len(), 5 + 28);
+        assert_eq!(keys.len(), 5 + 31);
         keys
     }
 

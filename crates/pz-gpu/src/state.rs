@@ -7,6 +7,9 @@ use crate::gl;
 
 /// The main target's depth/stencil buffer (`GL_DEPTH24_STENCIL8`).
 pub const DEPTH_STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+/// The fog's own buffers ([`crate::fog`]).
+pub const FOG_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub const FOG_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Chunk textures' depth (`GL_DEPTH_COMPONENT16`).
 pub const CHUNK_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 /// Chunk textures' colour.
@@ -60,6 +63,11 @@ pub enum Program {
     DepthAtlas,
     /// `fog` (`FogShader`, `ImprovedFogDrawer`).
     Fog,
+    /// The same in three steps ([`crate::fog`]): what all its rows share,
+    /// a row, and the sum of them over the world.
+    FogBase,
+    FogRow,
+    FogOver,
     /// `vboRenderer_PositionColor` / `PositionNormalColor` triangles (a
     /// `VBORenderer` quad-strip run): the float vertex colour as is.
     VboTriangles,
@@ -69,7 +77,7 @@ pub enum Program {
 
 impl Program {
     pub fn uses_world_shader(self) -> bool {
-        matches!(self, Program::WorldDefault | Program::TileDepth | Program::OpaqueDepth | Program::Composite | Program::Projected | Program::ProjectedOutline | Program::ProjectedDepth | Program::Seam | Program::Cutaway | Program::DepthAtlas | Program::Surface(_) | Program::Particles(_) | Program::CutawayNoDepth | Program::ProjectedF32 | Program::Fog | Program::VboTriangles | Program::VboLines)
+        matches!(self, Program::WorldDefault | Program::TileDepth | Program::OpaqueDepth | Program::Composite | Program::Projected | Program::ProjectedOutline | Program::ProjectedDepth | Program::Seam | Program::Cutaway | Program::DepthAtlas | Program::Surface(_) | Program::Particles(_) | Program::CutawayNoDepth | Program::ProjectedF32 | Program::Fog | Program::FogBase | Program::FogRow | Program::FogOver | Program::VboTriangles | Program::VboLines)
     }
 }
 
@@ -286,6 +294,7 @@ pub struct Programs {
     pub tile_layout: wgpu::PipelineLayout,
     pub composite_layout: wgpu::PipelineLayout,
     pub seam_layout: wgpu::PipelineLayout,
+    pub fog_layout: wgpu::PipelineLayout,
 }
 
 pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu::TextureFormat, key: PipeKey, mip_bias: f32) -> wgpu::RenderPipeline {
@@ -332,6 +341,9 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
         Program::Cursor => (&programs.sprite, &programs.tile_layout),
         Program::Screen => (&programs.screen, &programs.sprite_layout),
         Program::Fog => (&programs.fog, &programs.sprite_layout),
+        Program::FogBase => (&programs.fog, &programs.composite_layout),
+        Program::FogRow => (&programs.fog, &programs.tile_layout),
+        Program::FogOver => (&programs.fog, &programs.fog_layout),
     };
     let (vs, fs) = match key.program {
         Program::Default => ("vs_main", "fs_main"),
@@ -340,6 +352,9 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
         Program::Clear => ("vs_main", "fs_clear"),
         Program::FogCircle => ("vs_main", "fs_fog_circle"),
         Program::Fog => ("vs_fog", "fs_fog"),
+        Program::FogBase => ("vs_fog_whole", "fs_fog_base"),
+        Program::FogRow => ("vs_fog", "fs_fog_row"),
+        Program::FogOver => ("vs_fog_whole", "fs_fog_over"),
         Program::WorldDefault => ("vs_world", "fs_default"),
         Program::TileDepth => ("vs_world", "fs_tile"),
         Program::OpaqueDepth => ("vs_world", "fs_opaque"),
@@ -391,6 +406,36 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
         TargetKind::Offscreen => (OFFSCREEN_COLOR_FORMAT, DEPTH_STENCIL_FORMAT),
         TargetKind::Main => (format, DEPTH_STENCIL_FORMAT),
     };
+    let depth = |format, write, compare, stencil| Some(wgpu::DepthStencilState { format, depth_write_enabled: Some(write), depth_compare: Some(compare), stencil, bias: wgpu::DepthBiasState::default() });
+    let mut depth_stencil = depth(depth_format, depth_write, depth_compare, stencil);
+    let mut targets = vec![Some(wgpu::ColorTargetState { format, blend, write_mask })];
+    // The fog's steps have targets of their own, and what they mix is always
+    // the same.
+    let mix = |src_factor, dst_factor| {
+        let c = wgpu::BlendComponent { src_factor, dst_factor, operation: wgpu::BlendOperation::Add };
+        Some(wgpu::BlendState { color: c, alpha: c })
+    };
+    let apart = |blend| Some(wgpu::ColorTargetState { format: FOG_FORMAT, blend, write_mask: wgpu::ColorWrites::ALL });
+    match key.program {
+        Program::FogBase => {
+            targets = vec![apart(None), apart(None)];
+            depth_stencil = depth(FOG_DEPTH_FORMAT, true, wgpu::CompareFunction::Always, Default::default());
+        }
+        Program::FogRow => {
+            targets = vec![apart(mix(wgpu::BlendFactor::Zero, wgpu::BlendFactor::OneMinusSrc))];
+            depth_stencil = depth(FOG_DEPTH_FORMAT, false, wgpu::CompareFunction::Less, Default::default());
+        }
+        Program::FogOver => {
+            // What is under it goes on being as opaque as it was.
+            let mut blend = mix(wgpu::BlendFactor::SrcAlpha, wgpu::BlendFactor::OneMinusSrcAlpha);
+            if let Some(b) = &mut blend {
+                b.alpha.src_factor = wgpu::BlendFactor::One;
+            }
+            targets = vec![Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })];
+            depth_stencil = None;
+        }
+        _ => {}
+    }
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprite"),
         layout: Some(layout),
@@ -405,19 +450,13 @@ pub fn create_pipeline(device: &wgpu::Device, programs: &Programs, format: wgpu:
             cull_mode: None,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: depth_format,
-            depth_write_enabled: Some(depth_write),
-            depth_compare: Some(depth_compare),
-            stencil,
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil,
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some(fs),
             compilation_options: wgpu::PipelineCompilationOptions { constants: if world { &bias } else { &[] }, ..Default::default() },
-            targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask })],
+            targets: &targets,
         }),
         multiview_mask: None,
         cache: None,

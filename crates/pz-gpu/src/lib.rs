@@ -29,6 +29,7 @@ mod crowd;
 mod dlss;
 mod drawn;
 mod dynamic;
+mod fog;
 mod frame_gen;
 mod fsr;
 mod gl;
@@ -288,6 +289,8 @@ enum PassTarget {
     /// `VisibilityPolygon2`'s blur target (`visBlur` + `visBlurDepth`);
     /// only vision draws go there.
     VisBlur,
+    /// The fog's own buffers, and then the world's ([`fog`]).
+    Fog,
     /// No draws: the offscreen world is brought to the screen's size
     /// ([`temporal`]).
     Upscale,
@@ -298,7 +301,7 @@ impl PassTarget {
         match self {
             PassTarget::Main => TargetKind::Main,
             PassTarget::Chunk(_) | PassTarget::Atlas(_) => TargetKind::Chunk,
-            PassTarget::Offscreen | PassTarget::Outline(_) | PassTarget::Sky(..) | PassTarget::WeatherFx(_) | PassTarget::VisBlur | PassTarget::Upscale => TargetKind::Offscreen,
+            PassTarget::Offscreen | PassTarget::Outline(_) | PassTarget::Sky(..) | PassTarget::WeatherFx(_) | PassTarget::VisBlur | PassTarget::Fog | PassTarget::Upscale => TargetKind::Offscreen,
         }
     }
 }
@@ -316,6 +319,8 @@ struct OffscreenTarget {
     depth_stencil: wgpu::TextureView,
     /// Sampled with `Core.screenFilter` (GL_NEAREST).
     bind: wgpu::BindGroup,
+    /// The depth, to be read: the world's.
+    depth_bind: Option<wgpu::BindGroup>,
 }
 
 impl OffscreenTarget {
@@ -488,6 +493,9 @@ pub struct Gpu {
     outlines: outline::OutlinePipelines,
     /// `VisibilityPolygon2`'s blur textures and shaders.
     vision: vispoly::VisPipelines,
+    fog: Option<fog::FogTargets>,
+    /// Paints the fog's rows one by one, as the original: to compare.
+    fog_as_ever: bool,
     world3d: world3d::World3dPipelines,
     /// Each uploaded texture's sampler state.
     filters: FxHashMap<u32, Filter>,
@@ -759,7 +767,9 @@ impl Gpu {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let (width, height) = (width.max(1), height.max(1));
         let texture = headless_texture(&device, format, width, height);
-        Ok(Self::build(device, queue, Target::Headless { texture }, format, width, height))
+        let mut gpu = Self::build(device, queue, Target::Headless { texture }, format, width, height);
+        gpu.fog_as_ever = std::env::var_os("PZ_HEADLESS_OLD_FOG").is_some();
+        Ok(gpu)
     }
 
     /// Builds the pipelines of `file` ([`Gpu::remember_pipelines`]) on the
@@ -844,6 +854,7 @@ impl Gpu {
             tile_layout: layout(&[Some(&globals_layout), Some(&texture_layout), Some(&texture_layout)]),
             composite_layout: layout(&[Some(&globals_layout), Some(&texture_layout), Some(&chunk_depth_layout)]),
             seam_layout: layout(&[Some(&globals_layout), Some(&texture_layout), Some(&texture_layout), Some(&texture_layout)]),
+            fog_layout: layout(&[Some(&globals_layout), Some(&texture_layout), Some(&chunk_depth_layout), Some(&texture_layout)]),
             sprite,
             world_tile,
             world_composite,
@@ -961,6 +972,8 @@ impl Gpu {
             soft_edges: false,
             resting: None,
             dynamic: None,
+            fog: None,
+            fog_as_ever: false,
             weather: [None, None],
             textures: Default::default(),
             versions: Default::default(),
@@ -1821,6 +1834,14 @@ impl Gpu {
                 }
                 continue;
             }
+            if pass_desc.target == PassTarget::Fog {
+                let Some(o) = self.offscreen.as_ref() else { continue };
+                let batches = &batches[pass_desc.batches.clone()];
+                let px = Pixels { scale: o.scale, jitter: shot.plan.map_or([0.0; 2], |p| p.jitter), size: o.pixels, ..Default::default() };
+                let px = shot.moment.map_or(px, |m| px.at(m, None, self.height as f32));
+                self.fog_pass(enc, batches, (&gbind, &vbuf, &ibuf), px);
+                continue;
+            }
             // The texture's pixels for each one of `tw` and `th`.
             let mut px = Pixels::default();
             let (color_view, depth_view, load, depth_ops, stencil_ops, tw, th) = match pass_desc.target {
@@ -1843,7 +1864,7 @@ impl Gpu {
                     (&c.color, &c.depth, load, Some(wgpu::Operations { load: dload, store: wgpu::StoreOp::Store }), None, c.width, c.height)
                 }
                 PassTarget::Sky(..) => continue,
-                PassTarget::VisBlur | PassTarget::Upscale => continue,
+                PassTarget::VisBlur | PassTarget::Fog | PassTarget::Upscale => continue,
                 PassTarget::WeatherFx(i) => {
                     let Some(o) = self.weather[i].as_ref() else { continue };
                     let (load, dload) = if pass_desc.clear {
@@ -2417,6 +2438,7 @@ impl Gpu {
                 let key = self.key(f, Program::FogCircle);
                 f.push(key, sprite.texture.as_ref().and_then(|t| t.id), Tex2::None, &self.state, g, sprite_vertices(sprite));
             }
+            DrawCmd::ImprovedFog(d) if self.record_fog(f, d) => {}
             DrawCmd::ImprovedFog(d) => {
                 // ImprovedFogDrawer.render: blend 770/771, depth test LESS
                 // without writes, then GLStateRenderThread.restore.
@@ -2432,17 +2454,7 @@ impl Gpu {
                 let tex = d.noise.as_ref().and_then(|t| t.id);
                 let color = pz_render::color_to_abgr(1.0, 1.0, 1.0, d.alpha);
                 for (i, r) in d.rects.iter().enumerate() {
-                    let u = d.uniforms(i);
-                    let mut g = Globals::zeroed();
-                    g.mvp = f.mvp_for_target();
-                    g.alpha_func = 8;
-                    g.clip_z = 0.5;
-                    g.extra = flip;
-                    g.screen_ext[0] = f.window(self.height);
-                    g.screen = [u.screen_info, u.rectangle_info];
-                    let c = u.color_info;
-                    g.surface = [u.world_offset, u.param_info, u.camera_info, [c[0], c[1], c[2], u.texture_info[2]], [u.scaling_info[0], u.scaling_info[1], u.texture_info[0], u.texture_info[3]]];
-                    let gi = f.push_globals(g);
+                    let gi = self.fog_globals(f, d, i, flip);
                     let [sx, sy, ex, ey] = r.pos;
                     let [u0, v0, u1, v1] = r.uv;
                     let corner = |x: f32, y: f32, uu: f32, vv: f32, d: f32| Vertex { pos: [x, y], uv: [uu, vv], color, uv1: [0.0; 2], uv2: [0.0; 2], depth: [d, 0.0] };
@@ -3048,7 +3060,13 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
             ],
         });
-        self.offscreen = Some(OffscreenTarget { width, height, pixels, scale, color, depth_stencil, bind });
+        let depth = depth_stencil.texture().create_view(&wgpu::TextureViewDescriptor { aspect: wgpu::TextureAspect::DepthOnly, ..Default::default() });
+        let depth_bind = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("offscreen depth"),
+            layout: &self.chunk_depth_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&depth) }],
+        }));
+        self.offscreen = Some(OffscreenTarget { width, height, pixels, scale, color, depth_stencil, bind, depth_bind });
     }
 
     /// `WeatherFxMask.checkFbos`: weather texture `i` (`new Texture(w, h,
@@ -3088,7 +3106,7 @@ impl Gpu {
         self.filters.insert(id, (false, false, false, true));
         self.nearest.remove(&id);
         self.unbind_texture(id);
-        self.weather[i] = Some(OffscreenTarget { width, height, pixels: (width, height), scale: [1.0; 2], color, depth_stencil, bind });
+        self.weather[i] = Some(OffscreenTarget { width, height, pixels: (width, height), scale: [1.0; 2], color, depth_stencil, bind, depth_bind: None });
     }
 
     /// `FBORenderChunk.init`: colour and 16-bit depth textures of the
@@ -4012,7 +4030,7 @@ impl FrameBuilder {
         let mover = self.part_of();
         if self.drawing_chunk() {
             match key.program {
-                Program::Particles(_) | Program::Surface(_) | Program::Fog | Program::Screen | Program::DepthAtlas => self.drew_anywhere(),
+                Program::Particles(_) | Program::Surface(_) | Program::Fog | Program::FogBase | Program::FogRow | Program::FogOver | Program::Screen | Program::DepthAtlas => self.drew_anywhere(),
                 _ => {
                     let m = self.globals[globals as usize].mvp;
                     self.drew(verts.iter().map(|v| std::array::from_fn(|r| m[0][r] * v.pos[0] + m[1][r] * v.pos[1] + m[3][r])));
@@ -4314,3 +4332,5 @@ mod frame_gen_tests;
 mod temporal_tests;
 #[cfg(test)]
 mod world_scale_tests;
+#[cfg(test)]
+mod fog_tests;
