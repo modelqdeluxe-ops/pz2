@@ -4,6 +4,7 @@
 mod chosen;
 mod frame_pacer;
 mod frame_stats;
+mod screen_mode;
 mod server;
 pub use server::{describe, serve};
 use frame_pacer::FramePacer;
@@ -65,6 +66,9 @@ pub struct Display {
     pub show_fps: bool,
     /// Borderless over the whole monitor.
     pub fullscreen: bool,
+    /// Over the whole monitor put in another mode, the nearest to this width,
+    /// height and hertz, instead of borderless.
+    pub resolution: Option<[u32; 3]>,
     /// The window's size in pixels instead of the one in the game's options.
     pub size: Option<(u32, u32)>,
     /// Wait for the monitor, instead of what the game's options say.
@@ -83,7 +87,7 @@ pub struct Display {
 
 impl Default for Display {
     fn default() -> Self {
-        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, upscaling: None, soft_edges: false, show_fps: false, fullscreen: false, size: None, vsync: None, max_fps: None, follow_monitor: false, idle_fps: None, full_view: false }
+        Self { images_per_frame: Some(1), world_scale: 1.0, dynamic_scale: false, upscaling: None, soft_edges: false, show_fps: false, fullscreen: false, resolution: None, size: None, vsync: None, max_fps: None, follow_monitor: false, idle_fps: None, full_view: false }
     }
 }
 
@@ -917,6 +921,13 @@ impl ApplicationHandler for App {
                 return;
             }
         };
+        if let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) {
+            let (modes, now) = screen_mode::of(&monitor);
+            crate::settings_menu::shown_on(&modes, now);
+        }
+        if self.display.fullscreen && self.display.resolution.is_some() {
+            screen_mode::put(&window, &self.display);
+        }
         let size = window.inner_size();
         self.core
             .borrow_mut()

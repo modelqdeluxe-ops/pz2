@@ -98,6 +98,29 @@ mod queue;
 
 pub use fence::Fence;
 
+/// Cuarentena: what the driver has cost since the start, for the log. An old
+/// one can take longer to give the context than to draw.
+pub mod told {
+    use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Instant;
+
+    /// How many times the context was taken.
+    pub static TAKEN: AtomicU64 = AtomicU64::new(0);
+    /// Nanoseconds waiting for it, and making it current and not.
+    pub static TAKING: AtomicU64 = AtomicU64::new(0);
+    /// Nanoseconds showing the images on the window.
+    pub static SHOWING: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn since(start: Instant, what: &AtomicU64) {
+        what.fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
+    }
+
+    pub(super) fn taken(start: Instant) {
+        TAKEN.fetch_add(1, Relaxed);
+        since(start, &TAKING);
+    }
+}
+
 #[cfg(not(any(windows, webgl)))]
 pub use self::egl::{AdapterContext, AdapterContextLock};
 #[cfg(not(any(windows, webgl)))]

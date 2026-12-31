@@ -59,6 +59,9 @@ pz-vehicle-render = { path = "../pz-vehicle-render" }
 winit = "0.30"
 sha2 = "0.10.9"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+
 [dev-dependencies]
 pz-world = { workspace = true, features = ["test-util"] }
 mimalloc.workspace = true

@@ -36,12 +36,41 @@ pub const SETTINGS: &[Setting] = &[
     ("idle_fps", &["none", "60", "30", "15", "5"], "30"),
     ("vsync", ON_OFF, "off"),
     ("fullscreen", ON_OFF, "on"),
-    ("size", &["1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"], "1600x900"),
+    // Of the whole screen: the one Windows has, or another of those the
+    // monitor can be put in, with its hertz.
+    ("resolution", RESOLUTIONS, "screen"),
+    // Of the window, when it is not the whole screen.
+    ("size", SIZES, "1600x900"),
     ("view", &["cone", "all"], "cone"),
     ("show_fps", ON_OFF, "off"),
     // The shadows at the characters' feet.
     ("shadows", &["off", "near", "all"], "all"),
 ];
+
+/// Besides these, whatever the monitor has: [`size_of`].
+const RESOLUTIONS: &[&str] = &["screen"];
+const SIZES: &[&str] = &["1280x720", "1600x900"];
+
+/// Width, height and hertz (0: any) of a size as it is written, `1440x900` or
+/// `1440x900@75`.
+pub fn size_of(value: &str) -> Option<[u32; 3]> {
+    let (size, hertz) = value.split_once('@').unwrap_or((value, "0"));
+    let (w, h) = size.split_once('x')?;
+    let size = [w.parse().ok()?, h.parse().ok()?, hertz.parse().ok()?];
+    (size[0] >= 640 && size[1] >= 480 && size[0] <= 16384 && size[1] <= 16384 && size[2] <= 1000).then_some(size)
+}
+
+/// What to offer of all that a monitor can be put in: each size once, with the
+/// most hertz it has, the largest first. Those of another shape than `now`
+/// would be stretched: only if there is nothing else.
+pub fn worth_offering(modes: &[[u32; 3]], now: [u32; 3]) -> Vec<[u32; 3]> {
+    let shape = |s: &[u32; 3]| f64::from(s[0]) / f64::from(s[1].max(1));
+    let mut all: Vec<[u32; 3]> = modes.iter().copied().filter(|s| s[0] >= 800 && s[1] >= 600).collect();
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    all.dedup_by_key(|s| (s[0], s[1]));
+    let same: Vec<[u32; 3]> = all.iter().copied().filter(|s| (shape(s) / shape(&now) - 1.0).abs() < 0.03).collect();
+    if same.iter().any(|s| s[..2] != now[..2]) { same } else { all }
+}
 
 const PROFILES: &str = include_str!("../profiles.txt");
 
@@ -59,8 +88,15 @@ impl State {
 
     fn set(&mut self, key: &str, value: &str) -> bool {
         let Some(at) = SETTINGS.iter().position(|s| s.0 == key) else { return false };
-        let Some(value) = SETTINGS[at].1.iter().find(|v| **v == value) else { return false };
-        if self.values[at] != *value {
+        let ones = SETTINGS[at].1;
+        let value = match ones.iter().find(|v| **v == value) {
+            Some(value) => value,
+            None if self.values[at] == value => return true,
+            // One of these is chosen a few times in a session at the most.
+            None if (ones == RESOLUTIONS || ones == SIZES) && size_of(value).is_some() => &*Box::leak(value.to_string().into_boxed_str()),
+            None => return false,
+        };
+        if self.values[at] != value {
             self.values[at] = value;
             self.changes += 1;
         }
@@ -153,6 +189,20 @@ pub fn of_profile(profile: &str) -> Vec<(&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_monitor_offers_its_own_sizes() {
+        // One of 16:10 that Windows left at 60 hertz.
+        let modes = [[800, 600, 60], [1024, 768, 75], [1280, 800, 60], [1440, 900, 60], [1440, 900, 75], [1280, 720, 60], [1280, 800, 75]];
+        assert_eq!(worth_offering(&modes, [1440, 900, 60]), [[1440, 900, 75], [1280, 800, 75]]);
+        // Nothing else of its shape: all there is.
+        assert_eq!(worth_offering(&modes[..2], [1440, 900, 60]), [[1024, 768, 75], [800, 600, 60]]);
+        assert_eq!(worth_offering(&[], [1440, 900, 60]), [[0; 3]; 0]);
+        assert_eq!((size_of("1440x900@75"), size_of("1440x900"), size_of("screen"), size_of("9x9")), (Some([1440, 900, 75]), Some([1440, 900, 0]), None, None));
+        assert!(set("resolution", "1440x900@75") && set("resolution", "1440x900@75") && !set("resolution", "wide") && !set("view", "1440x900"));
+        assert_eq!((get("resolution"), set("resolution", "screen"), get("resolution")), (Some("1440x900@75"), true, Some("screen")));
+        assert!(set("size", "1920x1080") && get("size") == Some("1920x1080"));
+    }
 
     #[test]
     fn they_come_back_from_their_file() {

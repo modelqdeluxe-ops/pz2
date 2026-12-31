@@ -14,6 +14,7 @@ mod majestic;
 mod mods;
 mod motor;
 mod novedades;
+mod pantalla;
 mod partidas;
 mod precarga;
 #[cfg(test)]

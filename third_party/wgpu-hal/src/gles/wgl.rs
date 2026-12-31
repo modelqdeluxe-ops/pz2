@@ -38,7 +38,9 @@ use windows::{
 };
 
 /// The amount of time to wait while trying to obtain a lock to the adapter context
-const CONTEXT_LOCK_TIMEOUT_SECS: u64 = 1;
+// Cuarentena: it was 1. An old driver can hold it that long building shaders,
+// and waiting is better than closing the game.
+const CONTEXT_LOCK_TIMEOUT_SECS: u64 = 30;
 
 /// A wrapper around a `[`glow::Context`]` and the required WGL context that uses locking to
 /// guarantee exclusive access when shared with multiple threads.
@@ -65,6 +67,7 @@ impl AdapterContext {
     /// do rendering.
     #[track_caller]
     pub fn lock(&self) -> AdapterContextLock<'_> {
+        let start = std::time::Instant::now();
         let inner = self
             .inner
             // Don't lock forever. If it takes longer than 1 second to get the lock we've got a
@@ -75,6 +78,7 @@ impl AdapterContext {
         if let Some(wgl) = &inner.context {
             wgl.make_current(inner.device.dc).unwrap()
         };
+        super::told::taken(start);
 
         AdapterContextLock { inner }
     }
@@ -86,6 +90,7 @@ impl AdapterContext {
     /// when `make_current` fails.
     #[track_caller]
     fn lock_with_dc(&self, device: Gdi::HDC) -> windows::core::Result<AdapterContextLock<'_>> {
+        let start = std::time::Instant::now();
         let inner = self
             .inner
             .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
@@ -94,6 +99,7 @@ impl AdapterContext {
         if let Some(wgl) = &inner.context {
             wgl.make_current(device)?;
         }
+        super::told::taken(start);
 
         Ok(AdapterContextLock { inner })
     }
@@ -115,7 +121,9 @@ impl<'a> core::ops::Deref for AdapterContextLock<'a> {
 impl<'a> Drop for AdapterContextLock<'a> {
     fn drop(&mut self) {
         if let Some(wgl) = &self.inner.context {
-            wgl.unmake_current().unwrap()
+            let start = std::time::Instant::now();
+            wgl.unmake_current().unwrap();
+            super::told::since(start, &super::told::TAKING);
         }
     }
 }
@@ -746,7 +754,10 @@ impl Surface {
         unsafe { gl.bind_renderbuffer(glow::RENDERBUFFER, None) };
         unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None) };
 
-        if let Err(e) = unsafe { OpenGL::SwapBuffers(dc.device) } {
+        let start = std::time::Instant::now();
+        let shown = unsafe { OpenGL::SwapBuffers(dc.device) };
+        super::told::since(start, &super::told::SHOWING);
+        if let Err(e) = shown {
             log::error!("unable to swap buffers: {e}");
             return Err(crate::SurfaceError::Other("unable to swap buffers"));
         }

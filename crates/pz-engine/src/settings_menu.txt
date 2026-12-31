@@ -29,6 +29,7 @@ local QUE = {
     ["majestic.smoothing"] = {t("Suavizado de bordes", "Edge smoothing"), nil},
     ["majestic.shadows"] = {t("Sombras de personajes y zombis", "Character and zombie shadows"), t("Sin ellas ganas FPS, sobre todo con cientos en pantalla. A cambio, el juego se ve más plano.", "Without them you gain FPS, above all with hundreds on the screen. In return, the game looks flatter.")},
     ["majestic.fullscreen"] = {t("Pantalla completa", "Full screen"), t("Sin bordes: puedes pasar a otra ventana al instante.", "Borderless: you can switch to another window at once.")},
+    ["majestic.resolution"] = {t("Resolución", "Resolution"), t("A pantalla completa. «La de Windows» es la que tiene ahora tu monitor. Más hercios: se mueve más suave. Una resolución más baja: más FPS, pero se ve menos nítido.", "In full screen. \"The one in Windows\" is what your monitor has now. More hertz: it moves more smoothly. A lower resolution: more FPS, but less sharp.")},
     ["majestic.size"] = {t("Tamaño de la ventana", "Window size"), t("Cuando no está a pantalla completa.", "When it is not full screen.")},
     ["majestic.view"] = {t("Lo que ve tu personaje", "What your character sees"), t("Solo lo que tiene delante: como el original, un zombi puede llegarte por la espalda. Todo alrededor: ves también lo que tienes detrás; a cambio pierdes el susto, el juego es más fácil y con hordas bajan los FPS.", "Only what is in front: as in the original, a zombie can come from behind. Everything around: you also see what is behind you; in return you lose the scare, the game is easier and hordes take more FPS.")},
 
@@ -85,7 +86,7 @@ local APARTADOS = {
         t("# Alivio para el procesador", "# Relief for the processor"), "lightingFPS", "UIRenderFPS", "maxActiveRagdolls", "usePhysicsHitReaction",
     }},
     {t("Pantalla", "Display"), de = "display", {
-        t("# Ventana", "# Window"), "majestic.fullscreen", "majestic.size", "majestic.vsync", "focusloss", "lockCursorToWindow",
+        t("# Ventana", "# Window"), "majestic.fullscreen", "majestic.resolution", "majestic.size", "majestic.vsync", "focusloss", "lockCursorToWindow",
     }},
     {t("Gráficos", "Graphics"), {
         t("# Texturas y objetos", "# Textures and items"), "maxTextureSize", "maxVehicleTextureSize", "simpleClothingTex", "simpleWeaponTex", "highResPlacedItems", "perf_3Ditems",
@@ -403,7 +404,11 @@ local function propias(self)
     si_no("dynamic_scale")
     lista("shadows", {"off", "near", "all"}, {t("Ninguna", "None"), t("Solo las cercanas", "Only near ones"), t("Todas", "All")})
     si_no("fullscreen")
-    lista("size", {"1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"}, {"1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160"})
+    local cuales, como = majesticSizes("resolution")
+    como[1] = como[1] == "" and t("La de Windows", "The one in Windows") or (t("La de Windows", "The one in Windows") .. " (" .. como[1] .. ")")
+    lista("resolution", cuales, como)
+    cuales, como = majesticSizes("size")
+    lista("size", cuales, como)
     lista("view", {"cone", "all"}, {t("Solo lo que tiene delante", "Only what is in front"), t("Todo alrededor", "Everything around")})
     local valores, nombres = {"off", "fxaa"}, {t("Ninguno", "None"), t("Rápido (FXAA)", "Fast (FXAA)")}
     if ficha.dlss or ficha.fsr then

@@ -35,6 +35,7 @@ mod fsr;
 mod gl;
 mod model;
 #[cfg(any(windows, target_os = "linux"))]
+pub mod cost;
 mod old_gl;
 mod outline;
 pub mod loading;
@@ -508,6 +509,12 @@ pub struct Gpu {
     sky_pipeline: wgpu::RenderPipeline,
     sky_layout: wgpu::BindGroupLayout,
     sky_targets: FxHashMap<u32, wgpu::TextureView>,
+    /// Those that have been drawn at all.
+    sky_there: std::cell::RefCell<rustc_hash::FxHashSet<u32>>,
+    /// The sky being drawn: its texture, in how many strips and the next one.
+    sky_rest: std::cell::Cell<Option<(u32, SkyUniforms, u32, u32)>>,
+    /// Without a window nobody waits for a frame, and each has all of it.
+    sky_whole: bool,
     /// Texture views by id, and bind groups sampling them GL_NEAREST.
     views: FxHashMap<u32, wgpu::TextureView>,
     nearest: FxHashMap<u32, wgpu::BindGroup>,
@@ -566,10 +573,15 @@ pub struct Gpu {
     /// Images shown before the present `presenter` started.
     shown_before: u64,
     /// The buffers the last frame was drawn from, written again by the next.
-    frame_buffers: [Option<wgpu::Buffer>; FrameBuffer::Globals as usize + 1],
+    frame_buffers: [[Option<wgpu::Buffer>; TURNS]; FrameBuffer::Globals as usize + 1],
     /// What the draws read each of them with, and the buffers it is for:
     /// they are the last frame's nearly always.
-    frame_binds: [Option<(Vec<wgpu::Buffer>, wgpu::BindGroup)>; FrameBuffer::Globals as usize + 1],
+    frame_binds: [[Option<(Vec<wgpu::Buffer>, wgpu::BindGroup)>; TURNS]; FrameBuffer::Globals as usize + 1],
+    /// Which of the buffers of each slot are this frame's.
+    turn: usize,
+    /// How many take turns: with OpenGL the game writes on the buffer itself,
+    /// and would wait for the frame that is still being drawn out of it.
+    turns: usize,
     /// The last frame's vertex, index and batch storage.
     scratch: Scratch,
 }
@@ -591,6 +603,12 @@ enum FrameBuffer {
     Indices,
     Globals,
 }
+
+/// The sky is drawn in this many parts, one a frame.
+const SKY_STRIPS: u32 = 16;
+
+/// How many buffers there can be of each [`FrameBuffer`].
+const TURNS: usize = 3;
 
 #[derive(Default)]
 struct Scratch {
@@ -933,6 +951,8 @@ impl Gpu {
         });
         let combiner = combiner::CombinerState::new(&device, &texture_layout);
         let image_blitter = wgpu::util::TextureBlitter::new(&device, format);
+        let turns = if device.adapter_info().backend == wgpu::Backend::Gl { TURNS } else { 1 };
+        let sky_whole = matches!(target, Target::Headless { .. });
         let mut gpu = Gpu {
             device,
             queue: sending::Queue::new(queue),
@@ -964,6 +984,9 @@ impl Gpu {
             sky_pipeline,
             sky_layout,
             sky_targets: Default::default(),
+            sky_there: Default::default(),
+            sky_rest: Default::default(),
+            sky_whole,
             views: Default::default(),
             nearest: Default::default(),
             sampled: Default::default(),
@@ -999,6 +1022,8 @@ impl Gpu {
             shown_before: 0,
             frame_buffers: Default::default(),
             frame_binds: Default::default(),
+            turn: 0,
+            turns,
             scratch: Scratch::default(),
         };
         let (white, view) = gpu.create_texture(&one_pixel([0xFF; 4]), (true, true, false, false));
@@ -1116,6 +1141,7 @@ impl Gpu {
         let Some((clock, governor)) = &mut self.dynamic else { return };
         let mut changed = false;
         while let Some(ms) = clock.read() {
+            cost::drew(ms);
             if governor.frame(ms) {
                 clock.forget();
                 changed = true;
@@ -1466,6 +1492,7 @@ impl Gpu {
     /// `window`, the image `view` is of, is shown once the frame is sent.
     fn draw_to(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager, view: &wgpu::TextureView, between: &[wgpu::TextureView], window: Option<wgpu::SurfaceTexture>) -> bool {
         self.send_combined();
+        self.turn = (self.turn + 1) % self.turns;
         let Scratch { vertices, indices, batches, model_blocks, run } = std::mem::take(&mut self.scratch);
         let plan = self.plan_world(segments);
         // Menus say nothing of how long the world takes.
@@ -1706,6 +1733,7 @@ impl Gpu {
         let gbind = self.frame_block(FrameBuffer::Globals, "globals", &gbuf, std::mem::size_of::<Globals>() as u64, |gpu| &gpu.globals_layout);
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        self.sky_strip(&mut enc);
         let mut dynamic = self.dynamic.take();
         if let (true, Some((clock, _))) = (timed, &mut dynamic) {
             clock.start(&mut enc);
@@ -2991,8 +3019,27 @@ impl Gpu {
     /// `ModelManager.RenderSkyBox`: clear, then the sky over the whole
     /// texture.
     fn sky_pass(&self, enc: &mut wgpu::CommandEncoder, id: u32, u: &SkyUniforms) {
-        let Some(view) = self.sky_targets.get(&id) else { return };
-        let buf = self.buffer(bytemuck::bytes_of(u), wgpu::BufferUsages::UNIFORM);
+        // The one before is not finished: too few frames a second.
+        while self.sky_strip(enc) {}
+        // The sky fades from the last one to this one in the second that
+        // follows, so what is missing of it at first is not seen.
+        let first = self.sky_there.borrow_mut().insert(id);
+        let strips = if first || self.sky_whole { 1 } else { SKY_STRIPS };
+        self.sky_rest.set(Some((id, *u, strips, 0)));
+        self.sky_strip(enc);
+    }
+
+    /// Draws one more strip of the sky that is being drawn; says whether
+    /// there was one. Whole, it takes a modest card longer than a frame
+    /// should.
+    fn sky_strip(&self, enc: &mut wgpu::CommandEncoder) -> bool {
+        let Some((id, u, strips, at)) = self.sky_rest.take() else { return false };
+        let Some(view) = self.sky_targets.get(&id) else { return false };
+        let side = view.texture().height() / strips;
+        if at + 1 < strips {
+            self.sky_rest.set(Some((id, u, strips, at + 1)));
+        }
+        let buf = self.buffer(bytemuck::bytes_of(&u), wgpu::BufferUsages::UNIFORM);
         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.sky_layout,
@@ -3004,16 +3051,18 @@ impl Gpu {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load: if strips == 1 { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        pass.set_scissor_rect(0, at * side, view.texture().width(), side);
         pass.set_pipeline(&self.sky_pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..3, 0..1);
+        true
     }
 
     /// `MultiTextureFBO2.create`: the offscreen buffer, with a
@@ -3176,7 +3225,7 @@ impl Gpu {
     /// large enough: a frame draws thousands of quads, and new buffers for
     /// each cost more than writing them.
     fn frame_buffer(&mut self, slot: FrameBuffer, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
-        let slot = &mut self.frame_buffers[slot as usize];
+        let slot = &mut self.frame_buffers[slot as usize][self.turn];
         let size = data.len() as u64;
         debug_assert!(size.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT));
         let buf = match slot.take().filter(|b| b.size() >= size) {
@@ -3195,11 +3244,11 @@ impl Gpu {
     /// What reads `buffers`, the last ones of `slot`: made again only when
     /// they are others.
     fn frame_bind(&mut self, slot: FrameBuffer, buffers: &[&wgpu::Buffer], make: impl FnOnce(&Self) -> wgpu::BindGroup) -> wgpu::BindGroup {
-        match &self.frame_binds[slot as usize] {
+        match &self.frame_binds[slot as usize][self.turn] {
             Some((of, bind)) if of.iter().eq(buffers.iter().copied()) => bind.clone(),
             _ => {
                 let bind = make(self);
-                self.frame_binds[slot as usize] = Some((buffers.iter().copied().cloned().collect(), bind.clone()));
+                self.frame_binds[slot as usize][self.turn] = Some((buffers.iter().copied().cloned().collect(), bind.clone()));
                 bind
             }
         }

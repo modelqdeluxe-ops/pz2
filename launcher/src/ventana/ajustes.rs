@@ -2,7 +2,7 @@
 use super::{con_icono, Launcher};
 use crate::ajustes::{elegir, elegir_perfil, recomendado, Ajustes, PERFILES};
 use crate::estilo::*;
-use crate::majestic;
+use crate::{majestic, pantalla};
 use gpui::{div, prelude::*, px, Context, Div, FontWeight, SharedString, Stateful};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -164,6 +164,14 @@ impl Launcher {
         }))
     }
 
+    /// Las de un tamaño: las que tiene el monitor.
+    fn entre_tamanos(&self, clave: &'static str, cx: &mut Context<Self>) -> Div {
+        let ahora = majestic::get(clave);
+        opciones().children(pantalla::opciones(clave, pantalla::principal()).into_iter().enumerate().map(|(i, (valor, nombre))| {
+            opcion((clave, i), nombre, ahora == Some(valor.as_str())).on_click(cx.listener(move |yo, _, _, cx| yo.elegir(cx, || elegir(clave, &valor))))
+        }))
+    }
+
     fn perfiles(&self, cx: &mut Context<Self>) -> Div {
         let ahora = majestic::get("profile").unwrap_or_default();
         let botones = opciones().children(PERFILES.iter().enumerate().map(|(i, &(perfil, nombre, _))| {
@@ -249,10 +257,15 @@ impl Launcher {
 
     fn ajustes_de_pantalla(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let mut filas = vec![fila("Pantalla completa", "El juego ocupa todo tu monitor. Apagada, va en una ventana.", self.si_o_no("fullscreen", cx))];
-        if !majestic::is_on("fullscreen") {
-            let tamanos = [("1280x720", "1280 × 720"), ("1600x900", "1600 × 900"), ("1920x1080", "1920 × 1080"), ("2560x1440", "2560 × 1440"), ("3840x2160", "3840 × 2160")];
-            filas.push(fila_de_opciones("Tamaño de la ventana", "Elige cuánto ocupa el juego.", self.entre("size", &tamanos, cx)));
-        }
+        filas.push(if majestic::is_on("fullscreen") {
+            fila_de_opciones(
+                "Resolución",
+                "Las que admite tu monitor. Con más hercios todo se mueve más suave. Más baja que la de tu monitor, más FPS; a cambio, se ve menos nítido.",
+                self.entre_tamanos("resolution", cx),
+            )
+        } else {
+            fila_de_opciones("Tamaño de la ventana", "Elige cuánto ocupa el juego.", self.entre_tamanos("size", cx))
+        });
         filas.extend([
             fila("Mostrar los FPS", "En la esquina de arriba, mientras juegas.", self.si_o_no("show_fps", cx)),
             fila("Imagen sin cortes", "Para cuando ves la imagen partirse al moverte rápido. A cambio, los FPS no pasan de los hercios de tu pantalla y el ratón responde un poco más tarde.", self.si_o_no("vsync", cx)),

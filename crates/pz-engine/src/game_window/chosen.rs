@@ -3,7 +3,6 @@
 //! it changes.
 
 use pz_core::majestic::{self, get, is_on, number};
-use winit::window::Fullscreen;
 
 use super::*;
 
@@ -17,7 +16,7 @@ impl Display {
             // At the screen's own size it only makes the edges better.
             _ => (get("smoothing") == Some("taa")).then_some(UpscaleQuality::Native),
         };
-        let size = get("size").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        let size = get("size").and_then(majestic::size_of).map(|[w, h, _]| (w, h));
         Self {
             images_per_frame: number("images"),
             world_scale: number("world_scale").unwrap_or(100) as f32 / 100.0,
@@ -27,6 +26,7 @@ impl Display {
             soft_edges: get("smoothing") != Some("off"),
             show_fps: is_on("show_fps"),
             fullscreen: is_on("fullscreen"),
+            resolution: get("resolution").and_then(majestic::size_of),
             size,
             vsync: Some(is_on("vsync")),
             max_fps: if get("max_fps") == Some("none") { Some(0) } else { number("max_fps") },
@@ -76,6 +76,8 @@ impl App {
         g.set_frame_generation(images);
         g.set_world_scale(self.display.world_scale);
         g.set_soft_edges(self.display.soft_edges);
+        let (w, h) = g.size();
+        println!("drawn at {w}x{h}, world at {:.0} %, vsync {}", self.display.world_scale * 100.0, if self.display.vsync == Some(true) { "on" } else { "off" });
     }
 
     /// Follows what has changed since the last frame.
@@ -95,8 +97,8 @@ impl App {
         }
         self.draw_as_chosen();
         let Some(window) = &self.window else { return };
-        if before.fullscreen != now.fullscreen {
-            window.set_fullscreen(now.fullscreen.then_some(Fullscreen::Borderless(None)));
+        if (before.fullscreen, before.resolution) != (now.fullscreen, now.resolution) {
+            screen_mode::put(window, &now);
         }
         if let (false, Some((w, h))) = (now.fullscreen, now.size) {
             if before.fullscreen || before.size != now.size {
@@ -112,6 +114,9 @@ impl App {
     /// Another window has the keyboard now, or this one again.
     pub(super) fn focus(&mut self, focused: bool) {
         self.focused = focused;
+        if let (Some(window), true) = (&self.window, self.display.fullscreen && self.display.resolution.is_some()) {
+            screen_mode::follow_focus(window, &self.display, focused);
+        }
         let alone = crate::net::plan().is_none() && !crate::net::is_guest();
         let playing = self.states.current_name() == Some("zombie.gameStates.IngameState");
         // `IngameState.onDisplayFocusLost`. The original leaves it paused

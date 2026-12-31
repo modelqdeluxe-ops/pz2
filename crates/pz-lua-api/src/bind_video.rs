@@ -203,7 +203,11 @@ impl VideoTexture {
         if !manager(|m| m.is_ready_for_new_frame(id)) {
             return;
         }
-        if manager(|m| m.process_frame_async_wait(id, 1000)) {
+        // The game does not wait for it: the one before stays meanwhile.
+        if !manager(|m| m.process_frame_async_wait(id, m.patience())) {
+            return;
+        }
+        {
             while manager(|m| m.should_skip_frame(id)) {
                 manager(|m| {
                     m.next_frame(id);

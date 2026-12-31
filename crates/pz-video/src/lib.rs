@@ -63,6 +63,9 @@ struct Work {
     /// The last frame this decoded, as RGBA.
     rgba: Vec<u8>,
     decoded: bool,
+    /// Frames before the one asked for that nobody will see: each one is
+    /// made out of the one before it, so they are decoded but not painted.
+    unseen: u32,
 }
 
 fn pitch(h: &Header) -> usize {
@@ -73,12 +76,11 @@ impl Work {
     /// `BinkDoFrame`: decodes frame `frame_num` (1-based). A frame that
     /// cannot be read or decoded keeps the one before.
     fn decode(&mut self, frame_num: u32) {
-        let i = frame_num - 1;
         self.decoded = false;
-        let key = self.file.index[i as usize].key;
-        let Ok(data) = self.file.read_frame(i) else { return };
-        let Ok(p) = bink::split_packet(&data, self.file.header.audio.len()) else { return };
-        if self.decoder.decode(i, p.video, key).is_err() {
+        for unseen in (1..=std::mem::take(&mut self.unseen)).rev() {
+            self.unpack(frame_num - unseen);
+        }
+        if !self.unpack(frame_num) {
             return;
         }
         if let Some(p) = self.decoder.planes() {
@@ -86,7 +88,21 @@ impl Work {
             self.decoded = true;
         }
     }
+
+    /// Whether the frame could be read and decoded.
+    fn unpack(&mut self, frame_num: u32) -> bool {
+        let i = frame_num - 1;
+        let key = self.file.index[i as usize].key;
+        let Ok(data) = self.file.read_frame(i) else { return false };
+        let Ok(p) = bink::split_packet(&data, self.file.header.audio.len()) else { return false };
+        self.decoder.decode(i, p.video, key).is_ok()
+    }
 }
+
+/// Frames in a row that a video may be late before it shows fewer.
+const LATE: u32 = 20;
+/// It shows one of every so many at the least.
+const FEWEST: u32 = 4;
 
 enum Decoding {
     Idle(Box<Work>),
@@ -107,6 +123,12 @@ struct Video {
     period: Duration,
     /// The last completed frame.
     buffer: Vec<u8>,
+    /// Of how many frames one is shown: more than one where the computer
+    /// cannot show them all, that the video still lasts what it lasts.
+    step: u32,
+    late: u32,
+    /// Frames between the last one and `frame_num`.
+    unseen: u32,
 }
 
 impl Video {
@@ -141,6 +163,7 @@ impl Video {
     fn decode_now(&mut self) {
         self.finish(None);
         if let Decoding::Idle(mut w) = std::mem::replace(&mut self.work, Decoding::Lost) {
+            w.unseen = self.unseen;
             w.decode(self.frame_num);
             self.take_back(Some(w));
         }
@@ -148,7 +171,8 @@ impl Video {
 
     fn decode_apart(&mut self, thread: &mpsc::Sender<Job>) {
         self.finish(None);
-        if let Decoding::Idle(work) = std::mem::replace(&mut self.work, Decoding::Lost) {
+        if let Decoding::Idle(mut work) = std::mem::replace(&mut self.work, Decoding::Lost) {
+            work.unseen = self.unseen;
             let (done, back) = mpsc::channel();
             self.work = match thread.send(Job { work, frame: self.frame_num, done }) {
                 Ok(()) => Decoding::Busy(back),
@@ -186,6 +210,8 @@ pub struct VideoManager {
     decoders: DecoderFactory,
     /// Started by the first asynchronous frame.
     thread: Option<mpsc::Sender<Job>>,
+    /// Whoever set the clock wants each frame at its time, and waits for it.
+    patient: bool,
 }
 
 impl Default for VideoManager {
@@ -197,6 +223,7 @@ impl Default for VideoManager {
             clock: Rc::new(move || start.elapsed()),
             decoders: Box::new(decoder_for),
             thread: None,
+            patient: false,
         }
     }
 }
@@ -210,6 +237,14 @@ impl VideoManager {
     /// manager was created). Headless runs use it to step video time.
     pub fn set_clock(&mut self, clock: impl Fn() -> Duration + 'static) {
         self.clock = Rc::new(clock);
+        self.patient = true;
+    }
+
+    /// How long to wait for a frame that is not decoded yet, in ms. The
+    /// original waits for a whole second; the game goes at the video's pace
+    /// then, and here it goes on with the last one.
+    pub fn patience(&self) -> i32 {
+        if self.patient { 1000 } else { 0 }
     }
 
     /// Replaces the decoder lookup (tests).
@@ -237,8 +272,8 @@ impl VideoManager {
         let period = Duration::from_secs_f64(header.frame_period());
         self.last_id += 1;
         let id = self.last_id;
-        let work = Box::new(Work { file, decoder, rgba: blank.clone(), decoded: false });
-        let video = Video { header, work: Decoding::Idle(work), frame_num: 1, due: None, period, buffer: blank };
+        let work = Box::new(Work { file, decoder, rgba: blank.clone(), decoded: false, unseen: 0 });
+        let video = Video { header, work: Decoding::Idle(work), frame_num: 1, due: None, period, buffer: blank, step: 1, late: 0, unseen: 0 };
         self.videos.insert(id, video);
         id
     }
@@ -284,10 +319,17 @@ impl VideoManager {
         let now = self.now();
         let Some(v) = self.videos.get_mut(&id) else { return };
         v.finish(None);
-        v.frame_num = if v.frame_num >= v.header.frames { 1 } else { v.frame_num + 1 };
         if let Some(due) = v.due {
-            v.due = Some((due + v.period).max(now));
+            v.late = if now > due + v.period * v.step { v.late + 1 } else { v.late.saturating_sub(1) };
+            if v.late > LATE && v.step < FEWEST && !self.patient {
+                v.step *= 2;
+                v.late = 0;
+            }
+            v.due = Some((due + v.period * v.step).max(now));
         }
+        let before = v.frame_num;
+        v.frame_num = if before >= v.header.frames { 1 } else { (before + v.step).min(v.header.frames) };
+        v.unseen = v.frame_num.saturating_sub(before + 1);
     }
 
     /// `shouldSkipFrame(id)`: the library never asked to skip in the
@@ -384,7 +426,7 @@ mod tests {
         let mut pkts = Vec::new();
         for i in 0..n {
             let mut p = 0u32.to_le_bytes().to_vec();
-            p.push(16 + 20 * i as u8);
+            p.push((16 + 20 * i) as u8);
             pkts.push((i == 0, p));
         }
         let bytes = bink::tests::build(b'i', 4, 2, &[(48000, 0x7000)], &pkts);
@@ -496,6 +538,32 @@ mod tests {
         assert!(render_frame_async(&mut m, id).is_none());
         t.set(Duration::from_millis(340 + 34));
         assert!(render_frame_async(&mut m, id).is_some());
+    }
+
+    #[test]
+    fn a_video_that_is_always_late_shows_fewer_frames_and_decodes_them_all() {
+        let (mut m, t, log, id) = setup(200);
+        assert_eq!(m.patience(), 1000);
+        m.patient = false;
+        assert_eq!(m.patience(), 0);
+        m.process_frame_async(id);
+        // Asked for ten times a second, of thirty.
+        let mut numbers = Vec::new();
+        for i in 0..60 {
+            t.set(Duration::from_millis(100 * i));
+            if !m.is_ready_for_new_frame(id) {
+                continue;
+            }
+            assert!(m.process_frame_async_wait(id, -1));
+            m.next_frame(id);
+            m.process_frame_async(id);
+            numbers.push(m.frame_num(id).unwrap());
+        }
+        assert!(m.process_frame_async_wait(id, -1));
+        assert_eq!(numbers[LATE as usize - 1], LATE + 1);
+        assert!(numbers.windows(2).any(|n| n[1] == n[0] + 2) && numbers.windows(2).last().is_some_and(|n| n[1] == n[0] + FEWEST), "{numbers:?}");
+        let log = log.lock().unwrap();
+        assert_eq!(*log, (0..*numbers.last().unwrap()).collect::<Vec<_>>());
     }
 
     #[test]

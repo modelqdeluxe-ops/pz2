@@ -609,6 +609,12 @@ impl super::Device {
     }
 }
 
+/// Whether mapping `buffer` is reading or writing its copy in memory
+/// ([`super::BufferMapState::data`]): nothing of it is mapped in the driver.
+fn only_in_memory(buffer: &super::Buffer) -> bool {
+    buffer.raw.is_none() || lock(&buffer.map_state).data.is_some()
+}
+
 impl crate::Device for super::Device {
     type A = super::Api;
 
@@ -826,6 +832,13 @@ impl crate::Device for super::Device {
         })
     }
     unsafe fn unmap_buffer(&self, buffer: &super::Buffer) {
+        // Cuarentena: what is only in the processor's memory asks nothing of
+        // the driver. Taking the context for it costs old ones a lot, and
+        // without `buffer_storage` that is every buffer the game writes.
+        if only_in_memory(buffer) {
+            lock(&buffer.map_state).mapped = false;
+            return;
+        }
         let gl = &self.shared.context.lock();
         let mut map_state = lock(&buffer.map_state);
         if core::mem::replace(&mut map_state.mapped, false) {
@@ -843,6 +856,9 @@ impl crate::Device for super::Device {
     where
         I: Iterator<Item = crate::MemoryRange>,
     {
+        if only_in_memory(buffer) {
+            return;
+        }
         let gl = &self.shared.context.lock();
         let map_state = lock(&buffer.map_state);
         if map_state.mapped {

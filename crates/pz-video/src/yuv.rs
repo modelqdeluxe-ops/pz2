@@ -32,11 +32,77 @@ pub struct FramePlanes<'a> {
     pub a: Option<Plane<'a>>,
 }
 
-const DITHER: [i32; 4] = [0, 128, 192, 64];
+const DITHER: [i16; 4] = [0, 128, 192, 64];
 
-#[inline]
-fn clamp8(v: i32) -> u8 {
-    v.clamp(0, 255) as u8
+/// `(k * s + more) >> 13` for `s` of [`upsample`], in 16 bits: eight times
+/// `s` fits them, and then it is the upper half of the product.
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+fn times<const K: i16, const MORE: bool>(s: i16) -> i16 {
+    let product = i32::from(8 * s) * i32::from(K);
+    // Adding a quarter to the lower half carries when it has three.
+    let carry = if MORE { (product as u16) >> 14 } else { 0 };
+    (product >> 16) as i16 + ((carry & (carry >> 1)) & 1) as i16
+}
+
+/// Sixteen pixels: `(298 * luma + dither + 32 * colour - offset) >> 8` of
+/// each colour, in 16 bits, as then the processor does eight at once.
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+fn paint_one_by_one(luma: &[u8; 16], cr: &[i16; 16], cb: &[i16; 16], dither: [i16; 2], out: &mut [u8; 64]) {
+    for (i, px) in out.chunks_exact_mut(4).enumerate() {
+        let l = i16::from(luma[i]);
+        // 298 is 256 and 42.
+        let light = |offset: i16| 8 * l + ((42 * l + dither[i & 1] - offset) >> 5);
+        let r = light(4992) + times::<6536, false>(cr[i]);
+        let g = light(4640) + times::<-3332, false>(cr[i]) + times::<-1603, true>(cb[i]);
+        let b = light(5056) + times::<8265, true>(cb[i]);
+        let byte = |v: i16| (v >> 3).clamp(0, 255) as u8;
+        px.copy_from_slice(&[byte(r), byte(g), byte(b), 255]);
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+use paint_one_by_one as paint;
+
+/// [`paint_one_by_one`] with what every processor of 64 bits has.
+#[cfg(target_arch = "x86_64")]
+fn paint(luma: &[u8; 16], cr: &[i16; 16], cb: &[i16; 16], dither: [i16; 2], out: &mut [u8; 64]) {
+    use std::arch::x86_64::*;
+    // Safety: SSE2 is part of x86-64, and what is read and written is as long
+    // as the arrays.
+    unsafe {
+        let all = |v: i16| _mm_set1_epi16(v);
+        let eight = |from: &[i16; 16], at: usize| _mm_slli_epi16::<3>(_mm_loadu_si128(from.as_ptr().add(at).cast()));
+        // `times`, of eight times the number.
+        let times = |s, k: i16| _mm_mulhi_epi16(s, all(k));
+        let times_more = |s, k: i16| {
+            let low = _mm_mullo_epi16(s, all(k));
+            let carry = _mm_srli_epi16::<15>(_mm_and_si128(low, _mm_slli_epi16::<1>(low)));
+            _mm_add_epi16(_mm_mulhi_epi16(s, all(k)), carry)
+        };
+        let dither = _mm_unpacklo_epi16(all(dither[0]), all(dither[1]));
+        let none = _mm_setzero_si128();
+        let luma = _mm_loadu_si128(luma.as_ptr().cast());
+        let half = |l, at: usize| {
+            let (sr, sb) = (eight(cr, at), eight(cb, at));
+            let whole = _mm_slli_epi16::<3>(l);
+            let rest = _mm_add_epi16(_mm_mullo_epi16(l, all(42)), dither);
+            let light = |offset: i16| _mm_add_epi16(whole, _mm_srai_epi16::<5>(_mm_sub_epi16(rest, all(offset))));
+            let r = _mm_add_epi16(light(4992), times(sr, 6536));
+            let g = _mm_add_epi16(light(4640), _mm_add_epi16(times(sr, -3332), times_more(sb, -1603)));
+            let b = _mm_add_epi16(light(5056), times_more(sb, 8265));
+            [r, g, b].map(|c| _mm_srai_epi16::<3>(c))
+        };
+        let [r0, g0, b0] = half(_mm_unpacklo_epi8(luma, none), 0);
+        let [r1, g1, b1] = half(_mm_unpackhi_epi8(luma, none), 8);
+        let (r, g, b) = (_mm_packus_epi16(r0, r1), _mm_packus_epi16(g0, g1), _mm_packus_epi16(b0, b1));
+        let full = _mm_set1_epi8(-1);
+        let (rg0, rg1) = (_mm_unpacklo_epi8(r, g), _mm_unpackhi_epi8(r, g));
+        let (ba0, ba1) = (_mm_unpacklo_epi8(b, full), _mm_unpackhi_epi8(b, full));
+        let four = [_mm_unpacklo_epi16(rg0, ba0), _mm_unpackhi_epi16(rg0, ba0), _mm_unpacklo_epi16(rg1, ba1), _mm_unpackhi_epi16(rg1, ba1)];
+        for (px, v) in out.chunks_exact_mut(16).zip(four) {
+            _mm_storeu_si128(px.as_mut_ptr().cast(), v);
+        }
+    }
 }
 
 /// The chroma samples of luma row `y` at every luma column, 16 times their
@@ -71,24 +137,22 @@ pub fn copy_rgba(p: &FramePlanes<'_>, dst: &mut [u8], pitch: usize) {
     for y in 0..h {
         upsample(&p.cr, y, cw, ch, &mut mid, &mut cr);
         upsample(&p.cb, y, cw, ch, &mut mid, &mut cb);
-        let dither: [i32; 2] = DITHER[2 * (y & 1)..][..2].try_into().unwrap();
+        let dither: [i16; 2] = DITHER[2 * (y & 1)..][..2].try_into().unwrap();
         let luma = &p.y.data[y * p.y.pitch..][..w];
         let row = &mut dst[y * pitch..][..4 * w];
-        let paint = |yy: i32, sr: i16, sb: i16, px: &mut [u8]| {
-            let (sr, sb) = (i32::from(sr), i32::from(sb));
-            let r = (yy + 32 * ((6536 * sr) >> 13) - 4992) >> 8;
-            let g = (yy + 32 * ((-3332 * sr) >> 13) + 32 * ((-1603 * sb + 2048) >> 13) - 4640) >> 8;
-            let b = (yy + 32 * ((8265 * sb + 2048) >> 13) - 5056) >> 8;
-            px.copy_from_slice(&[clamp8(r), clamp8(g), clamp8(b), 255]);
-        };
-        let two = row.chunks_exact_mut(8).zip(luma.chunks_exact(2)).zip(cr.chunks_exact(2)).zip(cb.chunks_exact(2));
-        for (((px, l), sr), sb) in two {
-            paint(298 * i32::from(l[0]) + dither[0], sr[0], sb[0], &mut px[..4]);
-            paint(298 * i32::from(l[1]) + dither[1], sr[1], sb[1], &mut px[4..]);
-        }
-        if w & 1 == 1 {
-            let x = w - 1;
-            paint(298 * i32::from(luma[x]) + dither[0], cr[x], cb[x], &mut row[4 * x..]);
+        let sixteen = row.chunks_mut(64).zip(luma.chunks(16)).zip(cr.chunks(16)).zip(cb.chunks(16));
+        for (((px, l), sr), sb) in sixteen {
+            if let (Ok(px), Ok(l), Ok(sr), Ok(sb)) = (<&mut [u8; 64]>::try_from(&mut *px), l.try_into(), sr.try_into(), sb.try_into()) {
+                paint(l, sr, sb, dither, px);
+                continue;
+            }
+            // What is left of the row.
+            let (mut all, mut lumas, mut reds, mut blues) = ([0; 64], [0; 16], [0; 16], [0; 16]);
+            lumas[..l.len()].copy_from_slice(l);
+            reds[..sr.len()].copy_from_slice(sr);
+            blues[..sb.len()].copy_from_slice(sb);
+            paint(&lumas, &reds, &blues, dither, &mut all);
+            px.copy_from_slice(&all[..px.len()]);
         }
         if let Some(a) = &p.a {
             for (px, &a) in row.chunks_exact_mut(4).zip(&a.data[y * a.pitch..]) {
@@ -118,6 +182,34 @@ mod tests {
         let mut out = vec![0; 4 * w * h];
         copy_rgba(&p, &mut out, 4 * w);
         out
+    }
+
+    #[test]
+    fn many_at_once_are_the_same_as_one_by_one() {
+        let mut seed = 7u32;
+        let mut next = |most: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % most
+        };
+        for _ in 0..20_000 {
+            let luma = std::array::from_fn(|_| next(256) as u8);
+            // Sixteen times a sample, around 0.
+            let mut chroma = || std::array::from_fn(|_| next(4081) as i16 - 2048);
+            let (cr, cb) = (chroma(), chroma());
+            let (mut fast, mut slow, mut plain) = ([0; 64], [0; 64], [0; 64]);
+            paint(&luma, &cr, &cb, [192, 64], &mut fast);
+            paint_one_by_one(&luma, &cr, &cb, [192, 64], &mut slow);
+            for (i, px) in plain.chunks_exact_mut(4).enumerate() {
+                let yy = 298 * i32::from(luma[i]) + [192, 64][i & 1];
+                let (sr, sb) = (i32::from(cr[i]), i32::from(cb[i]));
+                let r = (yy + 32 * ((6536 * sr) >> 13) - 4992) >> 8;
+                let g = (yy + 32 * ((-3332 * sr) >> 13) + 32 * ((-1603 * sb + 2048) >> 13) - 4640) >> 8;
+                let b = (yy + 32 * ((8265 * sb + 2048) >> 13) - 5056) >> 8;
+                px.copy_from_slice(&[r, g, b, 255].map(|v| v.clamp(0, 255) as u8));
+            }
+            assert_eq!(slow, plain);
+            assert_eq!(fast, plain);
+        }
     }
 
     #[test]

@@ -177,9 +177,13 @@ pub fn end_of_frame() {
         if let Some(pace) = PACE.with(|p| {
             let p = &mut *p.borrow_mut();
             p.frame(at, &mut now);
-            (at - p.told >= EACH).then(|| p.tell(at)).flatten()
+            let frames = p.frames.len() as u64;
+            (at - p.told >= EACH).then(|| p.tell(at)).flatten().map(|line| (line, frames))
         }) {
-            println!("{pace}");
+            println!("{}", pace.0);
+            if let Some(card) = pz_gpu::cost::told_of(pace.1) {
+                println!("{card}");
+            }
         }
         let mut line = None;
         if total >= long() && LONG_ONES.get() < TOLD {

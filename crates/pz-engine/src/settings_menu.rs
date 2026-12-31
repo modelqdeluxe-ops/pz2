@@ -26,6 +26,9 @@ struct Offers {
 
 thread_local! {
     static OFFERS: Cell<Offers> = const { Cell::new(Offers { dlss: false, fsr: false, images: 1 }) };
+    /// What the monitor was in when the window opened, and what else it can be
+    /// put in.
+    static SCREEN: RefCell<([u32; 3], Vec<[u32; 3]>)> = const { RefCell::new(([0; 3], Vec::new())) };
     /// What there was before a profile was tried.
     static BEFORE: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
 }
@@ -33,6 +36,34 @@ thread_local! {
 /// The game is drawn with `card`.
 pub(crate) fn drawn_with(card: &pz_gpu::card::Card) {
     OFFERS.set(Offers { dlss: card.dlss(), fsr: card.fsr(), images: card.most_images() });
+}
+
+/// The window is on a monitor that can be put in `modes`, and is in `now`.
+pub(crate) fn shown_on(modes: &[[u32; 3]], now: [u32; 3]) {
+    SCREEN.with(|s| *s.borrow_mut() = (now, majestic::worth_offering(modes, now)));
+}
+
+/// What `key`, the resolution or the window's size, can be here: how it is
+/// kept and how it is said (nothing for the screen as it is).
+fn sizes(key: &str) -> Vec<(String, String)> {
+    let (now, others) = SCREEN.with(|s| s.borrow().clone());
+    let mut all: Vec<(String, String)> = Vec::new();
+    if key == "resolution" {
+        all.push(("screen".into(), if now[0] == 0 { String::new() } else { format!("{} x {}, {} Hz", now[0], now[1], now[2]) }));
+        all.extend(others.iter().filter(|s| **s != now).map(|[w, h, hz]| (format!("{w}x{h}@{hz}"), format!("{w} x {h}, {hz} Hz"))));
+    } else {
+        let usual = majestic::SETTINGS.iter().find(|s| s.0 == key).map_or(&[][..], |s| s.1);
+        let fits = |s: &[u32; 3]| now[0] == 0 || (s[0] <= now[0] && s[1] <= now[1]);
+        let mut every: Vec<[u32; 3]> = usual.iter().filter_map(|s| majestic::size_of(s)).chain(others).filter(fits).collect();
+        every.sort_unstable();
+        every.dedup_by_key(|s| (s[0], s[1]));
+        all.extend(every.iter().map(|[w, h, _]| (format!("{w}x{h}"), format!("{w} x {h}"))));
+    }
+    // What was chosen for another monitor stays chosen until it is changed.
+    if let Some(value) = majestic::get(key).filter(|v| all.iter().all(|a| a.0 != *v)) {
+        all.push((value.into(), value.replace('x', " x ").replace('@', ", ") + if value.contains('@') { " Hz" } else { "" }));
+    }
+    all
 }
 
 /// `profile` as it would be, until [`put_back`].
@@ -71,6 +102,16 @@ pub(crate) fn install(lua: &mut LuaManager) {
         t.set_str("spanish", Value::Bool(crate::net::talk::in_spanish()));
         Ok(c.push(t))
     });
+    // The values of a setting that is a size, and then their names.
+    global(thread, "majesticSizes", |c| {
+        let (values, names) = (TableRef::new(), TableRef::new());
+        for (i, (value, name)) in sizes(&str_arg(c, 0).unwrap_or_default()).iter().enumerate() {
+            values.rawset(Value::from(i as f64 + 1.0), Value::str(value));
+            names.rawset(Value::from(i as f64 + 1.0), Value::str(name));
+        }
+        c.push(values);
+        Ok(1 + c.push(names))
+    });
     global(thread, "majesticGet", |c| {
         let value = str_arg(c, 0).and_then(|key| majestic::get(&key));
         Ok(match value {
@@ -108,6 +149,20 @@ pub(crate) fn install(lua: &mut LuaManager) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sizes_are_those_of_the_monitor() {
+        shown_on(&[[1440, 900, 60], [1440, 900, 75], [1280, 800, 75], [1024, 768, 75]], [1440, 900, 60]);
+        let values = |key| sizes(key).into_iter().map(|s| s.0).collect::<Vec<_>>();
+        assert_eq!(sizes("resolution")[0], ("screen".into(), "1440 x 900, 60 Hz".into()));
+        assert_eq!(values("resolution"), ["screen", "1440x900@75", "1280x800@75"]);
+        // The one chosen before does not fit this monitor, and is still said.
+        assert_eq!(values("size"), ["1280x720", "1280x800", "1440x900", "1600x900"]);
+        majestic::set("resolution", "1920x1080@240");
+        assert_eq!(sizes("resolution").last().unwrap().1, "1920 x 1080, 240 Hz");
+        majestic::set("resolution", "screen");
+        assert!(majestic::SETTINGS.iter().any(|s| s.0 == "resolution") && MENU.contains("\"majestic.resolution\", \"majestic.size\""));
+    }
 
     #[test]
     fn a_profile_is_tried_and_left() {

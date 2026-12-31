@@ -327,6 +327,55 @@ fn skybox_renders_into_its_reflection_texture() {
     }
 }
 
+/// Drawn a strip a frame it ends up as drawn whole.
+#[test]
+fn a_sky_in_strips_is_the_same_sky() {
+    let Some(mut g) = gpu(64, 64) else { return };
+    let mut tm = TextureManager::new();
+    let uniforms = |time| pz_render::SkyBoxUniforms {
+        time,
+        cloud_count: 0.4,
+        cloud_size: 0.3,
+        sun_light: [0.6, 0.5, 0.6],
+        sun_colour: [1.0, 0.86, 0.7],
+        sky_h_colour: [0.1, 0.1, 0.4],
+        sky_l_colour: [0.1, 0.45, 0.7],
+        cloud_light: 0.99,
+        stars: 0.0,
+        fog: 0.0,
+        wind: [time; 3],
+    };
+    let sky = pz_render::skybox_texture(0);
+    let mut frame = |g: &mut Gpu, time: Option<f32>| {
+        let mut dl = DrawList::default();
+        if let Some(time) = time {
+            dl.cmds.push(DrawCmd::SkyBox(Box::new(pz_render::SkyBoxDraw { target: 0, hires: false, uniforms: uniforms(time) })));
+        }
+        dl.render(Some(&sky), 0.0, 0.0, 64.0, 64.0, Rgba(1.0, 1.0, 1.0, 1.0));
+        g.render_frame(&[(opaque_black(64, 64), &dl)], &mut tm);
+        g.read_pixels()
+    };
+    let old = frame(&mut g, Some(1.0));
+    let whole = frame(&mut g, Some(9.0));
+    assert!(whole != old);
+    frame(&mut g, Some(1.0));
+    g.sky_whole = false;
+    let part = frame(&mut g, Some(9.0));
+    assert!(part != whole && part != old && part[64 * 4 * 32..] == old[64 * 4 * 32..]);
+    let mut last = part;
+    for _ in 1..SKY_STRIPS {
+        last = frame(&mut g, None);
+    }
+    assert!(last == whole);
+    // One that is not finished when the next comes is finished then.
+    frame(&mut g, Some(1.0));
+    frame(&mut g, Some(9.0));
+    for _ in 1..SKY_STRIPS {
+        last = frame(&mut g, None);
+    }
+    assert!(last == whole && g.sky_rest.get().is_none());
+}
+
 fn particles(program: pz_render::ParticleProgram, time: f32, texture: Option<pz_render::Texture>, particles: Vec<[f32; 4]>, blend: u32) -> DrawCmd {
     // Particles.orthogonal(0, 256, 256, 0, -1, 1), column major.
     let mvp = [[2.0 / 256.0, 0.0, 0.0, 0.0], [0.0, -2.0 / 256.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [-1.0, 1.0, 0.0, 1.0]];

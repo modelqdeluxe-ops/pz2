@@ -1061,22 +1061,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "majestic-z"
-version = "0.1.0"
-dependencies = [
- "gpui-fast",
- "gpui-fast-platform",
- "serde",
- "serde_json",
- "sha2",
- "trash",
- "ureq",
- "windows-registry",
- "winresource",
- "zip",
-]
-
-[[package]]
 name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3075,6 +3059,23 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
+name = "majestic-z"
+version = "0.1.0"
+dependencies = [
+ "gpui-fast",
+ "gpui-fast-platform",
+ "serde",
+ "serde_json",
+ "sha2",
+ "trash",
+ "ureq",
+ "windows-registry",
+ "windows-sys 0.61.2",
+ "winresource",
+ "zip",
+]
 
 [[package]]
 name = "malloc_buf"

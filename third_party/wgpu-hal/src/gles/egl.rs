@@ -315,6 +315,7 @@ impl AdapterContext {
     /// do rendering.
     #[track_caller]
     pub fn lock<'a>(&'a self) -> AdapterContextLock<'a> {
+        let start = std::time::Instant::now();
         let glow = self
             .glow
             // Don't lock forever. If it takes longer than 1 second to get the lock we've got a
@@ -329,6 +330,8 @@ impl AdapterContext {
                 display: egl.display,
             }
         });
+
+        super::told::taken(start);
 
         AdapterContextLock { glow, egl }
     }
@@ -1169,9 +1172,13 @@ impl Surface {
 
         unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None) };
 
-        self.egl
+        let start = std::time::Instant::now();
+        let shown = self
+            .egl
             .instance
-            .swap_buffers(self.egl.display, sc.surface)
+            .swap_buffers(self.egl.display, sc.surface);
+        super::told::since(start, &super::told::SHOWING);
+        shown
             .map_err(|e| {
                 log::error!("swap_buffers failed: {e}");
                 crate::SurfaceError::Lost
