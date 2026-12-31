@@ -8,7 +8,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 struct Fixture {
     old_world: Option<WorldState>,
     old_cell_generation: u64,
-    old_handles: HashMap<Key, Weak<Handle>>,
+    old_handles: rustc_hash::FxHashMap<Key, Weak<Handle>>,
     old_sprites: Option<Rc<RefCell<IsoSpriteManager>>>,
     sprites: Rc<RefCell<IsoSpriteManager>>,
 }

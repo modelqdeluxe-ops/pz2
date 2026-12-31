@@ -1,6 +1,6 @@
 use super::*;
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 #[test]
 fn actual_pointer_survives_held_body_but_queries_and_mutations_fail_explicitly() {

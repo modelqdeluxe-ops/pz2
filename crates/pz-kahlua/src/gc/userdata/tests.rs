@@ -6,7 +6,7 @@ use crate::table::Table;
 use crate::vm::{Coroutine, LuaClosure, NativeFunction, Prototype, UpValue};
 use crate::{LuaError, TableRef, Thread, Value};
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 struct Backing {
     values: Vec<Value>,
