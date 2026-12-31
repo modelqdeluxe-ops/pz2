@@ -17,6 +17,11 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
 7. **Fluidez estable** corriendo, en coche, con hordas y con los 63 mods, sin depender de la generación de fotogramas.
 8. En la página de mods, **«Solicitar»**: la petición llega al repositorio (`.github/workflows/sugerencias.yml`), y cada mod se
    revisa con el dueño antes de entrar en la lista.
+9. **Servidores de los amigos** en la página «Servidor», con «Encendido» o «Apagado» y entrar de un clic, y descargar los mods que
+   falten. Hecho en la 22: [SERVIDOR.md](SERVIDOR.md).
+10. Que la actualización salga en **una ventana** y no se ponga sola (`launcher/src/ventana/novedad.rs`). Hecho en la 22.
+11. **Para la 23:** en la consola del launcher y en la del servidor, un apartado de mods: nombre, milisegundos, tirones y si va
+    bien o da lag.
 
 **La 21 está publicada** (30 de diciembre de 2026), desde `main`. El dueño la ha probado y sus fallos se corrigen en la 22: coches
 que se atravesaban, el juego congelado al minimizar, árboles cayendo cada minuto, sonidos tarde y tirones con muchos coches.

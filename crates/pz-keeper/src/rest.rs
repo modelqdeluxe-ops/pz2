@@ -5,7 +5,7 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,12 @@ const AGAIN: Duration = Duration::from_secs(5);
 pub struct Porter {
     port: u16,
     ends: Arc<AtomicBool>,
+    board: Arc<Mutex<Board>>,
     thread: Option<JoinHandle<()>>,
+}
+
+fn read(board: &Mutex<Board>) -> MutexGuard<'_, Board> {
+    board.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Porter {
@@ -31,7 +36,8 @@ impl Porter {
         socket.set_read_timeout(Some(Duration::from_secs(5)))?;
         let port = socket.local_addr()?.port();
         let ends = Arc::new(AtomicBool::new(false));
-        let over = ends.clone();
+        let board = Arc::new(Mutex::new(board));
+        let (over, tells) = (ends.clone(), board.clone());
         let thread = std::thread::Builder::new().name("portero".into()).stack_size(64 << 10).spawn(move || {
             let guid = u64::from_ne_bytes(pz_network::chance());
             let mut told: Option<Instant> = None;
@@ -41,6 +47,7 @@ impl Porter {
                     // Windows says so of one who is gone; the rest is no news.
                     continue;
                 };
+                let board = read(&tells).clone();
                 if let Some(page) = board.answer(&room[..n]) {
                     let _ = socket.send_to(page, from);
                     continue;
@@ -59,7 +66,12 @@ impl Porter {
                 let _ = socket.send_to(&answer.encode(), from);
             }
         })?;
-        Ok(Self { port, ends, thread: Some(thread) })
+        Ok(Self { port, ends, board, thread: Some(thread) })
+    }
+
+    /// From now on tells this, without leaving the port for a moment.
+    pub fn hang(&self, board: Board) {
+        *read(&self.board) = board;
     }
 }
 

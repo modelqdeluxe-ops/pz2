@@ -113,8 +113,6 @@ struct Keeper {
     run: Option<Run>,
     runs: u32,
     porter: Option<Porter>,
-    /// What that porter tells whoever asks.
-    hung: Board,
     phase: Phase,
     since: Instant,
     began: Instant,
@@ -212,7 +210,6 @@ pub fn keep(folder: &Path, at_rest: bool, leash: Option<Box<dyn Read + Send>>, o
         run: None,
         runs: 0,
         porter: None,
-        hung: Board::default(),
         phase: Phase::Resting,
         since: now,
         began: now,
@@ -348,8 +345,7 @@ impl Keeper {
             return;
         }
         let tell = self.tell.clone();
-        self.hung = self.board();
-        match Porter::stand(self.plan.port, self.hung.clone(), move |from| drop(tell.send(News::Knock(from.ip().to_string())))) {
+        match Porter::stand(self.plan.port, self.board(), move |from| drop(tell.send(News::Knock(from.ip().to_string())))) {
             Ok(porter) => self.porter = Some(porter),
             Err(e) => self.journal.event(&format!("El puerto {} está ocupado por otro programa: {e}", self.plan.port)),
         }
@@ -715,8 +711,10 @@ impl Keeper {
                         }
                         self.way_asked = None;
                     }
-                    if (port != self.plan.port || self.hung != self.board()) && self.porter.take().is_some() {
+                    if port != self.plan.port && self.porter.take().is_some() {
                         self.stand();
+                    } else if let Some(porter) = &self.porter {
+                        porter.hang(self.board());
                     }
                 }
                 self.write(order);
