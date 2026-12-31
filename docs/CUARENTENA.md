@@ -661,6 +661,39 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
+## Lo que contaron jugando la 23 (versión 24)
+
+- **La página «Servidor» del launcher, a trompicones.** Para saber si se puede jugar comprobaba que el motor es el suyo, y para eso
+  lo leía entero (más de cien megas) y calculaba su huella con cada repaso de la ventana: 100 a 155 ms aquí por cada movimiento del
+  ratón. Ahora la huella se recuerda mientras el archivo no cambie (`motor.rs`, `huella_de`) y se calcula aparte al abrir. Además,
+  los mods se miran en otro hilo, del registro se dibujan las últimas 150 líneas, y abrir un mundo va por detrás de lo demás.
+  Ojo al medir: con `CUARENTENA_MOTOR_RUTA` no se comprueba la huella, y esto no se ve.
+- **Los asientos del coche** no salían: faltaba el `Vector3f` que pide la ventana para saber dónde va cada uno.
+- **El menú de acciones y el del coche** iban a 30 por segundo como toda la interfaz. Lo que está bajo el ratón, o se mueve solo, va
+  en cada fotograma, y lo que cuesta y nadie toca espera (`pz-ui/src/turns.rs`).
+- **Los mods.** Cada llamada de un mod al motor buscaba la función por su nombre: ahora se recuerda (`pz-kahlua/src/methods.rs`).
+  Pedir los objetos de una casilla ya no apunta cada uno para limpiar la memoria, solo los que se quedan. Y a los nombres que faltaban
+  se les ha puesto su función: uno de ellos fallaba miles de veces por partida.
+- **El dibujo de cada fotograma se escribe en su propio hilo** (`pz-gpu/src/apart.rs`): el juego deja la lista y sigue. Con reescalado
+  y generación de fotogramas eran 2,5 ms por fotograma del hilo del juego.
+- **El sonido se callaba medio segundo.** La biblioteca pide prioridad para el hilo que alimenta los altavoces, pero en Windows le da
+  el número del hilo y no su asa, y Windows no hace caso. Ahora la pide el propio hilo (`pz_jobs::raise_priority`), y el registro dice
+  si alguna vez llegó tarde. **No se ha podido comprobar en un Windows de verdad.**
+- **Con qué se dibuja** (`--graphics auto|vulkan|dx12|opengl`, `graphics` en `majestic.ini`, `pz-gpu/src/api.rs`). El launcher enseña
+  solo lo que el equipo tiene. En automático: Vulkan, si no DirectX 12, si no OpenGL. DLSS solo va con Vulkan; FSR y la generación de
+  fotogramas, con Vulkan y DirectX 12.
+- **Muebles que se traspasan.** Es del original: una mesa o un sofá pegado a una ventana o a una valla baja deja pasar, o no se
+  llegaría a la ventana (`IsoGridSquare.isAdjacentToWindow`). Empujando contra 280 muebles de tres casas, de frente y en diagonal,
+  todos los demás frenan.
+
+Lo que cuesta, en ms por fotograma en 4 hilos de un Xeon a 2,1 GHz, compilado para probar, con los 63 mods y lo que necesitan:
+
+| | 23 | 24 |
+|---|---|---|
+| 1920×1080, reescalado y dos imágenes por fotograma | 9,3 | 6,6 |
+| Lo mismo, el fotograma más largo | 16 | 12 |
+| Abrir la ventana de los asientos, el fotograma más largo | 147 | 17 |
+
 ## Lo que contaron jugando la 22 (versión 23)
 
 - **Romper la ventana de un coche** fallaba a la mitad: sin el cristal, el coche recalcula sus ruedas mirando el suelo, y el mapa

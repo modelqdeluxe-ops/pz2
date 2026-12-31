@@ -59,6 +59,8 @@ impl Scene {
             windows.push(el);
         }
         UIManager::update_before_fade_out();
+        // Away from all of them.
+        with_ui(|m| (m.mouse.x, m.mouse.y) = (700, 500));
         Scene { thread, windows, marks, drawn, now: 1000 }
     }
 
@@ -114,5 +116,53 @@ fn one_that_closes_or_is_dragged_does_not_wait() {
     with_ui(|m| (m.mouse.x, m.mouse.y) = (205, 5));
     assert_eq!(s.frame(1, true).0, [2]);
     assert_eq!(s.frame(1, true).0, [2]);
+    // Under the mouse it answers at once, held or not; the others wait.
+    assert_eq!(s.frame(1, false).0, [2]);
+    // Once the mouse leaves it is drawn as it stays, and waits like the rest.
+    with_ui(|m| (m.mouse.x, m.mouse.y) = (700, 500));
+    assert_eq!(s.frame(1, false).0, [2]);
     assert_eq!(s.frame(1, false).0, [0usize; 0]);
+}
+
+#[test]
+fn a_change_of_size_is_told_on_the_next_frame_and_a_still_window_is_left_alone() {
+    let mut s = Scene::new(2);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    // A button inside each window, that tells its turns and its new size.
+    let buttons: Vec<Rc<UIElement>> = (0..2)
+        .map(|i| {
+            let table = TableRef::new();
+            for name in ["update", "onResize"] {
+                let told = told.clone();
+                let tell = NativeFunction::new(name, move |_| {
+                    told.borrow_mut().push((i, name));
+                    Ok(0)
+                });
+                table.set_str(name, Value::Native(tell));
+            }
+            let button = UIElement::new(Some(table));
+            s.windows[i].add_child(&button);
+            button
+        })
+        .collect();
+    let mut update = |s: &mut Scene, ms: i64| {
+        s.now += ms;
+        with_ui(|m| m.time_override_ms = Some(s.now));
+        told.borrow_mut().clear();
+        UIManager::update(&mut s.thread).unwrap();
+        told.borrow().clone()
+    };
+    update(&mut s, 200);
+    // Out of their turn, nothing.
+    assert_eq!(update(&mut s, 5), []);
+    assert_eq!(update(&mut s, 5), []);
+    // One changes its size: it is told then, once, and not the other.
+    buttons[1].set_width(77.0);
+    assert_eq!(update(&mut s, 5), [(1, "onResize")]);
+    assert_eq!(update(&mut s, 5), []);
+    buttons[1].set_width(77.0);
+    assert_eq!(update(&mut s, 5), []);
+    // And each one its ten turns a second.
+    let turns: usize = (0..100).map(|_| update(&mut s, 10).len()).sum();
+    assert!((16..=22).contains(&turns), "{turns}");
 }

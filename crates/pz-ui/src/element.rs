@@ -12,7 +12,7 @@ use crate::lua::{pcall_bool, pcall_void, tableget};
 use crate::manager::{now_ms, with_ui, UIManager};
 use pz_kahlua::{LuaObject, TableRef, Thread, Value};
 use std::any::Any;
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
 /// Fields of the Java object (names follow the original).
@@ -121,6 +121,9 @@ pub struct UIElement {
     ext: Option<Box<dyn UIElementExt>>,
     /// Of a root element: its turns to be drawn and updated.
     pub(crate) kept: RefCell<crate::turns::Kept>,
+    /// Of a root element: in it or under it there is something that the
+    /// next update has to see to, even if it is not its turn.
+    pub(crate) stirred: Cell<bool>,
 }
 
 const UIELEMENT_SUPERS: &[&str] = &[];
@@ -180,6 +183,7 @@ impl UIElement {
             state: RefCell::new(UIElementState { table, ..Default::default() }),
             ext,
             kept: RefCell::default(),
+            stirred: Cell::new(true),
         })
     }
 
@@ -275,6 +279,18 @@ impl UIElement {
     pub fn add_child(&self, el: &UIElement) {
         self.st_mut().controls.push(el.rc());
         el.set_parent(Some(self));
+        self.stir();
+    }
+    /// Tells the root this one hangs from: [`UIElement::stirred`].
+    fn stir(&self) {
+        let Some(mut root) = self.get_parent() else {
+            self.stirred.set(true);
+            return;
+        };
+        while let Some(up) = root.get_parent() {
+            root = up;
+        }
+        root.stirred.set(true);
     }
     /// `RemoveChild(el)`.
     pub fn remove_child(&self, el: &UIElement) {
@@ -299,6 +315,7 @@ impl UIElement {
         UIManager::push_to_top(self.rc());
         if let Some(p) = self.get_parent() {
             p.st_mut().to_top.push(self.rc());
+            p.stir();
         }
     }
 
@@ -441,19 +458,25 @@ impl UIElement {
     }
     pub fn set_height(&self, h: f64) {
         let mut s = self.st_mut();
-        if s.height as f64 != h {
-            s.resize_dirty = true;
-        }
+        let other = s.height as f64 != h;
+        s.resize_dirty |= other;
         s.lastheight = s.height as f64;
         s.height = h as f32;
+        drop(s);
+        if other {
+            self.stir();
+        }
     }
     pub fn set_width(&self, w: f64) {
         let mut s = self.st_mut();
-        if s.width as f64 != w {
-            s.resize_dirty = true;
-        }
+        let other = s.width as f64 != w;
+        s.resize_dirty |= other;
         s.lastwidth = s.width as f64;
         s.width = w as f32;
+        drop(s);
+        if other {
+            self.stir();
+        }
     }
     pub fn set_height_silent(&self, h: f64) {
         let mut s = self.st_mut();
@@ -501,6 +524,7 @@ impl UIElement {
     }
     pub fn set_enabled(&self, b: bool) {
         self.st_mut().enabled = b;
+        self.stir();
     }
     pub fn is_anchor_top(&self) -> bool {
         self.st().anchor_top
@@ -1341,6 +1365,12 @@ impl UIElement {
         }
     }
 
+
+    /// Whether [`UIElement::update`] has nothing to do out of its turn. A
+    /// kind of element with an update of its own is always asked.
+    pub(crate) fn is_still(&self) -> bool {
+        !self.stirred.get() && self.ext.is_none()
+    }
 
     /// `on_mouse_up_outside` as the Java virtual call: the subclass hook,
     /// else the base.

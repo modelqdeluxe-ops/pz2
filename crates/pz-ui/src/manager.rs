@@ -915,6 +915,12 @@ impl UIManager {
         share.share(now, frame.max(0.0), &waiting, &mut go);
         with_ui(|m| m.rounds.updating = share);
         for (ui, tick) in uis.iter().zip(go) {
+            // Going down every window to find nothing to do costs more than
+            // it seems when there are thousands of buttons.
+            if !tick && ui.is_still() {
+                continue;
+            }
+            ui.stirred.set(false);
             let since = ui.kept.borrow().update.at.map_or(EVERY, |at| now - at);
             with_ui(|m| {
                 m.do_tick = tick;

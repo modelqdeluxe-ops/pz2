@@ -25,6 +25,9 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
     jugando la 22: el cristal de los coches, entrar por la ventana rota, lo que llevan los zombis muertos y el recuadro verde
     junto a las puertas del coche. Cómo está hecho cada uno, en [CUARENTENA.md](CUARENTENA.md) («versión 23»).
 
+12. **La 24**: los parones con los 63 mods, el menú de acciones y el del coche, los asientos, la página «Servidor», los cortes de
+    sonido y elegir con qué se dibuja. Hecho en `rendimiento`; cómo, en [CUARENTENA.md](CUARENTENA.md) («versión 24»).
+
 **La 23 está publicada** (31 de diciembre de 2026), desde `main`, con todas las pruebas pasadas en Windows y Linux. Corrige lo que
 el dueño y su amigo contaron de la 22. Lo que cuenten de la 23 se hace en la rama `rendimiento`; a `main` solo se lleva con
 permiso del dueño, porque publica. **Falta un registro de unos minutos jugando** en el PC del amigo para saber qué le limita
