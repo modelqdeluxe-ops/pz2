@@ -118,6 +118,8 @@ impl LuaManager {
     /// `LuaManager.init()`: fresh environment, Kahlua stdlib (including the
     /// game's `stdlib.lua`), events, hooks and the exposed game API.
     pub fn init(fs: Rc<RefCell<GameFs>>) -> Result<Self, LuaError> {
+        // Those of the Lua before this one, which they would keep whole.
+        pz_vehicles::lua::reset_function_cache();
         let env = TableRef::new();
         let mut thread = Thread::new(env.clone());
         let stdlib_path = fs.borrow().resolve("stdlib.lua");
@@ -154,6 +156,17 @@ impl LuaManager {
         crate::register_all(&mut mgr);
         crate::mod_registries::run(&mut mgr);
         Ok(mgr)
+    }
+
+    /// Another takes its place. What it loaded holds itself, the main table
+    /// first: here are let go the ends that the collector cannot see, and it
+    /// does the rest.
+    pub fn retire(self) {
+        self.events.retire();
+        self.hooks.retire();
+        let loaded = self.loader.try_borrow_mut().ok().and_then(|mut l| l.detach());
+        drop(loaded);
+        pz_kahlua::gc::request_collection();
     }
 
     fn register_require(&self) {
@@ -246,6 +259,8 @@ pub fn run_lua(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename: &str
 }
 
 fn run_lua_internal(thread: &mut Thread, loader: &Rc<RefCell<Loader>>, filename: &str) -> Value {
+    // `luaFunctionMap.clear()`: the file may bring others by those names.
+    pz_vehicles::lua::reset_function_cache();
     let compiled = match pz_kahlua::pack::compiled(filename) {
         Ok(compiled) => compiled,
         Err(e) => {

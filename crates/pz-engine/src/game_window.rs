@@ -876,7 +876,7 @@ fn record_gpu_fault(
 
 /// Outermost frame/error/close boundary, after all world, sprite and entity
 /// guards have ended. Retired payloads can reenter host registration on drop.
-fn drain_retired_host_owners() {
+pub(crate) fn drain_retired_host_owners() {
     crate::iso_world::drain_retired_world_objects();
     pz_inventory::component_host::drain_retired_components();
     drop(pz_scripts::objects::entity::components::attributes::take_retired_attribute_templates());
@@ -896,7 +896,9 @@ fn drain_retired_host_owners() {
     // After all that was held only for this frame has been let go.
     crate::left_behind::step();
     pz_lua_api::gone_characters::step();
-    let _ = pz_kahlua::gc::collect_pending();
+    if let pz_kahlua::gc::CollectionResult::Collected(_) = pz_kahlua::gc::collect_pending() {
+        pz_lua_api::bind_world_object::forget_the_dead();
+    }
 }
 
 /// Declared before App so unwinding and boot failures release host pins only

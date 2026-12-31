@@ -430,7 +430,7 @@ fn replace_menu_environment(
     let mut fresh =
         pz_lua_api::LuaManager::init(fs).map_err(|e| format!("LuaManager.init: {e}"))?;
     initialize(&mut fresh)?;
-    *lua = fresh;
+    std::mem::replace(lua, fresh).retire();
     Ok(())
 }
 
@@ -642,6 +642,67 @@ mod session_reset_tests {
         assert_eq!(loaded.item_id("Example.Pebble"), Some(7));
         assert_eq!(new_item.borrow().entity.registry_id(), 7);
         assert_eq!(old_item.borrow().entity.registry_id(), 0);
+        std::fs::remove_dir_all(game).unwrap();
+    }
+
+    /// Back at the menu, the Lua of the game that was left goes whole: its
+    /// windows, what its events were to call and what its files returned.
+    /// And the vehicles of the next game call the functions of theirs.
+    #[test]
+    fn the_lua_of_the_game_that_was_left_goes_whole() {
+        let game = temp_dir();
+        let folder = game.join("media/lua/client");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("part.lua"), "Vehicles = { Horn = function() return which end }").unwrap();
+        let fs = Rc::new(RefCell::new(pz_fs::GameFs::new(&game)));
+        let mut lua = LuaManager::init(fs.clone()).unwrap();
+        lua.load_all_client();
+        eval(
+            &mut lua,
+            r#"
+            which = "first"
+            Window = { game = _G }
+            Window.element = UIElement.new(Window)
+            Window.element:setTable(Window)
+            Events.OnTick.Add(function() return Window end)
+            Hook.Attack.Add(function() return Window end)
+        "#,
+        );
+        let horn = |lua: &mut LuaManager| {
+            let horn = pz_vehicles::lua::with_thread(&mut lua.thread, || pz_vehicles::lua::function_object("Vehicles.Horn"));
+            lua.thread.call(&horn.unwrap(), &[]).unwrap().remove(0)
+        };
+        assert!(horn(&mut lua).raw_equals(&Value::str("first")));
+        let window = lua.thread.globals().get_str("Window").as_table().unwrap().clone();
+        // The table and the element have each other.
+        assert!(matches!(window.get_str("element"), Value::Object(_)));
+        window.set_str("mark", Value::str("still"));
+        let there = Rc::new(std::cell::Cell::new(true));
+        struct Gone(Rc<std::cell::Cell<bool>>);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        let gone = Gone(there.clone());
+        let last = pz_kahlua::NativeFunction::new("last", move |_| {
+            let _ = &gone;
+            Ok(0)
+        });
+        window.set_str("last", Value::Native(last));
+        drop(window);
+
+        replace_menu_environment(&mut lua, fs, |fresh| {
+            fresh.load_all_client();
+            Ok(())
+        })
+        .unwrap();
+        eval(&mut lua, "which = 'second'");
+        for _ in 0..3 {
+            crate::game_window::drain_retired_host_owners();
+        }
+        assert!(!there.get(), "something still has it");
+        assert!(horn(&mut lua).raw_equals(&Value::str("second")));
         std::fs::remove_dir_all(game).unwrap();
     }
 

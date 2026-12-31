@@ -10,6 +10,7 @@
 use crate::ext::UIElementExt;
 use crate::lua::{pcall_bool, pcall_void, tableget};
 use crate::manager::{now_ms, with_ui, UIManager};
+use pz_kahlua::gc::{self, TraceDeferred, TraceVisitor, UserdataDescriptor};
 use pz_kahlua::{LuaObject, TableRef, Thread, Value};
 use std::any::Any;
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -128,6 +129,22 @@ pub struct UIElement {
 
 const UIELEMENT_SUPERS: &[&str] = &[];
 
+/// Its table has it as `javaObject`, and it has its table: without this a
+/// window that is closed would stay for ever, and with it all its Lua. What
+/// the subclass's part holds is not told, and stays while the element does.
+struct ElementDescriptor;
+
+impl UserdataDescriptor<UIElement> for ElementDescriptor {
+    fn trace(element: &UIElement, visitor: &mut TraceVisitor) -> Result<(), TraceDeferred> {
+        let state = element.state.try_borrow().map_err(|_| TraceDeferred)?;
+        if let Some(table) = &state.table {
+            visitor.table(table);
+        }
+        state.controls.iter().chain(&state.to_top).for_each(|child| visitor.userdata(child));
+        Ok(())
+    }
+}
+
 impl LuaObject for UIElement {
     fn class_name(&self) -> &str {
         match &self.ext {
@@ -178,13 +195,16 @@ impl UIElement {
     }
 
     fn new_ext_opt(table: Option<TableRef>, ext: Option<Box<dyn UIElementExt>>) -> Rc<UIElement> {
-        Rc::new_cyclic(|me| UIElement {
+        let element = Rc::new_cyclic(|me| UIElement {
             me: me.clone(),
             state: RefCell::new(UIElementState { table, ..Default::default() }),
             ext,
             kept: RefCell::default(),
             stirred: Cell::new(true),
-        })
+        });
+        // Never told of before, nor as another kind of thing.
+        let _ = gc::register_userdata::<_, ElementDescriptor>(&element);
+        element
     }
 
     /// The subclass part, if any.

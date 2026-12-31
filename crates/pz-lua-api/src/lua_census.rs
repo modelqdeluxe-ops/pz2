@@ -7,7 +7,7 @@
 //! that a player never reaches, and the game's Lua has a few of its own
 //! mistakes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
 use pz_classfile::class::Constant;
@@ -33,12 +33,14 @@ thread_local! {
     /// The files so far, compiled ([`pz_kahlua::pack`]).
     static FILES: RefCell<Vec<Vec<u8>>> = RefCell::default();
     static READING: RefCell<Option<Job<Used>>> = RefCell::default();
+    /// It is told once: the files of the games that follow are not kept.
+    static BEGUN: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Adds a file of the game, compiled.
 pub fn note(packed: Vec<u8>) {
     // A server has no menu, which is where it is told.
-    if crate::shared_world::is_dedicated() {
+    if crate::shared_world::is_dedicated() || BEGUN.get() {
         return;
     }
     FILES.with(|f| f.borrow_mut().push(packed));
@@ -47,6 +49,7 @@ pub fn note(packed: Vec<u8>) {
 /// Begins to look at what there is, on another thread: a start does not
 /// wait for this.
 pub fn begin() {
+    BEGUN.set(true);
     let files = FILES.take();
     let work = move || {
         let mut used = Used::default();
@@ -192,6 +195,16 @@ pub fn report(thread: &mut Thread, jar: Option<&Jar>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only what is loaded before it is told: each game would add its own.
+    #[test]
+    fn the_files_of_later_games_are_not_kept() {
+        note(vec![1]);
+        assert_eq!(FILES.with(|f| f.borrow().len()), 1);
+        begin();
+        note(vec![2]);
+        assert!(FILES.with(|f| f.borrow().is_empty()));
+    }
 
     #[test]
     fn it_names_what_is_not_there() {

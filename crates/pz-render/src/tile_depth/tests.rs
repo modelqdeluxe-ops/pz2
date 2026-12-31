@@ -210,6 +210,23 @@ fn manager_loads_and_merges() {
     assert_eq!(split_tile_name("a_b_12"), Some(("a_b", 12)));
 }
 
+/// A world that ends gives back every image it read, once each.
+#[test]
+fn all_the_images_are_given_back() {
+    let (game, modm) = fixture("destroy");
+    let mut tm = TextureManager::new();
+    let before = tm.texture_from_pixels("other", 4, 4, vec![9; 64], 0).id.unwrap();
+    let mut mgr = TileDepthTextureManager::init_from_dirs(&[("mymod".to_string(), modm)], &game, &mut tm, &mut walls_only, false);
+    let wall = mgr.texture("walls_01", 0).unwrap().clone();
+    let wall = mgr.texture_of(&wall, &mut tm).id.unwrap();
+    let empty = mgr.empty_depth_texture(32, 32, &mut tm).id.unwrap();
+    mgr.destroy(&mut tm);
+    let gone = tm.take_destroyed();
+    let last = tm.texture_from_pixels("last", 4, 4, vec![9; 64], 0).id.unwrap();
+    assert!(gone.contains(&wall) && gone.contains(&empty));
+    assert_eq!(gone, (before + 1..last).collect::<Vec<_>>());
+}
+
 #[test]
 fn sprite_depth_textures() {
     let (game, modm) = fixture("sprites");

@@ -766,13 +766,11 @@ impl GameState for IngameState {
                 }
             }
         }
+        if let Some(world) = cx.world.as_mut() {
+            world.destroy_renderer(&pz_lua_api::bind_render::textures());
+        }
         *cx.world = None;
         crate::left_behind::finish();
-        if !cx.shutdown {
-            // The rest of the map holds itself in the same way, and with
-            // nobody playing it can all be looked for at once.
-            pz_kahlua::gc::request_collection();
-        }
         let retired_emitters = pz_lua_api::bind_audio::sound_system()
             .borrow_mut()
             .with_world_emitters(|pool, ctx| pool.stop_and_reset(ctx));
@@ -803,6 +801,10 @@ impl GameState for IngameState {
         }
         if !cx.shutdown {
             rebuild_main_menu_with(cx, crate::boot::reload_main_menu_environment);
+            // All that was of the game holds itself in one way or another,
+            // its windows and its Lua the most: with nobody playing it can
+            // be looked for all at once.
+            pz_kahlua::gc::request_collection();
         }
     }
 

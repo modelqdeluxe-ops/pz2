@@ -2,7 +2,7 @@
 //! `TileDepthTextureManager` (all of them, merged), and
 //! `TileDepthMapManager` (the wall/floor presets).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -424,6 +424,17 @@ impl TileDepthTextureManager {
         let t = tm.texture_from_pixels(&name, width, height, vec![0; size], 0);
         self.empty_textures.push(t.clone());
         t
+    }
+
+    /// The world that drew with them is gone: gives back the images of all
+    /// the tiles, some forty megabytes, that the next world reads again.
+    pub fn destroy(self, tm: &mut TextureManager) {
+        let sets = self.mod_data.iter().map(|m| &m.textures).chain([&self.merged]).flat_map(|t| t.tilesets.values());
+        let alone = [&self.default_tileset, &self.billboard_tileset, &self.preset_tileset];
+        let tiles = sets.chain(alone.into_iter().flatten()).flat_map(|t| t.tiles()).filter_map(|t| t.uploaded_texture());
+        // The sets share their tiles.
+        let images: BTreeSet<u32> = tiles.chain(&self.presets).chain(&self.empty_textures).filter_map(|t| t.id).collect();
+        images.into_iter().for_each(|id| tm.destroy_data(id));
     }
 
     /// `TileDepthTexture.getTexture()`: the uploaded texture, or the empty

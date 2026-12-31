@@ -695,6 +695,11 @@ golpear y que la rueda no movía la cámara.
   que hay en los contenedores para guardarlo (una mochila y su interior se sujetan entre ellos; `pz-inventory/src/made.rs` los
   repasa todos poco a poco), la lista de textos que cada animal pedía en cada vuelta y nadie recogía, y los personajes de los
   animales y de los jugadores que se van (`pz-lua-api/src/gone_characters.rs`).
+- **Salir al menú dejaba la partida entera en la memoria.** El recolector no veía dentro de una ventana (`pz-ui/src/element.rs`), los
+  eventos del Lua viejo se sujetaban entre sí (`LuaManager::retire`), y las láminas de profundidad de cada mundo no se devolvían. Con
+  todos los mods eran unos 300 MB por cada partida a la que se entraba sin cerrar el juego; ahora son unos 13 (medido sin mods).
+- **La segunda partida usaba los coches de la primera.** La lista de funciones de los coches no se vaciaba al cambiar de partida, como
+  hace el original: con otros mods u otros ajustes, los coches seguían con lo de antes (`pz-vehicles/src/lua.rs`).
 
 Lo que cuesta, en ms por fotograma en 4 hilos de un Xeon a 2,1 GHz, compilado para probar, con los 63 mods y lo que necesitan:
 

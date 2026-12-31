@@ -454,6 +454,17 @@ impl EventManager {
         trigger_registered_event(thread, &e, params)
     }
 
+    /// It will not be used again: lets go of what it was to call. The Lua
+    /// functions `triggerEvent` and others hold it, in a way that the
+    /// collector is not told of, and all the Lua it was of holds them.
+    pub(crate) fn retire(&self) {
+        let registry = std::mem::take(&mut *self.inner.borrow_mut());
+        for event in &registry.list {
+            let callbacks = event.try_borrow_mut().ok().and_then(|mut e| e.detach());
+            drop(callbacks);
+        }
+    }
+
     pub fn callbacks(&self, name: &str) -> usize {
         self.inner
             .borrow()

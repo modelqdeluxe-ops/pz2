@@ -2246,6 +2246,14 @@ fn new_renderer(
 }
 
 impl IsoWorld {
+    /// The world ends: gives back the textures that are only its own.
+    pub fn destroy_renderer(&mut self, tm: &std::cell::RefCell<TextureManager>) {
+        let render = self.render.try_borrow_mut().ok().and_then(|mut r| r.take());
+        if let (Some(render), Ok(mut tm)) = (render, tm.try_borrow_mut()) {
+            render.depth.destroy(&mut tm);
+        }
+    }
+
     /// Has the world renderer ready before the first frame, so that its
     /// tables are read behind the loading screen.
     pub fn prepare_renderer(&self, fs: &mut GameFs, tm: &std::cell::RefCell<TextureManager>) -> HostResult<()> {

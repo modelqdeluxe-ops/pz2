@@ -105,6 +105,13 @@ thread_local! {
 
 struct WorldUserdata(Weak<LuaWorldObject>);
 
+/// Gives back the room of the objects that are gone, which is kept until
+/// others come. For when a whole world is.
+pub fn forget_the_dead() {
+    CLASSES.with(|known| known.borrow_mut().prune());
+    USERDATA.with(|known| known.borrow_mut().prune());
+}
+
 impl WeakRecord for WorldUserdata {
     fn is_alive(&self) -> bool {
         self.0.strong_count() != 0
