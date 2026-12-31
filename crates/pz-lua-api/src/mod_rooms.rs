@@ -101,7 +101,8 @@ mod tests {
         looked, asked, said = 0, 0, ''
         local a, b = building('a', 'Hall', 'Barn'), building('b', 'Bank')
         for i = 1, 3 do
-            for _, d in ipairs({ a, b }) do
+            for n = 1, 2 do
+                local d = n == 1 and a or b
                 said = said .. tostring(has(d, NAMES)) .. ' ' .. tostring(has(d, OTHERS)) .. ' '
                 counts(d, NAMES)
             end
