@@ -41,12 +41,16 @@ pub fn version() -> String {
 
 fn pedir(archivo: &str) -> Result<ureq::Response, String> {
     let repo = REPO.ok_or("sin repositorio")?;
+    let origen = format!("https://github.com/{repo}/releases/download/majestic-z");
+    // Para las pruebas: los mismos archivos, desde otro sitio. En uno publicado no hace nada.
+    #[cfg(debug_assertions)]
+    let origen = std::env::var("CUARENTENA_ORIGEN").unwrap_or(origen);
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(30))
         .user_agent("majestic-z-launcher")
         .build()
-        .get(&format!("https://github.com/{repo}/releases/download/majestic-z/{archivo}"))
+        .get(&format!("{origen}/{archivo}"))
         .call()
         .map_err(|e| e.to_string())
 }
@@ -54,11 +58,6 @@ fn pedir(archivo: &str) -> Result<ureq::Response, String> {
 /// La versión publicada, si es más nueva que esta o si a esta le falta el motor. Sin red, sin Release
 /// o con el repositorio privado no hay novedad, y se juega igual.
 pub fn buscar() -> Option<Novedad> {
-    // Para las capturas de las pruebas: en uno publicado no hace nada.
-    #[cfg(debug_assertions)]
-    if let Ok(texto) = std::env::var("CUARENTENA_VERSION") {
-        return sirve(&texto, 0, false);
-    }
     let mia: u64 = NUMERO?.parse().ok()?;
     let mut texto = String::new();
     pedir("version.json").ok()?.into_reader().take(64 << 10).read_to_string(&mut texto).ok()?;

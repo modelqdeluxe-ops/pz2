@@ -27,9 +27,12 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
     veces el ruido (`pz-gpu/src/fog.wgsl`). Falta medirlo en una tarjeta de verdad. El clima no sale de `--seed`: una medida
     puede tocar con niebla y otra no.
 
-**La 21 está publicada** (30 de diciembre de 2026), desde `main`. El dueño la ha probado y sus fallos se corrigen en la 22: coches
-que se atravesaban, el juego congelado al minimizar, árboles cayendo cada minuto, sonidos tarde y tirones con muchos coches.
-El trabajo sigue en la rama `rendimiento`, y a `main` solo se lleva con permiso del dueño, porque publica.
+**La 22 está publicada** (31 de diciembre de 2026), desde `main`, con todas las pruebas pasadas en Windows y Linux. El dueño y su
+amigo la van a probar juntos, y lo que cuenten se corrige en la 23, que se hace en la rama `rendimiento`. A `main` solo se lleva
+con permiso del dueño, porque publica.
+
+La actualización se prueba aquí con los archivos ya publicados: en una compilación de pruebas, `CUARENTENA_ORIGEN` dice de dónde
+bajarlos (`python3 -m http.server` en su carpeta), y `CUARENTENA_NUMERO` se compila con uno menos.
 
 ## 2. La carga
 
