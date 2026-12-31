@@ -2260,6 +2260,9 @@ impl IsoWorld {
         tm: &std::rc::Rc<std::cell::RefCell<TextureManager>>,
         out: &mut Vec<DrawCmd>,
     ) -> HostResult<()> {
+        // Before the map is lent to the drawing: a car looks at it for what
+        // stands between a door and the player.
+        let at_hand = crate::world_extras::at_hand_of_a_car(view.player);
         // TODO(port): `drawWorld`; `sceneCullZombies`/`sceneCullAnimals`,
         // `WeatherFxMask.initMask`, `DeadBodyAtlas`/`WorldItemAtlas.render`.
         // Each local player's chunk map for the lighting's cell lights
@@ -2311,6 +2314,7 @@ impl IsoWorld {
         let r = render.as_mut().ok_or(RuntimeHostError::InvalidHostState(
             "initialized world renderer",
         ))?;
+        r.extras.at_hand = at_hand;
         pz_lua_api::bind_world::try_with_world(|w| {
             let meta = w.meta_grid.as_ref().ok_or(RuntimeHostError::Unsupported {
                 operation: "actual render meta grid",

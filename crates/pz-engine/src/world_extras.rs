@@ -25,8 +25,9 @@ use pz_world::square::{SquareHooks, VisionEnv};
 use pz_world_render::{PendingRender, WorldLighting, WorldView};
 
 /// The green frames on the ground beside the cars whose door, hood or tank
-/// the player has at hand (`BaseVehicle.renderUsableArea`).
-fn at_hand_of_a_car(player: usize) -> Vec<Line> {
+/// the player has at hand (`BaseVehicle.renderUsableArea`). Not while the map
+/// is lent: nothing is at hand then.
+pub(crate) fn at_hand_of_a_car(player: usize) -> Vec<Line> {
     if !pz_ui::with_ui(|m| m.visible_all_ui) {
         return Vec::new();
     }
@@ -40,10 +41,10 @@ fn at_hand_of_a_car(player: usize) -> Vec<Line> {
         [g.r, g.g, g.b]
     });
     let mut lines = Vec::new();
-    for v in pz_vehicles::manager::cell_vehicles() {
+    pz_vehicles::manager::with_cell_vehicles(|cars| cars.iter().for_each(|v| {
         let alpha = v.st().alpha.get(player).copied().unwrap_or(0.0);
         if alpha == 0.0 {
-            continue;
+            return;
         }
         let z = v.z().floor();
         for corners in v.useable_area(&who) {
@@ -52,7 +53,7 @@ fn at_hand_of_a_car(player: usize) -> Vec<Line> {
                 lines.push(Line::Line { from: [x, y, z], to: [x2, y2, z], rgba: [good[0], good[1], good[2], alpha] });
             }
         }
-    }
+    }));
     lines
 }
 
@@ -82,6 +83,8 @@ pub struct WorldExtras {
     /// world borrow so Lua `RenderOpaqueObjectsInWorld` handlers can safely
     /// query `getCell():getGridSquare(...)`.
     pub pending_opaque_square: Option<(i32, i32, i32)>,
+    /// What [`at_hand_of_a_car`] said for the frame being drawn.
+    pub at_hand: Vec<Line>,
 }
 
 impl WorldExtras {
@@ -110,6 +113,7 @@ impl WorldExtras {
             circle_only_highlight: tm.shared_texture(fs, "media/textures/worldMap/circle_only_highlight.png"),
             white: Some(tm.white()),
             pending_opaque_square: None,
+            at_hand: Vec::new(),
         }
     }
 
@@ -283,7 +287,7 @@ impl WorldExtras {
             chunk_map: Some(chunk_map),
             iso_markers: Vec::new(),
             player_z: Some(v.z),
-            lines: at_hand_of_a_car(v.player),
+            lines: std::mem::take(&mut self.at_hand),
         };
 
         let see_designation_zone = pz_lua_api::bind_players::player(v.player)
