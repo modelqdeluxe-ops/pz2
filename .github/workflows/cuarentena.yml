@@ -43,9 +43,12 @@ jobs:
       - name: Número de la versión
         run: echo "NUMERO=$((GITHUB_RUN_NUMBER + 19))" >> "$GITHUB_ENV"
 
-      # Cómo se llama para quien juega. El número solo sirve para saber cuál es más nueva.
+      # Cómo se llama para quien juega: su número, o lo que diga launcher/VERSION si está («26.5»).
       - name: Nombre de la versión
-        run: echo "NOMBRE=$(tr -d '\r\n' < launcher/VERSION)" >> "$GITHUB_ENV"
+        run: |
+          NOMBRE="$NUMERO"
+          if [ -f launcher/VERSION ]; then NOMBRE="$(tr -d '\r\n' < launcher/VERSION)"; fi
+          echo "NOMBRE=$NOMBRE" >> "$GITHUB_ENV"
 
       - name: Rust estable
         run: |

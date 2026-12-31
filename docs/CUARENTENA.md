@@ -661,7 +661,7 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
-## Lo que contaron jugando la 25 (versión 25.5)
+## Lo que contaron jugando la 25 (versión 26)
 
 - **El capó no enseñaba el estado del coche.** La ventana de mecánica busca el
   coche entre las cosas que se mueven de la casilla (`getMovingObjects`), y ahí
@@ -684,8 +684,9 @@ golpear y que la rueda no movía la cámara.
 - El registro dice por separado lo que cuesta cada parte de cargar el mapa, del
   reloj y de guardar la partida. `PZ_HEADLESS_DRAW=n` dibuja uno de cada n
   fotogramas en las pruebas sin ventana.
-- El nombre de la versión sale de `launcher/VERSION`; el número que compara el
-  launcher sigue siendo el de la publicación.
+- La versión se llama como el número de la publicación. Si alguna tiene que
+  llamarse de otra forma (26.5), se escribe en `launcher/VERSION`; el número
+  que compara el launcher sigue siendo el de la publicación.
 
 ## Lo que contaron jugando la 24 (versión 25)
 
