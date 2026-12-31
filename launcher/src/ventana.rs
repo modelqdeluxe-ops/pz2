@@ -2,6 +2,7 @@
 mod ajustes;
 mod campo;
 mod cierre;
+mod consumo;
 mod inicio;
 mod jugar;
 mod marco;
@@ -11,6 +12,7 @@ mod servidor;
 mod solicitar;
 
 use crate::ajustes::{elegir_perfil, recomendado, Ajustes, Inicio};
+use crate::consumo::{copiable, DeMod};
 use crate::estilo::*;
 use crate::motor::{self, Aviso};
 use crate::novedades::{self, Novedad};
@@ -93,6 +95,10 @@ pub struct Launcher {
     apartado: ajustes::Apartado,
     consola: Vec<String>,
     consola_scroll: ScrollHandle,
+    /// En la consola se mira lo de los mods, y lo que se sabe de ellos en esta partida o en la última.
+    consola_de_mods: bool,
+    consumo: Vec<DeMod>,
+    consumo_scroll: ScrollHandle,
     /// Lo que pasó y hay que contar.
     error: Option<String>,
     /// Cómo les fue a DLSS o a FSR en la última partida.
@@ -131,6 +137,9 @@ impl Launcher {
             apartado: ajustes::Apartado::pedido(),
             consola: Vec::new(),
             consola_scroll: ScrollHandle::new(),
+            consola_de_mods: false,
+            consumo: Vec::new(),
+            consumo_scroll: ScrollHandle::new(),
             error: None,
             escalado: None,
             tarjeta: None,
@@ -324,6 +333,7 @@ impl Launcher {
         self.dejar_precarga();
         self.error = None;
         self.consola.clear();
+        self.consumo.clear();
         let (a, listo) = channel();
         self.escalado = None;
         std::thread::spawn(move || {
@@ -386,6 +396,7 @@ impl Launcher {
                         }
                         self.consola.push(l);
                     }
+                    Aviso::Mods(m) => self.consumo = m,
                     Aviso::Fin { bien, codigo } => fin = Some((bien, codigo)),
                 }
             }
@@ -588,6 +599,9 @@ impl Launcher {
                             .child(
                                 con_icono(boton("copiar", Tono::Principal, 38.), "copiar", Tono::Principal, "Copiar todo").on_click(
                                     cx.listener(|yo, _, _, cx| {
+                                        if yo.consola_de_mods {
+                                            return cx.write_to_clipboard(ClipboardItem::new_string(copiable(&yo.consumo)));
+                                        }
                                         // La ventana solo guarda las últimas líneas; el archivo, todas.
                                         let texto = motor::registro().unwrap_or_else(|| yo.consola.join("\n"));
                                         cx.write_to_clipboard(ClipboardItem::new_string(texto));
@@ -601,6 +615,21 @@ impl Launcher {
                     ),
             )
             .child(
+                opciones()
+                    .flex_none()
+                    .self_start()
+                    .child(opcion("consola-registro", "Registro", !self.consola_de_mods).on_click(cx.listener(|yo, _, _, cx| {
+                        yo.consola_de_mods = false;
+                        yo.consola_scroll.scroll_to_bottom();
+                        cx.notify();
+                    })))
+                    .child(opcion("consola-mods", "Mods", self.consola_de_mods).on_click(cx.listener(|yo, _, _, cx| {
+                        yo.consola_de_mods = true;
+                        cx.notify();
+                    }))),
+            )
+            .when(self.consola_de_mods, |d| d.child(consumo::tabla(consumo::De::Partida, &self.consumo, None, &self.consumo_scroll)))
+            .when(!self.consola_de_mods, |d| d.child(
                 panel()
                     .id("lineas")
                     .flex_1()
@@ -610,7 +639,7 @@ impl Launcher {
                     .p(px(18.))
                     .children(lineas)
                     .when(self.consola.is_empty(), |d| d.child(texto(15., FontWeight::NORMAL, TENUE).child("Aquí se irá apuntando tu próxima partida."))),
-            )
+            ))
     }
 }
 

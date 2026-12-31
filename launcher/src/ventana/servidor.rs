@@ -67,6 +67,9 @@ pub struct Servidores {
     registro_scroll: ScrollHandle,
     /// Se quiere ver también lo que dice el motor.
     registro_entero: bool,
+    /// En su registro se mira lo de los mods.
+    registro_de_mods: bool,
+    consumo_scroll: ScrollHandle,
     campos: HashMap<String, Entity<Campo>>,
     /// Lo que se ha pedido y falta confirmar.
     por_confirmar: Option<String>,

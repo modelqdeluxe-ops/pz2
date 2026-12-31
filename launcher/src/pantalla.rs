@@ -51,7 +51,7 @@ pub fn opciones(clave: &str, pantalla: Option<&Pantalla>) -> Vec<(String, String
     let otras = pantalla.map_or(&[][..], |p| &p.otras);
     let mut todas: Vec<(String, String)>;
     if clave == "resolution" {
-        let suya = ahora.map_or("La de Windows".to_string(), |[a, b, h]| format!("La de Windows ({a} × {b}, {h} Hz)"));
+        let suya = ahora.map_or("La de Windows".to_string(), |[a, b, h]| if h == 0 { format!("La de Windows ({a} × {b})") } else { format!("La de Windows ({a} × {b}, {h} Hz)") });
         todas = vec![("screen".to_string(), suya)];
         todas.extend(otras.iter().filter(|o| Some(**o) != ahora).map(|[a, b, h]| (format!("{a}x{b}@{h}"), format!("{a} × {b}, {h} Hz"))));
     } else {

@@ -1,5 +1,6 @@
 //! Cómo van los servidores: se les pregunta mientras se mira su página, y las órdenes que se les dan.
 use super::control;
+use crate::consumo::{ordenar, DeMod};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -33,6 +34,8 @@ pub struct Estado {
     pub fase: Fase,
     pub encendido: u64,
     pub jugadores: Vec<Jugador>,
+    /// Lo que consume cada mod.
+    pub mods: Vec<DeMod>,
     pub plazas: u32,
     /// Cómo está el camino desde fuera: «abierta», «a mano»…
     pub salida: String,
@@ -98,9 +101,11 @@ impl Estado {
                     let mut partes = valor.split('\t');
                     e.jugadores.push(Jugador { nombre: partes.next().unwrap_or_default().into(), ping: partes.next().unwrap_or_default().into() });
                 }
+                "mod" => e.mods.extend(DeMod::leer(valor)),
                 _ => {}
             }
         }
+        ordenar(&mut e.mods);
         e
     }
 }

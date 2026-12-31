@@ -222,6 +222,7 @@ fn main() {
                 return;
             }
             "--show-fps" => display.show_fps = true,
+            "--tell-mods" => pz_engine::guard::mods::tell(true),
             "--prepare" => only_prepare = true,
             "--size" => {
                 let value = option_value(&mut args, &a);

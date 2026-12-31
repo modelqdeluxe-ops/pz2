@@ -49,7 +49,7 @@ fn sizes(key: &str) -> Vec<(String, String)> {
     let (now, others) = SCREEN.with(|s| s.borrow().clone());
     let mut all: Vec<(String, String)> = Vec::new();
     if key == "resolution" {
-        all.push(("screen".into(), if now[0] == 0 { String::new() } else { format!("{} x {}, {} Hz", now[0], now[1], now[2]) }));
+        all.push(("screen".into(), match now { [0, ..] => String::new(), [w, h, 0] => format!("{w} x {h}"), [w, h, hz] => format!("{w} x {h}, {hz} Hz") }));
         all.extend(others.iter().filter(|s| **s != now).map(|[w, h, hz]| (format!("{w}x{h}@{hz}"), format!("{w} x {h}, {hz} Hz"))));
     } else {
         let usual = majestic::SETTINGS.iter().find(|s| s.0 == key).map_or(&[][..], |s| s.1);

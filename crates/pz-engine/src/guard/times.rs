@@ -50,7 +50,8 @@ struct Pace {
 impl Pace {
     /// A frame that ended at `at`, whose parts took `now`: the rest of it
     /// went by waiting for the graphics card or for the screen.
-    fn frame(&mut self, at: f64, now: &mut Vec<(&'static str, f64)>) {
+    /// Says whether it jerked.
+    fn frame(&mut self, at: f64, now: &mut Vec<(&'static str, f64)>) -> bool {
         let busy: f64 = now.iter().map(|p| p.1).sum();
         let total = busy.max((at - self.ended) * 1000.0);
         self.ended = at;
@@ -79,6 +80,7 @@ impl Pace {
             *usual += (ms - *usual) * learns;
         }
         self.usual += (total - self.usual) * learns;
+        jerks
     }
 
     /// Half of the frames took less than the first number, all but one of a
@@ -126,6 +128,8 @@ thread_local! {
     static BEGUN: Cell<Option<Instant>> = const { Cell::new(None) };
     static SPENT: RefCell<(u32, Vec<Spent>)> = const { RefCell::new((0, Vec::new())) };
     static PACE: RefCell<Pace> = RefCell::default();
+    /// This frame is of the world, not of the menus.
+    static PLAYING: Cell<bool> = const { Cell::new(false) };
     /// How many of each thing there were, over all the frames.
     static COUNTED: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) };
 }
@@ -174,13 +178,18 @@ pub fn end_of_frame() {
         JERKY.set((jerky, worst.max(total)));
         let mut now: Vec<(&'static str, f64)> = parts.iter().map(|p| (p.name, p.now)).collect();
         let at = BEGUN.get().map_or(0.0, |b| b.elapsed().as_secs_f64());
-        if let Some(pace) = PACE.with(|p| {
+        let (jerks, pace) = PACE.with(|p| {
             let p = &mut *p.borrow_mut();
-            p.frame(at, &mut now);
+            let jerks = p.frame(at, &mut now);
             let frames = p.frames.len() as u64;
-            (at - p.told >= EACH).then(|| p.tell(at)).flatten().map(|line| (line, frames))
-        }) {
+            (jerks, (at - p.told >= EACH).then(|| p.tell(at)).flatten().map(|line| (line, frames)))
+        });
+        super::mods::end_of_frame(at, PLAYING.replace(false), jerks, false);
+        if let Some(pace) = pace {
             println!("{}", pace.0);
+            if let Some(mods) = super::mods::for_the_log() {
+                println!("{mods}");
+            }
             if let Some(card) = pz_gpu::cost::told_of(pace.1) {
                 println!("{card}");
             }
@@ -202,6 +211,10 @@ pub fn end_of_frame() {
 /// A turn of a server ended: what took it `long` ms or more, by its parts.
 pub fn end_of_turn(long: f64) -> Option<String> {
     SPENT.with(|s| {
+        if let Some(begun) = BEGUN.get() {
+            let total: f64 = s.borrow().1.iter().map(|p| p.now).sum();
+            super::mods::end_of_frame(begun.elapsed().as_secs_f64(), true, total >= long, true);
+        }
         let parts = &mut s.borrow_mut().1;
         let total: f64 = parts.iter().map(|p| p.now).sum();
         let line = (total >= long).then(|| {
@@ -218,6 +231,7 @@ pub fn end_of_turn(long: f64) -> Option<String> {
 /// A frame of play went by.
 pub fn frame() {
     if ON.get() {
+        PLAYING.set(true);
         SPENT.with(|s| s.borrow_mut().0 += 1);
     }
 }

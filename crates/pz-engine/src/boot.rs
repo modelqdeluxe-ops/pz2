@@ -235,6 +235,18 @@ pub fn mod_script_dirs(fs: &mut pz_fs::GameFs) -> Vec<pz_scripts::ModScriptDirs>
         .collect()
 }
 
+/// The name of each loaded mod and the folders its files are in.
+pub fn named_mods(fs: &mut pz_fs::GameFs) -> Vec<(String, Vec<String>)> {
+    let ids = fs.mod_ids().to_vec();
+    ids.into_iter()
+        .filter_map(|id| {
+            let dir = fs.available_mod_dir(&id)?;
+            let info = fs.mod_info(&dir)?;
+            Some((if info.name.is_empty() { id } else { info.name.clone() }, vec![info.dir.clone(), info.common_dir.clone(), info.version_dir.clone()]))
+        })
+        .collect()
+}
+
 /// `CustomPerks.init()`'s files: the `media/perks.txt` of each loaded mod,
 /// the one of its version folder if it has it. A file that cannot be read
 /// is told about and left out.

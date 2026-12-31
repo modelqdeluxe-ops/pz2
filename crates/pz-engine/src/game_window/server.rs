@@ -49,11 +49,15 @@ pub fn serve(folder: &std::path::Path, launch: Launch, plan: Plan) -> crate::fai
     served::set_rules(plan::pairs(&rules).map(|(k, v)| (k.to_string(), v)).collect());
     served::set_house(net::house::House::new(folder, &plan));
     let orders = served::orders();
+    crate::guard::mods::tell(true);
     served::say("fase", &["abriendo"]);
     let mut app = headless_app(launch)?;
     app.boot_server()?;
     let mut keeper = Turns { folder: folder.to_path_buf(), plan, orders, stops: false, saved: Instant::now(), told: Instant::now(), pulse: Pulse::default(), open: false, company: false, untidy: false, tables: 0, slow_ones: 0, saving: None };
     let done = keeper.run(&mut app);
+    if let Some(mods) = crate::guard::mods::summary() {
+        println!("{mods}");
+    }
     served::say("fase", &["guardando"]);
     app.close();
     pz_jobs::kept::settle_now();

@@ -128,6 +128,9 @@ struct Keeper {
     state: Vec<String>,
     players: Vec<Vec<String>>,
     coming: Vec<Vec<String>>,
+    /// What each mod takes, and those that are being told.
+    mods: Vec<Vec<String>>,
+    mods_coming: Vec<Vec<String>>,
     way: Way,
     way_asked: Option<Instant>,
     asking_way: bool,
@@ -223,6 +226,8 @@ pub fn keep(folder: &Path, at_rest: bool, leash: Option<Box<dyn Read + Send>>, o
         state: Vec::new(),
         players: Vec::new(),
         coming: Vec::new(),
+        mods: Vec::new(),
+        mods_coming: Vec::new(),
         way: Way::default(),
         way_asked: None,
         asking_way: false,
@@ -468,6 +473,8 @@ impl Keeper {
         let code = run.child.wait().ok().and_then(|s| s.code());
         self.players.clear();
         self.coming.clear();
+        self.mods.clear();
+        self.mods_coming.clear();
         self.state.clear();
         self.measured = None;
         match self.then.take() {
@@ -544,6 +551,8 @@ impl Keeper {
                     self.empty_since = Some(Instant::now());
                 }
             }
+            "mod" => self.mods_coming.push(words),
+            "mods" => self.mods = std::mem::take(&mut self.mods_coming),
             "copiable" => {
                 if let Some(why) = self.copying {
                     self.copy_now(why);
@@ -776,6 +785,9 @@ impl Keeper {
         for player in &self.players {
             line("jugador", player.join("\t"));
         }
+        for one in &self.mods {
+            line("mod", one.join("\t"));
+        }
         out
     }
 }
@@ -791,7 +803,7 @@ f="$1"; echo "abre" >> "$f/veces"
 printf '@fase\tabriendo\n'
 [ -f "$f/falla" ] && { rm "$f/falla"; echo "algo se ha roto" >&2; exit 3; }
 mkdir -p "$f/datos/Saves/Apocalypse/servidor"; echo 1 > "$f/datos/Saves/Apocalypse/servidor/map_ver.bin"
-printf '@fase\tpuerto\n@fase\tabierto\n@estado\tms\t1.50\tzombis\t7\n@jugador\tAna\t20\t1,2\n@todos\n'
+printf '@fase\tpuerto\n@fase\tabierto\n@estado\tms\t1.50\tzombis\t7\n@jugador\tAna\t20\t1,2\n@todos\n@mod\tUn mod\t0.10\t1.0\t0\t0\tbien\n@mods\n'
 while read -r o; do
   case "$o" in
     apaga*) printf '@fase\tguardando\n@fase\tcerrado\n'; exit 0;;

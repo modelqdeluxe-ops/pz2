@@ -9,6 +9,7 @@
 //! (`IsoWorld::call_back_lent`). The tests and the headless runs still stop
 //! at the first fault.
 
+pub mod mods;
 pub mod times;
 
 use std::cell::{Cell, RefCell};

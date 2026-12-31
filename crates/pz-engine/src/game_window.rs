@@ -324,6 +324,9 @@ pub fn run(launch: Launch, display: Display) -> crate::failure::EngineResult<()>
     if let Some(parts) = crate::guard::times::summary() {
         println!("frame parts: {parts}");
     }
+    if let Some(mods) = crate::guard::mods::summary() {
+        println!("{mods}");
+    }
     if let Some(bytes) = pz_jobs::peak_memory() {
         println!("memory: {} MB at most", bytes >> 20);
     }
@@ -418,6 +421,7 @@ impl App {
         // GameWindow.init: "Loading Mods" before initShared's UI packs.
         let mods_enabled = self.core.borrow().get_option_mods_enabled();
         crate::boot::load_default_mods(&mut fs.borrow_mut(), mods_enabled);
+        crate::guard::mods::these(crate::boot::named_mods(&mut fs.borrow_mut()));
         progress::step("interfaz");
         crate::boot::load_ui_packs(&fs.borrow());
         progress::step("guiones");
@@ -1258,6 +1262,9 @@ fn run_frames(app: &mut App, frames: u32) -> bool {
     pz_kahlua::profile::end();
     if let Some(parts) = crate::guard::times::summary() {
         eprintln!("frame parts: {parts}");
+        if let Some(mods) = crate::guard::mods::summary() {
+            eprintln!("{mods}");
+        }
         if let Some(memory) = app.gpu.as_ref().and_then(|gpu| gpu.memory()) {
             eprintln!("graphics memory: {memory}");
         }

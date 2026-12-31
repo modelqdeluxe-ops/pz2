@@ -3,6 +3,7 @@ use super::*;
 use crate::mods;
 use crate::servidor::{guardar_nombres, plan};
 use crate::ventana::ajustes::{fila, fila_de_opciones};
+use crate::ventana::consumo;
 
 /// Uno de sus tres papeles con nombres.
 #[derive(Clone, Copy)]
@@ -363,7 +364,30 @@ impl Launcher {
     // --- Lo que cuenta ---
 
     pub(super) fn registro_del_servidor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let abierto = self.servidores.este().and_then(|e| self.servidores.estado(&e.carpeta)).is_some_and(|e| e.fase == Fase::Abierto);
+        let estado = self.servidores.este().and_then(|e| self.servidores.estado(&e.carpeta));
+        let abierto = estado.is_some_and(|e| e.fase == Fase::Abierto);
+        let que_se_mira = opciones()
+            .flex_none()
+            .self_start()
+            .child(opcion("registro-lo-que-pasa", "Registro", !self.servidores.registro_de_mods).on_click(cx.listener(|yo, _, _, cx| {
+                yo.servidores.registro_de_mods = false;
+                yo.servidores.registro_scroll.scroll_to_bottom();
+                cx.notify();
+            })))
+            .child(opcion("registro-mods", "Mods", self.servidores.registro_de_mods).on_click(cx.listener(|yo, _, _, cx| {
+                yo.servidores.registro_de_mods = true;
+                cx.notify();
+            })));
+        if self.servidores.registro_de_mods {
+            let mods = estado.map_or(&[][..], |e| &e.mods);
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(que_se_mira)
+                .child(consumo::tabla(consumo::De::Servidor, mods, Some(420.), &self.servidores.consumo_scroll))
+                .when(!mods.is_empty(), |d| d.child(div().flex().child(consumo::copiar(mods))));
+        }
         let campo = abierto.then(|| self.campo("*decir", "", "Escribe algo y lo leen todos los que están jugando", 200, window, cx));
         let s = &self.servidores;
         let carpeta = s.este().map(|e| e.carpeta.join(plan::LOGS)).unwrap_or_default();
@@ -383,6 +407,7 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(14.))
+            .child(que_se_mira)
             .children(campo.map(|campo| {
                 div().flex().gap(px(10.)).child(campo).child(boton("decir", Tono::Principal, 40.).child("Decir a todos").on_click(cx.listener(|yo, _, _, cx| {
                     let Some(campo) = yo.servidores.campos.get("*decir").cloned() else { return };

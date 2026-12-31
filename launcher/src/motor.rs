@@ -1,5 +1,6 @@
 //! El motor: encontrarlo, arrancarlo y seguir lo que dice.
 use crate::ajustes::{argumentos, Entrada, Inicio};
+use crate::consumo::{DeMod, Dice, Oido};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -63,6 +64,8 @@ pub fn falta() -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Aviso {
     Linea(String),
+    /// Lo que consume cada mod ahora.
+    Mods(Vec<DeMod>),
     /// Terminó: bien, o con su código.
     Fin { bien: bool, codigo: Option<i32> },
 }
@@ -127,6 +130,7 @@ pub fn arrancar(motor: &Path, juego: &Path, inicio: &Inicio) -> Result<Partida, 
     let mut orden = Command::new(motor);
     orden
         .args(argumentos(juego, &datos, inicio))
+        .arg("--tell-mods")
         .args(crate::mods::taller::carpetas().into_iter().flat_map(|c| ["--workshop".into(), c.into_os_string()]))
         .current_dir(juego)
         .stdin(Stdio::null())
@@ -154,8 +158,18 @@ pub fn arrancar(motor: &Path, juego: &Path, inicio: &Inicio) -> Result<Partida, 
         // Los segundos que lleva abierto: así se ve dónde se quedó esperando.
         let abierto = std::time::Instant::now();
         let mut repetidas = Repetidas::default();
+        let mut oido = Oido::default();
         for aviso in lineas {
             let Aviso::Linea(l) = aviso else { continue };
+            // Cada pocos segundos: no son para el registro.
+            match oido.oir(&l) {
+                Dice::Nada => {}
+                Dice::Sigue => continue,
+                Dice::Todos(mods) => {
+                    let _ = a.send(Aviso::Mods(mods));
+                    continue;
+                }
+            }
             let Some(l) = repetidas.pasa(l) else { continue };
             if let Some(r) = registro.as_mut() {
                 let _ = writeln!(r, "{:7.2} {l}", abierto.elapsed().as_secs_f32());
@@ -275,7 +289,7 @@ mod tests {
         let base = crate::pruebas::carpeta("arrancar");
         let _casa = crate::pruebas::casa(&base);
         let motor = base.join("falso.sh");
-        std::fs::write(&motor, "#!/bin/sh\necho \"graphics: GPU / Vulkan\"\necho \"$@\"\necho mal >&2\nexit 3\n").unwrap();
+        std::fs::write(&motor, "#!/bin/sh\necho \"graphics: GPU / Vulkan\"\necho \"$@\"\nprintf '@mod\\tUno\\t0.50\\t2.0\\t1\\t0\\tbien\\n@mods\\n'\necho mal >&2\nexit 3\n").unwrap();
         std::fs::set_permissions(&motor, std::fs::Permissions::from_mode(0o755)).unwrap();
         let p = arrancar(&motor, &base, &Inicio::Menu).unwrap();
         let todo: Vec<Aviso> = p.avisos.iter().collect();
@@ -284,6 +298,9 @@ mod tests {
         assert!(todo.iter().any(|a| matches!(a, Aviso::Linea(l) if l.contains("--cache-dir"))));
         let registro = std::fs::read_to_string(base.join("launcher/registros/ultimo.log")).unwrap();
         assert!(registro.contains("graphics: GPU / Vulkan") && registro.contains("mal"));
+        // Lo de los mods va a su sitio, y no al registro.
+        assert!(todo.iter().any(|a| matches!(a, Aviso::Mods(m) if m.len() == 1 && m[0].nombre == "Uno")));
+        assert!(!registro.contains("@mod"));
         assert!(arrancar(&base.join("no esta"), &base, &Inicio::Menu).is_err());
     }
 
