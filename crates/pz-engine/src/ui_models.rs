@@ -328,7 +328,7 @@ impl ModelResources for AssetResources {
         if let Some(m) = self.spelled_meshes.borrow().get(name).and_then(|m| m[usize::from(is_static)].as_ref()) {
             return m.clone();
         }
-        if self.patient.get() && !self.is_here(name, is_static) {
+        if self.is_patient() && !self.is_here(name, is_static) {
             self.left.set(true);
             return None;
         }
@@ -361,7 +361,7 @@ impl ModelResources for AssetResources {
         if let Some(t) = self.spelled_textures.borrow().get(name) {
             return t.clone();
         }
-        if self.patient.get() && !self.is_texture_here(name) {
+        if self.is_patient() && !self.is_texture_here(name) {
             self.left.set(true);
             return None;
         }
@@ -372,6 +372,12 @@ impl ModelResources for AssetResources {
 }
 
 impl AssetResources {
+    /// While playing nothing waits for the disk: a hat comes some images
+    /// after who wears it.
+    fn is_patient(&self) -> bool {
+        self.patient.get() || pz_render::is_patient()
+    }
+
     fn find_mesh(&self, name: &str, is_static: bool) -> Option<LoadedMesh> {
         let key = (name.to_lowercase(), is_static);
         if let Some(m) = self.meshes.borrow().get(&key) {

@@ -107,12 +107,15 @@ pub struct ChunkTexture {
     pub wy: i32,
     pub min_level: i32,
     pub top_level: i32,
+    /// Drawn with half the pixels a side, as it is seen from too far for
+    /// them. Everything else is as big as ever.
+    pub half: bool,
 }
 
 impl ChunkTexture {
     pub fn new(wx: i32, wy: i32, level: i32, chunk_min: i32, chunk_max: i32) -> Self {
         let (min_level, top_level) = level_pair(level, chunk_min, chunk_max);
-        ChunkTexture { wx, wy, min_level, top_level }
+        ChunkTexture { wx, wy, min_level, top_level, half: false }
     }
 
     pub fn width(&self) -> i32 {
@@ -142,9 +145,10 @@ impl ChunkTexture {
     /// current frame, `StartFrameFlipY` and `FBORenderChunkStart`.
     pub fn begin(&self, clear: bool) -> Vec<DrawCmd> {
         let (w, h) = (self.width(), self.height());
+        let (width, height) = (w as u32 >> self.half as u32, h as u32 >> self.half as u32);
         vec![
-            DrawCmd::ChunkBegin { id: self.id(), width: w as u32, height: h as u32, clear },
-            DrawCmd::Ortho { left: 0.0, right: w as f32, bottom: 0.0, top: h as f32, width: w as u32, height: h as u32 },
+            DrawCmd::ChunkBegin { id: self.id(), width, height, clear },
+            DrawCmd::Ortho { left: 0.0, right: w as f32, bottom: 0.0, top: h as f32, width, height },
             DrawCmd::GlEnable(pz_render::gl::BLEND),
             DrawCmd::DepthFunc(pz_render::gl::ALWAYS),
             // On in the original from its first frame; without it the empty
@@ -198,6 +202,24 @@ impl ChunkTexture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Half the pixels, and everything in its place.
+    #[test]
+    fn half_the_pixels_are_half_the_viewport() {
+        let whole = ChunkTexture::new(3, 4, 0, 0, 1);
+        let half = ChunkTexture { half: true, ..whole };
+        let size = |t: &ChunkTexture| match t.begin(true)[..] {
+            [DrawCmd::ChunkBegin { width, height, .. }, DrawCmd::Ortho { right, top, width: w, height: h, .. }, ..] => {
+                assert_eq!((width, height), (w, h));
+                (width, height, right, top)
+            }
+            _ => panic!("it begins some other way"),
+        };
+        let (w, h, right, top) = size(&whole);
+        assert_eq!((w as f32, h as f32), (right, top));
+        assert_eq!(size(&half), (w / 2, h / 2, right, top));
+        assert_eq!((half.id(), half.record_offset()), (whole.id(), whole.record_offset()));
+    }
 
     #[test]
     fn texture_sizes() {

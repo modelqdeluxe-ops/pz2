@@ -286,9 +286,18 @@ impl UIElementExt for UIWorldMap {
             renderer.set_map(ax, ay, w, h);
             renderer.update_view(world_map, now, since);
         }
-        self.draw_map();
+        let map = self.draw_map();
+        if let Some(map) = &map {
+            super::present::submit_map(map);
+        }
+        // The names of the map are part of it: what nobody knows covers them
+        // too. The player's marks are over all.
         super::symbols::render_streets(self, el);
-        super::symbols::render(self, el);
+        super::symbols::render(self, el, false);
+        if let Some(map) = &map {
+            super::present::submit_cover(map);
+        }
+        super::symbols::render(self, el, true);
         // TODO(worldmap): markers, WorldGenDebug roads, AnimalZones and
         // virtual vehicles.
         self.render_local_players(el);
@@ -333,16 +342,15 @@ impl UIElementExt for UIWorldMap {
 }
 
 impl UIWorldMap {
-    /// `renderer.render(this)`: the drawer's frame, queued like
-    /// `SpriteRenderer.drawGeneric`.
-    fn draw_map(&self) {
+    /// `renderer.render(this)`: the drawer's frame, if there is a map.
+    fn draw_map(&self) -> Option<pz_worldmap::draw::MapDraw> {
         // WorldMapImages.startFrame/endFrame bracket the whole frame
         // (`super::start_frame`/`end_frame`), so every map drawn this frame
         // shares each pyramid's required tiles and five-tile load budget.
-        let draw = {
+        {
             let s = self.st.borrow();
             if !s.renderer.has_map() {
-                return;
+                return None;
             }
             let draw = |visited: Option<&pz_worldmap::visited::WorldMapVisited>| {
                 with_host(|h| {
@@ -359,13 +367,12 @@ impl UIWorldMap {
             };
             // What nobody has been to stays covered (the minimap, and the
             // map unless told otherwise).
-            if s.renderer.get_boolean("HideUnvisited") && super::visited::has_instance() {
+            Some(if s.renderer.get_boolean("HideUnvisited") && super::visited::has_instance() {
                 super::visited::with_instance(|v| draw(Some(v))).unwrap_or_else(|_| draw(None))
             } else {
                 draw(None)
-            }
-        };
-        super::present::submit(&draw);
+            })
+        }
     }
 
     /// `HitTest`: the outline of the last data feature under the mouse.

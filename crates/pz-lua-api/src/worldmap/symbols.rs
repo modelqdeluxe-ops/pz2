@@ -473,8 +473,9 @@ fn stamp(texture: &Texture, color: Rgba, l: &Lie, corner: (f32, f32)) {
     }
 }
 
-/// Draws the marks over the map of `el`.
-pub(super) fn render(map: &UIWorldMap, el: &UIElement) {
+/// Draws the marks over the map of `el`: the player's (`user`), or those that
+/// are part of it.
+pub(super) fn render(map: &UIWorldMap, el: &UIElement, user: bool) {
     let marks = map.marks();
     let s = map.st();
     if !s.renderer.has_map() || !s.renderer.get_boolean("Symbols") {
@@ -485,7 +486,7 @@ pub(super) fn render(map: &UIWorldMap, el: &UIElement) {
     let zoom = s.renderer.get_display_zoom_f();
     for m in marks.list.borrow().iter() {
         let m = m.mark.borrow();
-        if !in_view(&s, &m) {
+        if m.user != user || !in_view(&s, &m) {
             continue;
         }
         // Far from the window before measuring any text.
@@ -646,14 +647,7 @@ pub fn street_file(name: &str) -> Option<Rc<StreetFile>> {
     if let Some(f) = READ.with(|r| r.borrow().get(&path).cloned()) {
         return Some(f);
     }
-    let text = std::fs::read_to_string(&path).ok()?;
-    let streets = match pz_worldmap::streets::read(&text) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("{path}: {e}");
-            return None;
-        }
-    };
+    let streets = pz_worldmap::ahead::streets(&path)?;
     let f = Rc::new(StreetFile { name: name.to_string(), streets });
     READ.with(|r| r.borrow_mut().insert(path, f.clone()));
     Some(f)

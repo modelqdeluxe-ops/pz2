@@ -374,3 +374,38 @@ fn steps(mut t: f32, rate: f32, n: usize) -> usize {
     }
     many
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsb5::Codec;
+    use crate::samples::{tests::bank, Decoding, Need};
+    use crate::vorbis_setup::SetupHeaders;
+
+    /// There are samples with less audio than they say: what reads past it
+    /// hears nothing. It once took the mixer down, and all that sounded with
+    /// it for a second.
+    #[test]
+    fn a_sample_shorter_than_it_says_ends_where_its_audio_does() {
+        let audio: Vec<u8> = 1000i16.to_le_bytes().repeat(3000);
+        for (points, from, loops, plays) in [
+            (None, 0, 0, Some(3000)),
+            (None, 2990, 0, Some(10)),
+            (None, 4500, 0, Some(0)),
+            (Some((100, 4999)), 0, 1, Some(5900)),
+            (Some((100, 4999)), 4500, -1, None),
+            (Some((3500, 4999)), 0, -1, Some(3000)),
+        ] {
+            let short = bank(Codec::Pcm16, 1, 48000, 5000, points, &audio);
+            let clip = Decoding::new(SetupHeaders::default()).clip(0, &short, 0, Need::Now).unwrap();
+            assert!(clip.frames > 3000 && clip.kept() == 3000);
+            let mut voice = Voice::new(clip, None, Guid([0; 16]), from, loops, 0, Vec::new(), 0, None);
+            let mut heard = Vec::new();
+            for _ in 0..20 {
+                voice.raw(512, &mut heard, &mut Vec::new());
+            }
+            assert!(heard.iter().all(|s| *s > 0.0), "{points:?} from {from}");
+            assert_eq!((heard.len(), voice.finished()), plays.map_or((20 * 512, false), |n| (n, true)), "{points:?} from {from}");
+        }
+    }
+}

@@ -138,6 +138,8 @@ thread_local! {
 pub fn start() {
     pz_kahlua::profile::begin();
     ON.set(true);
+    // A wait is time of nobody, whoever was at it when it came.
+    pz_gpu::cost::tell_waits(|ms| INSIDE.set(INSIDE.get() + ms));
     INSIDE.set(0.0);
     LONG_ONES.set(0);
     JERKY.set(([0; 2], 0.0));

@@ -242,7 +242,7 @@ impl Presenter {
     pub fn take(&mut self, count: usize, fits: impl Fn(&wgpu::Texture) -> bool, create: impl Fn() -> wgpu::Texture) -> Vec<wgpu::Texture> {
         (0..count)
             .map(|_| {
-                let shown = if self.made < self.limit { self.free.try_recv().ok() } else { self.free.recv().ok() };
+                let shown = if self.made < self.limit { self.free.try_recv().ok() } else { super::cost::for_the_screen(|| self.free.recv().ok()) };
                 match shown {
                     Some(t) if fits(&t) => t,
                     Some(_) => create(),

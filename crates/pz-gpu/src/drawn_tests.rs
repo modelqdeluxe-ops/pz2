@@ -99,6 +99,9 @@ fn a_chunk_without_its_empty_parts_looks_the_same() {
     assert!(area < 0.65, "{area}");
     let mut off = Vec::new();
     for (zoom, mag_linear) in [(0.5, false), (0.75, true), (1.0, false), (1.25, false), (1.5, false), (2.0, false), (2.5, false), (5.0, false)] {
+        // One made anew: its smaller levels are empty.
+        gpu.chunks.remove(&ID);
+        gpu.render_frame(&[(ui, &record)], &mut tm);
         let mut dl = DrawList::default();
         dl.cmds.extend([
             DrawCmd::OffscreenBegin { width: SCREEN.0, height: SCREEN.1 },
@@ -123,12 +126,19 @@ fn a_chunk_without_its_empty_parts_looks_the_same() {
         };
         // The smaller levels are made when they are first seen.
         let c = gpu.chunks.get_mut(&ID).unwrap();
-        (c.drawn, c.stale) = (trimmed.clone(), true);
+        (c.drawn, c.made) = (trimmed.clone(), 1);
         let some = look(&mut gpu);
-        assert_eq!(gpu.chunks[&ID].stale, zoom <= 1.0, "{zoom}");
+        // And only those that are seen: the farthest have changed nothing.
+        let made = gpu.chunks[&ID].made;
+        assert_eq!(made, 1 + usize::from(zoom > 1.0) + usize::from(zoom > 1.5) + usize::from(zoom > 2.5), "{zoom}");
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        gpu.generate_mips(&mut enc, ID, made..CHUNK_LEVELS as usize);
+        gpu.queue.submit([enc.finish()]);
+        gpu.chunks.get_mut(&ID).unwrap().made = CHUNK_LEVELS as usize;
+        assert!(some == look(&mut gpu), "{zoom}");
         let c = gpu.chunks.get_mut(&ID).unwrap();
         c.drawn.all();
-        c.stale = true;
+        c.made = 1;
         let all = look(&mut gpu);
         let worst = some.iter().zip(&all).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         let other = some.iter().zip(&all).filter(|(a, b)| a != b).count();

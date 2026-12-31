@@ -96,6 +96,14 @@ impl Jar {
         Ok(jar)
     }
 
+    /// [`Self::open`] for an archive that is not the game's: the one opened
+    /// last is still that.
+    pub fn open_apart(path: impl AsRef<Path>) -> Result<Jar> {
+        let file = File::open(path).map_err(io)?;
+        let len = file.metadata().map_err(io)?.len();
+        Jar::index(Source::File { file: Mutex::new(file), len })
+    }
+
     pub fn from_bytes(data: Vec<u8>) -> Result<Jar> {
         Jar::index(Source::Memory(data))
     }

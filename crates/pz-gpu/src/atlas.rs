@@ -83,7 +83,7 @@ impl Drawer {
                 composite: std::array::from_fn(|_| bind.clone()),
                 depth_bind,
                 drawn: Drawn::nothing(width, height),
-                stale: false,
+                made: 1,
             },
         );
     }

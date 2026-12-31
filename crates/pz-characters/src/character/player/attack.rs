@@ -416,8 +416,9 @@ impl<I: 'static> GameCharacter<I> {
                 self.vars.attack_type = "spearstab".into();
             }
         }
-        let fwd = (self.vars.forward_x, self.vars.forward_y);
-        self.vars.attack_from_behind = self.is_behind(t.vars.x, t.vars.y, fwd);
+        // From behind is a matter of where the target looks: whoever strikes
+        // always looks at it.
+        self.vars.attack_from_behind = self.is_behind(t.vars.x, t.vars.y, (t.vars.forward_x, t.vars.forward_y));
         let dist = crate::character::zombie::math::distance_to(t.vars.x, t.vars.y, self.vars.x, self.vars.y);
         self.set_var_float("TargetDist", dist);
         let mut crit = self.calculate_crit_chance_in(sm, chars, ctx, Some(&*cx.world), t) as f32;

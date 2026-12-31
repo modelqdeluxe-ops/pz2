@@ -1358,6 +1358,9 @@ impl WorldRender {
                     for (wx, wy, z) in r.dirty_levels {
                         self.caches[p].invalidate(wx, wy, z, dirty::LIGHTING);
                     }
+                    for (wx, wy, z) in r.sudden_levels {
+                        self.caches[p].invalidate(wx, wy, z, dirty::REDRAW);
+                    }
                     timed("la luz", || self.lighting.apply(p as i32, &mut self.world));
                 }
                 Err(e) => {
@@ -1649,7 +1652,7 @@ impl WorldRender {
         };
         let collapsed: Vec<_> = self.collapsed[p].iter().map(|&b| (b, how_far(view.meta, b, v.x, v.y))).collect();
         for (wx, wy, z) in self.lighting.black_out(p as i32, &collapsed, &mut self.world) {
-            self.caches[p].invalidate(wx, wy, z, dirty::LIGHTING);
+            self.caches[p].invalidate(wx, wy, z, dirty::LIGHTING | dirty::REDRAW);
         }
         let inputs = self.world.chunk_inputs_of(&order, level_on_screen);
         collect_object_outlines(&things.outlined, &self.world, p, &cam, &mut objects.object_outlines);
@@ -1724,6 +1727,10 @@ impl WorldRender {
         };
         let enable_snow = pz_lua_api::bind_sandbox::current_bool("EnableSnowOnGround").unwrap_or(true);
         let changed = self.surface_checks[p].run(&surfaces, enable_snow, now_ms);
+        let complete = pz_lua_api::bind_render::textures().borrow_mut().take_complete();
+        if !complete.is_empty() {
+            for cache in &mut self.caches { cache.invalidate_textures(&complete, dirty::REDRAW); }
+        }
         if changed.all || self.winter[p] != winter {
             self.caches[p].invalidate_all(dirty::REDRAW);
         } else if changed.level_zero {
@@ -1736,7 +1743,11 @@ impl WorldRender {
         for (x, y, z) in hiding {
             self.caches[p].invalidate(x.div_euclid(8), y.div_euclid(8), z, dirty::OBSCURING);
         }
-        let chunks = timed("elegir los trozos del mapa", || plan_chunks(&mut self.caches[p], &cam, size, &inputs, &mut cmds));
+        let chunks = timed("elegir los trozos del mapa", || plan_chunks(&mut self.caches[p], &cam, size, (v.x, v.y), &inputs, &mut cmds));
+        let anew = chunks.iter().filter(|c| c.dirty).count();
+        pz_gpu::cost::ground(chunks.len(), anew);
+        crate::guard::times::count("trozos de suelo", chunks.len());
+        crate::guard::times::count("trozos nuevos", anew);
         for c in chunks.iter().filter(|c| c.dirty) {
             for &(z, _) in &c.levels {
                 self.drawn[p].record(&state, (c.texture.wx, c.texture.wy, z));

@@ -4,6 +4,7 @@
 //! The map UI element (`UIWorldMap`) and its Lua API objects live in
 //! pz-lua-api; this crate holds the engine-independent parts.
 
+pub mod ahead;
 pub mod binary;
 pub mod data;
 pub mod draw;

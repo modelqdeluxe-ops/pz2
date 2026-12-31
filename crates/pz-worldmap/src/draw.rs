@@ -40,6 +40,9 @@ pub struct MapDraw {
     /// its native pass boundary, including the later return to fill mode.
     pub wireframe: bool,
     pub vbo: Vbo,
+    /// How many of its runs are of the map itself. What covers what nobody
+    /// knows comes after, and the names of the map go in between.
+    pub under: usize,
     /// Set when the original's renderer threw part way (the rest of the
     /// frame is not drawn).
     pub aborted: Option<DrawAbort>,
@@ -164,6 +167,9 @@ mod native_boundary_tests {
                 .flat_map(|r| r.verts.iter())
                 .filter(|vx| vx.color == v.color)
                 .count();
+            // The names of the map go right before it, so it covers them.
+            let first = frame.vbo.runs.iter().position(|r| r.verts.iter().any(|vx| vx.color == v.color));
+            assert!(first.is_none_or(|i| i >= frame.under) && frame.under <= frame.vbo.runs.len());
             (shown, unvisited)
         };
         assert_eq!(fog(None), ((true, true), 0));
@@ -289,6 +295,7 @@ pub struct Drawer<'a> {
     rasterize_mult: i32,
     render_layers_for_style_layer: Vec<Vec<RenderLayer>>,
     pub vbo: Vbo,
+    under: Option<usize>,
     files: &'a dyn MapFilesInfo,
 }
 
@@ -392,6 +399,7 @@ impl<'a> Drawer<'a> {
             rasterize_mult: 1,
             render_layers_for_style_layer: Vec::new(),
             vbo: Vbo::default(),
+            under: None,
             files: inp.files,
         }
     }
@@ -425,6 +433,7 @@ impl<'a> Drawer<'a> {
             model_view: *self.r.get_model_view_matrix(),
             model_view_projection: self.mvp,
             wireframe: self.opt("Wireframe"),
+            under: self.under.unwrap_or(self.vbo.runs.len()),
             vbo: std::mem::take(&mut self.vbo),
             aborted,
         }
@@ -456,13 +465,14 @@ impl<'a> Drawer<'a> {
         } else {
             self.render_non_cell_features();
         }
-        // TODO(worldmap): streets, symbols, and the world overlays
+        // TODO(worldmap): the world overlays
         // (OtherZones, ForagingZones, ZombieIntensity, ZombieVoronoi,
         // ZombieCutoff, BiomeOverlay, Animals, StoryZones, WaterFlow).
         if self.opt("VisibleCells") {
             self.render_visible_cells();
         }
         self.vbo.set_polygon_mode(PolygonMode::Fill);
+        self.under = Some(self.vbo.runs.len());
         if let Some(v) = self.inp.visited {
             // The unit overlay's origin: the visited bounds' first cell.
             let rx = self.render_origin_x - (min_x - v.get_min_x() * 256) as f32 * ws;

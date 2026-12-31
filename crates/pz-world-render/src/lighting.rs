@@ -314,6 +314,8 @@ pub struct LightingFrame {
     pub update_counter: i32,
     /// Chunk levels whose lighting changed: invalidate their textures.
     pub dirty_levels: Vec<(i32, i32, i32)>,
+    /// Those of them where the light of most of it changed at once.
+    pub sudden_levels: Vec<(i32, i32, i32)>,
     /// Squares seen for the first time.
     pub first_seen: Vec<(i32, i32, i32)>,
 }
@@ -1487,6 +1489,9 @@ impl WorldLighting {
                     self.sights.get_mut()[pi as usize & 3] = None;
                     if rr.invalidate {
                         out.dirty_levels.push((info.wx, info.wy, z));
+                    }
+                    if rr.sudden {
+                        out.sudden_levels.push((info.wx, info.wy, z));
                     }
                     out.first_seen.extend(rr.first_seen.iter().map(|&i| {
                         (

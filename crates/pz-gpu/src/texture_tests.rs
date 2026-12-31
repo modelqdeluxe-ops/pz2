@@ -161,6 +161,50 @@ fn pages_are_uploaded_before_they_are_drawn() {
     assert!(early == draw(&mut other, &mut late, &tiles, 16.0));
 }
 
+/// In a game nobody waits for a page: what it is of is not drawn until it is
+/// there, and a picture of the ground without it is to be drawn again.
+#[test]
+fn a_game_does_not_wait_for_a_page() {
+    let (_dir, fs) = game("patient", 6, 1024);
+    let Ok(mut gpu) = Gpu::new_headless(64, 64) else { return eprintln!("skipping: no GPU") };
+    let on_the_ground = |tiles: &[Texture]| {
+        let mut list = list(tiles, 16.0);
+        list.cmds.insert(0, DrawCmd::ChunkBegin { id: 7, width: 64, height: 64, clear: true });
+        list.cmds.extend([DrawCmd::ChunkEnd, DrawCmd::ChunkComposite { id: 7, x: 0.0, y: 0.0, w: 64.0, h: 64.0, color: u32::MAX, chunk_depth: 0.0, mag_linear: false }]);
+        list
+    };
+    let params = FrameParams { clear: Some([0.2, 0.2, 0.2, 1.0]), ..FrameParams::ui(64, 64) };
+    let mut tm = manager(&fs, gpu.has_compression());
+    let tiles: Vec<Texture> = (0..6).map(|n| tm.shared_texture(&fs, &format!("t_{n}_0")).unwrap()).collect();
+    gpu.render_frame(&[(params, &on_the_ground(&tiles))], &mut tm);
+    let whole = gpu.read_pixels();
+    assert!(tm.take_complete().is_empty());
+
+    let mut gpu = Gpu::new_headless(64, 64).unwrap();
+    let mut tm = manager(&fs, gpu.has_compression());
+    gpu.render_frame(&[(params, &on_the_ground(&[]))], &mut tm);
+    let empty = gpu.read_pixels();
+    pz_render::be_patient(true);
+    let tiles: Vec<Texture> = (0..6).map(|n| tm.shared_texture(&fs, &format!("t_{n}_0")).unwrap()).collect();
+    gpu.render_frame(&[(params, &on_the_ground(&tiles))], &mut tm);
+    let first = gpu.read_pixels();
+    // Six pages take longer than a frame.
+    assert!(first != whole);
+    // What is not there is not drawn in white.
+    for (at, px) in first.chunks(4).enumerate() {
+        assert!(px == &whole[at * 4..][..4] || px == &empty[at * 4..][..4]);
+    }
+    let since = Instant::now();
+    while tm.take_complete().is_empty() {
+        gpu.render_frame(&[(params, &DrawList::default())], &mut tm);
+        assert!(since.elapsed() < Duration::from_secs(60));
+    }
+    gpu.render_frame(&[(params, &on_the_ground(&tiles))], &mut tm);
+    pz_render::be_patient(false);
+    assert!(gpu.read_pixels() == whole);
+    assert!(tm.take_complete().is_empty());
+}
+
 /// A car drawn before one of its textures is there has it once it is.
 #[test]
 fn a_car_gets_the_texture_that_comes_late() {

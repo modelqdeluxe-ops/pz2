@@ -109,6 +109,9 @@ pub struct TextureManager {
     data: Vec<TextureData>,
     /// The images other threads load, in the order they were asked for.
     loading: VecDeque<(u32, Weak<Page>)>,
+    /// The pictures of the ground drawn without something of an image that
+    /// had not arrived, with that image ([`Self::leave_out`]).
+    left_out: Vec<(u64, u32)>,
     /// Destroyed since [`Self::take_destroyed`].
     destroyed: Vec<u32>,
     data_by_path: HashMap<String, u32>,
@@ -146,6 +149,7 @@ impl TextureManager {
             size_limits: [i32::MAX; 2],
             data: Vec::new(),
             loading: VecDeque::new(),
+            left_out: Vec::new(),
             destroyed: Vec::new(),
             data_by_path: HashMap::new(),
             assets: HashMap::new(),
@@ -584,6 +588,34 @@ impl TextureManager {
         } else {
             i32::MAX
         }
+    }
+
+    /// Whether image `id` is one another thread loads that nobody has
+    /// uploaded, and then whether it is here. If not, it is loaded before the
+    /// others.
+    pub fn yet_to_upload(&self, id: u32) -> Option<bool> {
+        let d = self.data(id).filter(|d| d.pending)?;
+        Some(d.page.as_ref().is_none_or(|p| p.is_here_or_soon()))
+    }
+
+    /// The ground's picture `ground` was drawn without what needs image `id`.
+    pub fn leave_out(&mut self, ground: u64, id: u32) {
+        if !self.left_out.contains(&(ground, id)) {
+            self.left_out.push((ground, id));
+        }
+    }
+
+    /// The ones that, drawn again, would have all they were left without.
+    pub fn take_complete(&mut self) -> Vec<u64> {
+        if self.left_out.is_empty() {
+            return Vec::new();
+        }
+        let left_out = std::mem::take(&mut self.left_out);
+        let waiting: HashSet<u64> = left_out.iter().filter(|(_, id)| self.yet_to_upload(*id).is_some()).map(|(ground, _)| *ground).collect();
+        let (waiting, mut complete): (Vec<_>, Vec<_>) = left_out.into_iter().partition(|(ground, _)| waiting.contains(ground));
+        self.left_out = waiting;
+        complete.dedup_by_key(|(ground, _)| *ground);
+        complete.into_iter().map(|(ground, _)| ground).collect()
     }
 
     /// An image that another thread has finished and nobody has uploaded:

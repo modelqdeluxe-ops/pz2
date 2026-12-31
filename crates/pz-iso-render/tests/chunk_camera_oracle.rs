@@ -40,6 +40,7 @@ fn chunk_camera_matches_the_original() {
             wy: c.1,
             min_level: c.2,
             top_level: top,
+            half: false,
         });
         cam.width = c.4;
         cam.height = c.5;

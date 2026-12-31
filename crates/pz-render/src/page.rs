@@ -2,7 +2,7 @@
 //! while the game goes on. Whoever needs it first waits for it, so what is
 //! seen never depends on which thread was faster.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -72,6 +72,37 @@ struct Loaded {
 /// How many waits have been told.
 static TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+thread_local! {
+    static PATIENT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether, from here on, what is drawn without a picture that has not
+/// arrived is left out until it does, instead of all of the game waiting for
+/// it. Who is playing feels the wait, and does not see a tree come a moment
+/// later than the ground under it.
+pub fn be_patient(patient: bool) {
+    PATIENT.set(patient);
+}
+
+pub fn is_patient() -> bool {
+    PATIENT.get()
+}
+
+/// `f32::to_bits` of [`world_pixels`].
+static WORLD_PIXELS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+/// How many pixels, a side, the world is drawn with for each one of the
+/// window: less than 1 when the card is let off some. What is drawn once and
+/// then shown needs no more than those.
+pub fn world_pixels() -> f32 {
+    f32::from_bits(WORLD_PIXELS.load(Ordering::Relaxed))
+}
+
+/// For who draws it, before each frame.
+pub fn set_world_pixels(each: f32) {
+    WORLD_PIXELS.store(each.to_bits(), Ordering::Relaxed);
+}
+
 static NOBODY_LOOKS: AtomicBool = AtomicBool::new(false);
 
 /// For a process that draws nothing: from here on, of the images only their
@@ -86,6 +117,8 @@ pub(crate) struct Page {
     job: RefCell<Option<Job<Loaded>>>,
     /// Somebody waits for it.
     hurry: Arc<AtomicBool>,
+    /// It was put before the others ([`Page::is_here_or_soon`]).
+    sooner: Cell<bool>,
     mask: OnceCell<BooleanGrid>,
     upload: RefCell<Option<Upload>>,
 }
@@ -125,7 +158,7 @@ impl Page {
             let upload = if finish.compress { Upload::compress(levels, &hurry2) } else { Upload::plain(levels) };
             Loaded { mask, upload }
         });
-        Page { name: of, job: RefCell::new(Some(job)), hurry, mask: OnceCell::new(), upload: RefCell::default() }
+        Page { name: of, job: RefCell::new(Some(job)), hurry, sooner: Cell::new(false), mask: OnceCell::new(), upload: RefCell::default() }
     }
 
     fn wait(&self) {
@@ -150,6 +183,16 @@ impl Page {
         self.job.borrow().as_ref().is_none_or(Job::is_done)
     }
 
+    /// The same; if somebody would, it is loaded before what was asked for
+    /// earlier.
+    pub fn is_here_or_soon(&self) -> bool {
+        let here = self.is_here();
+        if let (false, false, Some(job)) = (here, self.sooner.replace(true), self.job.borrow().as_ref()) {
+            job.sooner();
+        }
+        here
+    }
+
     /// What to upload, once.
     pub fn take_upload(&self) -> Option<Upload> {
         self.wait();
@@ -158,6 +201,9 @@ impl Page {
 
     /// `BooleanGrid.getValue` of the image's mask.
     pub fn mask_value(&self, x: i32, y: i32) -> bool {
+        if is_patient() && !self.is_here_or_soon() {
+            return false;
+        }
         self.wait();
         self.mask.get().is_some_and(|g| g.value(x, y))
     }

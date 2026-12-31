@@ -30,6 +30,8 @@ use super::lock;
 const HEADER: &[u8; 8] = b"pzkept02";
 /// A file larger than this is as well where it is.
 const LARGE: u64 = 1 << 20;
+/// [`keep_all`] leaves larger ones for when they are asked for.
+const SMALL: u64 = 64 << 10;
 /// Past this the whole starts again: it has things of other installs.
 const FULL: u64 = 1 << 30;
 
@@ -246,21 +248,9 @@ pub fn gather(folders: Vec<Folder>) {
     let listing = work.clone();
     let list = move || {
         for (folder, wanted) in folders {
-            let mut left = vec![folder];
-            while let Some(folder) = left.pop() {
-                let mut files = Vec::new();
-                for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-                    let path = e.path();
-                    if e.file_type().is_ok_and(|t| t.is_dir()) {
-                        left.push(path);
-                    } else if wanted(&path) {
-                        // A link says its own size: what it leads to is asked.
-                        let meta = e.metadata().and_then(|m| if m.is_symlink() { std::fs::metadata(&path) } else { Ok(m) });
-                        files.extend(Stamp::of(meta).filter(|s| s.size <= LARGE).map(|s| (path, s)));
-                    }
-                }
-                lock(&listing.files).0.extend(files);
-                listing.more.notify_all();
+            for file in files_in(folder, wanted).filter(|(_, s)| s.size <= LARGE) {
+                lock(&listing.files).0.push_back(file);
+                listing.more.notify_one();
             }
         }
         lock(&listing.files).1 = true;
@@ -293,6 +283,77 @@ pub fn gather(folders: Vec<Folder>) {
             }
         });
     }
+}
+
+/// Keeps the small files of `folders`, for when they are asked for: there are
+/// mods whose cars and smoke are thousands of pictures of a few bytes, and
+/// opening one takes longer than reading a hundred. In a thread of its own,
+/// with whoever plays before it.
+pub fn keep_all(folders: Vec<Folder>) {
+    // Not being able to is only slower.
+    let thread = std::thread::Builder::new().name("kept all".into()).spawn(|| {
+        super::lower_priority();
+        keep_all_now(folders);
+    });
+    *lock(&KEEPING) = thread.ok();
+}
+
+/// The thread of the last [`keep_all`].
+static KEEPING: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+/// Waits for what [`keep_all`] began.
+pub fn finish() {
+    let thread = lock(&KEEPING).take();
+    let _ = thread.map(std::thread::JoinHandle::join);
+}
+
+/// [`keep_all`], and waits for it.
+pub fn keep_all_now(folders: Vec<Folder>) {
+    for (folder, wanted) in folders {
+        for (path, stamp) in files_in(folder, wanted) {
+            let name = key(&path);
+            // Those of another start are known by now to be the same.
+            let known = kept().as_ref().map(|k| {
+                k.seen(&path, stamp);
+                k.asked.contains(&name) || k.entries.get(&name).is_some_and(|e| e.stamp == stamp)
+            });
+            match known {
+                None => return,
+                Some(false) if stamp.size <= SMALL => {}
+                _ => continue,
+            }
+            let Ok(data) = std::fs::read(&path) else { continue };
+            if let (true, Some(k)) = (data.len() as u64 == stamp.size, &mut *kept_mut()) {
+                if k.asked.insert(name.clone()) {
+                    let data = Arc::new(data);
+                    k.ahead.insert(name.clone(), (stamp, data.clone()));
+                    k.news.push(News::Made { name, stamp, data });
+                }
+            }
+        }
+    }
+    settle_now();
+}
+
+/// The files of `folder` and of those inside it, folder by folder.
+fn files_in(folder: PathBuf, wanted: fn(&Path) -> bool) -> impl Iterator<Item = (PathBuf, Stamp)> {
+    let mut left = vec![folder];
+    let folders = std::iter::from_fn(move || {
+        let folder = left.pop()?;
+        let mut files = Vec::new();
+        for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                left.push(path);
+            } else if wanted(&path) {
+                // A link says its own size: what it leads to is asked.
+                let meta = e.metadata().and_then(|m| if m.is_symlink() { std::fs::metadata(&path) } else { Ok(m) });
+                files.extend(Stamp::of(meta).map(|s| (path, s)));
+            }
+        }
+        Some(files)
+    });
+    folders.flatten()
 }
 
 /// Brings the contents to memory from beginning to end, the way a disk is
@@ -564,6 +625,25 @@ mod tests {
         open(&list);
         assert_eq!(read_to_string(&a).unwrap(), "tres");
         assert_eq!(kept().as_ref().unwrap().news.len(), 0);
+
+        // Nobody asks for them, and they are kept; the large one is not.
+        let many = dir.join("many");
+        std::fs::create_dir_all(many.join("more")).unwrap();
+        for n in 0..20 {
+            std::fs::write(many.join(format!("more/{n}.png")), [n; 9]).unwrap();
+        }
+        std::fs::write(many.join("large.png"), vec![7; SMALL as usize + 1]).unwrap();
+        std::fs::write(many.join("not.txt"), "").unwrap();
+        fn pictures(path: &Path) -> bool {
+            path.extension().is_some_and(|e| e == "png")
+        }
+        keep_all_now(vec![(many.clone(), pictures)]);
+        assert!((0..20).all(|n| has(&many.join(format!("more/{n}.png")))) && !has(&many.join("large.png")) && !has(&many.join("not.txt")));
+        std::fs::write(many.join("more/3.png"), [77; 5]).unwrap();
+        open(&list);
+        keep_all_now(vec![(many.clone(), pictures)]);
+        assert_eq!((read(&many.join("more/3.png")).unwrap(), read(&many.join("more/4.png")).unwrap()), (vec![77; 5], vec![4; 9]));
+        assert!(has(&many.join("more/3.png")) && has(&many.join("more/4.png")));
 
         // What was made of it goes with the file too.
         assert_eq!(made(&a, "long"), None);

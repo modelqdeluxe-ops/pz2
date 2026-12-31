@@ -162,7 +162,7 @@ impl Deref for Gpu {
 
     fn deref(&self) -> &Drawer {
         self.drawer.get_or_init(|| {
-            let (drawer, trouble) = self.back.recv().expect("the thread gives it back whatever happens");
+            let (drawer, trouble) = super::cost::for_the_writer(|| self.back.recv()).expect("the thread gives it back whatever happens");
             if trouble.is_some() {
                 self.trouble.set(trouble);
             }

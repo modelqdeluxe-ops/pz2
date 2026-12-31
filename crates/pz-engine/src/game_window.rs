@@ -190,6 +190,8 @@ struct App {
     /// The last frame's list of draw commands, emptied: a big one is not
     /// asked of the system again every frame.
     draw_room: Vec<pz_render::DrawCmd>,
+    /// How many frames in a row have been of a game.
+    playing: u32,
     last_frame: Instant,
     frame_pacer: FramePacer,
     stats: FrameStats,
@@ -301,6 +303,7 @@ pub fn run(launch: Launch, display: Display) -> crate::failure::EngineResult<()>
         error: None,
         retired_models: Vec::new(),
         draw_room: Vec::new(),
+        playing: 0,
         last_frame: Instant::now(),
         frame_pacer: FramePacer::new(Instant::now()),
         stats: FrameStats::new(Instant::now()),
@@ -597,13 +600,20 @@ impl App {
         // original; the menus and what is made on loading go on.
         lua.thread.forgive.on = lua.thread.forgive.name_missing;
         let collection_deferral = pz_kahlua::gc::defer_collection();
-        let now = Instant::now();
+        let (now, waited) = (Instant::now(), pz_gpu::cost::waited());
         let elapsed = now.duration_since(self.last_frame);
         let dt = elapsed.as_secs_f32();
         self.last_frame = now;
         if self.states.current_name() == Some("zombie.gameStates.IngameState") {
             crate::guard::times::frame();
+            self.playing = self.playing.saturating_add(1);
+        } else {
+            self.playing = 0;
         }
+        // The first images of a game have everything, and all those of a run
+        // without a window, unless it is told (`PZ_HEADLESS_PATIENT=1`).
+        let felt = self.window.is_some() || std::env::var_os("PZ_HEADLESS_PATIENT").is_some_and(|v| v == "1");
+        pz_render::be_patient(felt && self.playing > 10);
         if let (Some(window), Some(gpu)) = (&self.window, &self.gpu) {
             if let Some(rates) = self.stats.frame(now, elapsed, gpu.images_shown()) {
                 if self.display.show_fps {
@@ -809,7 +819,8 @@ impl App {
             // meanwhile: the slower of the two is what a frame takes.
             let sending = self.gpu.as_ref().map_or(Duration::ZERO, |g| g.sending());
             crate::guard::times::count("us de envio", sending.as_micros() as usize);
-            crate::effort::frame(now.elapsed().max(sending), frame_budget(&self.core.borrow().performance));
+            let work = now.elapsed().saturating_sub(pz_gpu::cost::waited() - waited);
+            crate::effort::frame(work.max(sending), frame_budget(&self.core.borrow().performance));
         }
         chosen::draw_rates(self.rates.as_deref(), &mut dl);
         chosen::limit_pictures(&self.core.borrow());
@@ -1087,6 +1098,11 @@ pub fn render_headless(launch: Launch, frames: u32) -> crate::failure::EngineRes
     if let Some(file) = std::env::var_os("PZ_HEADLESS_PIPELINES") {
         gpu.remember_pipelines(file.into());
     }
+    // Development harness: `PZ_HEADLESS_SCALE=<0.5 to 1>` draws the world
+    // smaller, as a window does with the player's choice.
+    if let Some(scale) = std::env::var("PZ_HEADLESS_SCALE").ok().and_then(|n| n.parse().ok()) {
+        gpu.set_world_scale(scale);
+    }
     // Development harness: `PZ_HEADLESS_UPSCALE=<ratio>` and
     // `PZ_HEADLESS_IMAGES=<n>` draw as with DLSS and generated images, and
     // `PZ_HEADLESS_FSR=1` with FSR at its quality mode, whatever else (2 at
@@ -1172,6 +1188,7 @@ fn headless_app(launch: Launch) -> crate::failure::EngineResult<App> {
         error: None,
         retired_models: Vec::new(),
         draw_room: Vec::new(),
+        playing: 0,
         last_frame: Instant::now(),
         frame_pacer: FramePacer::new(Instant::now()),
         stats: FrameStats::new(Instant::now()),
@@ -1357,6 +1374,22 @@ fn trace_frame(app: &App, frame: u32) {
         pz_lua_api::bind_climate::is_game_paused(),
         player.unwrap_or_else(|| "no player".into())
     );
+    if std::env::var_os("PZ_HEADLESS_TRACE_ZOMBIE").is_some() {
+        trace_zombie(app, frame);
+    }
+}
+
+/// The zombie closest to the player, if it is at hand: what it does and the
+/// clips it plays.
+fn trace_zombie(app: &App, frame: u32) {
+    let (Some(world), Some(player)) = (app.world.as_ref(), pz_lua_api::bind_players::player(0)) else { return };
+    let (x, y) = player.try_borrow().map_or((0.0, 0.0), |p| (p.vars.x, p.vars.y));
+    let far = |x1: f32, y1: f32| (x1 - x).hypot(y1 - y);
+    let Some(z) = world.zombies.iter().min_by(|a, b| far(a.vars.x, a.vars.y).total_cmp(&far(b.vars.x, b.vars.y))) else { return };
+    let away = far(z.vars.x, z.vars.y);
+    if away < 4.0 {
+        eprintln!("[zombie {frame}] {} {away:.2} away, health {:.2}, {} -{}", z.id, z.health, z.state.action_context.current_state_name(), playing(app, z.id));
+    }
 }
 
 #[cfg(test)]

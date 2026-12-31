@@ -139,6 +139,9 @@ fn crit_chance_melee_and_shove() {
 struct World(Vec<GameCharacter<()>>);
 
 impl StateWorld<()> for World {
+    fn primary_hand_model_ready(&self, _chr: i32) -> bool {
+        true
+    }
     fn character_mut(&mut self, id: i32) -> Option<&mut GameCharacter<()>> {
         self.0.iter_mut().find(|c| c.id == id)
     }
@@ -588,6 +591,34 @@ fn an_attack_goes_through_the_hook() {
     p.attack_as_asked(&mut out, &mut cx).unwrap();
     assert_eq!(p.vars.click_sound.as_deref(), Some("Click"));
     assert_eq!(p.player.asked_to_attack, None, "only once");
+}
+
+/// A swing that starts at a zombie facing the player is not one from behind:
+/// it said so every time (it looked at where the player faced), and a zombie
+/// still reeling from the blow before jumped to the reeling from behind.
+#[test]
+fn a_swing_at_a_zombie_that_looks_back_is_not_from_behind() {
+    use crate::character::player::PlayerUpdate;
+    let (sm, mut chars) = body_fixture();
+    let mut p = player(&sm, &mut chars);
+    p.id = 1;
+    bat(&sm, &mut p, 5);
+    p.set_forward_direction(1.0, 0.0);
+    let mut swing = |looks: f32| {
+        p.vars.attack_started = false;
+        let mut z = zombie_ahead(&sm);
+        z.set_forward_direction(looks, 0.0);
+        z.vars.hit_from_behind = looks < 0.0;
+        let mut world = World(vec![z]);
+        let ctx = Fixed::default();
+        let mut cx = StateCx::new(&sm, &chars, &ctx, &mut world);
+        p.pressed_attack(&mut PlayerUpdate::default(), &mut cx).unwrap();
+        assert!(p.vars.attack_started, "it swings");
+        assert_eq!(p.hit_info_list.len(), 1, "at the zombie");
+        (p.vars.attack_from_behind, world.0[0].vars.hit_from_behind)
+    };
+    assert_eq!(swing(-1.0), (false, false), "face to face");
+    assert_eq!(swing(1.0), (true, true), "its back");
 }
 
 /// Thirst is told of when there is nothing better to do, and the hook of

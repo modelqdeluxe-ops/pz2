@@ -8,6 +8,7 @@ use crate::data::{
 };
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 struct Reader<'a> {
     b: &'a [u8],
@@ -15,31 +16,51 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    fn some<const N: usize>(&mut self) -> Result<[u8; N], String> {
+        let some = self.b.get(self.pos..).and_then(|b| b.first_chunk()).ok_or("EOFException")?;
+        self.pos += N;
+        Ok(*some)
+    }
     /// `InputStream.read()`: -1 at the end.
     fn byte(&mut self) -> i32 {
-        match self.b.get(self.pos) {
-            Some(&v) => {
-                self.pos += 1;
-                v as i32
-            }
-            None => -1,
-        }
+        self.some().map_or(-1, |[v]| i32::from(v))
     }
     fn int(&mut self) -> Result<i32, String> {
-        let (a, b, c, d) = (self.byte(), self.byte(), self.byte(), self.byte());
-        if (a | b | c | d) < 0 {
-            return Err("EOFException".into());
-        }
-        Ok(a.wrapping_add(b << 8)
-            .wrapping_add(c << 16)
-            .wrapping_add(d << 24))
+        self.some().map(i32::from_le_bytes)
     }
     fn short(&mut self) -> Result<i16, String> {
-        let (a, b) = (self.byte(), self.byte());
-        if (a | b) < 0 {
-            return Err("EOFException".into());
+        self.some().map(i16::from_le_bytes)
+    }
+}
+
+/// The string table, and the properties made of it: a map has hundreds of
+/// thousands of features and few kinds of them.
+#[derive(Default)]
+struct Table {
+    strings: Vec<Arc<str>>,
+    shared: SharedProperties,
+    /// By the indices of their strings, as they are written.
+    known: HashMap<Vec<(i16, i16)>, Arc<WorldMapProperties>>,
+    /// Those of the feature being read.
+    now: Vec<(i16, i16)>,
+}
+
+impl Table {
+    fn string(&self, i: i16) -> Result<&Arc<str>, String> {
+        usize::try_from(i).ok().and_then(|i| self.strings.get(i)).ok_or_else(|| format!("invalid string-table index {i}"))
+    }
+
+    fn properties(&mut self) -> Result<Arc<WorldMapProperties>, String> {
+        if let Some(p) = self.known.get(&self.now) {
+            return Ok(p.clone());
         }
-        Ok((a + (b << 8)) as i16)
+        let mut p = WorldMapProperties::default();
+        for &(k, v) in &self.now {
+            p.map.insert(self.string(k)?.clone(), self.string(v)?.clone());
+        }
+        let p = self.shared.get_or_create(p);
+        self.known.insert(self.now.clone(), p.clone());
+        Ok(p)
     }
 }
 
@@ -69,21 +90,18 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Vec<WorldMapCell>, String> {
     }
     // readStringTable: little-endian length, then the bytes read as
     // GameWindow.ReadString (UTF-8).
-    let mut table: HashMap<i32, String> = HashMap::new();
+    let mut table = Table::default();
     let n = r.int()?;
-    for i in 0..n {
-        let len = r.short()?;
-        let len = len.max(0) as usize;
+    for _ in 0..n {
+        let len = r.short()?.max(0) as usize;
         let end = (r.pos + len).min(bytes.len());
-        let s = String::from_utf8_lossy(&bytes[r.pos..end]).into_owned();
+        table.strings.push(String::from_utf8_lossy(&bytes[r.pos..end]).into());
         r.pos = end;
-        table.insert(i, s);
     }
-    let mut shared = SharedProperties::default();
     let mut cells = Vec::new();
     for _ in 0..height {
         for _ in 0..width {
-            if let Some(c) = parse_cell(&mut r, &table, &mut shared)? {
+            if let Some(c) = parse_cell(&mut r, &mut table)? {
                 cells.push(c);
             }
         }
@@ -91,19 +109,7 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Vec<WorldMapCell>, String> {
     Ok(cells)
 }
 
-fn indexed<'t>(r: &mut Reader, table: &'t HashMap<i32, String>) -> Result<&'t str, String> {
-    let i = r.short()? as i32;
-    table
-        .get(&i)
-        .map(String::as_str)
-        .ok_or_else(|| format!("invalid string-table index {i}"))
-}
-
-fn parse_cell(
-    r: &mut Reader,
-    table: &HashMap<i32, String>,
-    shared: &mut SharedProperties,
-) -> Result<Option<WorldMapCell>, String> {
+fn parse_cell(r: &mut Reader, table: &mut Table) -> Result<Option<WorldMapCell>, String> {
     let x = r.int()?;
     if x == -1 {
         return Ok(None);
@@ -113,7 +119,7 @@ fn parse_cell(
     let n = r.int()?;
     for _ in 0..n {
         // parseGeometry
-        let kind = GeometryType::value_of(indexed(r, table)?).ok_or("No enum constant")?;
+        let kind = GeometryType::value_of(table.string(r.short()?)?).ok_or("No enum constant")?;
         let mut g = WorldMapGeometry::new(kind);
         let rings = r.byte();
         for _ in 0..rings {
@@ -136,14 +142,12 @@ fn parse_cell(
         }
         g.calculate_bounds(&cell.points);
         // parseFeatureProperties
-        let mut p = WorldMapProperties::default();
         let np = r.byte();
+        table.now.clear();
         for _ in 0..np {
-            let k = shared.string(indexed(r, table)?);
-            let v = shared.string(indexed(r, table)?);
-            p.map.insert(k, v);
+            table.now.push((r.short()?, r.short()?));
         }
-        let properties = shared.get_or_create(p);
+        let properties = table.properties()?;
         cell.features.push(WorldMapFeature {
             geometry: Some(g),
             properties,

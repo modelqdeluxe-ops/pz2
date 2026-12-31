@@ -35,23 +35,31 @@ pub struct ChunkInput<'s> {
 /// `FBORenderCell.performRenderTiles`' chunk loop with the texture cache:
 /// for each chunk (in `checkNewlyOnScreenChunks` order) and level pair on
 /// screen, the texture, recorded when the cache says so; pairs off screen
-/// or gone are freed into `out`.
-pub fn plan_chunks<'s>(cache: &mut crate::cache::ChunkCache, cam: &crate::Camera, size: FrameSize, chunks: &[ChunkInput<'s>], out: &mut Vec<DrawCmd>) -> Vec<ChunkLevels<'s>> {
-    let mut plan = Vec::new();
+/// or gone are freed into `out`. What can wait is done little by little,
+/// the nearest to the player `at` first ([`crate::cache::ChunkCache::sort_out`]).
+pub fn plan_chunks<'s>(cache: &mut crate::cache::ChunkCache, cam: &crate::Camera, size: FrameSize, at: (f32, f32), chunks: &[ChunkInput<'s>], out: &mut Vec<DrawCmd>) -> Vec<ChunkLevels<'s>> {
     let mut keep = Vec::new();
+    let mut shown = Vec::new();
     for c in chunks {
         let mut z = pz_render::iso::calculate_min_level(c.min_level);
         while z <= c.max_level {
             let level = z.max(c.min_level);
             if crate::cache::level_on_screen(cam, size.width, size.height, c.wx, c.wy, level) {
-                let (texture, dirty) = cache.begin_level(c.wx, c.wy, level, c.min_level, c.max_level);
                 keep.push((c.wx, c.wy, pz_render::iso::calculate_min_level(level)));
-                let levels = c.levels.iter().filter(|(l, _)| *l >= texture.min_level && *l <= texture.top_level).cloned().collect();
-                plan.push(ChunkLevels { texture, levels, dirty });
+                shown.push((c, level));
             }
             z += 2;
         }
     }
+    cache.sort_out(&keep, at, cam.zoom / pz_render::world_pixels());
+    let plan = shown
+        .into_iter()
+        .map(|(c, level)| {
+            let (texture, dirty) = cache.begin_level(c.wx, c.wy, level, c.min_level, c.max_level);
+            let levels = c.levels.iter().filter(|(l, _)| *l >= texture.min_level && *l <= texture.top_level).cloned().collect();
+            ChunkLevels { texture, levels, dirty }
+        })
+        .collect();
     cache.free_except(&keep, out);
     plan
 }

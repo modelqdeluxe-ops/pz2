@@ -13,6 +13,16 @@ use crate::gles::ShaderClearProgram;
 const GL_UNMASKED_VENDOR_WEBGL: u32 = 0x9245;
 const GL_UNMASKED_RENDERER_WEBGL: u32 = 0x9246;
 
+/// Cuarentena: whether what the game writes goes through buffers of the
+/// driver. `buffer_storage` is of OpenGL 4.4, but some drivers of 4.0 have it
+/// as an extension; there each write asks them for a buffer, maps it, flushes
+/// it, unmaps it and lets it go, each time taking the context, which is dear
+/// in them: 4 or 5 ms of every frame in an Intel HD Graphics 2500. They get
+/// it from the processor's memory, as those without the extension.
+fn maps_cheaply(desktop: Option<(u8, u8)>) -> bool {
+    desktop.is_none_or(|version| version >= (4, 4))
+}
+
 impl super::Adapter {
     pub fn get_glsl_version(&self) -> naga::back::glsl::Version {
         self.shared.shading_language_version
@@ -639,8 +649,9 @@ impl super::Adapter {
         let mut private_caps = super::PrivateCapabilities::empty();
         private_caps.set(
             super::PrivateCapabilities::BUFFER_ALLOCATION,
-            extensions.contains("GL_EXT_buffer_storage")
-                || extensions.contains("GL_ARB_buffer_storage"),
+            (extensions.contains("GL_EXT_buffer_storage")
+                || extensions.contains("GL_ARB_buffer_storage"))
+                && maps_cheaply(full_ver),
         );
         private_caps.set(
             super::PrivateCapabilities::SHADER_BINDING_LAYOUT,
@@ -1445,6 +1456,12 @@ unsafe impl Send for super::Adapter {}
 #[cfg(test)]
 mod tests {
     use super::super::Adapter;
+
+    #[test]
+    fn old_drivers_do_not_map_what_is_written() {
+        assert!(!super::maps_cheaply(Some((4, 0))) && !super::maps_cheaply(Some((4, 3))));
+        assert!(super::maps_cheaply(Some((4, 4))) && super::maps_cheaply(None));
+    }
 
     #[test]
     fn test_version_parse() {

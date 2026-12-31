@@ -55,7 +55,7 @@ mod thumbnail;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytemuck::{Pod, Zeroable};
 use pz_render::{DrawCmd, DrawList, Layout, TextureData, TextureManager, Upload, WorldShader};
@@ -341,13 +341,24 @@ struct PassDesc {
     target: PassTarget,
     /// The chunk textures whose smaller levels are made before it: what it
     /// draws of them is seen from afar.
-    mips: Vec<u64>,
+    mips: Vec<(u64, std::ops::Range<usize>)>,
     /// Chunk passes: clear colour to 0 and depth to 1 first.
     clear: bool,
     /// A `Scene3DBegin` pass: clears depth, and the colour if given.
     scene: Option<Option<[f32; 4]>>,
     wipe: Wipe,
     batches: std::ops::Range<usize>,
+}
+
+/// How long a frame of a game may spend giving the card images it does not
+/// have ([`Drawer::bring`]).
+const UPLOADS_IN_A_FRAME: Duration = Duration::from_millis(2);
+
+/// What images are brought for.
+struct Into {
+    target: PassTarget,
+    /// The time spent on it in this frame.
+    spent: Duration,
 }
 
 /// What a pass clears of its whole target as it begins ([`FrameBuilder::wipe`]).
@@ -375,6 +386,8 @@ struct Ready {
     /// The card says how long it takes.
     timed: bool,
     plan: Option<temporal::Plan>,
+    /// See [`off_grid`].
+    grid: [f32; 2],
     /// [`FrameBuilder::world_end`] and the camera.
     world: Option<(usize, WorldView)>,
     world_view: Option<WorldView>,
@@ -481,8 +494,8 @@ struct ChunkTarget {
     depth_bind: wgpu::BindGroup,
     /// Where it has something.
     drawn: Drawn,
-    /// Whether the smaller levels are to be made again.
-    stale: bool,
+    /// How many of its levels are up to date.
+    made: usize,
 }
 
 /// How many levels a chunk texture has: down to an eighth of its size, much
@@ -1152,6 +1165,8 @@ impl Drawer {
 
     /// `Core.OptionVSync`.
     pub fn set_vsync(&mut self, on: bool) {
+        // A window with an image still on its way to it does not change.
+        self.queue.wait();
         if let Target::Surface(window) = &self.target {
             window.configure(&self.device, |config| {
                 config.present_mode = if on { wgpu::PresentMode::Fifo } else { window.unsynced };
@@ -1581,7 +1596,11 @@ impl Drawer {
             self.follow_clock();
         }
         let world_scale = plan.map_or(self.world_scale, |p| p.scale()[0]);
-        let mut f = FrameBuilder { viewport: (self.width, self.height), world_scale, plan, follows: self.frame_gen.is_some(), vertices, indices, batches, model_blocks, run, ..Default::default() };
+        // An upscaler wants the textures as sharp as on the whole window.
+        pz_render::set_world_pixels(if plan.is_some() { 1.0 } else { world_scale });
+        let small = plan.is_none() && world_scale < 1.0;
+        let on_grid = small && segments.iter().flat_map(|(_, list)| &list.cmds).filter(|c| matches!(c, DrawCmd::WorldCamera { .. })).count() == 1;
+        let mut f = FrameBuilder { viewport: (self.width, self.height), world_scale, on_grid, plan, follows: self.frame_gen.is_some(), vertices, indices, batches, model_blocks, run, ..Default::default() };
         let mut clear_first: Option<[f64; 4]> = None;
         for (i, (params, list)) in segments.iter().enumerate() {
             f.viewport = (params.width.min(self.width), params.height.min(self.height));
@@ -1607,20 +1626,32 @@ impl Drawer {
             self.forget_texture(id);
         }
         // One of the pages that are ready and not drawn yet.
+        let since = Instant::now();
         if let Some(id) = textures.next_arrived() {
             self.ensure_texture(id, textures);
         }
+        let mut into = Into { target: PassTarget::Main, spent: since.elapsed() };
         // What this frame would need and is not built.
         let mut late = Vec::new();
+        let mut passes = f.passes.iter().map(|p| (p.batches.end, p.target));
+        let mut pass = passes.next();
         for i in 0..f.batches.len() {
+            while pass.is_some_and(|(end, _)| end <= i) {
+                pass = passes.next();
+            }
+            into.target = pass.map_or(PassTarget::Main, |(_, target)| target);
             if let Some(id) = f.batches[i].texture {
-                self.ensure_texture(id, textures);
+                self.bring(id, &mut into, textures);
             }
             if let Tex2::Texture(id) | Tex2::Surface(Some(id)) = f.batches[i].tex2 {
-                self.ensure_texture(id, textures);
+                self.bring(id, &mut into, textures);
             }
             if let Some(id) = f.batches[i].tex3 {
-                self.ensure_texture(id, textures);
+                self.bring(id, &mut into, textures);
+            }
+            if self.is_left_out(&f.batches[i], textures) {
+                f.batches[i].indices = 0..0;
+                continue;
             }
             if let (Tex2::Nearest, Some(id)) = (f.batches[i].tex2, f.batches[i].texture) {
                 self.ensure_nearest(id);
@@ -1639,11 +1670,11 @@ impl Drawer {
                 match op {
                     outline::Op::Solid { kind, cull, texture, .. } => {
                         if let Some(id) = texture {
-                            self.ensure_texture(id, textures);
+                            self.bring(id, &mut into, textures);
                         }
                         self.outlines.ensure_solid(&self.device, kind, cull);
                     }
-                    outline::Op::Sprite { texture: outline::SpriteSource::Texture(id), .. } => self.ensure_texture(id, textures),
+                    outline::Op::Sprite { texture: outline::SpriteSource::Texture(id), .. } => self.bring(id, &mut into, textures),
                     outline::Op::Sprite { .. } => {}
                     outline::Op::Thicken { .. } => self.outlines.ensure_thicken(&self.device),
                     outline::Op::Blit { target, .. } => self.outlines.ensure_blit(&self.device, target, self.format),
@@ -1652,14 +1683,17 @@ impl Drawer {
             }
             if let Some((key, _, _, ids)) = f.batches[i].vehicle {
                 for id in ids.into_iter().filter(|&id| id != NO_TEXTURE) {
-                    self.ensure_texture(id, textures);
+                    self.bring(id, &mut into, textures);
                 }
                 if !self.vehicles.pipelines.contains_key(&key) && self.warm.is_patient(&Key::Vehicle(key)) {
                     late.push(Key::Vehicle(key));
                 } else if self.vehicles.ensure(&self.device, self.format, key, self.mip_bias) {
                     self.warm.saw(Key::Vehicle(key));
                 }
-                self.ensure_vehicle_textures(ids);
+                // Without one of them it is not drawn.
+                if !ids.iter().any(|id| self.is_coming(id, textures)) {
+                    self.ensure_vehicle_textures(ids);
+                }
                 continue;
             }
             if let Some((_, kind, translucent)) = f.batches[i].world3d {
@@ -1679,9 +1713,13 @@ impl Drawer {
                     }
                     let run = f.batches[i].run.clone();
                     let mut kind = None;
-                    for d in &f.run[run.start as usize..run.end as usize] {
+                    for d in &mut f.run[run.start as usize..run.end as usize] {
                         if let Some(id) = d.texture {
-                            self.ensure_texture(id, textures);
+                            self.bring(id, &mut into, textures);
+                            if self.is_coming(&id, textures) {
+                                d.span.count = 0;
+                                continue;
+                            }
                         }
                         if let Some(c) = self.crowd.as_mut().filter(|_| crowded) {
                             let shown = d.texture.and_then(|id| Some((c.slot(id)?, self.views.get(&id)?, *self.filters.get(&id)?)));
@@ -1716,6 +1754,7 @@ impl Drawer {
         self.hurry(late);
         let world = f.world_end.zip(f.world_view);
         let world_view = f.world_view;
+        let grid = f.grid;
         let FrameBuilder { mut vertices, mut indices, mut globals, batches, passes, freed, mut model_blocks, run, vehicle_uniforms, vehicle_palettes, outline_uniforms, sky, mut vis_vertices, vis_uniforms, mut w3d_vertices, w3d_uniforms, movers, .. } = f;
         let mut visbytes = vec![0u8; vis_uniforms.len().max(1) * vispoly::STRIDE as usize];
         for (i, u) in vis_uniforms.iter().enumerate() {
@@ -1815,6 +1854,7 @@ impl Drawer {
         Ready {
             timed,
             plan,
+            grid,
             world,
             world_view,
             clear_first,
@@ -1851,6 +1891,7 @@ impl Drawer {
         let Ready {
             timed,
             plan,
+            grid,
             world,
             world_view,
             clear_first,
@@ -1905,8 +1946,8 @@ impl Drawer {
                 continue;
             }
             if shot.others == Others::New {
-                for &id in &pass_desc.mips {
-                    self.generate_mips(enc, id);
+                for (id, levels) in &pass_desc.mips {
+                    self.generate_mips(enc, *id, levels.clone());
                 }
             }
             if let PassTarget::Sky(id, u) = pass_desc.target {
@@ -2013,7 +2054,7 @@ impl Drawer {
             if pass_desc.target == PassTarget::Fog {
                 let Some(o) = self.offscreen.as_ref() else { continue };
                 let batches = &batches[pass_desc.batches.clone()];
-                let px = Pixels { scale: o.scale, jitter: shot.plan.map_or([0.0; 2], |p| p.jitter), size: o.pixels, ..Default::default() };
+                let px = Pixels { scale: o.scale, jitter: shot.plan.map_or(grid, |p| p.jitter), size: o.pixels, ..Default::default() };
                 let px = shot.moment.map_or(px, |m| px.at(m, None, self.height as f32));
                 self.fog_pass(enc, batches, (&gbind, &vbuf, &ibuf), px);
                 continue;
@@ -2054,7 +2095,7 @@ impl Drawer {
                 PassTarget::Outline(_) => continue,
                 PassTarget::Offscreen => {
                     let Some(o) = self.offscreen.as_ref() else { continue };
-                    px = Pixels { scale: o.scale, jitter: shot.plan.map_or([0.0; 2], |p| p.jitter), size: o.pixels, ..Default::default() };
+                    px = Pixels { scale: o.scale, jitter: shot.plan.map_or(grid, |p| p.jitter), size: o.pixels, ..Default::default() };
                     let keep = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
                     let keep_s = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
                     (&o.color, &o.depth_stencil, wgpu::LoadOp::Load, Some(keep), Some(keep_s), o.width, o.height)
@@ -2541,7 +2582,7 @@ impl Drawer {
                 // it is seen from far enough, which may be never.
                 if let PassTarget::Chunk(id) = f.target {
                     if let Some(c) = self.chunks.get_mut(&id) {
-                        c.stale = true;
+                        c.made = 1;
                     }
                 }
                 self.keep_drawn(f);
@@ -2555,7 +2596,10 @@ impl Drawer {
                 let across = |size: u32, side: f32, a: usize, pixels: u32| size as f32 / ((mvp[0][a] * side).hypot(mvp[1][a] * side) * 0.5 * pixels as f32 * f.pixel_scale()).max(1e-3);
                 let bias = if f.target == PassTarget::Offscreen { self.mip_bias.exp2() } else { 1.0 };
                 let turned = mvp[0][1] != 0.0 || mvp[1][0] != 0.0;
-                let small = turned || across(chunk.width, *w, 0, f.viewport.0).max(across(chunk.height, *h, 1, f.viewport.1)) * bias > 1.001;
+                let across = across(chunk.width, *w, 0, f.viewport.0).max(across(chunk.height, *h, 1, f.viewport.1)) * bias;
+                let small = turned || across > 1.001;
+                // The levels it is mixed from.
+                let used = if turned { chunk.levels.len() } else { ((across * 1.05).log2().ceil() as usize + 1).min(chunk.levels.len()) };
                 // Where there is nothing nothing is drawn, whatever the last
                 // draw left the alpha test at: with it off, that would only
                 // write there the depth of what is farthest.
@@ -2571,10 +2615,10 @@ impl Drawer {
                     let v = [vertex(u0, v0), vertex(u1, v0), vertex(u1, v1), vertex(u0, v1)];
                     f.push(key, None, Tex2::Chunk(*id, *mag_linear, small), &self.state, g, v);
                 }
-                let stale = self.chunks.get_mut(id).filter(|c| small && c.stale);
+                let stale = self.chunks.get_mut(id).filter(|c| small && c.made < used);
                 if let (Some(c), Some(pass)) = (stale, f.passes.last_mut()) {
-                    c.stale = false;
-                    pass.mips.push(*id);
+                    pass.mips.push((*id, c.made..used));
+                    c.made = used;
                 }
             }
             DrawCmd::ChunkFree(id) => f.freed.push(*id),
@@ -2910,6 +2954,9 @@ impl Drawer {
                 // Two cameras (split screen) have no one motion to follow.
                 let view = WorldView { offset: *offset, zoom: *zoom };
                 f.world_view = if f.world_end.is_none() { Some(view) } else { None };
+                if let (true, Some(o)) = (f.on_grid, self.offscreen.as_ref()) {
+                    f.grid = off_grid(view, o.scale);
+                }
             }
             DrawCmd::ScreenPass { x, y, w, h, tex, params } => {
                 let Some(o) = self.offscreen.as_ref() else { return };
@@ -2927,6 +2974,8 @@ impl Drawer {
                 // Texture.rendershader2: v runs bottom-up in the buffer.
                 let (u0, u1) = (tex[0] / tw, (tex[0] + tex[2]) / tw);
                 let (v_top, v_bottom) = ((tex[1] + tex[3]) / th, tex[1] / th);
+                let [u0, u1] = [u0, u1].map(|u| u + f.grid[0] / o.pixels.0 as f32);
+                let [v_top, v_bottom] = [v_top, v_bottom].map(|v| v + f.grid[1] / o.pixels.1 as f32);
                 let mut g = Globals::zeroed();
                 g.mvp = f.mvp_for_target();
                 g.alpha_func = 8;
@@ -3088,12 +3137,12 @@ impl Drawer {
         PipeKey { program, target: f.target.kind(), ..self.state.pipe_key() }
     }
 
-    /// `glGenerateMipmap` for chunk texture `id`: each level the box filter
-    /// of the one above.
-    fn generate_mips(&self, enc: &mut wgpu::CommandEncoder, id: u64) {
+    /// `glGenerateMipmap` for chunk texture `id`, of `levels` alone: each the
+    /// box filter of the one above.
+    fn generate_mips(&self, enc: &mut wgpu::CommandEncoder, id: u64, levels: std::ops::Range<usize>) {
         let Some(c) = self.chunks.get(&id) else { return };
         let _ = &c.color_texture;
-        for l in 1..c.levels.len() {
+        for l in levels {
             let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &self.mip_layout,
@@ -3357,7 +3406,7 @@ impl Drawer {
             layout: &self.chunk_depth_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&depth) }],
         });
-        self.chunks.insert(id, ChunkTarget { width, height, color_texture, levels, color, depth, composite, depth_bind, drawn: Drawn::nothing(width, height), stale: false });
+        self.chunks.insert(id, ChunkTarget { width, height, color_texture, levels, color, depth, composite, depth_bind, drawn: Drawn::nothing(width, height), made: 1 });
     }
 
     fn buffer(&self, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -3513,6 +3562,43 @@ impl Drawer {
                 }
             }
         }
+    }
+
+    /// [`Self::ensure_texture`] for what is drawn into `into`. In a game
+    /// ([`pz_render::be_patient`]) an image that is still being loaded, or
+    /// one too many for this frame, is not waited for: what needs it is not
+    /// drawn, and a picture of the ground is drawn again when it is here.
+    fn bring(&mut self, id: u32, into: &mut Into, textures: &mut TextureManager) {
+        let ground = match into.target {
+            PassTarget::Chunk(ground) => Some(ground),
+            PassTarget::Main | PassTarget::Offscreen => None,
+            _ => return self.ensure_texture(id, textures),
+        };
+        if !pz_render::is_patient() || self.textures.contains_key(&id) {
+            return self.ensure_texture(id, textures);
+        }
+        let Some(here) = textures.yet_to_upload(id) else { return self.ensure_texture(id, textures) };
+        if here && into.spent < UPLOADS_IN_A_FRAME {
+            let since = Instant::now();
+            self.ensure_texture(id, textures);
+            into.spent += since.elapsed();
+        } else if let Some(ground) = ground {
+            textures.leave_out(ground, id);
+        }
+    }
+
+    /// Whether [`Self::bring`] left image `id` for later.
+    fn is_coming(&self, id: &u32, textures: &TextureManager) -> bool {
+        !self.textures.contains_key(id) && textures.yet_to_upload(*id).is_some()
+    }
+
+    /// Whether one of the images of `b` is.
+    fn is_left_out(&self, b: &Batch, textures: &TextureManager) -> bool {
+        let second = match b.tex2 {
+            Tex2::Texture(id) | Tex2::Surface(Some(id)) => Some(id),
+            _ => None,
+        };
+        [b.texture, second, b.tex3].iter().flatten().any(|id| self.is_coming(id, textures))
     }
 
     /// `TextureID.generateHwId` + `assignFilteringFlags`: uploads the image
@@ -3749,6 +3835,20 @@ impl Drawer {
     }
 }
 
+/// How far, in the pixels of a world drawn with `scale` of the screen's, what
+/// is drawn has to be moved for each one of them to always fall on the same
+/// point of the ground. The camera moves by less than a pixel of a world this
+/// small, and grass drawn from somewhere else in every image flickers; the
+/// screen pass moves it all back. Rows run up from the bottom.
+fn off_grid(view: WorldView, scale: [f32; 2]) -> [f32; 2] {
+    let past = |i: usize| {
+        let at = f64::from(view.offset[i]) / f64::from(view.zoom) * f64::from(scale[i]);
+        (at - at.round()) as f32
+    };
+    let [x, y] = [past(0), -past(1)];
+    if x.is_finite() && y.is_finite() { [x, y] } else { [0.0; 2] }
+}
+
 /// How a target's texture holds what is drawn into it.
 #[derive(Clone, Copy)]
 struct Pixels {
@@ -3832,6 +3932,10 @@ struct FrameBuilder {
     world_view: Option<WorldView>,
     /// [`Drawer::set_world_scale`]'s.
     world_scale: f32,
+    /// Whether [`FrameBuilder::grid`] is to be followed, and what it is now
+    /// ([`off_grid`]).
+    on_grid: bool,
+    grid: [f32; 2],
     /// How the world is drawn for [`temporal`], if it is.
     plan: Option<temporal::Plan>,
     /// What moves by itself in it, and the one being drawn.
@@ -3888,6 +3992,8 @@ impl Default for FrameBuilder {
             fx_return: PassTarget::Main,
             world_end: None,
             world_scale: 1.0,
+            on_grid: false,
+            grid: [0.0; 2],
             plan: None,
             movers: Vec::new(),
             known: Default::default(),

@@ -53,12 +53,28 @@ pub fn level_on_screen(cam: &Camera, width: u32, height: u32, wx: i32, wy: i32, 
 struct Pair {
     texture: Option<ChunkTexture>,
     dirty: u64,
+    /// What it needs can wait, and it is not its turn.
+    later: bool,
+    /// For how many frames it has waited.
+    waited: u32,
 }
+
+/// In how many frames what can wait is done, however much there is: about
+/// those there are from one update of the light to the next.
+const TURNS: usize = 3;
+/// How many textures at least are drawn in a frame when they only wait.
+const FEWEST: usize = 2;
+/// From how many of its pixels, a side, going into one of the screen's a
+/// texture is drawn with half of them, and until how many it is left so.
+const FAR: f32 = 2.0;
+const NOT_SO_FAR: f32 = 1.9;
 
 /// Chunk texture bookkeeping across frames.
 #[derive(Default)]
 pub struct ChunkCache {
     pairs: FxHashMap<(i32, i32, i32), Pair>,
+    /// Those drawn from now on have half the pixels.
+    half: bool,
 }
 
 impl ChunkCache {
@@ -71,6 +87,15 @@ impl ChunkCache {
     /// clean or unknown).
     pub fn dirty_flags(&self, wx: i32, wy: i32, level: i32) -> u64 {
         self.pairs.get(&(wx, wy, calculate_min_level(level))).map_or(0, |p| p.dirty)
+    }
+
+    /// The level pairs drawn into any of `textures` ([`ChunkTexture::id`]).
+    pub fn invalidate_textures(&mut self, textures: &[u64], flags: u64) {
+        for p in self.pairs.values_mut() {
+            if p.texture.is_some_and(|t| textures.contains(&t.id())) {
+                p.dirty |= flags;
+            }
+        }
     }
 
     /// Every level pair of a chunk (`invalidateAll`).
@@ -107,19 +132,53 @@ impl ChunkCache {
         }
     }
 
+    /// Before a frame's [`Self::begin_level`]s: which of the pairs
+    /// `on_screen` can wait. The light is worked out some fifteen times a
+    /// second, and with every step of a player that of many squares changes:
+    /// up to thirty textures of two million pixels would be drawn in one
+    /// frame, and none in the next ones. They take turns, those that have waited
+    /// longest and then the nearest to the player `at` first; so do those
+    /// that were drawn with half their pixels and are now seen from near.
+    /// `across`: how many of their pixels go into one of the screen's.
+    pub fn sort_out(&mut self, on_screen: &[(i32, i32, i32)], at: (f32, f32), across: f32) {
+        self.half = across >= FAR;
+        let mut wait = Vec::new();
+        for k in on_screen {
+            let Some(p) = self.pairs.get_mut(k) else { continue };
+            let blurred = across < NOT_SO_FAR && p.texture.is_some_and(|t| t.half);
+            p.later = p.texture.is_some() && p.dirty & !dirty::LIGHTING == 0 && (p.dirty != 0 || blurred);
+            if p.later {
+                let middle = |n: i32| (n * 8 + 4) as f32;
+                let away = (middle(k.0) - at.0).hypot(middle(k.1) - at.1);
+                wait.push((std::cmp::Reverse(p.waited), away, *k));
+                p.waited += 1;
+                p.dirty |= dirty::LIGHTING;
+            }
+        }
+        wait.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        for (.., k) in wait.iter().take(wait.len().div_ceil(TURNS).max(FEWEST)) {
+            self.pairs.entry(*k).and_modify(|p| p.later = false);
+        }
+    }
+
     /// For one on-screen level pair: the texture to use and whether it must
     /// be recorded this frame (new, resized or dirty). Clears its dirty
     /// flags.
     pub fn begin_level(&mut self, wx: i32, wy: i32, level: i32, chunk_min: i32, chunk_max: i32) -> (ChunkTexture, bool) {
-        let tex = ChunkTexture::new(wx, wy, level, chunk_min, chunk_max);
+        let mut tex = ChunkTexture::new(wx, wy, level, chunk_min, chunk_max);
         let p = self.pairs.entry((wx, wy, calculate_min_level(level))).or_default();
-        let record = p.texture != Some(tex) || p.dirty != 0;
+        // How it was drawn does not make it another.
+        let same = p.texture.filter(|t| ChunkTexture { half: false, ..*t } == tex);
+        if let Some(old) = same.filter(|_| p.dirty == 0 || p.later) {
+            return (old, false);
+        }
+        tex.half = self.half;
         if p.texture.is_none() {
             p.dirty |= dirty::CREATE;
         }
         p.texture = Some(tex);
-        p.dirty = 0;
-        (tex, record)
+        (p.dirty, p.later, p.waited) = (0, false, 0);
+        (tex, true)
     }
 
     /// `freeFBOsForLevel` for every pair not in `keep`: its texture is
@@ -155,6 +214,55 @@ mod tests {
         let mut out = Vec::new();
         c.free_except(&[], &mut out);
         assert_eq!(out.len(), 1);
+    }
+
+    /// Light that fades is drawn over some frames, the nearest first, and
+    /// all of it; what is new or changed is not kept waiting.
+    #[test]
+    fn what_fades_takes_turns() {
+        let mut c = ChunkCache::default();
+        let all: Vec<(i32, i32, i32)> = (0..30).map(|x| (x, 0, 0)).collect();
+        let frame = |c: &mut ChunkCache, across: f32| -> Vec<i32> {
+            c.sort_out(&all, (4.0, 4.0), across);
+            all.iter().filter(|k| c.begin_level(k.0, k.1, 0, 0, 0).1).map(|k| k.0).collect()
+        };
+        assert_eq!(frame(&mut c, 1.0).len(), 30, "new");
+        assert!(frame(&mut c, 1.0).is_empty());
+        for x in 0..30 {
+            c.invalidate(x, 0, 0, dirty::LIGHTING);
+        }
+        c.invalidate(29, 0, 0, dirty::REDRAW);
+        assert_eq!(frame(&mut c, 1.0), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 29]);
+        // Those near change on, but the others have waited longer.
+        c.invalidate(0, 0, 0, dirty::LIGHTING);
+        assert_eq!(frame(&mut c, 1.0), [10, 11, 12, 13, 14, 15, 16]);
+        let mut rest: Vec<i32> = (0..8).flat_map(|_| frame(&mut c, 1.0)).collect();
+        rest.sort();
+        assert_eq!(rest, [0].into_iter().chain(17..29).collect::<Vec<_>>());
+        assert!(frame(&mut c, 1.0).is_empty());
+    }
+
+    /// From far they have half the pixels, those drawn before then as they
+    /// were; from near again they get them back, little by little.
+    #[test]
+    fn from_far_they_have_half_the_pixels() {
+        let mut c = ChunkCache::default();
+        let all: Vec<(i32, i32, i32)> = (0..12).map(|x| (x, 0, 0)).collect();
+        let frame = |c: &mut ChunkCache, across: f32| -> (usize, usize) {
+            c.sort_out(&all, (4.0, 4.0), across);
+            let now: Vec<_> = all.iter().map(|k| c.begin_level(k.0, k.1, 0, 0, 0)).collect();
+            (now.iter().filter(|t| t.1).count(), now.iter().filter(|t| t.0.half).count())
+        };
+        assert_eq!(frame(&mut c, 1.0), (12, 0));
+        assert_eq!(frame(&mut c, 2.0), (0, 0));
+        c.invalidate(3, 0, 0, dirty::OBJECT_ADD);
+        assert_eq!(frame(&mut c, 2.0), (1, 1));
+        c.invalidate_all(dirty::REDRAW);
+        assert_eq!(frame(&mut c, 3.5), (12, 12));
+        assert_eq!(frame(&mut c, 1.95), (0, 12), "not for so little");
+        assert_eq!(frame(&mut c, 1.0), (4, 8));
+        assert_eq!((0..5).map(|_| frame(&mut c, 1.0).0).sum::<usize>(), 8);
+        assert_eq!(frame(&mut c, 1.0), (0, 0));
     }
 
     #[test]

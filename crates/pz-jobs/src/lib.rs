@@ -105,15 +105,26 @@ impl<T> Job<T> {
     }
 }
 
+impl<T: Send + 'static> Job<T> {
+    /// Has it done before all that nobody has begun yet.
+    pub fn sooner(&self) {
+        let mut jobs = lock(&queue().jobs);
+        let own = Arc::as_ptr(&self.0).cast::<()>();
+        if let Some(at) = jobs.iter().rposition(|job| Arc::as_ptr(job).cast::<()>() == own).filter(|at| *at > 0) {
+            let job = jobs.remove(at);
+            job.into_iter().for_each(|job| jobs.push_front(job));
+        }
+    }
+}
+
 struct Queue {
     jobs: Mutex<VecDeque<Arc<dyn Run>>>,
     some: Condvar,
 }
 
-/// Does `work` in a background thread, in the order given.
-pub fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Job<T> {
+fn queue() -> &'static Arc<Queue> {
     static QUEUE: OnceLock<Arc<Queue>> = OnceLock::new();
-    let queue = QUEUE.get_or_init(|| {
+    QUEUE.get_or_init(|| {
         let queue = Arc::new(Queue { jobs: Mutex::default(), some: Condvar::new() });
         // One core is left for the game; and each page being decoded takes
         // some 40 MB, which who has that many cores has too.
@@ -136,7 +147,12 @@ pub fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
             });
         }
         queue
-    });
+    })
+}
+
+/// Does `work` in a background thread, in the order given.
+pub fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Job<T> {
+    let queue = queue();
     let shared = Arc::new(Shared { state: Mutex::new(State::Queued(Box::new(work) as Work<T>)), done: Condvar::new() });
     lock(&queue.jobs).push_back(shared.clone());
     queue.some.notify_one();

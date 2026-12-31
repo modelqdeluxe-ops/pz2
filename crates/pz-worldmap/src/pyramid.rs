@@ -206,7 +206,7 @@ impl ImagePyramid {
         initialize_class(false);
         let (render_tx, render_rx) = channel();
         let mut p = ImagePyramid {
-            zip: Jar::open(path).ok().map(Arc::new),
+            zip: crate::ahead::archive(path).map(Arc::new),
             textures: HashMap::new(),
             missing: HashSet::new(),
             queue_loading: VecDeque::new(),

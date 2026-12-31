@@ -94,6 +94,19 @@ pub struct DecodePlayer {
     pub forward: Option<IsoDirection>,
 }
 
+/// How much a colour of 0 to 255 has to change at once to catch the eye.
+const SUDDEN: u32 = 48;
+/// In how many of the 64 squares of a chunk level it does when it is not
+/// that someone walks by, who sees some more of them and others no longer,
+/// but lightning or the light of the whole place.
+const ALL_OVER: usize = 32;
+
+/// The most any colour changes between the lights of a square's corners.
+fn largest_step(was: &[u32; 8], is: &[u32; 8]) -> u32 {
+    let step = |a: u32, b: u32| (0..3).map(|c| (a >> (8 * c) & 0xFF).abs_diff(b >> (8 * c) & 0xFF)).max().unwrap_or(0);
+    was.iter().zip(is).map(|(&a, &b)| step(a, b)).max().unwrap_or(0)
+}
+
 /// What a square refresh means for the renderer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Refresh {
@@ -102,6 +115,8 @@ pub struct Refresh {
     /// The chunk level's render texture must be redrawn
     /// (`FBORenderLevels.invalidateLevel(z, 32)`).
     pub invalidate_level: bool,
+    /// The light changed so much that it catches the eye.
+    pub sudden: bool,
     /// `couldSee` changed (`FBORenderCutaways.squareChanged`).
     pub could_see_changed: bool,
     /// The square is seen (`checkRoomSeen`).
@@ -301,11 +316,13 @@ impl SquareLight {
         );
         if is.0 != was.0 || is.1 != was.1 || is.2 != was.2 || is.3 != was.3 || is.4 != was.4 {
             out.invalidate_level = true;
+            out.sudden = largest_step(&was.4, &is.4) >= SUDDEN;
         }
         out.could_see_changed = was_could_see != (self.vis & 4 != 0);
         self.read_lights(&ints, 13);
         if self.update_tick == -1 && on_screen {
             out.invalidate_level = true;
+            out.sudden = true;
         }
         self.update_tick = update_counter;
         out.seen = self.vis & 1 != 0;
@@ -388,6 +405,8 @@ pub struct LevelRefresh {
     pub updated: bool,
     /// Redraw this chunk level's texture.
     pub invalidate: bool,
+    /// And now: the light of most of it changed at once.
+    pub sudden: bool,
     /// Squares (index `x + y * 8`) whose `couldSee` changed.
     pub could_see_changed: Vec<usize>,
     /// Squares seen for the first time.
@@ -410,6 +429,7 @@ impl ChunkLevelLight {
         exists: impl Fn(usize) -> bool,
     ) -> Result<LevelRefresh, LightingError> {
         let mut out = LevelRefresh::default();
+        let mut sudden = 0;
         for i in 0..64 {
             if !exists(i) {
                 continue;
@@ -418,6 +438,7 @@ impl ChunkLevelLight {
             let r = self.squares[i].update_fbo(n, player_index, pos, update_counter, player, on_screen)?;
             out.updated |= r.updated;
             out.invalidate |= r.invalidate_level;
+            sudden += r.sudden as usize;
             if r.could_see_changed {
                 out.could_see_changed.push(i);
             }
@@ -425,6 +446,7 @@ impl ChunkLevelLight {
                 out.first_seen.push(i);
             }
         }
+        out.sudden = sudden >= ALL_OVER;
         self.in_sight = (0, 0);
         for (i, s) in self.squares.iter().enumerate() {
             self.in_sight.0 |= u64::from(s.can_see()) << i;

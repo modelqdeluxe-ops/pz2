@@ -88,6 +88,8 @@ pub fn run(game_dir: PathBuf, cache_dir: &Path) -> Result<(), String> {
         map: "Muldraugh, KY".into(),
     };
     let done = pz_engine::game_window::run_headless(Launch { game_dir, cache_dir: rehearsal.clone(), start: Start::Game(world) }, 30);
+    // The pictures of the mods, which the world only begins to keep.
+    pz_fs::kept::finish();
     over.store(true, Ordering::Relaxed);
     let _ = telling.join();
     let _ = shaders.join();

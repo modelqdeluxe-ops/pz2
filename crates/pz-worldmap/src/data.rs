@@ -4,14 +4,16 @@
 //! `.bin`), shared by every map UI that shows it.
 //!
 //! The original loads the asset on a file thread; here
-//! [`get_or_create_data`] loads it at once, so the asset is ready (or
-//! failed) when it is returned.
+//! [`get_or_create_data`] loads it at once, or waits for who reads it
+//! [ahead](crate::ahead), so the asset is ready (or failed) when it is
+//! returned.
 
 use crate::world_map::CELL_SIZE;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// `Asset.State`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +47,7 @@ impl GeometryType {
 /// features with equal properties.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorldMapProperties {
-    pub map: HashMap<Rc<str>, Rc<str>>,
+    pub map: HashMap<Arc<str>, Arc<str>>,
 }
 
 impl WorldMapProperties {
@@ -196,7 +198,7 @@ impl WorldMapGeometry {
 #[derive(Debug)]
 pub struct WorldMapFeature {
     pub geometry: Option<WorldMapGeometry>,
-    pub properties: Rc<WorldMapProperties>,
+    pub properties: Arc<WorldMapProperties>,
 }
 
 impl WorldMapFeature {
@@ -381,13 +383,7 @@ pub fn get_or_create_data(file_name: &str) -> Option<Rc<WorldMapData>> {
         return None;
     }
     let data = Rc::new(WorldMapData::new(file_name));
-    let bin = format!("{file_name}.bin");
-    let result = if Path::new(&bin).exists() {
-        crate::binary::read(Path::new(&bin))
-    } else {
-        crate::xml::read(Path::new(file_name))
-    };
-    match result {
+    match crate::ahead::cells(file_name) {
         Ok(cells) => data.set_loaded(cells),
         Err(e) => {
             pz_core::config::debug_log(&format!("Failed to load asset: {file_name} ({e})"));
@@ -410,26 +406,26 @@ pub fn reset() {
 /// Shares equal property maps (`getOrCreateProperties`).
 #[derive(Default)]
 pub struct SharedProperties {
-    list: Vec<Rc<WorldMapProperties>>,
-    strings: HashMap<Rc<str>, Rc<str>>,
+    list: Vec<Arc<WorldMapProperties>>,
+    strings: HashMap<Arc<str>, Arc<str>>,
 }
 
 impl SharedProperties {
     /// `SharedStrings.get(s)`.
-    pub fn string(&mut self, s: &str) -> Rc<str> {
+    pub fn string(&mut self, s: &str) -> Arc<str> {
         if let Some(v) = self.strings.get(s) {
             return v.clone();
         }
-        let v: Rc<str> = s.into();
+        let v: Arc<str> = s.into();
         self.strings.insert(v.clone(), v.clone());
         v
     }
 
-    pub fn get_or_create(&mut self, p: WorldMapProperties) -> Rc<WorldMapProperties> {
+    pub fn get_or_create(&mut self, p: WorldMapProperties) -> Arc<WorldMapProperties> {
         if let Some(s) = self.list.iter().find(|s| ***s == p) {
             return s.clone();
         }
-        let r = Rc::new(p);
+        let r = Arc::new(p);
         self.list.push(r.clone());
         r
     }

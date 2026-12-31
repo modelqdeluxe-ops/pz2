@@ -6,7 +6,7 @@
 use pz_render::{color_to_abgr, DrawCmd, Rgba, Sprite};
 use pz_ui::{with_ui, UiDrawCmd};
 use pz_worldmap::draw::MapDraw;
-use pz_worldmap::vbo::{PolygonMode, Prim, Vert};
+use pz_worldmap::vbo::{PolygonMode, Prim, Run, Vert};
 
 /// The UI position of a scene vertex.
 fn project(d: &MapDraw, v: &Vert) -> [f32; 2] {
@@ -63,8 +63,12 @@ fn polygon_edge(
 
 /// The sprites and lines for `d`, in run order.
 pub fn lower(d: &MapDraw) -> Vec<UiDrawCmd> {
+    lower_runs(d, &d.vbo.runs)
+}
+
+fn lower_runs(d: &MapDraw, runs: &[Run]) -> Vec<UiDrawCmd> {
     let mut out = Vec::new();
-    for run in &d.vbo.runs {
+    for run in runs {
         let texture = run.texture.clone();
         if texture.as_ref().is_some_and(|t| !t.ready) {
             continue;
@@ -153,9 +157,15 @@ pub fn lower(d: &MapDraw) -> Vec<UiDrawCmd> {
     out
 }
 
-/// Appends `d` to the UI draw list.
-pub fn submit(d: &MapDraw) {
-    let cmds = lower(d);
+/// Appends the map of `d` to the UI draw list, without what covers it.
+pub fn submit_map(d: &MapDraw) {
+    let cmds = lower_runs(d, &d.vbo.runs[..d.under]);
+    with_ui(|m| m.sprite.cmds.extend(cmds));
+}
+
+/// Appends what covers the map of `d`, and what goes over that.
+pub fn submit_cover(d: &MapDraw) {
+    let cmds = lower_runs(d, &d.vbo.runs[d.under..]);
     with_ui(|m| m.sprite.cmds.extend(cmds));
 }
 
@@ -199,6 +209,7 @@ mod tests {
             model_view: Matrix4f::identity(),
             model_view_projection: Matrix4f::identity(),
             wireframe: false,
+            under: 0,
             vbo,
             aborted: None,
         };
@@ -261,6 +272,7 @@ mod tests {
             model_view: Matrix4f::identity(),
             model_view_projection: Matrix4f::identity(),
             wireframe: true,
+            under: 0,
             vbo,
             aborted: None,
         };

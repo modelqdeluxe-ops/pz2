@@ -243,6 +243,46 @@ fn the_enlarged_world_is_close_to_the_whole_one() {
     }
 }
 
+/// The ground of a small world does not flicker as the camera goes over it:
+/// each image is the one before, moved.
+#[test]
+fn the_ground_does_not_flicker_when_walking() {
+    let Some(mut g) = gpu() else { return };
+    let mut tm = TextureManager::new();
+    let street = tm.texture_from_pixels("street", W as i32, H as i32, painted(), 0);
+    let (w, h) = (W as f32, H as f32);
+    // How much of what shows at `at` with the camera there has changed since
+    // it was at the beginning.
+    let mut changes = |scale: f32, followed: bool| {
+        let mut image = |(x, y): (i32, i32)| {
+            let (x, y) = (x as f32, y as f32);
+            let sprite = Sprite { texture: Some(street.clone()), x: [-x, w - x, w - x, -x], y: [-y, -y, h - y, h - y], u: [0.0, 1.0, 1.0, 0.0], v: [0.0, 0.0, 1.0, 1.0], color: [u32::MAX; 4], flipped: false };
+            let mut dl = frame(vec![DrawCmd::Sprite(sprite)], &[]);
+            if followed {
+                let end = dl.cmds.iter().position(|c| matches!(c, DrawCmd::OffscreenEnd)).expect("one");
+                dl.cmds.insert(end, DrawCmd::WorldCamera { offset: [x, y], zoom: 1.0 });
+            }
+            draw(&mut g, &mut tm, scale, &dl)
+        };
+        let still = image((0, 0));
+        let steps = [(1, 0), (0, 1), (2, 1), (3, 2), (5, 7), (8, 4)];
+        let mut changed = 0.0;
+        for (dx, dy) in steps {
+            let moved = image((dx, dy));
+            let row = |from: &[u8], x: i32, y: i32| from[((y * W as i32 + x) * 4) as usize..][..400 * 4].to_vec();
+            changed += (20..220).map(|y| mean_difference(&row(&still, 40 + dx, y + dy), &row(&moved, 40, y))).sum::<f64>() / 200.0;
+        }
+        changed / steps.len() as f64
+    };
+    for scale in [0.83, 0.67, 0.5] {
+        let (before, now) = (changes(scale, false), changes(scale, true));
+        println!("{scale}: {before:.2} changed, {now:.2} with the camera followed");
+        assert!(now < before * 0.6, "{scale}: {before:.2} and {now:.2}");
+    }
+    // A world as big as the screen has no other grid.
+    assert_eq!(changes(1.0, true), changes(1.0, false));
+}
+
 /// A card that cannot keep the pace draws fewer pixels of the world, and
 /// only of the world; one that can, all of them.
 #[test]
