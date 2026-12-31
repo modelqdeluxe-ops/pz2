@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::presenter::WindowSurface;
-use super::{headless_texture, DrawList, FrameParams, Gpu, Target, TextureManager};
+use super::{headless_texture, DrawList, Drawer, FrameParams, Target, TextureManager};
 
 /// How bright a layer is so many seconds after the start.
 pub type Glow = Box<dyn Fn(f32) -> f32 + Send>;
@@ -230,7 +230,7 @@ impl Painter {
     }
 }
 
-impl Gpu {
+impl Drawer {
     fn brand(&mut self) -> Option<Arc<Brand>> {
         if self.brand.is_none() {
             self.brand = Brand::new(&self.device, &self.queue, self.format).map(Arc::new);

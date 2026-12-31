@@ -161,12 +161,6 @@ struct Job {
     due: Instant,
 }
 
-/// Images drawn by the game and images shown on the window so far.
-#[derive(Default)]
-struct Counts {
-    shown: AtomicU64,
-}
-
 pub(super) struct Presenter {
     jobs: Option<Sender<Job>>,
     /// Textures already shown, to draw into again.
@@ -174,7 +168,6 @@ pub(super) struct Presenter {
     /// Textures handed out so far, up to `limit`.
     made: usize,
     limit: usize,
-    counts: Arc<Counts>,
     pace: Pace,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -220,19 +213,18 @@ fn wait_until(due: Instant) {
 }
 
 impl Presenter {
-    /// `images` is the most images one drawn frame gives.
-    pub fn start(device: wgpu::Device, queue: Queue, window: WindowSurface, faults: Faults, images: usize) -> std::io::Result<Self> {
+    /// `images` is the most images one drawn frame gives; those shown are
+    /// counted in `shown`.
+    pub fn start(device: wgpu::Device, queue: Queue, window: WindowSurface, faults: Faults, shown: Arc<AtomicU64>, images: usize) -> std::io::Result<Self> {
         let (jobs, todo) = channel::<Job>();
         let (done, free) = channel();
-        let counts = Arc::new(Counts::default());
-        let shared = counts.clone();
         let thread = std::thread::Builder::new().name("presenter".into()).spawn(move || {
             let blitter = wgpu::util::TextureBlitter::new(&device, window.format());
             while let Ok(job) = todo.recv() {
                 wait_until(job.due);
                 queue.wait_for(job.frame);
                 if show(&device, queue.at_once(), &window, &blitter, &job.texture, &faults) {
-                    shared.shown.fetch_add(1, Ordering::Relaxed);
+                    shown.fetch_add(1, Ordering::Relaxed);
                 }
                 if done.send(job.texture).is_err() {
                     break;
@@ -241,7 +233,7 @@ impl Presenter {
         })?;
         // One frame's images on their way to the window while the next
         // one's are drawn.
-        Ok(Presenter { jobs: Some(jobs), free, made: 0, limit: images * 2, counts, pace: Pace::default(), thread: Some(thread) })
+        Ok(Presenter { jobs: Some(jobs), free, made: 0, limit: images * 2, pace: Pace::default(), thread: Some(thread) })
     }
 
     /// `count` textures to draw into, made by `create` or shown already and
@@ -281,9 +273,6 @@ impl Presenter {
         }
     }
 
-    pub fn shown(&self) -> u64 {
-        self.counts.shown.load(Ordering::Relaxed)
-    }
 }
 
 impl Drop for Presenter {

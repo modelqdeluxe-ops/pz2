@@ -32,7 +32,7 @@ pub enum UpscaleQuality {
 }
 
 /// What draws the image at the screen's size.
-pub trait Upscaler {
+pub trait Upscaler: Send {
     /// How small to draw from the next [`Self::prepare`] on.
     fn set_quality(&mut self, quality: UpscaleQuality);
 

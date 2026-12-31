@@ -14,7 +14,6 @@ use pz_world::sprite::{IsoSprite, IsoSpriteManager, PropertyContainer, SpriteIdx
 use pz_world::sprite::runtime::ObjectSprite;
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 const MANAGER: &str = "zombie.iso.sprite.IsoSpriteManager";

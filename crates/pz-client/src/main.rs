@@ -149,6 +149,7 @@ fn parse_size(value: &str) -> Option<(u32, u32)> {
 }
 
 fn main() {
+    pz_jobs::full_speed();
     // What was chosen in the launcher and in the game's menu goes first, and
     // over it what is asked here.
     pz_jobs::memory::set_how(give_memory_back);

@@ -7,9 +7,9 @@ use pz_render::DrawCmd;
 
 use crate::drawn::Drawn;
 use crate::state::{self, Program};
-use crate::{sprite_vertices, ChunkTarget, FrameBuilder, Gpu, PassDesc, PassTarget, Tex2, Wipe};
+use crate::{sprite_vertices, ChunkTarget, FrameBuilder, Drawer, PassDesc, PassTarget, Tex2, Wipe};
 
-impl Gpu {
+impl Drawer {
     /// `new Texture(w, h, 16)` + `new Texture(w, h, 512)`: colour sampled
     /// `GL_LINEAR` without mips (repeat), depth `GL_DEPTH_COMPONENT16`.
     fn ensure_atlas(&mut self, id: u64, width: u32, height: u32) {

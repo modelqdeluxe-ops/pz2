@@ -23,6 +23,7 @@
 //! addressed.
 
 pub mod api;
+mod apart;
 mod atlas;
 pub mod card;
 mod combiner;
@@ -52,6 +53,7 @@ mod state;
 mod thumbnail;
 
 use rustc_hash::FxHashMap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,6 +61,7 @@ use bytemuck::{Pod, Zeroable};
 use pz_render::{DrawCmd, DrawList, Layout, TextureData, TextureManager, Upload, WorldShader};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
+pub use apart::Gpu;
 pub use temporal::UpscaleQuality;
 
 /// What enlarges the world, drawn with fewer pixels than the screen has.
@@ -186,7 +189,7 @@ impl Faults {
 
 impl std::error::Error for GpuError {}
 
-impl Drop for Gpu {
+impl Drop for Drawer {
     fn drop(&mut self) {
         self.faults.closing.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -313,7 +316,7 @@ struct OffscreenTarget {
     /// The size the frame draws it at.
     width: u32,
     height: u32,
-    /// Its texture's size: smaller for the world with [`Gpu::set_world_scale`].
+    /// Its texture's size: smaller for the world with [`Drawer::set_world_scale`].
     pixels: (u32, u32),
     /// Pixels of the texture for each one the frame counts.
     scale: [f32; 2],
@@ -356,6 +359,53 @@ struct Wipe {
     /// To 1.
     depth: bool,
     stencil: Option<u32>,
+}
+
+/// A frame that has still to be written down, and with frame generation on a
+/// window the images it fills, the drawn one last.
+struct Begun {
+    ready: Ready,
+    images: Vec<wgpu::Texture>,
+}
+
+/// A frame whose lists are read and whose vertices and blocks are the
+/// card's: to write down what the card does with them nothing of the game is
+/// needed.
+struct Ready {
+    /// The card says how long it takes.
+    timed: bool,
+    plan: Option<temporal::Plan>,
+    /// [`FrameBuilder::world_end`] and the camera.
+    world: Option<(usize, WorldView)>,
+    world_view: Option<WorldView>,
+    clear_first: Option<[f64; 4]>,
+    passes: Vec<PassDesc>,
+    batches: Vec<Batch>,
+    run: Vec<RunModel>,
+    movers: Vec<temporal::Mover>,
+    sky: Vec<SkyUniforms>,
+    freed: Vec<u64>,
+    // Only their memory, for the next one.
+    vertices: Vec<Vertex>,
+    indices: Vec<u32>,
+    model_blocks: model::ModelBlocks,
+    // What each kind of draw reads.
+    visbind: wgpu::BindGroup,
+    visvbuf: wgpu::Buffer,
+    obind: wgpu::BindGroup,
+    vehbind: wgpu::BindGroup,
+    mbind: wgpu::BindGroup,
+    sbind: wgpu::BindGroup,
+    crowd_blocks: Option<wgpu::BindGroup>,
+    w3bind: wgpu::BindGroup,
+    w3vbuf: wgpu::Buffer,
+    vbuf: wgpu::Buffer,
+    ibuf: wgpu::Buffer,
+    gbind: wgpu::BindGroup,
+    // Where it is drawn.
+    view: wgpu::TextureView,
+    between: Vec<wgpu::TextureView>,
+    window: Option<wgpu::SurfaceTexture>,
 }
 
 /// A run of indices drawn with one state.
@@ -445,7 +495,7 @@ const NO_TEXTURE: u32 = u32::MAX;
 /// Sampler choice: min nearest, mag nearest, mip-mapped, clamp to edge.
 type Filter = (bool, bool, bool, bool);
 
-/// The least [`Gpu::set_world_scale`] takes.
+/// The least [`Drawer::set_world_scale`] takes.
 pub const MIN_WORLD_SCALE: f32 = 0.5;
 
 /// One of our own programs. wgpu counts the turns of each loop in case it
@@ -464,7 +514,7 @@ fn sampled_filter(uploaded: Filter, nearest: bool, repeat: bool) -> Filter {
     (min || nearest, mag || nearest, mips && !nearest, clamp && !repeat)
 }
 
-pub struct Gpu {
+pub struct Drawer {
     device: wgpu::Device,
     /// Reaching it waits for the frame being sent.
     queue: sending::Queue,
@@ -563,16 +613,16 @@ pub struct Gpu {
     images_per_frame: u32,
     frame_gen: Option<frame_gen::FrameGen>,
     /// Where a headless run keeps the generated images, and whether the last
-    /// frame made them ([`Gpu::rehearse`]).
+    /// frame made them ([`Drawer::rehearse`]).
     rehearsed: Vec<wgpu::Texture>,
-    /// See [`Gpu::settle`].
+    /// See [`Drawer::settle`].
     settles: bool,
     generated: bool,
     presenter: Option<presenter::Presenter>,
     /// Copies the world image into the drawn frame.
     image_blitter: wgpu::util::TextureBlitter,
-    /// Images shown before the present `presenter` started.
-    shown_before: u64,
+    /// Images shown on the window so far, the generated ones included.
+    shown: Arc<AtomicU64>,
     /// The buffers the last frame was drawn from, written again by the next.
     frame_buffers: [[Option<wgpu::Buffer>; TURNS]; FrameBuffer::Globals as usize + 1],
     /// What the draws read each of them with, and the buffers it is for:
@@ -620,7 +670,7 @@ struct Scratch {
     run: Vec<RunModel>,
 }
 
-impl Gpu {
+impl Drawer {
     /// Retire cached character meshes when the owning world unloads.
     /// Live UI meshes are uploaded again on their next draw. Pipelines and
     /// textures remain available across the transition.
@@ -655,8 +705,8 @@ impl Gpu {
         unreachable!("the best there is comes last")
     }
 
-    /// [`Gpu::new`] with the world enlarged as `how` says. Where that is not
-    /// possible it is as [`Gpu::new`]'s, and [`Gpu::upscaling`] says why.
+    /// [`Drawer::new`] with the world enlarged as `how` says. Where that is not
+    /// possible it is as [`Drawer::new`]'s, and [`Drawer::upscaling`] says why.
     pub fn with_upscaling<W>(window: Arc<W>, width: u32, height: u32, how: Upscaling) -> Result<Self, GpuError>
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
@@ -698,7 +748,7 @@ impl Gpu {
     }
 
     /// From the next image on the world is enlarged as `quality` says, or
-    /// not. DLSS has to be there from the start ([`Gpu::with_upscaling`]):
+    /// not. DLSS has to be there from the start ([`Drawer::with_upscaling`]):
     /// if it is not, FSR does it.
     pub fn set_upscaling(&mut self, quality: Option<UpscaleQuality>) {
         // It may be drawing with what is about to go.
@@ -794,7 +844,7 @@ impl Gpu {
     }
 
     /// Renders into an offscreen RGBA8 texture, read with
-    /// [`Gpu::read_pixels`].
+    /// [`Drawer::read_pixels`].
     pub fn new_headless(width: u32, height: u32) -> Result<Self, GpuError> {
         Self::headless_through(api::to_try()[0], width, height)
     }
@@ -812,7 +862,7 @@ impl Gpu {
         Ok(gpu)
     }
 
-    /// Builds the pipelines of `file` ([`Gpu::remember_pipelines`]) on the
+    /// Builds the pipelines of `file` ([`Drawer::remember_pipelines`]) on the
     /// card a window would use, and lets them go: the driver keeps what it
     /// compiled, and the game finds it done. Gives how many there are.
     pub fn prepare_pipelines(file: std::path::PathBuf) -> Result<usize, GpuError> {
@@ -975,7 +1025,7 @@ impl Gpu {
         let image_blitter = wgpu::util::TextureBlitter::new(&device, format);
         let turns = if device.adapter_info().backend == wgpu::Backend::Gl { TURNS } else { 1 };
         let sky_whole = matches!(target, Target::Headless { .. });
-        let mut gpu = Gpu {
+        let mut gpu = Drawer {
             device,
             queue: sending::Queue::new(queue),
             target,
@@ -1041,7 +1091,7 @@ impl Gpu {
             generated: false,
             presenter: None,
             image_blitter,
-            shown_before: 0,
+            shown: Default::default(),
             frame_buffers: Default::default(),
             frame_binds: Default::default(),
             turn: 0,
@@ -1118,14 +1168,13 @@ impl Gpu {
             return;
         }
         self.images_per_frame = images;
-        self.shown_before = self.images_shown();
         self.presenter = None;
         self.frame_gen = None;
         if images == 1 {
             return;
         }
         if let Target::Surface(window) = &self.target {
-            match presenter::Presenter::start(self.device.clone(), self.queue.clone(), window.clone(), self.faults.clone(), images as usize) {
+            match presenter::Presenter::start(self.device.clone(), self.queue.clone(), window.clone(), self.faults.clone(), self.shown.clone(), images as usize) {
                 Ok(p) => self.presenter = Some(p),
                 Err(e) => {
                     eprintln!("frame generation off: {e}");
@@ -1269,12 +1318,6 @@ impl Gpu {
         format!("{} ({}, driver {} {})", info.name, info.backend, info.driver, info.driver_info)
     }
 
-    /// What a frame's commands take the processor besides drawing the lists:
-    /// a thread of its own does it, one frame while the game does the next.
-    pub fn sending(&self) -> Duration {
-        self.queue.took()
-    }
-
     /// Whether the card is one of its own, not part of the processor.
     pub fn is_discrete(&self) -> bool {
         self.device.adapter_info().device_type == wgpu::DeviceType::DiscreteGpu
@@ -1297,15 +1340,8 @@ impl Gpu {
         Some(format!("{:.0} MB in use, {:.0} set aside in {} blocks: {}", mb(report.total_allocated_bytes), mb(report.total_reserved_bytes), report.blocks.len(), list.join(", ")))
     }
 
-    /// Images shown on the window so far, the generated ones included.
-    pub fn images_shown(&self) -> u64 {
-        self.shown_before + self.presenter.as_ref().map_or(0, |p| p.shown())
-    }
-
-    /// The first device loss or out-of-memory error, or a texture target
-    /// that could not be allocated (its draws are skipped). After a loss
-    /// frames are no longer drawn and [`Gpu::try_read_pixels`] fails.
-    pub fn error(&self) -> Option<GpuError> {
+    /// [`Gpu::error`].
+    fn error(&self) -> Option<GpuError> {
         self.faults.get()
     }
 
@@ -1314,7 +1350,7 @@ impl Gpu {
     }
 
     /// Runs `create` (which allocates GPU memory) inside out-of-memory and
-    /// validation error scopes; a failure is recorded (see [`Gpu::error`])
+    /// validation error scopes; a failure is recorded (see [`Drawer::error`])
     /// and `None` returned, so the caller skips that target instead of
     /// drawing into a texture that does not exist.
     fn allocate<T>(&self, what: &str, create: impl FnOnce(&wgpu::Device) -> T) -> Option<T> {
@@ -1337,21 +1373,23 @@ impl Gpu {
         Some(t)
     }
 
-    /// Draws one frame and presents it. Nothing is drawn once the device
-    /// is lost; check [`Gpu::error`].
-    pub fn render_frame(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager) {
+    /// A frame as far as the game is needed for it: the rest of it,
+    /// [`Drawer::finish`], can be done elsewhere. Nothing once the device is
+    /// lost or while the window has no image to give.
+    fn begin(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager) -> Option<Begun> {
         if self.lost() {
-            return;
+            return None;
         }
         if self.presenter.is_some() && !self.away {
-            self.render_generating(segments, textures);
-            return;
+            let mut images = self.images_to_fill();
+            let drawn = images.pop()?;
+            return Some(self.begin_generating(segments, textures, images, drawn));
         }
         let frame = match self.acquire_window_frame() {
             Ok(frame) => frame,
             Err(error) => {
                 self.faults.record(error);
-                return;
+                return None;
             }
         };
         let view = match (&self.target, &frame) {
@@ -1362,27 +1400,38 @@ impl Gpu {
             (Target::Surface(_), None) => self.window_buffer().create_view(&Default::default()),
         };
         let between: Vec<_> = self.rehearsed.iter().map(|t| t.create_view(&Default::default())).collect();
-        self.shown_before += u64::from(frame.is_some());
-        self.generated = self.draw_to(segments, textures, &view, &between, frame);
+        self.shown.fetch_add(u64::from(frame.is_some()), Relaxed);
+        Some(Begun { ready: self.ready(segments, textures, view, between, frame), images: Vec::new() })
     }
 
-    /// [`Gpu::render_frame`] with frame generation on a window: the images
-    /// go to the presenter. Returns the drawn one.
-    fn render_generating(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager) -> Option<wgpu::Texture> {
-        let mut presenter = self.presenter.take()?;
+    /// The images of the next frame with frame generation on a window, the
+    /// drawn one last.
+    fn images_to_fill(&mut self) -> Vec<wgpu::Texture> {
         let (w, h, format) = (self.width, self.height, self.format);
-        let device = self.device.clone();
-        let mut images = presenter.take(self.images_per_frame as usize, |t| (t.width(), t.height()) == (w, h), || headless_texture(&device, format, w, h));
-        let drawn = images.pop()?;
+        let device = &self.device;
+        let Some(presenter) = &mut self.presenter else { return Vec::new() };
+        presenter.take(self.images_per_frame as usize, |t| (t.width(), t.height()) == (w, h), || headless_texture(device, format, w, h))
+    }
+
+    fn begin_generating(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager, mut images: Vec<wgpu::Texture>, drawn: wgpu::Texture) -> Begun {
         let between: Vec<_> = images.iter().map(|t| t.create_view(&Default::default())).collect();
-        if !self.draw(segments, textures, &drawn.create_view(&Default::default()), &between) {
-            presenter.give_back(images.len());
-            images.clear();
+        let ready = self.ready(segments, textures, drawn.create_view(&Default::default()), between, None);
+        images.push(drawn);
+        Begun { ready, images }
+    }
+
+    /// Writes the frame down, sends it and shows it.
+    fn finish(&mut self, begun: Begun) {
+        let Begun { ready, mut images } = begun;
+        self.generated = self.write(ready);
+        if let (Some(presenter), false) = (&mut self.presenter, images.is_empty()) {
+            if !self.generated {
+                let unused = images.len() - 1;
+                presenter.give_back(unused);
+                images.drain(..unused);
+            }
+            presenter.show(images, self.queue.given());
         }
-        images.push(drawn.clone());
-        presenter.show(images, self.queue.given());
-        self.presenter = Some(presenter);
-        Some(drawn)
     }
 
     fn acquire_window_frame(&self) -> Result<Option<wgpu::SurfaceTexture>, GpuError> {
@@ -1401,12 +1450,19 @@ impl Gpu {
         -> Result<Vec<u8>, GpuError> {
         if let Some(error) = self.error() { return Err(error); }
         if matches!(self.target, Target::Headless { .. }) {
-            self.render_frame(segments, textures);
+            if let Some(begun) = self.begin(segments, textures) {
+                self.finish(begun);
+            }
             return self.try_read_pixels();
         }
         // Surface textures only guarantee RENDER_ATTACHMENT. Present the same
         // readable image that is returned to the screenshot caller.
-        let generating = if self.presenter.is_some() { self.render_generating(segments, textures) } else { None };
+        let mut images = self.images_to_fill();
+        let generating = images.pop().map(|drawn| {
+            let begun = self.begin_generating(segments, textures, images, drawn.clone());
+            self.finish(begun);
+            drawn
+        });
         let (frame, drawn) = match generating {
             Some(drawn) => (None, drawn),
             None => {
@@ -1436,7 +1492,7 @@ impl Gpu {
         self.queue.submit([encoder.finish()]);
         if let Some(surface) = frame {
             self.queue.present(surface);
-            self.shown_before += 1;
+            self.shown.fetch_add(1, Relaxed);
         }
         let mut pixels = self.read_texture_pixels(conversion.as_ref().unwrap_or(&drawn))?;
         if matches!(self.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb) {
@@ -1447,7 +1503,7 @@ impl Gpu {
 
     /// The headless target's pixels, RGBA, top row first. Panics with the
     /// device's error if it was lost or the read failed; see
-    /// [`Gpu::try_read_pixels`].
+    /// [`Drawer::try_read_pixels`].
     pub fn read_pixels(&self) -> Vec<u8> {
         self.try_read_pixels().unwrap_or_else(|e| panic!("pz-gpu read_pixels: {e}"))
     }
@@ -1508,11 +1564,13 @@ impl Gpu {
     /// in the frame that continues the last one, the images that go before
     /// it into `between`. Returns whether it filled `between`.
     fn draw(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager, view: &wgpu::TextureView, between: &[wgpu::TextureView]) -> bool {
-        self.draw_to(segments, textures, view, between, None)
+        let ready = self.ready(segments, textures, view.clone(), between.to_vec(), None);
+        self.write(ready)
     }
 
-    /// `window`, the image `view` is of, is shown once the frame is sent.
-    fn draw_to(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager, view: &wgpu::TextureView, between: &[wgpu::TextureView], window: Option<wgpu::SurfaceTexture>) -> bool {
+    /// Reads a frame's lists and uploads what it is drawn from. `window`,
+    /// the image `view` is of, is shown once the frame is sent.
+    fn ready(&mut self, segments: &[(FrameParams, &DrawList)], textures: &mut TextureManager, view: wgpu::TextureView, between: Vec<wgpu::TextureView>, window: Option<wgpu::SurfaceTexture>) -> Ready {
         self.send_combined();
         self.turn = (self.turn + 1) % self.turns;
         let Scratch { vertices, indices, batches, model_blocks, run } = std::mem::take(&mut self.scratch);
@@ -1658,7 +1716,7 @@ impl Gpu {
         self.hurry(late);
         let world = f.world_end.zip(f.world_view);
         let world_view = f.world_view;
-        let FrameBuilder { mut vertices, mut indices, mut globals, mut batches, passes, freed, mut model_blocks, mut run, vehicle_uniforms, vehicle_palettes, outline_uniforms, sky, mut vis_vertices, vis_uniforms, mut w3d_vertices, w3d_uniforms, movers, .. } = f;
+        let FrameBuilder { mut vertices, mut indices, mut globals, batches, passes, freed, mut model_blocks, run, vehicle_uniforms, vehicle_palettes, outline_uniforms, sky, mut vis_vertices, vis_uniforms, mut w3d_vertices, w3d_uniforms, movers, .. } = f;
         let mut visbytes = vec![0u8; vis_uniforms.len().max(1) * vispoly::STRIDE as usize];
         for (i, u) in vis_uniforms.iter().enumerate() {
             let at = i * vispoly::STRIDE as usize;
@@ -1754,6 +1812,74 @@ impl Gpu {
         let gbuf = self.frame_buffer(FrameBuffer::Globals, &gbytes, wgpu::BufferUsages::UNIFORM);
         let gbind = self.frame_block(FrameBuffer::Globals, "globals", &gbuf, std::mem::size_of::<Globals>() as u64, |gpu| &gpu.globals_layout);
 
+        Ready {
+            timed,
+            plan,
+            world,
+            world_view,
+            clear_first,
+            passes,
+            batches,
+            run,
+            movers,
+            sky,
+            freed,
+            vertices,
+            indices,
+            model_blocks,
+            visbind,
+            visvbuf,
+            obind,
+            vehbind,
+            mbind,
+            sbind,
+            crowd_blocks,
+            w3bind,
+            w3vbuf,
+            vbuf,
+            ibuf,
+            gbind,
+            view,
+            between,
+            window,
+        }
+    }
+
+    /// Writes down the commands of a frame that is ready and gives them to
+    /// be sent. Returns whether it filled what goes between.
+    fn write(&mut self, ready: Ready) -> bool {
+        let Ready {
+            timed,
+            plan,
+            world,
+            world_view,
+            clear_first,
+            passes,
+            mut batches,
+            mut run,
+            movers,
+            sky,
+            freed,
+            mut vertices,
+            mut indices,
+            mut model_blocks,
+            visbind,
+            visvbuf,
+            obind,
+            vehbind,
+            mbind,
+            sbind,
+            crowd_blocks,
+            w3bind,
+            w3vbuf,
+            vbuf,
+            ibuf,
+            gbind,
+            view,
+            between,
+            window,
+        } = ready;
+        let view = &view;
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         self.sky_strip(&mut enc);
         let mut dynamic = self.dynamic.take();
@@ -2684,7 +2810,7 @@ impl Gpu {
                     return;
                 }
                 self.models.mesh(&self.device, &self.queue, &draw.mesh);
-                let uniform = f.model_blocks.push(draw, true);
+                let uniform = f.model_blocks.push(&mut f.before, draw, true);
                 f.model_blocks.uniforms[uniform.uniform as usize].tint = [color[0], color[1], color[2], 1.0];
                 let cull = match draw.pass {
                     pz_render::model::ModelPass::Character { cull } | pz_render::model::ModelPass::AnimatedModel { cull } | pz_render::model::ModelPass::Item { cull } => cull,
@@ -2903,7 +3029,7 @@ impl Gpu {
         let crowded = span.is_some();
         let Some(span) = span.or_else(|| self.models.mesh(&self.device, &self.queue, &d.mesh)) else { return };
         let flip = f.target != PassTarget::Main;
-        let block = f.model_blocks.push(d, flip);
+        let block = f.model_blocks.push(&mut f.before, d, flip);
         if f.drawing_chunk() {
             let corners = *self.boxes.entry(d.mesh.id).or_insert_with(|| drawn::corners(&d.mesh.vertices, d.mesh.kind.stride()));
             f.drew(drawn::around(d, corners, flip));
@@ -3704,7 +3830,7 @@ struct FrameBuilder {
     world_end: Option<usize>,
     /// The camera the frame's one world was drawn from.
     world_view: Option<WorldView>,
-    /// [`Gpu::set_world_scale`]'s.
+    /// [`Drawer::set_world_scale`]'s.
     world_scale: f32,
     /// How the world is drawn for [`temporal`], if it is.
     plan: Option<temporal::Plan>,
@@ -3717,6 +3843,7 @@ struct FrameBuilder {
     /// The seam mask of the quad being pushed.
     tex3: Option<u32>,
     model_blocks: model::ModelBlocks,
+    before: model::Before,
     run: Vec<RunModel>,
     /// The frame's sky renders' uniforms.
     sky: Vec<SkyUniforms>,
@@ -3769,6 +3896,7 @@ impl Default for FrameBuilder {
             world_view: None,
             tex3: None,
             model_blocks: Default::default(),
+            before: Default::default(),
             run: Vec::new(),
             sky: Vec::new(),
             vehicle_uniforms: Vec::new(),

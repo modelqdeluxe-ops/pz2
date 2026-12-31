@@ -171,6 +171,31 @@ pub fn raise_priority() {
     }
 }
 
+/// Asks Windows for all the speed there is for this program. It saves power
+/// with those that it takes for background ones: they get the slow cores of
+/// the processors that have them, lower clocks and longer waits. A server,
+/// which has no window, is one to it, and so is a game that another window
+/// covers.
+pub fn full_speed() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+        };
+        // One by one: Windows 10 does not know the second, and would do
+        // neither.
+        for what in [PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION] {
+            let never = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: what, StateMask: 0 };
+            // SAFETY: this process's own pseudo handle, and a structure of
+            // the size it says.
+            unsafe {
+                SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, std::ptr::from_ref(&never).cast(), std::mem::size_of_val(&never) as u32);
+            }
+        }
+    }
+}
+
 /// The most memory this program has had at once, in bytes, if the system
 /// tells.
 pub fn peak_memory() -> Option<u64> {

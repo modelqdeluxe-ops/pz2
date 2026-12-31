@@ -21,7 +21,7 @@ use pz_render::ScreenParams;
 /// `SavefileThumbnail.WIDTH` / `HEIGHT`.
 pub const THUMBNAIL_SIZE: u32 = 256;
 
-impl Gpu {
+impl Drawer {
     /// `createWithRenderShader(player)`: the 256x256 square at texel
     /// (`sx`, `sy`) of the offscreen buffer (GL rows, bottom-up) drawn
     /// through the `screen` shader and read back, RGBA rows bottom-up.

@@ -24,7 +24,7 @@ use pz_render::combiner::{
 };
 use pz_render::{flags, Texture, TextureManager};
 
-use crate::{gl, Gpu};
+use crate::{gl, Drawer, Gpu};
 
 /// The `Params` uniform block of combiner.wgsl.
 #[repr(C)]
@@ -83,7 +83,14 @@ struct CombinerFbo {
     textures: Vec<Texture>,
 }
 
-/// The combiner's pipelines, pool and render textures.
+/// `TextureCombiner.fboPool`: the game's side of the combiner.
+#[derive(Default)]
+pub(crate) struct Pool {
+    sizes: Vec<CombinerFbo>,
+    created: u32,
+}
+
+/// The combiner's pipelines and render textures.
 pub(crate) struct CombinerState {
     module: wgpu::ShaderModule,
     uniform_layout: wgpu::BindGroupLayout,
@@ -91,10 +98,8 @@ pub(crate) struct CombinerState {
     pipelines: HashMap<CombinerKey, wgpu::RenderPipeline>,
     /// Those that a thread is making ([`CombinerState::warm_up`]).
     warm: Option<Receiver<(CombinerKey, wgpu::RenderPipeline)>>,
-    pool: Vec<CombinerFbo>,
     /// Result textures by texture id.
     targets: HashMap<u32, wgpu::Texture>,
-    created: u32,
     /// What was combined and the card does not know yet: a character's
     /// clothes are some passes each, and sending them costs the same for
     /// one as for all.
@@ -141,9 +146,7 @@ impl CombinerState {
             layout,
             pipelines: HashMap::new(),
             warm: None,
-            pool: Vec::new(),
             targets: HashMap::new(),
-            created: 0,
             pending: RefCell::default(),
         }
     }
@@ -241,33 +244,32 @@ fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::P
     })
 }
 
-impl Gpu {
+impl Drawer {
     /// `TextureCombiner.createTexture`: a free texture of this size from
     /// the pool, or a new one.
-    fn combiner_texture(&mut self, width: u32, height: u32, tm: &mut TextureManager) -> Texture {
-        let fbo = self
-            .combiner
-            .pool
+    fn combiner_texture(&mut self, pool: &mut Pool, width: u32, height: u32, tm: &mut TextureManager) -> Texture {
+        let fbo = pool
+            .sizes
             .iter_mut()
             .position(|f| f.width == width && f.height == height);
         let (tex, clamp) = match fbo {
             None => {
-                self.combiner.pool.push(CombinerFbo {
+                pool.sizes.push(CombinerFbo {
                     width,
                     height,
                     textures: Vec::new(),
                 });
                 (None, false)
             }
-            Some(i) => (self.combiner.pool[i].textures.pop(), true),
+            Some(i) => (pool.sizes[i].textures.pop(), true),
         };
         let tex = match tex {
             Some(t) => t,
             None => {
                 // new Texture(width, height, TextureFlags.FBO)
-                self.combiner.created += 1;
+                pool.created += 1;
                 let t = tm.render_texture(
-                    &format!("TextureCombiner#{}", self.combiner.created),
+                    &format!("TextureCombiner#{}", pool.created),
                     width as i32,
                     height as i32,
                     flags::FBO,
@@ -322,17 +324,18 @@ impl Gpu {
     }
 
     /// `TextureCombiner.combine(cmdList)`.
-    pub fn combine_textures(
+    fn combine_with(
         &mut self,
+        pool: &mut Pool,
         cmds: &[CombinerCommand],
         tm: &mut TextureManager,
     ) -> Texture {
         let (width, height) = resulting_size(cmds);
-        let result = self.combiner_texture(width, height, tm);
+        let result = self.combiner_texture(pool, width, height, tm);
         let result_id = result.id.expect("render texture id");
         // `Texture.bind` of a texture that is not ready binds the error
         // texture.
-        let mut resolve = |gpu: &mut Gpu, t: &Texture| -> Option<u32> {
+        let mut resolve = |gpu: &mut Drawer, t: &Texture| -> Option<u32> {
             let id =
                 t.id.filter(|&id| tm.data(id).is_some_and(|d| d.ready))
                     .or_else(|| tm.error_texture().id)?;
@@ -459,25 +462,6 @@ impl Gpu {
         }
     }
 
-    /// `TextureCombiner.releaseTexture`.
-    pub fn release_combined(&mut self, tex: Texture) {
-        let Some(id) = tex.id else { return };
-        if let Some(f) = self
-            .combiner
-            .pool
-            .iter_mut()
-            .find(|f| f.width == tex.width && f.height == tex.height)
-        {
-            if f.textures.len() < POOL_LIMIT {
-                f.textures.push(tex);
-                return;
-            }
-        }
-        // Texture.destroy
-        self.combiner.targets.remove(&id);
-        self.forget_texture(id);
-    }
-
     /// A combined texture's pixels, RGBA, in GL row order (the first row is
     /// texture v = 0, the first row of the images it was made from).
     pub fn read_combined(&self, tex: &Texture) -> Option<Vec<u8>> {
@@ -521,6 +505,30 @@ impl Gpu {
             out.extend_from_slice(&data[start..start + (w * 4) as usize]);
         }
         Some(out)
+    }
+}
+
+impl Gpu {
+    /// `TextureCombiner.combine(cmdList)`.
+    pub fn combine_textures(&mut self, cmds: &[CombinerCommand], tm: &mut TextureManager) -> Texture {
+        let mut pool = std::mem::take(&mut self.pool);
+        let result = self.combine_with(&mut pool, cmds, tm);
+        self.pool = pool;
+        result
+    }
+
+    /// `TextureCombiner.releaseTexture`.
+    pub fn release_combined(&mut self, tex: Texture) {
+        let Some(id) = tex.id else { return };
+        if let Some(f) = self.pool.sizes.iter_mut().find(|f| f.width == tex.width && f.height == tex.height) {
+            if f.textures.len() < POOL_LIMIT {
+                f.textures.push(tex);
+                return;
+            }
+        }
+        // Texture.destroy
+        self.combiner.targets.remove(&id);
+        self.forget_texture(id);
     }
 }
 

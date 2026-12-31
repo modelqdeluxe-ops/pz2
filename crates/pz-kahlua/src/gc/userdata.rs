@@ -3,7 +3,6 @@
 use super::{Collector, NodeId, RegistrationError, TraceVisitor, COLLECTOR};
 use crate::value::LuaObject;
 use std::any::TypeId;
-use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
 

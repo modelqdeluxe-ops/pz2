@@ -9,7 +9,7 @@
 use crate::value::{Key, KeyRef, NameRef, Value};
 use indexmap::map::RawEntryApiV1;
 use indexmap::IndexMap;
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::{Ref, RefMut};
 use std::rc::Rc;
 
 /// A host borrow/capability failure, never a Lua missing-key result.

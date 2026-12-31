@@ -5,7 +5,7 @@
 //! it what a player with DLSS and generated images sees.
 
 use crate::temporal::{Inputs, Temporal, Upscaler};
-use crate::{headless_texture, Gpu, Target};
+use crate::{headless_texture, Drawer, Target};
 use wgpu::util::DeviceExt;
 
 const SHADER: &str = "
@@ -63,7 +63,7 @@ pub(crate) enum Wrong {
 }
 
 impl Plain {
-    pub(crate) fn new(g: &Gpu, ratio: f32, wrong: Wrong) -> Self {
+    pub(crate) fn new(g: &Drawer, ratio: f32, wrong: Wrong) -> Self {
         let module = g.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let target = |format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL });
         let pipeline = g.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -153,7 +153,7 @@ impl Upscaler for Plain {
     }
 }
 
-impl Gpu {
+impl Drawer {
     /// Headless: from now on the world is drawn with `ratio` times fewer
     /// pixels a side and enlarged, and `images` are shown for each one drawn.
     pub fn rehearse(&mut self, ratio: Option<f32>, images: u32) {
@@ -175,7 +175,7 @@ impl Gpu {
         }
     }
 
-    /// Headless: [`Gpu::settle`] does its work from now on.
+    /// Headless: [`Drawer::settle`] does its work from now on.
     pub fn rehearse_times(&mut self) {
         self.settles = matches!(self.target, Target::Headless { .. });
     }

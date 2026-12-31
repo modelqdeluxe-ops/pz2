@@ -104,8 +104,8 @@ mod tests {
             assert_eq!(asked.backends.bits().count_ones(), 1);
         }
         assert_eq!((Api::named("auto"), Api::named("glide"), Api::Best.name()), (Api::Best, Api::Best, "auto"));
-        let every = wgpu::InstanceDescriptor::new_without_display_handle();
-        assert_eq!(Api::Best.only(every.clone()).backends, every.backends);
+        let every = wgpu::InstanceDescriptor::new_without_display_handle;
+        assert_eq!(Api::Best.only(every()).backends, every().backends);
     }
 
     /// Whatever the computer that runs this has, it draws with it; one that
@@ -120,7 +120,7 @@ mod tests {
                 continue;
             };
             assert_eq!(Api::of(card.backend), api);
-            let mut gpu = crate::Gpu::headless_through(api, 32, 32).unwrap();
+            let mut gpu = crate::Gpu::from(crate::Drawer::headless_through(api, 32, 32).unwrap());
             println!("{name}: {}", gpu.adapter());
             assert_eq!(Api::of(gpu.device.adapter_info().backend), api);
             let mut list = pz_render::DrawList::default();

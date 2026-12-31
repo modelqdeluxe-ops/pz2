@@ -78,11 +78,16 @@ pub struct ModelBlocks {
     pub places: Vec<PlaceUniforms>,
     /// A [`Palette`] after another.
     pub palettes: Vec<[[f32; 4]; 4]>,
-    /// The palette of the last skinned draw and where it is: a character's
-    /// draws come one after another and share it.
-    last: Option<(Rc<Vec<[[f32; 4]; 4]>>, u32)>,
+}
+
+/// What the draw before had, which the next one may share: a character's
+/// come one after another.
+#[derive(Default)]
+pub struct Before {
+    /// The palette of the last skinned draw and where it is.
+    palette: Option<(Rc<Vec<[[f32; 4]; 4]>>, u32)>,
     /// The same of the place, and whether it was flipped.
-    last_place: Option<(Rc<ModelPlace>, bool, u32)>,
+    place: Option<(Rc<ModelPlace>, bool, u32)>,
 }
 
 /// Where a draw's blocks are.
@@ -112,7 +117,6 @@ impl ModelBlocks {
         self.uniforms.clear();
         self.places.clear();
         self.palettes.clear();
-        (self.last, self.last_place) = (None, None);
     }
 
     /// Nothing can be bound to an empty buffer.
@@ -128,8 +132,8 @@ impl ModelBlocks {
         }
     }
 
-    pub fn push(&mut self, d: &ModelDraw, flip_y: bool) -> ModelBlock {
-        let palette = match (&self.last, d.mesh.kind) {
+    pub fn push(&mut self, before: &mut Before, d: &ModelDraw, flip_y: bool) -> ModelBlock {
+        let palette = match (&before.palette, d.mesh.kind) {
             // Nothing reads it.
             (_, MeshKind::Static | MeshKind::StaticUv2) => 0,
             (Some((p, at)), _) if Rc::ptr_eq(p, &d.palette) => *at,
@@ -138,16 +142,16 @@ impl ModelBlocks {
                 self.palettes.extend_from_slice(&d.palette[..d.palette.len().min(MAX_BONES)]);
                 self.palettes.resize(at + MAX_BONES, [[0.0; 4]; 4]);
                 let at = (at / MAX_BONES) as u32;
-                self.last = Some((d.palette.clone(), at));
+                before.palette = Some((d.palette.clone(), at));
                 at
             }
         };
-        let place = match &self.last_place {
+        let place = match &before.place {
             Some((p, flipped, at)) if Rc::ptr_eq(p, &d.place) && *flipped == flip_y => *at,
             _ => {
                 let at = self.places.len() as u32;
                 self.places.push(PlaceUniforms::new(&d.place, flip_y));
-                self.last_place = Some((d.place.clone(), flip_y, at));
+                before.place = Some((d.place.clone(), flip_y, at));
                 at
             }
         };

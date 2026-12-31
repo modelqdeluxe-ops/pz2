@@ -29,7 +29,7 @@ fn half(side: u32) -> u32 {
     (side / 2).max(1)
 }
 
-impl Gpu {
+impl Drawer {
     /// The buffers for a world of `pixels`; whether there are any.
     fn ensure_fog(&mut self, pixels: (u32, u32)) -> bool {
         let size = (half(pixels.0), half(pixels.1));
