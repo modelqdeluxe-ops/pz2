@@ -162,7 +162,8 @@ fn a_change_of_size_is_told_on_the_next_frame_and_a_still_window_is_left_alone()
     assert_eq!(update(&mut s, 5), []);
     buttons[1].set_width(77.0);
     assert_eq!(update(&mut s, 5), []);
-    // And each one its ten turns a second.
+    // And each one its ten turns a second; who waits for another that took
+    // long, half a turn more at most.
     let turns: usize = (0..100).map(|_| update(&mut s, 10).len()).sum();
-    assert!((16..=22).contains(&turns), "{turns}");
+    assert!((12..=22).contains(&turns), "{turns}");
 }
