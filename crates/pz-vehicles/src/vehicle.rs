@@ -310,6 +310,8 @@ pub struct VehicleState {
     pub poly_plus_radius: VehiclePoly,
     pub shadow_coord: VehiclePoly,
     pub do_damage_overlay: bool,
+    /// [`BaseVehicle::update_bullet_stats`] waits for the map.
+    pub bullet_stats_later: bool,
     pub loaded: bool,
     pub update_flags: i16,
     pub limit_crash: UpdateLimit,
@@ -527,6 +529,7 @@ impl BaseVehicle {
             poly_plus_radius: VehiclePoly::default(),
             shadow_coord: VehiclePoly::default(),
             do_damage_overlay: false,
+            bullet_stats_later: false,
             loaded: false,
             update_flags: 0,
             limit_crash: now_limits(600),
@@ -2436,6 +2439,12 @@ impl BaseVehicle {
         if self.script_name().contains("Burnt") || !crate::world_sim::created() {
             return;
         }
+        // It depends on the ground: with the map lent, the next update does it.
+        let later = !env::world().free();
+        self.st_mut().bullet_stats_later = later;
+        if later {
+            return;
+        }
         let Some(script) = self.script() else { return };
         let mut data = [0.0f32; WHEEL_PARAMS];
         let period = 2.4f64;
@@ -3011,7 +3020,7 @@ impl BaseVehicle {
         } else {
             self.drain_battery_update_hack();
         }
-        if self.engine_state() == EngineState::Running || towed {
+        if self.engine_state() == EngineState::Running || towed || self.st().bullet_stats_later {
             self.update_bullet_stats();
         }
         if self.st().do_damage_overlay {

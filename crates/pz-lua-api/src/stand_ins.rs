@@ -326,7 +326,8 @@ fn animals_are_players(thread: &Thread, game: &mut Game) {
 
 /// A body is an object of the map to Lua, and is asked what one is asked: what
 /// only those of the map can say here is answered neutrally for it, once and
-/// for all, in place of an error that cuts the script short.
+/// for all, in place of an error that cuts the script short. What any of them
+/// answers alike, a body does too: that its things may be taken, for one.
 fn answers_for_who_moves(thread: &Thread, game: &mut Game) {
     use crate::bind_world_object::{LuaWorldObject, ISO_OBJECT};
     const MOVING: &str = crate::bind_dead_body::ISO_MOVING_OBJECT;
@@ -340,7 +341,8 @@ fn answers_for_who_moves(thread: &Thread, game: &mut Game) {
         }
         let both = NativeFunction::new(&name, move |c| {
             let of_the_map = matches!(&c.arg(0), Value::Object(o) if o.as_any().is::<LuaWorldObject>());
-            if of_the_map { (method.f)(c) } else { (neutral.f)(c) }
+            let said = (method.f)(c);
+            if of_the_map || said.is_ok() { said } else { (neutral.f)(c) }
         });
         moving.set_str(&name, Value::Native(both));
     }

@@ -318,3 +318,34 @@ fn lua_finds_the_car_next_to_the_player() {
     }
     assert!(found >= 1, "the player looked at the car from four sides");
 }
+
+/// Whoever breaks the window of a car does it while the map is lent to the
+/// blow, and a car without that glass weighs its wheels on the ground again:
+/// it looked at the map then, failed, and the glass was never heard.
+#[test]
+fn a_window_that_breaks_is_heard() {
+    #[derive(Default)]
+    struct Heard(RefCell<Vec<String>>);
+    impl VehicleEvents for Heard {
+        fn vehicle_event(&self, _: &BaseVehicle, what: &str) {
+            self.0.borrow_mut().push(what.to_string());
+        }
+    }
+    let (_h, v) = street(1, false);
+    let part = v.part_by_id("HeadlightLeft").unwrap();
+    part.st_mut().window = Some(pz_vehicles::part::VehicleWindow { openable: true, open: false, open_delta: 0.0 });
+    part.set_condition(60);
+    let heard = Rc::new(Heard::default());
+    env::set_events(heard.clone());
+    pz_lua_api::bind_world::with_world(|_| {
+        part.set_inventory_item(None, 0);
+        part.hit_window();
+    });
+    assert_eq!(part.condition(), 0);
+    assert_eq!(*heard.0.borrow(), ["VehicleWindowSmash", "worldSound 10"]);
+    assert_eq!(sounds::once("VehicleWindowSmash"), Some("VehicleWindowSmash"));
+    // The wheels are looked at again with the map back.
+    assert!(v.st().bullet_stats_later);
+    v.update_bullet_stats();
+    assert!(!v.st().bullet_stats_later);
+}

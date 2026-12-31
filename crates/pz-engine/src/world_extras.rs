@@ -8,7 +8,7 @@
 use crate::world_render::RenderView;
 use pz_fs::GameFs;
 use pz_iso_render::area_highlights::{
-    AreaHighlightsFrame, DesignationZone as RenderDesignationZone,
+    AreaHighlightsFrame, DesignationZone as RenderDesignationZone, Line,
 };
 use pz_iso_render::flies::CorpseFlies;
 use pz_iso_render::fog::{FogClimate, FogFrame, FogPlayer, ImprovedFog};
@@ -23,6 +23,38 @@ use pz_world::los::TestResults;
 use pz_world::objects::ObjectKind;
 use pz_world::square::{SquareHooks, VisionEnv};
 use pz_world_render::{PendingRender, WorldLighting, WorldView};
+
+/// The green frames on the ground beside the cars whose door, hood or tank
+/// the player has at hand (`BaseVehicle.renderUsableArea`).
+fn at_hand_of_a_car(player: usize) -> Vec<Line> {
+    if !pz_ui::with_ui(|m| m.visible_all_ui) {
+        return Vec::new();
+    }
+    let Some(chr) = pz_lua_api::bind_players::player(player) else { return Vec::new() };
+    let Ok(who) = chr.try_borrow().map(|c| pz_lua_api::bind_vehicles::seats::interactor_of(&c)) else { return Vec::new() };
+    if who.in_vehicle {
+        return Vec::new();
+    }
+    let good = pz_lua_api::bind_core::shared_core().try_borrow_mut().map_or([0.0, 1.0, 0.0], |mut c| {
+        let g = c.get_good_highlited_color();
+        [g.r, g.g, g.b]
+    });
+    let mut lines = Vec::new();
+    for v in pz_vehicles::manager::cell_vehicles() {
+        let alpha = v.st().alpha.get(player).copied().unwrap_or(0.0);
+        if alpha == 0.0 {
+            continue;
+        }
+        let z = v.z().floor();
+        for corners in v.useable_area(&who) {
+            for (i, &(x, y)) in corners.iter().enumerate() {
+                let (x2, y2) = corners[(i + 1) % 4];
+                lines.push(Line::Line { from: [x, y, z], to: [x2, y2, z], rgba: [good[0], good[1], good[2], alpha] });
+            }
+        }
+    }
+    lines
+}
 
 struct DefaultSquareHooks;
 impl SquareHooks for DefaultSquareHooks {}
@@ -251,7 +283,7 @@ impl WorldExtras {
             chunk_map: Some(chunk_map),
             iso_markers: Vec::new(),
             player_z: Some(v.z),
-            lines: Vec::new(),
+            lines: at_hand_of_a_car(v.player),
         };
 
         let see_designation_zone = pz_lua_api::bind_players::player(v.player)

@@ -274,6 +274,21 @@ fotogramas malos. Sin ventana, `PZ_HEADLESS_LONG=20` cuenta cada fotograma de m�
 en qué línea de qué mod se va el tiempo. En un servidor, `registros/servidor.log` cuenta cada vuelta de más de 50 ms y en qué
 se fue.
 
+### Una gráfica de hace diez años (versión 23)
+
+Un amigo del dueño juega en un i5-3470 con Intel HD 2500 (OpenGL 4.0, sin copias directas a la memoria de la tarjeta). Aquí ese
+camino se imita con la gráfica simulada: sirve para comparar antes y después, no para saber sus FPS.
+
+- **El menú** iba a la mitad porque el vídeo del fondo paraba el juego en cada fotograma. Ahora no espera
+  (29,2 → 16,6 ms, que es el tope de 60), y pasar el vídeo a color va con SSE2.
+- **Un tirón por segundo en la partida**: el cielo que se refleja en el agua y los coches se dibujaba entero de una vez. Va en 16
+  franjas, una por fotograma, y el resultado es el mismo (`pz-gpu/src/lib.rs`, `SKY_STRIPS`). En 30 segundos, de 30 tirones a
+  ninguno; el 1 % peor, de 58 a 31 ms. **La media no cambia** (unos 23 ms en la tarjeta simulada).
+- **La niebla** hace lo mismo con mucho menos trabajo de la tarjeta (`fog.wgsl`).
+- El registro dice cuánto tardan la tarjeta y su controlador (`pz-gpu/src/cost.rs`), también en OpenGL 3.3 o más.
+- **La resolución del monitor**: los ajustes del launcher y los del juego enseñan las que el monitor ofrece, con sus hercios
+  (`launcher/src/pantalla.rs`, `screen_mode.rs`).
+
 ### Equipos con poca memoria
 
 - **Texturas**: van comprimidas (DXT5, como en el juego original): 5,3 MB por hoja en vez de 21,3. Se preparan en otros
@@ -646,6 +661,18 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
+## Lo que contaron jugando la 22 (versión 23)
+
+- **Romper la ventana de un coche** fallaba a la mitad: sin el cristal, el coche recalcula sus ruedas mirando el suelo, y el mapa
+  estaba prestado a quien daba el golpe. El fallo se recogía y la partida seguía, pero sin el sonido. Ahora ese cálculo espera
+  (`VehicleWorld::free`, `bullet_stats_later`). Suena el cristal del coche, no el de una casa, y los zombis cercanos lo oyen.
+- **Entrar por la ventana rota**: quien no tiene la llave abre la puerta desde fuera si su ventana está rota, abierta o quitada
+  (`bind_vehicles/seats.rs`, `can`).
+- **Coger lo que lleva un zombi muerto**: a un cuerpo se le preguntaba si deja sacar sus cosas y contestaba la respuesta de
+  relleno, que es «no» (`stand_ins.rs`, `answers_for_who_moves`). Lo que contesta igual cualquier objeto lo contesta un cuerpo.
+- **El recuadro verde** del suelo junto a la puerta, el capó o el depósito que se tiene a mano (`BaseVehicle::useable_area`,
+  `world_extras.rs`).
+
 ## El juego entero y con amigos (versión 21)
 
 Lo que falló en la 19, y qué era:
@@ -849,6 +876,10 @@ programa con sus opciones (`pz-client --help`). Solo comparte un archivo, el de 
 - Los textos dicen qué gana el jugador, sin jerga ni cifras que caduquen: lo pidió el dueño.
 - El logo, el nombre, el icono y el fondo se dibujan con `launcher/herramientas/marca.py` y `fondo.py`; no son del juego.
 
+- **La consola de mods** (`consumo.rs`, `ventana/consumo.rs`): en «Consola» y en el registro de un servidor. Con `--tell-mods` el
+  motor cuenta cada 5 segundos los milisegundos, el peor, los tirones y el estado de cada mod (`pz-engine/src/guard/mods.rs`), en
+  líneas `@mod` que no van al registro. Se mide mirando cada 2 ms de qué mod es lo que corre (`pz-kahlua/src/profile.rs`): vale
+  para comparar mods entre sí, no para contar microsegundos.
 - **«Servidor»** (`servidor.rs`, `ventana/servidor/`): crea la partida, la enciende con el mismo motor sin ventana y la lleva
   desde ahí. Se apaga con «Apagar» o al cerrar el launcher, que pregunta antes (`ventana/cierre.rs`). Cómo funciona por dentro,
   en [SERVIDOR.md](SERVIDOR.md).

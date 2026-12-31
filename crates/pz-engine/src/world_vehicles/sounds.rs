@@ -336,7 +336,7 @@ pub fn engine(v: &BaseVehicle, what: &str) -> Option<Once> {
 /// The name of a sound that something else of the vehicle makes once.
 pub fn once(what: &str) -> Option<&str> {
     match what {
-        "VehicleWindowSmash" => Some("SmashWindow"),
+        "VehicleWindowSmash" => Some(what),
         _ => what.strip_prefix("playSound "),
     }
 }

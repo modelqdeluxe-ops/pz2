@@ -597,6 +597,7 @@ impl VehiclePart {
                 self.set_inventory_item(None, 0);
             }
             env::events().vehicle_event(&v, "VehicleWindowSmash");
+            env::events().vehicle_event(&v, "worldSound 10");
         }
     }
 

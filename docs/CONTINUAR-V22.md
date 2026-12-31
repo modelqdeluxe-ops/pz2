@@ -20,16 +20,15 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
 9. **Servidores de los amigos** en la página «Servidor», con «Encendido» o «Apagado» y entrar de un clic, y descargar los mods que
    falten. Hecho en la 22: [SERVIDOR.md](SERVIDOR.md).
 10. Que la actualización salga en **una ventana** y no se ponga sola (`launcher/src/ventana/novedad.rs`). Hecho en la 22.
-11. **Para la 23:** en la consola del launcher y en la del servidor, un apartado de mods: nombre, milisegundos, tirones y si va
-    bien o da lag.
-12. **Para la 23, medido el 31 de diciembre:** la niebla. Con `FOG_INTENSITY` a 0,05, que casi no se ve, la tarjeta simulada tarda
-    unas 6 veces más por fotograma (55 → 320 ms; el procesador, igual): se dibujan muchas franjas encimadas y cada píxel lee 7
-    veces el ruido (`pz-gpu/src/fog.wgsl`). Falta medirlo en una tarjeta de verdad. El clima no sale de `--seed`: una medida
-    puede tocar con niebla y otra no.
+11. **La 23**: en la consola del launcher y en la del servidor, un apartado de mods con nombre, milisegundos, tirones y si va bien
+    o da lag; la niebla sin su carga; el menú y los tirones en el PC de su amigo; la resolución de su monitor; y lo que falló
+    jugando la 22: el cristal de los coches, entrar por la ventana rota, lo que llevan los zombis muertos y el recuadro verde
+    junto a las puertas del coche. Cómo está hecho cada uno, en [CUARENTENA.md](CUARENTENA.md) («versión 23»).
 
 **La 22 está publicada** (31 de diciembre de 2026), desde `main`, con todas las pruebas pasadas en Windows y Linux. El dueño y su
-amigo la van a probar juntos, y lo que cuenten se corrige en la 23, que se hace en la rama `rendimiento`. A `main` solo se lleva
-con permiso del dueño, porque publica.
+amigo la probaron, y lo que contaron está corregido en la 23, hecha en la rama `rendimiento`. A `main` solo se lleva con permiso
+del dueño, porque publica: para la 23 lo dio el 31 de diciembre. **Falta un registro suyo de unos minutos jugando** en el PC del
+amigo para saber qué le limita dentro de la partida: el que mandó solo era del menú.
 
 La actualización se prueba aquí con los archivos ya publicados: en una compilación de pruebas, `CUARENTENA_ORIGEN` dice de dónde
 bajarlos (`python3 -m http.server` en su carpeta), y `CUARENTENA_NUMERO` se compila con uno menos.

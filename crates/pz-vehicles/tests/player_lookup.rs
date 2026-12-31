@@ -345,3 +345,22 @@ fn what_lua_keeps_in_a_vehicle_is_saved_with_it() {
     let back = back.st().mod_data.clone().expect("mod data");
     assert_eq!(back.get_str("owner").as_str(), Some("Kate"));
 }
+
+/// The frame on the ground by the hood: around who stands there, as wide and
+/// as long as the area, and none for who looks elsewhere or is far away.
+#[test]
+fn the_place_by_the_hood_is_framed() {
+    let f = fixture();
+    let frames = f.car.useable_area(&at_engine());
+    assert_eq!(frames.len(), 1);
+    let (w, h) = (1.8, 0.6);
+    let mut xs: Vec<f32> = frames[0].iter().map(|p| p.0 - CAR.0).collect();
+    let mut ys: Vec<f32> = frames[0].iter().map(|p| p.1 - CAR.1 - 2.3).collect();
+    xs.sort_by(f32::total_cmp);
+    ys.sort_by(f32::total_cmp);
+    for (got, want) in [(xs[0], -w / 2.0), (xs[3], w / 2.0), (ys[0], -h / 2.0), (ys[3], h / 2.0)] {
+        assert!((got - want).abs() < 0.01, "{:?}", frames[0]);
+    }
+    assert!(f.car.useable_area(&player(CAR.0, CAR.1 + 2.3, (0.0, 1.0))).is_empty());
+    assert!(f.car.useable_area(&player(CAR.0, CAR.1 + 5.0, (0.0, -1.0))).is_empty());
+}

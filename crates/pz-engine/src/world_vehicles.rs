@@ -571,6 +571,10 @@ impl VehicleWorld for EngineVehicleWorld {
         })
     }
 
+    fn free(&self) -> bool {
+        pz_lua_api::bind_world::read_world(|_| ()).is_some()
+    }
+
     fn is_valid_chunk(&self, wx: i32, wy: i32) -> bool {
         look_at_world(|w| {
             w.meta_grid

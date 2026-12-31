@@ -175,6 +175,38 @@ impl BaseVehicle {
         }
         Ok(None)
     }
+
+    /// `renderUsableArea()`: the frames on the ground that tell the player
+    /// which door, hood or tank is at hand, by their corners. The place to
+    /// stand in, and for a side door a thin one ahead of it (the front seats)
+    /// or behind it (the rear ones).
+    pub fn useable_area(&self, chr: &Interactor) -> Vec<[(f32, f32); 4]> {
+        let Ok(Some(part)) = self.useable_part(chr, true) else { return Vec::new() };
+        let Some(area) = part.area().and_then(|id| self.area(&id)) else { return Vec::new() };
+        let scale = self.script().map_or(1.0, |s| s.borrow().model_scale());
+        let (centre, forward) = (self.area_position_world(&area), self.forward_vector());
+        let mut frames = vec![frame((forward.x, forward.z), (centre.x, centre.y), area.w, area.h / 2.0)];
+        let id = part.id().unwrap_or_default();
+        let way = match () {
+            _ if part.st().door.is_none() || !(id.contains("Left") || id.contains("Right")) => 0.0,
+            _ if id.contains("Front") => 1.0,
+            _ if id.contains("Rear") => -1.0,
+            _ => 0.0,
+        };
+        if way != 0.0 {
+            let (x, y) = (forward.x * (area.h / scale), forward.z * (area.h / scale));
+            let at = (centre.x + way * x * area.h / 2.0, centre.y + way * y * area.h / 2.0);
+            frames.push(frame((x, y), at, area.w, area.h / 8.0));
+        }
+        frames
+    }
+}
+
+/// `CarController.drawRect(forward, x, y, w, h)`: its corners, in turn.
+fn frame((fx, fy): (f32, f32), (x, y): (f32, f32), w: f32, h: f32) -> [(f32, f32); 4] {
+    let (ax, ay) = (fx * h, fy * h);
+    let (bx, by) = (-fy * w / 2.0, fx * w / 2.0);
+    [(x + ax - bx, y + ay - by), (x + ax + bx, y + ay + by), (x - ax + bx, y - ay + by), (x - ax - bx, y - ay - by)]
 }
 
 /// The chunks `getUseableVehicle` and `getNearVehicle` walk: a window of

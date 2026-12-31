@@ -232,7 +232,11 @@ fn at(chr: &LuaGameCharacterRef) -> (f32, f32, f32) {
 }
 
 fn interactor(chr: &LuaGameCharacterRef) -> Interactor {
-    let c = chr.borrow();
+    interactor_of(&chr.borrow())
+}
+
+/// `c`, as a vehicle looks at who is beside it.
+pub fn interactor_of(c: &crate::bind_character_sim::LuaGameCharacter) -> Interactor {
     Interactor {
         x: c.vars.x,
         y: c.vars.y,

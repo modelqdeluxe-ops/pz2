@@ -197,7 +197,8 @@ fn a_body_answers_what_any_object_is_asked() {
     }
     let moving = crate::bind_dead_body::ISO_MOVING_OBJECT;
     let path = |class: &str| class.replace('.', "/");
-    let asked = [(ACC_PUBLIC, "getOverlaySprite", "()Lzombie/iso/sprite/IsoSprite;"), (ACC_PUBLIC, "isOnFire", "()Z"), (ACC_PUBLIC, "getName", "()Ljava/lang/String;")];
+    let asked = [(ACC_PUBLIC, "getOverlaySprite", "()Lzombie/iso/sprite/IsoSprite;"), (ACC_PUBLIC, "isOnFire", "()Z"), (ACC_PUBLIC, "getName", "()Ljava/lang/String;"),
+        (ACC_PUBLIC, "isRemoveItemAllowedFromContainer", "(Lzombie/inventory/ItemContainer;Lzombie/inventory/InventoryItem;)Z")];
     let files = [
         (&*format!("{}.class", path(moving)), Class::bytes(&path(moving), &path(ISO_OBJECT), &[], &[], &[])),
         (&*format!("{}.class", path(ISO_OBJECT)), Class::bytes(&path(ISO_OBJECT), "java/lang/Object", &[], &[], &asked)),
@@ -208,12 +209,14 @@ fn a_body_answers_what_any_object_is_asked() {
     for (_, name, _) in asked {
         only_the_map.method(name, |c| crate::bind_world_object::receiver_object(c).map(|_| 0));
     }
+    only_the_map.method("isRemoveItemAllowedFromContainer", |c| Ok(c.push(true)));
     crate::expose::expose_class(&mut t, moving, Some(ISO_OBJECT)).method("getName", |c| Ok(c.push("body")));
     crate::expose::expose_class(&mut t, crate::bind_dead_body::ISO_DEAD_BODY, Some(moving));
     install(&mut t, jar(&files));
     t.globals().set_str("body", Value::Object(Rc::new(Body)));
     let f = stdlib::load_string(
-        "return body:getOverlaySprite() == nil and body:isOnFire() == false and body:getName() == 'body'",
+        "return body:getOverlaySprite() == nil and body:isOnFire() == false and body:getName() == 'body'
+            and body:isRemoveItemAllowedFromContainer(nil, nil) == true",
         Some("body"),
         t.globals().clone(),
     )
