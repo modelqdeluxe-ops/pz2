@@ -32,44 +32,32 @@ fn actual() -> (ItemRef, ScriptItemRef, Rc<ScriptManager>) {
     (item, script, manager)
 }
 #[test]
-fn negative_actual_index_skips_busy_script_and_category_selects_only_genuine_radio_cap() {
+fn a_recording_is_watched_or_listened_to_by_its_category() {
     let _boundary = Boundary;
     let (item, script, _manager) = actual();
+    let both = || (recording_ref(&item, true), recording_ref(&item, false));
     let held = script.0.borrow_mut();
     for index in [-1, i16::MIN] {
         item.borrow_mut().recorded_media_index = index;
-        assert!(!has_been_seen_ref(&item).unwrap());
-        assert!(!has_been_heard_ref(&item).unwrap());
+        assert!(matches!(both(), (Ok(None), Ok(None))));
     }
-    item.borrow_mut().recorded_media_index = 0;
+    item.borrow_mut().recorded_media_index = 3;
     assert!(matches!(
-        has_been_seen_ref(&item),
+        recording_ref(&item, true),
         Err(RuntimeHostError::Borrowed(
             "InventoryItem media read script category"
         ))
     ));
     drop(held);
-    assert!(!has_been_seen_ref(&item).unwrap() && !has_been_heard_ref(&item).unwrap());
+    assert!(matches!(both(), (Ok(None), Ok(None))));
     for category in ["Retail-VHS", "Home-VHS"] {
         script.0.borrow_mut().recorded_media_cat = Some(category.into());
-        assert!(matches!(
-            has_been_seen_ref(&item),
-            Err(RuntimeHostError::Unsupported {
-                operation: "InventoryItem.hasBeenSeen actual ZomboidRadio context",
-                ..
-            })
-        ));
-        assert!(!has_been_heard_ref(&item).unwrap());
+        assert!(matches!(both(), (Ok(Some(3)), Ok(None))));
     }
-    script.0.borrow_mut().recorded_media_cat = Some("retail-vhs".into());
-    assert!(!has_been_seen_ref(&item).unwrap());
-    assert!(matches!(
-        has_been_heard_ref(&item),
-        Err(RuntimeHostError::Unsupported {
-            operation: "InventoryItem.hasBeenHeard actual ZomboidRadio context",
-            ..
-        })
-    ));
+    for category in ["retail-vhs", "CDs"] {
+        script.0.borrow_mut().recorded_media_cat = Some(category.into());
+        assert!(matches!(both(), (Ok(None), Ok(Some(3)))));
+    }
 }
 #[test]
 fn needed_item_body_and_null_actual_script_remain_faults_not_false() {
@@ -77,7 +65,7 @@ fn needed_item_body_and_null_actual_script_remain_faults_not_false() {
     let (item, _script, _manager) = actual();
     let held = item.borrow_mut();
     assert!(matches!(
-        has_been_seen_ref(&item),
+        recording_ref(&item, true),
         Err(RuntimeHostError::Borrowed(
             "InventoryItem media read recordedMediaIndex"
         ))
@@ -92,7 +80,7 @@ fn needed_item_body_and_null_actual_script_remain_faults_not_false() {
         live.script_item = None;
     }
     assert!(matches!(
-        has_been_heard_ref(&item),
+        recording_ref(&item, false),
         Err(RuntimeHostError::Unsupported {
             operation: "InventoryItem media read null scriptItem receiver",
             ..

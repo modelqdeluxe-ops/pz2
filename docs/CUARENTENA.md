@@ -685,6 +685,17 @@ golpear y que la rueda no movía la cámara.
   llega, y las imágenes se suben a la tarjeta unas pocas por fotograma. Las imágenes sueltas de los mods se preparan de antemano.
 - **El zombi de más.** Un golpe de frente contaba como por la espalda desde el segundo, y el zombi cambiaba de reacción a medias; también
   sumaba probabilidad de crítico. Se miraba hacia dónde mira el jugador y no el zombi.
+- **Las cintas, los discos y los casetes** daban un error al ponerles el ratón encima: faltaba saber si el personaje ya los conoce
+  enteros (`hasBeenSeen`, `hasBeenHeard`).
+
+Lo que cuesta, en ms, compilado para probar, en 4 hilos de un Xeon a 2,1 GHz:
+
+| | 24 | 25 |
+|---|---|---|
+| Conducir con los 63 mods, el fotograma más largo | 213 | 29 |
+| Abrir el mapa del mundo | 1.190 | 18 |
+| Correr con el zoom al 175 %, el fotograma más largo | 40 | 18 |
+| Veces que se le pide el turno a una gráfica de OpenGL 4.0 en el menú, por fotograma | 73 | 3 |
 
 ## Lo que contaron jugando la 23 (versión 24)
 

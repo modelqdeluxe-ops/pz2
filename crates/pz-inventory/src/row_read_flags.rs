@@ -1,5 +1,5 @@
-//! Native row read-state prefixes over actual item fields. Selected radio and
-//! nullable MapID phases remain explicit capabilities, never fabricated misses.
+//! Native row read-state prefixes over actual item fields. What the recording
+//! has and who knows it is for the caller, who has the radio and the players.
 use crate::shared::ItemRef;
 use crate::ItemKind;
 use pz_entity::runtime_load::{HostResult, RuntimeHostError};
@@ -36,40 +36,25 @@ fn category(item: &ItemRef, pins: &mut Pins) -> HostResult<Option<String>> {
         .clone();
     Ok(value)
 }
-fn media_read(item: &ItemRef, seen: bool) -> HostResult<bool> {
+/// Whether `item` is a recording that is watched (`seen`) or listened to, and
+/// then which: who knows all of its lines has seen or heard it.
+pub fn recording_ref(item: &ItemRef, seen: bool) -> HostResult<Option<i16>> {
     let mut pins = Pins::new(item);
     let index = item
         .try_borrow()
         .map_err(|_| RuntimeHostError::Borrowed("InventoryItem media read recordedMediaIndex"))?
         .recorded_media_index;
     if index < 0 {
-        return Ok(false);
+        return Ok(None);
     }
     if category(item, &mut pins)?.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     // Native re-reads the current field for each Objects.equals argument. No
     // script/template/category cache may replace these separate field phases.
     let retail = category(item, &mut pins)?.as_deref() == Some("Retail-VHS");
     let video = retail || category(item, &mut pins)?.as_deref() == Some("Home-VHS");
-    if video != seen {
-        return Ok(false);
-    }
-    // PC55 requires the genuine class's nullable actual singleton; absence of
-    // the host service is not evidence of a null Radio or empty media store.
-    Err(unsupported(if seen {
-        "InventoryItem.hasBeenSeen actual ZomboidRadio context"
-    } else {
-        "InventoryItem.hasBeenHeard actual ZomboidRadio context"
-    }))
-}
-/// The nullable player argument is first converted by the actual frontend.
-/// This admitted prefix never reads it before the selected radio capability.
-pub fn has_been_seen_ref(item: &ItemRef) -> HostResult<bool> {
-    media_read(item, true)
-}
-pub fn has_been_heard_ref(item: &ItemRef) -> HostResult<bool> {
-    media_read(item, false)
+    Ok((video == seen).then_some(index))
 }
 
 /// `MapItem.getMediaId`: the stash it leads to, or else the map it is. The

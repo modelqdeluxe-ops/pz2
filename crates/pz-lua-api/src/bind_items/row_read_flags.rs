@@ -1,5 +1,6 @@
 //! Real InventoryItem seen/heard methods with typed bounded frontend phases.
 use super::{ItemRef, LuaInventoryItem, INVENTORY_ITEM_CLASS};
+use crate::bind_character_sim::LuaGameCharacterRef;
 use pz_entity::{EntityOwner, RetiredComponents};
 use pz_inventory::row_read_flags;
 use pz_kahlua::{LuaResult, NativeCall, Thread, Value};
@@ -111,6 +112,19 @@ pub(crate) fn is_no_recipes_value(item: &ItemRef, player: &Value) -> LuaResult<b
     stored_equals_name(&value, &name)
 }
 
+/// `RecordedMedia.hasListenedToAll` of recording `index`: whether `player`,
+/// or else the first one, knows each of its lines.
+fn knows_all(player: Option<LuaGameCharacterRef>, index: i16) -> LuaResult<bool> {
+    let Some(player) = player.or_else(|| crate::bind_players::player(0)) else { return Ok(false) };
+    let player = player.try_borrow().map_err(|_| crate::bind_world_object::borrowed("IsoPlayer known media lines"))?;
+    let all = crate::bind_radio::with_media(|media| {
+        let data = media.media_data_from_index(index)?;
+        let mut lines = (0..data.line_count()).filter_map(|i| data.line(i as i32));
+        Some(data.line_count() > 0 && lines.all(|l| player.known_media_lines.contains_key(l.text_guid().trim())))
+    });
+    Ok(all.flatten().unwrap_or(false))
+}
+
 pub(super) fn register(thread: &mut Thread) {
     let builder = crate::expose::expose_class(thread, INVENTORY_ITEM_CLASS, None);
     builder.method("isNoRecipes", |call| {
@@ -129,17 +143,17 @@ pub(super) fn register(thread: &mut Thread) {
             if call.nargs() != 2 {
                 return Err(unsupported("media read argument count conversion"));
             }
-            let _player = crate::bind_character_sim::read_flags::optional_player(
+            let player = crate::bind_character_sim::read_flags::optional_player(
                 &call.arg(1),
                 &mut inputs.0,
             )?;
-            let result = if seen {
-                row_read_flags::has_been_seen_ref(&item)
-            } else {
-                row_read_flags::has_been_heard_ref(&item)
-            }
-            .map_err(crate::bind_world_object::host_error)?;
-            Ok(call.push(result))
+            let recording = row_read_flags::recording_ref(&item, seen)
+                .map_err(crate::bind_world_object::host_error)?;
+            let known = match recording {
+                Some(index) => knows_all(player, index)?,
+                None => false,
+            };
+            Ok(call.push(known))
         });
     }
 }

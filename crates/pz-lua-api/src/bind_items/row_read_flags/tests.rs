@@ -77,28 +77,40 @@ fn actual_lua_negative_index_ignores_busy_player_script_and_accepts_animal_subcl
     assert!(values.iter().all(|v| v.raw_equals(&Value::Bool(false))));
 }
 #[test]
-fn actual_lua_positive_category_stops_at_real_needed_service_and_item_borrow_stays_typed() {
+fn a_recording_has_been_seen_or_heard_by_who_knows_all_its_lines() {
     let _boundary = Boundary;
     let _collection = pz_kahlua::gc::defer_collection();
     let (item, script, _manager) = item();
     let mut t = setup(&item);
-    item.borrow_mut().recorded_media_index = 0;
-    script.0.borrow_mut().recorded_media_cat = Some("Retail-VHS".into());
-    cap(
-        call(&mut t, "return item:hasBeenSeen(nil)"),
-        "InventoryItem.hasBeenSeen actual ZomboidRadio context",
-    );
-    assert!(
-        call(&mut t, "return item:hasBeenHeard(nil)").unwrap()[0].raw_equals(&Value::Bool(false))
-    );
-    script.0.borrow_mut().recorded_media_cat = Some("Audio".into());
-    assert!(
-        call(&mut t, "return item:hasBeenSeen(nil)").unwrap()[0].raw_equals(&Value::Bool(false))
-    );
-    cap(
-        call(&mut t, "return item:hasBeenHeard(nil)"),
-        "InventoryItem.hasBeenHeard actual ZomboidRadio context",
-    );
+    let (player, value) = character(pz_characters::CharacterKind::Player);
+    t.globals().set_str("player", value);
+    let mut media = pz_radio::RecordedMedia::default();
+    let data = media.register("CDs", "cd-1", "Some CD", 0).unwrap();
+    data.add_line("RM_one", 1.0, 1.0, 1.0, None);
+    data.add_line("RM_two", 1.0, 1.0, 1.0, None);
+    let index = data.index();
+    media.register("CDs", "cd-2", "Nothing in it", 0).unwrap();
+    let empty = media.media_data("cd-2").unwrap().index();
+    crate::bind_radio::with_scoped_media(&mut media, || {
+        let mut both = |index: i16| {
+            item.borrow_mut().recorded_media_index = index;
+            let v = call(&mut t, "return item:hasBeenSeen(player), item:hasBeenHeard(player)").unwrap();
+            (v[0].truthy(), v[1].truthy())
+        };
+        for (category, all) in [("Retail-VHS", (true, false)), ("CDs", (false, true))] {
+            script.0.borrow_mut().recorded_media_cat = Some(category.into());
+            player.borrow_mut().known_media_lines.clear();
+            assert_eq!(both(index), (false, false));
+            player.borrow_mut().known_media_lines.insert("RM_one".into(), ());
+            assert_eq!(both(index), (false, false));
+            player.borrow_mut().known_media_lines.insert("RM_two".into(), ());
+            assert_eq!(both(index), all, "{category}");
+            assert_eq!(both(empty), (false, false));
+            assert_eq!(both(900), (false, false));
+        }
+    });
+    // Without a player nor a recording there is nothing known.
+    assert!(!call(&mut t, "return item:hasBeenHeard(nil)").unwrap()[0].truthy());
     let _held = item.borrow_mut();
     assert!(matches!(
         call(&mut t, "return item:hasBeenSeen(nil)"),
