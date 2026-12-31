@@ -72,11 +72,15 @@ pub fn chosen() -> Api {
 /// processor on a computer that has a card, and the best there is.
 pub(crate) fn to_try() -> Vec<Api> {
     let api = chosen();
+    // Asking opens every driver there is, and closes it again.
+    if api == Api::Best {
+        return vec![api];
+    }
     let drawn = |a: Api| a.card().map(|c| c.device_type != wgpu::DeviceType::Cpu);
-    let good = match (api, drawn(api)) {
-        (Api::Best, _) | (_, Err(_)) => false,
-        (_, Ok(true)) => true,
-        (_, Ok(false)) => !drawn(Api::Best).unwrap_or(false),
+    let good = match drawn(api) {
+        Err(_) => false,
+        Ok(true) => true,
+        Ok(false) => !drawn(Api::Best).unwrap_or(false),
     };
     if good { vec![api, Api::Best] } else { vec![Api::Best] }
 }

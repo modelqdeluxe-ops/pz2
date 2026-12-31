@@ -120,6 +120,8 @@ fn main() {
         }
         _ => {}
     }
+    // Leer el motor entero, para saber que es el suyo, mientras se abre la ventana.
+    std::thread::spawn(motor::falta);
     novedades::limpiar();
     // Mientras se abre un servidor o se prepara la carga rápida no queda un núcleo libre, y esta ventana casi no hace nada:
     // va delante, y así los clics se atienden al momento.

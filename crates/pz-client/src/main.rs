@@ -299,7 +299,7 @@ fn main() {
             "--help" | "-h" => {
                 println!(
                     "pz-client [--game-dir DIR] [--cache-dir DIR] [--workshop DIR]... [--prepare] [--headless-frames N] [--png OUT] \
-                     [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss|--fsr off|native|quality|balanced|performance|ultra] [--card] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps monitor|N] [--view all|cone] \
+                     [--frame-gen auto|N] [--world-scale PERCENT] [--dynamic-scale on|off] [--dlss|--fsr off|native|quality|balanced|performance|ultra] [--card] [--graphics auto|vulkan|dx12|opengl] [--show-fps] [--fullscreen] [--size WxH] [--vsync on|off] [--max-fps monitor|N] [--view all|cone] \
                      [--host PORT | --join ADDRESS[:PORT] [--mods FILE]] [--password P] [--name N] \
                      [--choose-mode MODE | --new-game NAME [--game-mode MODE] [--map MAP] [--spawn X,Y,Z] [--seed S] | --load-game MODE/NAME]"
                 );

@@ -5,6 +5,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// El SHA-256 del motor que se compiló con este launcher (vacío si se compiló sin él).
 const HUELLA: &str = env!("CUARENTENA_MOTOR_HUELLA");
@@ -14,6 +16,30 @@ pub const NOMBRE_DLSS: &str = "nvngx_dlss.dll";
 
 pub fn huella(b: &[u8]) -> String {
     <sha2::Sha256 as sha2::Digest>::digest(b).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// La de un motor que ya se leyó, con lo que ocupaba y cuándo se escribió.
+struct Leido {
+    ruta: PathBuf,
+    ocupa: u64,
+    escrito: Option<SystemTime>,
+    huella: String,
+}
+
+/// La huella de un archivo. Son más de cien megas y se pregunta por él con cada repaso de la ventana: solo se vuelve a
+/// leer si ha cambiado. Si dos hilos preguntan a la vez, lo lee uno y el otro espera a que acabe.
+fn huella_de(ruta: &Path) -> Option<String> {
+    static LEIDOS: Mutex<Vec<Leido>> = Mutex::new(Vec::new());
+    let mut leidos = LEIDOS.lock().unwrap_or_else(|e| e.into_inner());
+    let como = std::fs::metadata(ruta).ok()?;
+    let (ocupa, escrito) = (como.len(), como.modified().ok());
+    if let Some(l) = leidos.iter().find(|l| l.ruta == ruta && l.ocupa == ocupa && l.escrito == escrito) {
+        return Some(l.huella.clone());
+    }
+    let nueva = huella(&std::fs::read(ruta).ok()?);
+    leidos.retain(|l| l.ruta != ruta);
+    leidos.push(Leido { ruta: ruta.to_path_buf(), ocupa, escrito, huella: nueva.clone() });
+    Some(nueva)
 }
 
 /// La del motor de esta versión, para saber si ha cambiado.
@@ -45,7 +71,7 @@ pub fn preparar() -> Result<PathBuf, String> {
 /// El motor que tenga la huella `esperada`; cualquiera, si no se espera ninguna.
 fn buscar(carpetas: &[PathBuf], esperada: &str) -> Result<PathBuf, String> {
     let hay: Vec<PathBuf> = carpetas.iter().map(|c| c.join(NOMBRE)).filter(|p| p.is_file()).collect();
-    let el_mio = |p: &&PathBuf| esperada.is_empty() || std::fs::read(p).is_ok_and(|b| huella(&b) == esperada);
+    let el_mio = |p: &&PathBuf| esperada.is_empty() || huella_de(p).is_some_and(|h| h == esperada);
     hay.iter().find(el_mio).cloned().ok_or_else(|| {
         if hay.is_empty() {
             format!("Falta el motor ({NOMBRE}). Descomprime el .zip entero, sin sacar archivos sueltos, o pulsa «Descargar el motor».")
@@ -273,13 +299,33 @@ mod tests {
         }
         let h = huella(b"motor");
         assert!(buscar(&las_dos, &h).unwrap_err().contains("Falta el motor"));
-        std::fs::write(lado.join(NOMBRE), b"viejo").unwrap();
+        std::fs::write(lado.join(NOMBRE), b"el viejo").unwrap();
         assert!(buscar(&las_dos, &h).unwrap_err().contains("no es el de esta"));
         assert_eq!(buscar(&las_dos, "").unwrap(), lado.join(NOMBRE));
         std::fs::write(casa.join(NOMBRE), b"motor").unwrap();
         assert_eq!(buscar(&las_dos, &h).unwrap(), casa.join(NOMBRE));
         std::fs::write(lado.join(NOMBRE), b"motor").unwrap();
         assert_eq!(buscar(&las_dos, &h).unwrap(), lado.join(NOMBRE));
+    }
+
+    #[test]
+    fn el_motor_se_lee_una_vez_y_no_con_cada_pregunta() {
+        let ruta = crate::pruebas::carpeta("huella").join(NOMBRE);
+        let escribir = |que: &[u8], cuando: SystemTime| {
+            std::fs::write(&ruta, que).unwrap();
+            std::fs::File::options().write(true).open(&ruta).unwrap().set_modified(cuando).unwrap();
+        };
+        let (antes, luego) = (SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000), SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2000));
+        assert_eq!(huella_de(&ruta), None);
+        escribir(b"uno", antes);
+        assert_eq!(huella_de(&ruta), Some(huella(b"uno")));
+        // Nada dice que haya cambiado: no se ha vuelto a leer.
+        escribir(b"dos", antes);
+        assert_eq!(huella_de(&ruta), Some(huella(b"uno")));
+        escribir(b"dos", luego);
+        assert_eq!(huella_de(&ruta), Some(huella(b"dos")));
+        std::fs::remove_file(&ruta).unwrap();
+        assert_eq!(huella_de(&ruta), None);
     }
 
     #[test]

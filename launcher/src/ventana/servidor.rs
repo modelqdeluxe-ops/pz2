@@ -194,9 +194,9 @@ impl Launcher {
     /// Pregunta al motor qué se puede elegir, si no se sabe ya para estos mods.
     fn pedir_ofertas(&mut self) {
         let s = &mut self.servidores;
-        let Some(este) = s.este() else { return };
+        let Some(carpeta) = s.este().map(|e| e.carpeta.clone()) else { return };
         let al_dia = s.dichas_con == s.mods.mods;
-        let leidas = (s.por_leer && al_dia).then(|| ofertas::dichas(&este.carpeta)).flatten();
+        let leidas = (s.por_leer && al_dia).then(|| ofertas::dichas(&carpeta)).flatten();
         s.por_leer = false;
         if leidas.is_some() {
             s.ofertas = leidas;
@@ -205,7 +205,6 @@ impl Launcher {
         if al_dia && (s.ofertas.is_some() || s.preguntando.is_some()) {
             return;
         }
-        let carpeta = este.carpeta.clone();
         // La de antes se deja primero: las dos escriben en la misma carpeta.
         s.preguntando = None;
         s.preguntando = Some(ofertas::preguntar(carpeta));
