@@ -159,8 +159,11 @@ impl Clock {
 
 /// How much of the screen's resolution there can be, a side.
 const STEPS: [f32; 5] = [1.0, 0.875, 0.75, 0.625, MIN_WORLD_SCALE];
-/// Frames looked at together.
+/// Frames looked at together, at the least, and milliseconds: on a screen of
+/// 240 a second it would otherwise change its mind four times as often, and
+/// what is seen would keep getting sharper and softer.
 const WINDOW: u32 = 30;
+const WINDOW_MS: f32 = 480.0;
 /// Of a frame's time, what the card may take before there are fewer pixels,
 /// and what it should take then.
 const FULL: f32 = 0.92;
@@ -219,11 +222,11 @@ impl Governor {
         self.sum += ms;
         self.longest = self.longest.max(ms);
         self.frames += 1;
-        if self.frames < WINDOW {
+        if self.frames < WINDOW.max((WINDOW_MS / self.budget) as u32) {
             return false;
         }
         // One long frame is something being loaded.
-        let time = (self.sum - self.longest) / (WINDOW - 1) as f32;
+        let time = (self.sum - self.longest) / (self.frames - 1) as f32;
         (self.sum, self.longest, self.frames) = (0.0, 0.0, 0);
         self.since = self.since.saturating_add(1);
         if time > self.budget * FULL {
@@ -298,6 +301,16 @@ mod tests {
         let changes = play(&mut g, 300, 3.0, 24.0).len() - 1;
         assert!(changes <= 12, "{changes} changes in five minutes");
         assert!(g.scale() <= 0.75);
+    }
+
+    #[test]
+    fn a_fast_screen_does_not_make_it_change_its_mind_more_often() {
+        let mut g = Governor::new(0.67, Duration::from_micros(4166));
+        let mut changes = 0;
+        for _ in 0..300 * 240 {
+            changes += g.frame(0.8 + 8.4 * g.scale().powi(2)) as u32;
+        }
+        assert!(changes <= 12, "{changes} changes in five minutes");
     }
 
     #[test]

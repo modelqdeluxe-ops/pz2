@@ -661,6 +661,31 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
+## Lo que contaron jugando la 24 (versión 25)
+
+- **El sonido se callaba un segundo entero.** Hay grabaciones con menos audio del que dicen: leer más allá tiraba el hilo de la
+  mezcla y con él todo lo que sonaba, hasta que otro lo volvía a levantar (`pz-audio/src/voice.rs`). Además, los sonidos largos (motor, ambiente,
+  música) esperaban en fila a que se descomprimieran los demás: ahora van por trozos, en hilos con prioridad y lo urgente primero.
+- **El coche sonaba siempre igual.** Cada grabación del motor corre más o menos deprisa según las revoluciones; ese dato se leía del
+  banco y no se usaba. Y al frenar vuelven a chirriar las ruedas.
+- **El mapa del mundo** enseñaba los nombres de lo que nadie ha pisado, porque iban por encima de lo que lo tapa. Y al abrirlo se leía
+  entero: ahora se lee por detrás al entrar en la partida (`pz-worldmap/src/ahead.rs`).
+- **De lejos, menos fotogramas en un equipo modesto.** Con cada paso cambia la luz de muchas casillas, y todos los trozos de suelo que
+  la tienen se volvían a grabar en el mismo fotograma. Ahora se reparten en tres, los cercanos primero, y lo que cambia de golpe en
+  todas partes (un rayo) sigue siendo al instante (`ChunkCache::sort_out`). Cuando de cada dos puntos solo se ve uno, se graban con la
+  mitad de ancho y de alto. Ojo: ahí la profundidad de un borde se toma solo de los puntos que la tienen (`map_depth`), o se abren
+  líneas entre los trozos.
+- **La gráfica de hace diez años, en los menús y al llegar texturas.** Su controlador dice que sabe escribir en la memoria de la tarjeta sin
+  parar, pero cada vez hay que pedirle el turno: 74 veces por fotograma. Por debajo de OpenGL 4.4 se escribe desde la memoria del
+  procesador (`third_party/wgpu-hal/src/gles/adapter.rs`), y son 3.
+- **El pasto parpadeaba con «PC modesto».** Con el mundo a menos tamaño, cada paso movía el suelo una fracción de punto. Ahora se mueve de
+  punto en punto y la fracción se pone al ampliar la imagen (`off_grid`). La resolución automática decide cada medio segundo y no cada
+  treinta fotogramas, que en una pantalla de 240 Hz era cuatro veces más a menudo.
+- **Lo que llega tarde no para el juego.** Mientras se juega, lo que aún no tiene su imagen o su modelo se deja de dibujar hasta que
+  llega, y las imágenes se suben a la tarjeta unas pocas por fotograma. Las imágenes sueltas de los mods se preparan de antemano.
+- **El zombi de más.** Un golpe de frente contaba como por la espalda desde el segundo, y el zombi cambiaba de reacción a medias; también
+  sumaba probabilidad de crítico. Se miraba hacia dónde mira el jugador y no el zombi.
+
 ## Lo que contaron jugando la 23 (versión 24)
 
 - **La página «Servidor» del launcher, a trompicones.** Para saber si se puede jugar comprobaba que el motor es el suyo, y para eso

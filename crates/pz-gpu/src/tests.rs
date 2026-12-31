@@ -183,6 +183,59 @@ fn chunk_texture_depth_and_composite() {
     assert_eq!(px(&p, 8, 0, 1), [0, 0, 255, 255]);
 }
 
+/// On a chunk texture with half the pixels each one has four of the depth
+/// map: with one of them that has a depth, whichever it is, it is drawn, and
+/// at that depth. The edge of a tile would open next to the others.
+#[test]
+fn an_edge_is_as_wide_with_half_the_pixels() {
+    let Some(mut g) = gpu(8, 8) else { return };
+    let mut tm = TextureManager::new();
+    let red = tm.texture_from_pixels("red", 16, 16, [255, 0, 0, 255].repeat(256), 0);
+    let blue = tm.texture_from_pixels("blue", 4, 4, [0, 0, 255, 255].repeat(16), 0);
+    // Each quarter has it in another corner of its squares of two by two.
+    let dpx: Vec<u8> = (0..256)
+        .flat_map(|i| {
+            let (x, y) = (i % 16, i / 16);
+            let here = (x % 2, y % 2) == (x / 8, y / 8);
+            if here { [128, 128, 128, 255] } else { [0, 0, 0, 255] }
+        })
+        .collect();
+    let nearest = pz_render::flags::FILTER_MIN_NEAREST | pz_render::flags::FILTER_MAG_NEAREST;
+    let depth = tm.texture_from_pixels("depth", 16, 16, dpx, nearest);
+    let uv1 = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let sprite = |tex: &pz_render::Texture, side: f32| {
+        let mut dl = DrawList::default();
+        dl.render(Some(tex), 0.0, 0.0, side, side, Rgba(1.0, 1.0, 1.0, 1.0));
+        let DrawCmd::Sprite(s) = dl.cmds.pop().unwrap() else { unreachable!() };
+        s
+    };
+    let mut dl = DrawList::default();
+    dl.cmds.extend([
+        DrawCmd::ChunkBegin { id: 7, width: 8, height: 8, clear: true },
+        DrawCmd::Ortho { left: 0.0, right: 16.0, bottom: 0.0, top: 16.0, width: 8, height: 8 },
+        DrawCmd::BlendFuncSeparate(gl::ONE, gl::ONE_MINUS_SRC_ALPHA, gl::ONE_MINUS_DST_ALPHA, gl::ONE),
+        DrawCmd::GlEnable(gl::DEPTH_TEST),
+        DrawCmd::DepthFunc(gl::LEQUAL),
+        DrawCmd::DepthMask(true),
+        DrawCmd::WorldSprite(sprite(&red, 16.0), WorldShader::TileDepth { depth, uv1, front: 0.1, far: 0.5, opaque: false }),
+        DrawCmd::ChunkEnd,
+        DrawCmd::Ortho { left: 0.0, right: 8.0, bottom: 8.0, top: 0.0, width: 8, height: 8 },
+        DrawCmd::Clear(gl::DEPTH_BUFFER_BIT),
+        DrawCmd::ChunkComposite { id: 7, x: 0.0, y: 0.0, w: 8.0, h: 8.0, color: 0xFFFF_FFFF, chunk_depth: 0.0, mag_linear: false },
+        // At 0.275 it is in front of the tile, at 0.3: mixed with the nothing
+        // around it, the tile would be at 0.15.
+        DrawCmd::WorldSprite(sprite(&blue, 4.0), WorldShader::Default { z: -0.45 }),
+        DrawCmd::GlDisable(gl::DEPTH_TEST),
+    ]);
+    g.render_frame(&[(opaque_black(8, 8), &dl)], &mut tm);
+    let p = g.read_pixels();
+    for i in 0..64 {
+        let (x, y) = (i % 8, i / 8);
+        let hidden = x < 4 && y < 4;
+        assert_eq!(px(&p, 8, x, y), if hidden { [0, 0, 255, 255] } else { [255, 0, 0, 255] }, "{x},{y}");
+    }
+}
+
 /// The offscreen world buffer drawn with the `screen` shader: a flat
 /// colour comes back graded (desaturate 0.1, contrast 1.2 about 0.4).
 #[test]

@@ -132,9 +132,9 @@ fn a_chunk_without_its_empty_parts_looks_the_same() {
         let made = gpu.chunks[&ID].made;
         assert_eq!(made, 1 + usize::from(zoom > 1.0) + usize::from(zoom > 1.5) + usize::from(zoom > 2.5), "{zoom}");
         let mut enc = gpu.device.create_command_encoder(&Default::default());
-        gpu.generate_mips(&mut enc, ID, made..CHUNK_LEVELS as usize);
+        gpu.generate_mips(&mut enc, ID, made..crate::CHUNK_LEVELS as usize);
         gpu.queue.submit([enc.finish()]);
-        gpu.chunks.get_mut(&ID).unwrap().made = CHUNK_LEVELS as usize;
+        gpu.chunks.get_mut(&ID).unwrap().made = crate::CHUNK_LEVELS as usize;
         assert!(some == look(&mut gpu), "{zoom}");
         let c = gpu.chunks.get_mut(&ID).unwrap();
         c.drawn.all();

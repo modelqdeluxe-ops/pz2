@@ -95,6 +95,67 @@ fn floor_tiles_land_where_the_original_draws_them() {
     assert_eq!(px(30, 30), vec![0, 0, 0, 255]);
 }
 
+/// Seen from far, chunks drawn with half their pixels look like those drawn
+/// with all: nothing opens between their tiles nor where two of them meet.
+#[test]
+fn from_far_half_the_pixels_look_the_same() {
+    let _gpu_test_guard = serialized_gpu_test("from_far_half_the_pixels_look_the_same");
+    let Ok(mut gpu) = pz_gpu::Gpu::new_headless(256, 128) else { return };
+    let mut tm = TextureManager::new();
+    // As the floors are: a diamond, and a depth map that is not smoothed.
+    let mut diamond = |name: &str, inside: [u8; 4], outside: [u8; 4], flags: i32, more: f32| {
+        let mut px = Vec::with_capacity(128 * 256 * 4);
+        for y in 0..256 {
+            for x in 0..128 {
+                let far = (x as f32 - 63.5).abs() / 64.0 + (y as f32 - 223.5).abs() / 32.0;
+                px.extend_from_slice(if far <= more { &inside } else { &outside });
+            }
+        }
+        let mut t = tm.texture_from_pixels(name, 128, 256, px, flags);
+        (t.width_orig, t.height_orig) = (128, 256);
+        t
+    };
+    let floor_tex = diamond("floor", [200, 100, 50, 255], [0; 4], 0, 1.1);
+    let depth = diamond("depth", [200, 200, 200, 255], [0, 0, 0, 255], flags::FILTER_MIN_NEAREST | flags::FILTER_MAG_NEAREST, 1.1);
+    let floor = Rc::new(SpriteInfo { texture: Some(floor_tex), flags: SpriteFlags { solidfloor: true, ..Default::default() }, tint_mod: [1.0; 3], ..Default::default() });
+    let squares: Vec<RenderSquare> = (0..256)
+        .map(|i| {
+            let mut sq = RenderSquare::new(i % 16, i / 16, 0);
+            sq.objects.push(RenderObject::new(ObjectKind::Plain, Some(floor.clone())));
+            sq
+        })
+        .collect();
+    let cam = Camera::centred(8.0, 8.0, 0.0, 256, 128, 2.0);
+    let maps = Maps(depth.clone(), depth);
+    let mut look = |half: bool| {
+        let r = ChunkRenderer::new(cam.clone(), &maps, (256, 128));
+        let mut cmds = Vec::new();
+        let mut all = Vec::new();
+        for (wx, wy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let tex = ChunkTexture { half, ..ChunkTexture::new(wx, wy, 0, 0, 0) };
+            let mut level = [None; 64];
+            for sq in squares.iter().filter(|sq| (sq.x / 8, sq.y / 8) == (wx, wy)) {
+                level[(sq.x % 8 + sq.y % 8 * 8) as usize] = Some(sq);
+            }
+            r.record(tex, &[(0, level)], &mut cmds);
+            all.push(tex);
+        }
+        cmds.push(DrawCmd::DepthMask(true));
+        cmds.push(DrawCmd::Clear(pz_render::gl::DEPTH_BUFFER_BIT));
+        r.composite(&all, 256, 128, &mut cmds);
+        let params = pz_gpu::FrameParams { clear: Some([0.0, 0.0, 0.0, 1.0]), ..pz_gpu::FrameParams::ui(256, 128) };
+        gpu.render_frame(&[(params, &pz_render::DrawList { cmds })], &mut tm);
+        gpu.read_pixels()
+    };
+    let (whole, half) = (look(false), look(true));
+    let at = |i: usize| (i % 256, i / 256);
+    // The four chunks cover the screen.
+    let open = |p: &[u8]| p.chunks(4).enumerate().filter(|(_, c)| c[0] < 190).map(|(i, c)| (at(i), c[0])).collect::<Vec<_>>();
+    assert!(open(&whole).is_empty(), "{:?}", &open(&whole)[..8]);
+    let holes = open(&half);
+    assert!(holes.is_empty(), "{} {:?}", holes.len(), &holes[..holes.len().min(12)]);
+}
+
 /// An open door is drawn in the translucent pass at alpha 0.6 over the
 /// composited floor, depth-tested against it.
 #[test]
