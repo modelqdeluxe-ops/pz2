@@ -55,6 +55,19 @@ Mientras se crea vive en `servidores/.nuevo`: si se cancela, no queda nada.
   se le mandan los empaqueta otro hilo.
 - Con los 63 mods y un jugador en coche: 20,0 vueltas por segundo, de 7 a 11 ms cada una (4 hilos de un Xeon a 2,1 GHz).
 
+## Los servidores de los amigos
+
+- El puerto contesta a quien pregunta sin entrar (`pz-network/src/sign.rs`, que el launcher compila también): cómo se llama,
+  cuántos juegan, si tiene contraseña y los mods con los que se juega. Contesta igual el mundo abierto (`net/host.rs`, `hang`)
+  que quien guarda el puerto mientras descansa (`pz-keeper/src/rest.rs`), y preguntar **no lo despierta**. La lista de mods se
+  pide con un mensaje tan largo como la respuesta, para que nadie use el puerto contra otro.
+- El juego apunta cada servidor en el que se entra en `servidores_de_amigos.txt`, en la carpeta del jugador; el launcher los
+  enseña en «Servidor», con «Encendido» o «Apagado», y también deja añadir uno a mano o quitarlo.
+- Al entrar, el launcher compara los mods. Si falta alguno de la lista (`TRAEN`, en `mods/catalogo.rs`), ofrece descargarlo y
+  entra al terminar; no lo enciende en las otras partidas del jugador. Los que no están en la lista los dice el juego
+  (`net/lobby.rs`, `mods_lacked`), que no deja entrar a medias. **Al añadir un mod a la lista hay que ponerlo en `TRAEN`.**
+- El juego se abre con `--join … --mods ARCHIVO`: carga ya con los mods del servidor y no dos veces.
+
 ## Lo que hay que saber
 
 - El ordenador tiene que seguir encendido y despierto, y el launcher abierto (vale minimizado). Si se va a cerrar con un

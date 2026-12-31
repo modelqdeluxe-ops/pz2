@@ -211,7 +211,7 @@ impl Launcher {
                     .gap(px(16.))
                     .p(px(18.))
                     .child(caja_de_icono("mods", 42.))
-                    .child(parrafo("Tus amigos tienen que tener encendidos estos mismos mods en su launcher para poder entrar.").flex_1().min_w_0())
+                    .child(parrafo("Tus amigos juegan con estos mismos mods: al entrar desde «Servidor», en su launcher, se descargan los que les falten.").flex_1().min_w_0())
                     .when(!iguales, |d| {
                         d.child(boton("como-los-mios", Tono::Normal, 40.).child("Poner los que uso yo").on_click(cx.listener(|yo, _, _, cx| {
                             yo.cambiar_mods(|yo| yo.mods.activos().to_vec());
@@ -238,6 +238,8 @@ impl Launcher {
         if este.plan.workshop != ahora {
             self.cambiar_plan(|p| p.workshop = ahora);
         }
+        // El que descansa dice sus mods a quien pregunta: que diga los de ahora.
+        self.ordenar("relee", "");
         // Las reglas que se sabían eran con los mods de antes: las de ahora se piden al ir a verlas.
         self.servidores.preguntando = None;
     }

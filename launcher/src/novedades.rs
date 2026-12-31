@@ -54,6 +54,11 @@ fn pedir(archivo: &str) -> Result<ureq::Response, String> {
 /// La versión publicada, si es más nueva que esta o si a esta le falta el motor. Sin red, sin Release
 /// o con el repositorio privado no hay novedad, y se juega igual.
 pub fn buscar() -> Option<Novedad> {
+    // Para las capturas de las pruebas: en uno publicado no hace nada.
+    #[cfg(debug_assertions)]
+    if let Ok(texto) = std::env::var("CUARENTENA_VERSION") {
+        return sirve(&texto, 0, false);
+    }
     let mia: u64 = NUMERO?.parse().ok()?;
     let mut texto = String::new();
     pedir("version.json").ok()?.into_reader().take(64 << 10).read_to_string(&mut texto).ok()?;

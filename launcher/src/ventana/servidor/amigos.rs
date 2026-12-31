@@ -43,8 +43,7 @@ fn como_va(luz: Option<&Option<Sign>>) -> (String, u32) {
         Some(Some(s)) if s.room == 0 => ("Encendido".into(), VERDE),
         Some(Some(s)) => match s.playing {
             0 => ("Encendido · nadie dentro ahora".into(), VERDE),
-            1 => (format!("Encendido · 1 jugando de {}", s.room), VERDE),
-            n => (format!("Encendido · {n} jugando de {}", s.room), VERDE),
+            n => (format!("Encendido · {n} de {} jugando", s.room), VERDE),
         },
     }
 }
@@ -257,7 +256,7 @@ impl Launcher {
         ]
         .map(|(clave, titulo, valor, ejemplo, largo)| {
             let campo = self.campo(clave, &valor, ejemplo, largo, window, cx);
-            div().flex().flex_col().flex_1().min_w(px(200.)).gap(px(6.)).child(texto(13., FontWeight::MEDIUM, SUAVE).child(titulo)).child(campo)
+            div().flex().flex_col().flex_1().min_w(px(200.)).gap(px(6.)).child(texto(13., FontWeight::MEDIUM, SUAVE).child(titulo)).child(div().flex().child(campo))
         });
         div()
             .flex()
@@ -342,6 +341,6 @@ mod tests {
         assert_eq!(como_va(Some(&None)), ("Apagado".into(), TENUE));
         assert_eq!(como_va(Some(&luz(0, 0))), ("Encendido".into(), VERDE));
         assert_eq!(como_va(Some(&luz(0, 8))).0, "Encendido · nadie dentro ahora");
-        assert_eq!([1, 3].map(|n| como_va(Some(&luz(n, 8))).0), ["Encendido · 1 jugando de 8", "Encendido · 3 jugando de 8"]);
+        assert_eq!([1, 3].map(|n| como_va(Some(&luz(n, 8))).0), ["Encendido · 1 de 8 jugando", "Encendido · 3 de 8 jugando"]);
     }
 }

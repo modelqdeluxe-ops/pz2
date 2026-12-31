@@ -292,7 +292,7 @@ pub fn told_lacks(lacks: &[String]) -> String {
     if told < lacks.len() {
         named += &format!(" y {} más", lacks.len() - told);
     }
-    format!("Te faltan mods de este servidor:\n{named}\nInstálalos en la pestaña Mods del launcher y vuelve a entrar.")
+    format!("Te faltan mods de este servidor:\n{named}\nEntra desde «Servidor», en el launcher: los descarga y sigues hasta dentro.")
 }
 
 /// Each frame of the menu.
