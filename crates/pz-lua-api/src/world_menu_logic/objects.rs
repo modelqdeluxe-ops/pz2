@@ -557,6 +557,7 @@ impl Menu<'_> {
                         self.add_named(cx, &sub, text, &self.player(), "onFluidEmpty", &[held])?;
                     }
                 }
+                cx.part("pour into it", |cx| self.pour_into(cx, &sub, &object));
                 self.close_empty(cx, &sub)
             });
         }
@@ -794,8 +795,11 @@ impl Menu<'_> {
         Ok(())
     }
 
-    /// What pours into a rain collector or a container on the ground.
-    pub fn pour_into(&self, cx: &mut Cx<'_>, target: &Value) -> LuaResult<()> {
+    /// What pours into a container of the world.
+    pub fn pour_into(&self, cx: &mut Cx<'_>, sub: &Value, target: &Value) -> LuaResult<()> {
+        if cx.is(target, "isFluidInputLocked", &[])? {
+            return Ok(());
+        }
         let into = target.clone();
         let items = self.items(cx, move |cx, i| {
             let held = cx.call(i, "getFluidContainer", &[])?;
@@ -808,7 +812,7 @@ impl Menu<'_> {
             return Ok(());
         }
         let text = cx.text("ContextMenu_AddFluidFromItem")?;
-        let (_, menu) = self.folder(cx, &self.context, text)?;
+        let (_, menu) = self.folder(cx, sub, text)?;
         for item in items {
             let name = cx.call(&item, "getName", &[])?;
             let args = [target.clone(), item.clone(), self.player_obj.clone()];

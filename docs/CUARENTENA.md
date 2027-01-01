@@ -670,7 +670,7 @@ golpear y que la rueda no movía la cámara.
   por lo que despierte, la imagen vuelve (`sleepers_see_again`).
 - **Llenar.** Solo salían los recipientes cuyo guion dice que guardan agua: dos de los trece que se probaron. Ahora, como en
   el original, todo lo que tiene sitio para ese líquido, con «Fill One» y «Fill All» por tipo (`world_menu_logic/objects.rs`,
-  `fill`), y también vaciar uno en otro. El menú de los surtidores de gasolina fallaba por pasarle otra cosa.
+  `fill`), y verter lo que se lleva en cualquier recipiente del mundo (`pour_into`). El menú de los surtidores de gasolina fallaba por pasarle otra cosa.
 - **Romper un cristal del coche.** Solo se rompía ese, pero los daños que el coche ya tenía no se dibujaban hasta el primer
   golpe y aparecían todos juntos. Ahora se ven desde el principio.
 - **Piezas de las armas.** `canAttach` no miraba en qué armas va cada pieza. `getMountOn` y `setMountOn`, que usa Hardpoint.

@@ -398,7 +398,7 @@ fn interact_entries(
     let fluid = table_at(fetch, "fluidcontainer");
     let barrel = fetch.get_str("rainCollectorBarrel");
     if !barrel.is_nil() && !contains_value(fluid.as_ref(), &barrel) {
-        cx.part("rain collector", |cx| m.pour_into(cx, &barrel));
+        cx.part("rain collector", |cx| m.pour_into(cx, context, &barrel));
     }
     let world_item = fetch.get_str("worldItem");
     if !world_item.is_nil()
@@ -406,7 +406,7 @@ fn interact_entries(
         && cx.num(&world_item, "getFluidCapacity", &[])? > 0.0
         && !contains_value(fluid.as_ref(), &world_item)
     {
-        cx.part("container on the ground", |cx| m.pour_into(cx, &world_item));
+        cx.part("container on the ground", |cx| m.pour_into(cx, context, &world_item));
     }
     for (key, on) in [("clothingDryer", "onToggleClothingDryer"), ("clothingWasher", "onToggleClothingWasher")] {
         if has(key) {
