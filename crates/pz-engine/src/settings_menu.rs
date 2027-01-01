@@ -150,6 +150,15 @@ pub(crate) fn install(lua: &mut LuaManager) {
 mod tests {
     use super::*;
 
+    /// Without the game there is nothing to change, and it is not an error.
+    #[test]
+    fn our_own_lua_is_well_written() {
+        for source in [MENU, include_str!("lies_down.txt")] {
+            let text: String = source.chars().filter(char::is_ascii).collect();
+            pz_kahlua::stdlib::load_string(&text, Some("ours"), TableRef::new()).expect("compiles");
+        }
+    }
+
     #[test]
     fn the_sizes_are_those_of_the_monitor() {
         shown_on(&[[1440, 900, 60], [1440, 900, 75], [1280, 800, 75], [1024, 768, 75]], [1440, 900, 60]);

@@ -415,6 +415,13 @@ pub fn fire_events(thread: &mut Thread, ctx: LuaClimateContext) {
         }
     }
     for e in ctx.clock_events {
+        let start = std::time::Instant::now();
+        let what = match &e {
+            GameTimeEvent::Lua(name) => *name,
+            GameTimeEvent::ErosionEveryTenMinutes => "la erosión",
+            GameTimeEvent::RadioUpdateScripts { .. } => "las radios",
+            _ => "",
+        };
         match e {
             GameTimeEvent::Lua(name) => {
                 if let Some(sink) = &sink {
@@ -430,6 +437,7 @@ pub fn fire_events(thread: &mut Thread, ctx: LuaClimateContext) {
             GameTimeEvent::HelicopterPickRandomTarget => far_sound(FarSound::Helicopter),
             GameTimeEvent::PlayersTimePassed(_) | GameTimeEvent::SyncClock => {}
         }
+        crate::events::tell_if_slow(start, || what.into());
     }
 }
 
@@ -496,12 +504,14 @@ pub fn update_climate_only(thread: &mut Thread) {
 pub fn update_game_time(thread: &mut Thread) {
     let gt = shared_game_time();
     let mut ctx = LuaClimateContext::new();
+    let start = std::time::Instant::now();
     let go_on = {
         let mut g = gt.borrow_mut();
         g.update(&mut ctx);
         let clock = g.clock(&ctx);
         g.climate.update_begin(&clock, &mut ctx)
     };
+    crate::events::tell_if_slow(start, || "el tiempo que hace".into());
     for e in &ctx.clock_events {
         if let GameTimeEvent::PlayersTimePassed(time) = *e {
             players_time_passed(thread, time);

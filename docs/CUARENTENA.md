@@ -661,6 +661,23 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
+## Lo que contaron jugando la 26 (versión 27)
+
+- **Lavar.** El menú de los fregaderos solo ofrecía ropa, bolsos y armas: las vendas y los trapos sucios no salían, ni
+  «todas las vendas». Ahora salen los cuatro grupos, cada cosa suelta, y el jabón y el agua que piden
+  (`world_menu_logic/objects.rs`, `wash`). Comprobado en el juego: dos vendas y un trapo sucios acaban limpios y gastan agua.
+- **Dormir.** El original deja al personaje de pie y funde a negro, aunque trae las animaciones de acostarse. Ahora se mete
+  en la cama por el lado más cercano, se tumba en medio de su lado y a la altura del colchón, y entonces duerme; en un sofá
+  se sienta, y sin nada se sienta en el suelo. Al despertar se levanta por donde entró. Con zombis cerca, en un coche o si no
+  hay camino, como el original. Está en `pz-engine/src/lies_down.txt`; la altura es `bed_height` y solo cuenta al dibujar.
+- **El cuerpo parado al llevar en la mano lo que también cuelga de la espalda.** El motor tomaba el objeto dos veces, fallaba
+  en cada fotograma («get item ModData» en el registro) y el personaje no se ponía al día. Arreglado en `world_models.rs`.
+- **Grupos abiertos del inventario.** Faltaba `getMeltingTime` y la lista se dejaba de dibujar a medias.
+- **Tirones al correr.** Los muebles de los trozos pegados al jugador se llenaban todos en un fotograma (92 ms en el
+  registro): ahora 5 ms por fotograma, los primeros. Leer el mapa muy atrasado no tenía límite (80 ms): ahora 10 ms.
+- **El tirón del reloj.** Lo que el propio juego hace cada minuto, cada diez y cada hora caía en un fotograma (hasta 22 ms).
+  Va repartido, una función por fotograma, como ya iban las de los mods. Si una sola pasa de 8 ms, el registro dice cuál.
+
 ## Lo que contaron jugando la 25 (versión 26)
 
 - **El capó no enseñaba el estado del coche.** La ventana de mecánica busca el

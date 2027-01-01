@@ -96,13 +96,13 @@ fn those_of_the_minute_come_one_after_the_other() {
     let list = |m: &Mods| m.thread.globals().get_str("list").as_str().map(|s| s.to_string());
     mods.frame(4.0, 0.0);
     mods.events.trigger(&mut mods.thread, "EveryOneMinute", &[]);
-    // The game's own, at its time; those of the mods, one each frame.
-    assert_eq!(list(&mods).as_deref(), Some("b"));
+    // One each frame, the game's own and those of the mods.
+    assert_eq!(list(&mods), None);
     mods.events.call_later(&mut mods.thread, Duration::ZERO);
-    assert_eq!(list(&mods).as_deref(), Some("ba"));
+    assert_eq!(list(&mods).as_deref(), Some("a"));
     // The next minute does not leave anybody out.
     mods.events.trigger(&mut mods.thread, "EveryOneMinute", &[]);
-    assert_eq!(list(&mods).as_deref(), Some("bacb"));
+    assert_eq!(list(&mods).as_deref(), Some("abc"));
     mods.events.call_later(&mut mods.thread, Duration::from_secs(1));
-    assert_eq!(list(&mods).as_deref(), Some("bacbac"));
+    assert_eq!(list(&mods).as_deref(), Some("abcabc"));
 }

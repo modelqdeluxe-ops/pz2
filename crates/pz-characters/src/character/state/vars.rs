@@ -71,6 +71,8 @@ pub struct CharacterVars {
     /// makes them stagger.
     pub lunge_fall_timer: f32,
     pub on_bed: bool,
+    /// How far over the floor they are seen, lying on a mattress.
+    pub bed_height: f32,
     pub near_wall_crouching: bool,
     /// `canClimbDownSheetRopeInCurrentSquare()` (from the square).
     pub can_climb_down_rope: bool,
@@ -358,6 +360,7 @@ impl Default for CharacterVars {
             last_bump: 0,
             lunge_fall_timer: 0.0,
             on_bed: false,
+            bed_height: 0.0,
             near_wall_crouching: false,
             can_climb_down_rope: false,
             hit_from_behind: false,

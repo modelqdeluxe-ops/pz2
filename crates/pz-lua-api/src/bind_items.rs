@@ -1367,6 +1367,8 @@ fn register_inventory_item(thread: &mut Thread) {
         i.set_item_heat(num_arg(c, 1) as f32);
         Ok(Value::Nil)
     });
+    // Nothing of the game melts, and the list of an open group asks each item.
+    get!(b, "getMeltingTime", |_i| f(0.0f32));
     get!(b, "getJobDelta", |i| f(i.job_delta));
     get!(b, "getJobType", |i| opt_str(i.job_type.as_deref()));
     with!(b, "setJobDelta", |i, c| {

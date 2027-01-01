@@ -651,72 +651,119 @@ impl Menu<'_> {
         Ok(())
     }
 
+    /// Oneself, clothes, bags, weapons and dirty bandages: what is carried in
+    /// the hands, worn or loose, as the action only takes from there.
     fn wash(&self, cx: &mut Cx<'_>, sub: &Value, source: &Value) -> LuaResult<()> {
-        let cleaner = cx.static_field("Fluid", "CleaningLiquid");
-        let is_soap = move |cx: &mut Cx<'_>, i: &Value| -> LuaResult<bool> {
-            if cx.call(i, "getType", &[])?.as_str() == Some("Soap2") {
-                return Ok(true);
-            }
-            let held = cx.call(i, "getFluidContainer", &[])?;
-            Ok(!held.is_nil() && cx.is(&held, "contains", &[cleaner.clone()])?)
+        let here = cx.call(source, "getSquare", &[])?;
+        let (sink_in, player_in) = (cx.call(&here, "getBuilding", &[])?, cx.call(&self.player_obj, "getBuilding", &[])?);
+        if !sink_in.raw_equals(&player_in) {
+            return Ok(());
+        }
+        let me = self.player_obj.clone();
+        let count = |cx: &mut Cx<'_>, class: &str, what: &str, of: &Value| -> LuaResult<f64> {
+            Ok(cx.static_call(class, what, std::slice::from_ref(of))?.as_num().unwrap_or(0.0))
         };
-        let soap = crate::bind_java_util::list_value(self.items(cx, is_soap)?);
-        // Clothes by what they are; every one of them stained or dirty.
-        let dirty = self.items(cx, |cx, i| {
-            let (clothes, bag) = (instance_of(i, "Clothing"), instance_of(i, "InventoryContainer"));
-            if !clothes && !bag && !instance_of(i, "HandWeapon") {
-                return Ok(false);
-            }
-            if cx.num(i, "getBloodLevel", &[])? > 0.0 {
-                return Ok(true);
-            }
-            Ok(clothes && cx.num(i, "getDirtiness", &[])? > 0.0)
-        })?;
-        let visual = cx.call(&self.player_obj, "getHumanVisual", &[])?;
-        let myself = !visual.is_nil() && {
-            let max = cx.static_field("BloodBodyPartType", "MAX");
-            let n = cx.num(&max, "index", &[])? as i32;
-            let mut stained = false;
-            for i in 0..n {
-                let part = cx.static_call("BloodBodyPartType", "FromIndex", &[Value::Num(f64::from(i))])?;
-                if cx.num(&visual, "getBlood", &[part.clone()])? + cx.num(&visual, "getDirt", &[part])? > 0.0 {
-                    stained = true;
-                    break;
-                }
-            }
-            stained
+        let soap = cx.call(&self.inventory, "getSoapList", &[Value::Nil, Value::Bool(true)])?;
+        let of_category = |cx: &mut Cx<'_>, category: &str| -> LuaResult<Vec<Value>> {
+            let list = cx.call(&self.inventory, "getItemsFromCategory", &[Value::str(category)])?;
+            java_list(cx, &list)
         };
-        if dirty.is_empty() && !myself {
+        let breaks = cx.item_tag("BREAK_WHEN_WET");
+        let mut clothes = Vec::new();
+        for i in of_category(cx, "Clothing")? {
+            if !cx.is(&i, "isHidden", &[])? && stained(cx, &i)? && !cx.is(&i, "hasTag", &[breaks.clone()])? {
+                clothes.push(i);
+            }
+        }
+        let mut bags = Vec::new();
+        for i in of_category(cx, "Container")? {
+            if !cx.is(&i, "isHidden", &[])? && stained(cx, &i)? {
+                bags.push(i);
+            }
+        }
+        let mut weapons = Vec::new();
+        for i in of_category(cx, "Weapon")? {
+            if cx.num(&i, "getBloodLevel", &[])? > 0.0 {
+                weapons.push(i);
+            }
+        }
+        let washable = cx.item_tag("CAN_BE_WASHED");
+        let rags = cx.call(&self.inventory, "getAllTag", &[washable])?;
+        let mut bandages = Vec::new();
+        for i in java_list(cx, &rags)? {
+            if cx.num(&i, "getJobDelta", &[])? == 0.0 {
+                bandages.push(i);
+            }
+        }
+        let myself = count(cx, "ISWashYourself", "GetRequiredWater", &me)? > 0.0;
+        if !myself && [&clothes, &bags, &weapons, &bandages].iter().all(|g| g.is_empty()) {
             return Ok(());
         }
         let text = cx.text("ContextMenu_Wash")?;
         let (_, menu) = self.folder(cx, sub, text)?;
+        let water_left = cx.num(source, "getFluidAmount", &[])?;
+        let needs = |cx: &mut Cx<'_>, option: &Value, soap_left: f64, soap: f64, water: f64| -> LuaResult<()> {
+            let bar = if soap_left < soap {
+                shown(&cx.text("IGUI_Washing_WithoutSoap")?)
+            } else {
+                format!("{}: {:.0} / {soap:.0}", shown(&cx.text("IGUI_Washing_Soap")?), soap_left.min(soap))
+            };
+            let name = shown(&cx.text("ContextMenu_WaterName")?);
+            let text = format!("{bar} <LINE> {name}: {:.2} / {water:.0}", water_left.min(water));
+            set_tool_tip(cx, option, None, Value::str(&text))
+        };
         if myself {
-            let args = [source.clone(), soap.clone()];
-            self.add(cx, &menu, "Yourself", &self.player_obj, "onWashYourself", &args)?;
+            let bars = cx.call(&self.inventory, "getSoapList", &[Value::Nil, Value::Bool(false)])?;
+            let option = self.add(cx, &menu, "Yourself", &me, "onWashYourself", &[source.clone(), bars])?;
+            let left = count(cx, "ISWashYourself", "GetSoapRemaining", &soap)?;
+            let (bar, water) =
+                (count(cx, "ISWashYourself", "GetRequiredSoap", &me)?, count(cx, "ISWashYourself", "GetRequiredWater", &me)?);
+            needs(cx, &option, left, bar, water)?;
+            if water_left < 1.0 {
+                set_not_available(&option)?;
+            }
         }
-        for (class, key) in [
-            ("Clothing", "WashAllClothing"),
-            ("InventoryContainer", "WashAllContainer"),
-            ("HandWeapon", "WashAllWeapon"),
+        let soap_left = count(cx, "ISWashClothing", "GetSoapRemaining", &soap)?;
+        let mut one_by_one: Vec<(Value, f64, f64)> = Vec::new();
+        for (group, key) in [
+            (clothes, "WashAllClothing"),
+            (bags, "WashAllContainer"),
+            (weapons, "WashAllWeapon"),
+            (bandages, "WashAllBandage"),
         ] {
-            let group = TableRef::new();
-            for item in dirty.iter().filter(|i| instance_of(i, class)) {
-                append(&group, item.clone());
+            if group.is_empty() {
+                continue;
             }
-            if group.len() > 1 {
-                let args = [source.clone(), soap.clone(), Value::Table(group), Value::Nil];
-                self.add(cx, &menu, key, &self.player_obj, "onWashClothing", &args)?;
+            let mut each = Vec::new();
+            for i in group {
+                let bar = count(cx, "ISWashClothing", "GetRequiredSoap", &i)?;
+                let water = count(cx, "ISWashClothing", "GetRequiredWater", &i)?;
+                each.push((i, bar, water));
             }
+            // What takes least soap goes first.
+            each.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let all = TableRef::new();
+            for (i, ..) in &each {
+                append(&all, i.clone());
+            }
+            let (bar, water) = each.iter().fold((0.0, 0.0), |t, e| (t.0 + e.1, t.1 + e.2));
+            let args = [source.clone(), soap.clone(), Value::Table(all), Value::Nil];
+            let option = self.add(cx, &menu, key, &me, "onWashClothing", &args)?;
+            needs(cx, &option, soap_left, bar, water)?;
+            if water_left < water {
+                set_not_available(&option)?;
+            }
+            one_by_one.extend(each);
         }
-        for item in dirty {
+        one_by_one.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (item, bar, water) in one_by_one {
             let name = cx.call(&item, "getDisplayName", &[])?;
             let text = cx.text_args("ContextMenu_WashClothing", &[name])?;
             let args = [source.clone(), soap.clone(), Value::Nil, item.clone()];
-            let option = self.add_named(cx, &menu, text, &self.player_obj, "onWashClothing", &args)?;
-            option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", item.clone());
-            let water = cx.static_call("ISWashClothing", "GetRequiredWater", &[item])?.as_num().unwrap_or(0.0);
-            if cx.num(source, "getFluidAmount", &[])? < water {
+            let option = self.add_named(cx, &menu, text, &me, "onWashClothing", &args)?;
+            option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", item);
+            needs(cx, &option, soap_left, bar, water)?;
+            if water_left < water {
                 set_not_available(&option)?;
             }
         }
@@ -1157,6 +1204,25 @@ pub(super) fn set_icon(cx: &mut Cx<'_>, option: &Value, name: &str) {
 fn java_list(cx: &mut Cx<'_>, list: &Value) -> LuaResult<Vec<Value>> {
     let n = cx.num(list, "size", &[])? as i64;
     (0..n).map(|i| cx.call(list, "get", &[Value::Num(i as f64)])).collect()
+}
+
+/// Whether a piece of clothing or a bag has blood or dirt on any of the
+/// parts of the body it covers.
+fn stained(cx: &mut Cx<'_>, item: &Value) -> LuaResult<bool> {
+    let covers = cx.call(item, "getBloodClothingType", &[])?;
+    if covers.is_nil() {
+        return Ok(false);
+    }
+    let parts = cx.static_call("BloodClothingType", "getCoveredParts", &[covers])?;
+    if parts.is_nil() {
+        return Ok(false);
+    }
+    for part in java_list(cx, &parts)? {
+        if cx.num(item, "getBlood", &[part.clone()])? > 0.0 || cx.num(item, "getDirt", &[part])? > 0.0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn shown(v: &Value) -> String {

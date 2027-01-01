@@ -1212,6 +1212,8 @@ fn plain_fields(b: &ClassBuilder) {
     field!(b, "isBumpStaggered", "setBumpStaggered", bool_arg, vars.bump_staggered);
     field!(b, "getBumpFallType", "setBumpFallType", text_arg, vars.bump_fall_type);
     field!(b, "isOnBed", "setOnBed", bool_arg, vars.on_bed);
+    // Ours: see `lies_down.txt`.
+    field!(b, "getHeightInBed", "setHeightInBed", float_arg, vars.bed_height);
     field!(b, "isNearWallCrouching", "setNearWallCrouching", bool_arg, vars.near_wall_crouching);
     field!(b, "isStaggerBack", "setIsStaggerBack", bool_arg, vars.stagger_back);
     field!(b, "isIgnoreStaggerBack", "setIgnoreStaggerBack", bool_arg, vars.ignore_stagger_back);

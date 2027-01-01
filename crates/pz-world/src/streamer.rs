@@ -241,6 +241,9 @@ pub enum StreamEvent {
 
 /// How many rows of the map the spare chunks may fill.
 const SPARE_ROWS: usize = 6;
+/// What reading the map can take of a frame when more than three rows of it
+/// wait: more than its share, and not all the frame.
+const FAR_BEHIND: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// How many streamer loop iterations one [`ChunkStreamer::update`] runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1636,7 +1639,10 @@ impl ChunkStreamer {
                     // little: nobody waits for them.
                     let hurry = self.is_busy() || self.save_queue.len() > rows(3);
                     let time = if hurry { time } else { time / 3 };
-                    if waiting <= rows(3) && start.elapsed() >= time {
+                    // Far behind it takes more, and not all the frame: the
+                    // next one goes on.
+                    let time = if waiting > rows(3) { time.max(FAR_BEHIND) } else { time };
+                    if start.elapsed() >= time {
                         break;
                     }
                 }

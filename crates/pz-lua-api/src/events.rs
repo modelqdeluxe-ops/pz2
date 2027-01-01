@@ -288,7 +288,7 @@ pub const HOOK_NAMES: &[&str] = &[
 
 mod paced;
 pub use paced::frame_by_frame;
-pub(crate) use paced::is_file_of_a_mod;
+pub(crate) use paced::{is_file_of_a_mod, tell_if_slow};
 
 #[derive(Default)]
 pub struct Event {
@@ -509,7 +509,7 @@ pub(crate) fn trigger_registered_event(
             n += 1;
             continue;
         }
-        if spread && paced::is_of_a_mod(&cb) {
+        if spread {
             e.borrow_mut().later.push_back(cb);
             n += 1;
             continue;

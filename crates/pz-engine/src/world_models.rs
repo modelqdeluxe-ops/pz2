@@ -890,7 +890,7 @@ impl WorldModels {
             player: &model.player,
             x: chr.vars.x,
             y: chr.vars.y,
-            z: chr.vars.z,
+            z: chr.vars.z + chr.vars.bed_height,
             alpha: view.alpha,
             effect_lights: &lights.effect_lights_main,
             ambient: lights.current_ambient,
@@ -917,7 +917,7 @@ impl WorldModels {
         };
         let shadow = character_shadow(
             &shadow_input,
-            [chr.vars.x, chr.vars.y, chr.vars.z],
+            [chr.vars.x, chr.vars.y, chr.vars.z + chr.vars.bed_height],
             Some((
                 model.shadow.entry(view.camera_index).or_default(),
                 view.tick,
@@ -1529,10 +1529,6 @@ fn rebuild_if_changed(
         pz_inventory::moddata::prepare_static_model_mod_data_ref(item)
             .map_err(|error| error.to_string())?;
     }
-    let hung = hung
-        .iter()
-        .map(|(at, i)| Ok((at, i.try_borrow().map_err(|_| "hung item body is already borrowed")?)))
-        .collect::<Result<Vec<_>, &str>>()?;
     for item in [
         primary.as_ref(),
         secondary.as_ref(),
@@ -1545,6 +1541,11 @@ fn rebuild_if_changed(
         pz_inventory::moddata::prepare_static_model_mod_data_ref(item)
             .map_err(|error| error.to_string())?;
     }
+    // After all of them: what hangs can be in the hand too.
+    let hung = hung
+        .iter()
+        .map(|(at, i)| Ok((at, i.try_borrow().map_err(|_| "hung item body is already borrowed")?)))
+        .collect::<Result<Vec<_>, &str>>()?;
     let action_primary = action
         .as_ref()
         .and_then(|a| a.0.as_ref())

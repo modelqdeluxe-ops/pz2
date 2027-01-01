@@ -5,9 +5,10 @@
 //! frames of its own, and finds the clock (`getMultiplier`, `getTimeDelta`)
 //! moved on by all the time since its last call.
 //!
-//! Those that mods leave for every minute of the clock (one goes by every two
-//! seconds and a half) all came on the same frame: they are called one after
-//! the other on the next ones.
+//! Those left for every minute of the clock (one goes by every two seconds
+//! and a half), every ten or every hour, the game's own and the mods', all
+//! came on the same frame: they are called one after the other on the next
+//! ones.
 //!
 //! What has to be done frame by frame is found out by what a function calls:
 //! see [`frame_by_frame`].
@@ -63,7 +64,7 @@ impl Paced {
     }
 }
 
-/// Whether the mods' functions of this event are left for the next frames.
+/// Whether the functions of this event are left for the next frames.
 pub(super) fn is_spread(name: &str) -> bool {
     SPREAD.get() && CLOCK.contains(&name)
 }
@@ -148,13 +149,23 @@ impl EventManager {
         for name in CLOCK {
             let Some(event) = self.inner.borrow().map.get(name).cloned() else { continue };
             while let Some(callback) = next_of(&event) {
+                let start = Instant::now();
                 call(thread, &event, &callback, &[]);
+                tell_if_slow(start, || format!("{name} de {}", callback.prototype.file.as_deref().unwrap_or("?")));
                 if began.elapsed() >= room {
                     return true;
                 }
             }
         }
         false
+    }
+}
+
+/// In the log, what made a frame long by the clock.
+pub(crate) fn tell_if_slow(start: Instant, what: impl FnOnce() -> String) {
+    let took = start.elapsed();
+    if took > Duration::from_millis(8) {
+        println!("el reloj: {} {:.0} ms", what(), took.as_secs_f64() * 1000.0);
     }
 }
 

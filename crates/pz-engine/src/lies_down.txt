@@ -1,0 +1,221 @@
+-- Going to sleep, seen: into the bed, onto the sofa or down on the floor, and
+-- then what the game does to sleep. Whatever cannot be done is left as the
+-- game does it.
+local menu = ISWorldObjectContextMenu
+local sleeps = menu and menu.onSleepWalkToComplete
+if not sleeps then return end
+
+-- What each player is doing on the way to sleep, and the bed each is in:
+-- where they lie in it and where they got in from.
+local way, inside = {}, {}
+
+local function off_to_sleep(player, bed)
+    way[player] = nil
+    sleeps(player, bed)
+end
+
+-- A bed to lie along, and not a sofa or a chair: where its feet point, and
+-- the pieces the head goes on.
+local TO = { N = { 0, -1 }, S = { 0, 1 }, W = { -1, 0 }, E = { 1, 0 } }
+
+local function bed_of(piece)
+    local sprite = piece:getSprite()
+    if not sprite or not sprite:getSpriteGrid() then return nil end
+    local name = sprite:getName()
+    local called = piece:getProperties():get("CustomName")
+    if not (name and string.find(name, "bedding")) and not (called and string.find(called, "Bed")) then return nil end
+    local all = ArrayList.new()
+    piece:getSpriteGridObjectsIncludingSelf(all)
+    local pieces, at, to = {}, {}, nil
+    for i = 0, all:size() - 1 do
+        local o = all:get(i)
+        pieces[#pieces + 1] = o
+        at[o:getX() .. "," .. o:getY()] = true
+        to = to or TO[o:getProperties():get("Facing") or ""]
+    end
+    if not to then return nil end
+    local has = function(x, y) return at[x .. "," .. y] end
+    local heads = {}
+    for _, o in ipairs(pieces) do
+        local x, y = o:getX(), o:getY()
+        if has(x + to[1], y + to[2]) and not has(x - to[1], y - to[2]) then heads[#heads + 1] = o end
+    end
+    if #heads == 0 then return nil end
+    return { to = to, heads = heads, has = has }
+end
+
+-- Where to stand to get into it: by the head, by the feet, or at the end.
+local function places(bed)
+    local fx, fy = bed.to[1], bed.to[2]
+    local all = {}
+    for _, head in ipairs(bed.heads) do
+        local x, y = head:getX() + 0.5, head:getY() + 0.5
+        for side, how in pairs({ [1] = "Left", [-1] = "Right" }) do
+            -- The left of who lies in it.
+            local ax, ay = fy * side, -fx * side
+            if not bed.has(head:getX() + ax, head:getY() + ay) then
+                for along, part in pairs({ [0] = "Head", [1] = "Foot" }) do
+                    all[#all + 1] = { x = x + ax * 0.8 + fx * along, y = y + ay * 0.8 + fy * along, looks = { -ax, -ay }, by = part .. how, head = head }
+                end
+            end
+        end
+        all[#all + 1] = { x = x + fx * 1.8, y = y + fy * 1.8, looks = { fx, fy }, by = "Foot", head = head }
+    end
+    return all
+end
+
+local function nearest(all, p)
+    local best, far
+    for _, place in ipairs(all) do
+        local dx, dy = place.x - p:getX(), place.y - p:getY()
+        if not far or dx * dx + dy * dy < far then best, far = place, dx * dx + dy * dy end
+    end
+    return best
+end
+
+local GetsIn = ISGetOnBedAction:derive("ISGetOnBedAction")
+
+function GetsIn:setBeforeSitDirection()
+    self.place = self.place or nearest(self.all, self.character)
+    local c, looks = self.character, self.place.looks
+    c:setVariable("OnBedDirection", self.place.by)
+    c:faceLocationF(c:getX() + looks[1] * 2, c:getY() + looks[2] * 2)
+end
+
+function GetsIn:setWhileSittingDirection()
+    local c = self.character
+    c:faceLocationF(c:getX() + self.to[1] * 2, c:getY() + self.to[2] * 2)
+end
+
+local function in_danger(p)
+    local s = p:getStats()
+    return s:getNumVisibleZombies() > 0 or s:getNumChasingZombies() > 0 or s:getNumVeryCloseZombies() > 0
+end
+
+-- Down on the floor, where they are.
+local function gets_down(player, bed)
+    getSpecificPlayer(player):reportEvent("EventSitOnGround")
+    way[player] = { bed = bed, by = "floor", from = getTimestampMs() }
+end
+
+-- The ways in end by the edge: from there to the middle of their side of the
+-- bed, and back out of it when they get up. It is solid to who is not in it.
+local function moves(p, to, ms)
+    local part = 1 - math.exp(-ms * 0.005)
+    local x, y = p:getX() + (to.x - p:getX()) * part, p:getY() + (to.y - p:getY()) * part
+    p:setX(x) p:setY(y) p:setLastX(x) p:setLastY(y)
+    local high = p:getHeightInBed()
+    p:setHeightInBed(high + ((to.high or 0) - high) * part)
+end
+
+-- The way of lying has the height of a mattress in it, and sinks a little in
+-- those of the map.
+local OVER = 0.09
+
+local function stays_in(player, bed, ms)
+    local p = getSpecificPlayer(player)
+    if not p then
+        inside[player] = nil
+    elseif p:isOnBed() then
+        bed.on = (bed.on or 0) + ms
+        if p:getVariableBoolean("forceGetUp") then
+            moves(p, bed.out, ms)
+        elseif bed.on > 500 then
+            moves(p, bed.lies, ms)
+        end
+    elseif bed.on then
+        inside[player] = nil
+        p:setHeightInBed(0)
+        if bed.has(math.floor(p:getX()), math.floor(p:getY())) then moves(p, bed.out, 10000) end
+    end
+end
+
+local function gets_in(player, p, bed, found)
+    local all, spots = places(found), {}
+    for _, place in ipairs(all) do
+        spots[#spots + 1] = place.x
+        spots[#spots + 1] = place.y
+        spots[#spots + 1] = bed:getZ()
+    end
+    local walk, into = ISPathFindAction:pathToNearest(p, spots), GetsIn:new(p, bed)
+    into.all, into.to = all, found.to
+    into.start = function(self)
+        local head, place = self.place.head, self.place
+        local x, y = head:getX() + 0.5, head:getY() + 0.5
+        inside[player] = { has = found.has, out = place, lies = { x = x + found.to[1] * 0.2, y = y + found.to[2] * 0.2, high = OVER } }
+        GetsIn.start(self)
+    end
+    walk:setOnFail(gets_down, player, bed)
+    ISTimedActionQueue.clear(p)
+    way[player] = { bed = bed, by = "bed", from = getTimestampMs() }
+    ISTimedActionQueue.add(walk)
+    ISTimedActionQueue.add(into)
+end
+
+function menu.onSleepWalkToComplete(player, bed)
+    local p = getSpecificPlayer(player)
+    if not p or p:getVehicle() or in_danger(p) or p:isOnBed() or p:isSitOnGround() or p:isSittingOnFurniture() then
+        return off_to_sleep(player, bed)
+    end
+    local ok, found = pcall(bed_of, bed)
+    if ok and found then
+        if pcall(gets_in, player, p, bed, found) then return end
+        ISTimedActionQueue.clear(p)
+    elseif bed then
+        way[player] = { bed = bed, by = "seat", from = getTimestampMs() }
+        if pcall(menu.onRest, bed, player) then return end
+        ISTimedActionQueue.clear(p)
+    end
+    gets_down(player, bed)
+end
+
+local function there(p, how)
+    if how.by == "bed" then return p:isOnBed() and p:getVariableBoolean("OnBedStarted") end
+    if how.by == "seat" then return p:isSittingOnFurniture() or p:isSitOnGround() end
+    return p:isSitOnGround()
+end
+
+local lying, last = {}, getTimestampMs()
+
+Events.OnTick.Add(function()
+    local ms = math.min(getTimestampMs() - last, 100)
+    last = getTimestampMs()
+    for player, bed in pairs(inside) do stays_in(player, bed, ms) end
+    for player, how in pairs(way) do
+        local p, now = getSpecificPlayer(player), getTimestampMs()
+        if not p or p:isDead() then
+            way[player] = nil
+        elseif how.there then
+            if not there(p, how) then
+                -- Got up again.
+                way[player] = nil
+            elseif now - how.there > (how.by == "bed" and 2600 or 1300) then
+                off_to_sleep(player, how.bed)
+                if how.by == "bed" then
+                    if p:isAsleep() then lying[player] = true else p:setVariable("OnBedAnim", "Awake") end
+                end
+            elseif how.by == "bed" and now - how.there > 300 then
+                p:setVariable("OnBedAnim", "Asleep")
+            end
+        elseif there(p, how) then
+            how.there = now
+        elseif how.by == "floor" and now - how.from < 3000 then
+            -- Who is still coming to a stop does not hear it.
+            if now - (how.asked or how.from) > 200 then
+                how.asked = now
+                p:reportEvent("EventSitOnGround")
+            end
+        elseif now - how.from > 1000 and #ISTimedActionQueue.getTimedActionQueue(p).queue == 0 then
+            -- Stopped on the way: they moved, or there is nowhere to sit.
+            way[player] = nil
+            if how.by == "floor" then sleeps(player, how.bed) end
+        end
+    end
+    for player in pairs(lying) do
+        local p = getSpecificPlayer(player)
+        if not p or not p:isAsleep() then
+            lying[player] = nil
+            if p and p:isOnBed() then p:setVariable("OnBedAnim", "Awake") end
+        end
+    end
+end)

@@ -91,9 +91,12 @@ pub(crate) struct Unfilled {
     new: bool,
 }
 
-/// A chunk this near a player gets its loot at once: it could be opened on
-/// the next step.
+/// A chunk this near a player gets its loot before anything else: it could be
+/// opened in a few steps.
 const NOW: i32 = 1;
+/// What those can take of a frame. A block of flats needs near a tenth of a
+/// second: in one frame it is a jerk, in a dozen nobody has got to it yet.
+const AT_ONCE: std::time::Duration = std::time::Duration::from_micros(5000);
 /// One this near has a bigger share of the frame.
 const SOON: i32 = 3;
 
@@ -128,13 +131,19 @@ impl IsoWorld {
             return;
         }
         let players = player_chunks();
-        // Those that cannot wait go first, and all the squares of them.
+        // Those that cannot wait go first.
         self.unfilled.make_contiguous().sort_by_key(|u| distance(&players, u.chunk));
         let now = self.unfilled.iter().take_while(|u| is_near(&players, u.chunk)).count();
         if now > 0 {
             let later = self.unfilled.split_off(now);
-            self.fill_new_chunks(lua, None);
-            self.unfilled = later;
+            let start = std::time::Instant::now();
+            self.fill_new_chunks(lua, Some(AT_ONCE));
+            spent(Work::Loot, start.elapsed(), true);
+            let more = !self.unfilled.is_empty();
+            self.unfilled.extend(later);
+            if more {
+                return;
+            }
         }
         let Some(next) = self.unfilled.front() else { return };
         // The more that waits the bigger its share: somebody in a car would

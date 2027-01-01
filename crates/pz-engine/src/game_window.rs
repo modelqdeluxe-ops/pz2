@@ -471,6 +471,9 @@ impl App {
         progress::step("lua");
         lua.load_all_client();
         crate::settings_menu::install(&mut lua);
+        if let Err(e) = crate::net::lobby::run(&mut lua, include_str!("lies_down.txt"), &[]) {
+            eprintln!("ERROR: dormir se queda como el original: {e}");
+        }
         progress::step("menus");
         pz_lua_api::bind_character_sim::load_zomboid_globals(lua.thread.globals());
         lua.trigger_event("OnGameBoot", &[]);
