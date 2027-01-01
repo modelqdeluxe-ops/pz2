@@ -182,9 +182,11 @@ impl IsoWorld {
             };
             let (x, y) = (wx * w + next.done / w % w, wy * w + next.done % w);
             next.done += 1;
+            let square = std::time::Instant::now();
             if let Err(e) = pz_lua_api::bind_item_picker::load_gridsquare(&mut lua.thread, x, y, z) {
                 eprintln!("LoadGridsquare {x},{y},{z}: {e}");
             }
+            pz_lua_api::events::tell_if_slow(square, || format!("los muebles de {x},{y},{z}"));
             if time.is_some_and(|time| start.elapsed() >= time) {
                 break;
             }

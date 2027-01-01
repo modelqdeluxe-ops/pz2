@@ -161,11 +161,11 @@ impl EventManager {
     }
 }
 
-/// In the log, what made a frame long by the clock.
-pub(crate) fn tell_if_slow(start: Instant, what: impl FnOnce() -> String) {
+/// In the log, the one thing that made a frame long.
+pub fn tell_if_slow(start: Instant, what: impl FnOnce() -> String) {
     let took = start.elapsed();
     if took > Duration::from_millis(8) {
-        println!("el reloj: {} {:.0} ms", what(), took.as_secs_f64() * 1000.0);
+        println!("un tirón: {} {:.0} ms", what(), took.as_secs_f64() * 1000.0);
     }
 }
 

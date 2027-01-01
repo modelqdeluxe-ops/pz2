@@ -676,7 +676,9 @@ golpear y que la rueda no movía la cámara.
 - **Tirones al correr.** Los muebles de los trozos pegados al jugador se llenaban todos en un fotograma (92 ms en el
   registro): ahora 5 ms por fotograma, los primeros. Leer el mapa muy atrasado no tenía límite (80 ms): ahora 10 ms.
 - **El tirón del reloj.** Lo que el propio juego hace cada minuto, cada diez y cada hora caía en un fotograma (hasta 22 ms).
-  Va repartido, una función por fotograma, como ya iban las de los mods. Si una sola pasa de 8 ms, el registro dice cuál.
+  Va repartido, una función por fotograma, como ya iban las de los mods.
+  Lo que pase de 8 ms él solo (una de esas funciones, los muebles de una casilla, un trozo del mapa) sale en el registro
+  como «un tirón: …».
 
 ## Lo que contaron jugando la 25 (versión 26)
 

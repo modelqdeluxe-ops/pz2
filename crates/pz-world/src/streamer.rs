@@ -1631,7 +1631,14 @@ impl ChunkStreamer {
                     ahead.follow(players, self.width / 2, ctx.meta, ctx.save_dir);
                 }
                 let mut done = 0;
-                while done < n && self.thread_loop(players, ctx) {
+                loop {
+                    let one = std::time::Instant::now();
+                    if done >= n || !self.thread_loop(players, ctx) {
+                        break;
+                    }
+                    if one.elapsed() > std::time::Duration::from_millis(8) {
+                        println!("un tirón: leer un trozo del mapa {} ms, esperan {}", one.elapsed().as_millis(), self.job_list.len());
+                    }
                     done += usize::from(self.block.is_none());
                     let waiting = self.job_list.len() + self.job_queue.len();
                     let rows = |n: usize| n * self.width as usize;
