@@ -20,6 +20,10 @@ use pz_vehicles::{BaseVehicle, VehicleRef};
 const HEARD: [f32; LOOPS] = [200.0, 500.0, 150.0, 500.0, 500.0, 50.0, 200.0];
 const RAIN_HEARD: f32 = 20.0;
 const RAIN: &str = "VehicleAmbiance";
+/// The seconds before the rain on a roof, and any other lasting sound, is
+/// asked for again when it does not play.
+const RAIN_REST: f32 = 2.0;
+const SOUND_REST: f32 = 0.1;
 /// The seconds between two noises of a horn, for the zombies.
 const HORN_EVERY: f32 = 1.0;
 
@@ -53,6 +57,10 @@ struct Playing {
     /// Whether the hand brake is on, and its sound.
     hand_brake: (bool, i64),
     horn: f32,
+    /// How long until what does not play is asked for again: each lasting
+    /// sound and the rain. Of each only the few nearest play at once (two
+    /// engines, four wet roofs), and the others asked in every frame.
+    rest: [f32; LOOPS + 1],
     seen: bool,
 }
 
@@ -224,9 +232,10 @@ impl VehicleSounds {
                     drop(em);
                     e
                 });
-                Playing { emitter, values: shared, loops: Default::default(), hand_brake: (false, 0), horn: 0.0, seen: true }
+                Playing { emitter, values: shared, loops: Default::default(), hand_brake: (false, 0), horn: 0.0, rest: [0.0; LOOPS + 1], seen: true }
             });
             p.values.set(values(v, &p.values.get(), around));
+            p.rest.iter_mut().for_each(|r| *r -= seconds);
             if wanted[1].is_some() {
                 p.horn -= seconds;
                 if p.horn <= 0.0 {
@@ -256,10 +265,12 @@ impl VehicleSounds {
                             }
                         }
                         slot.0 = want;
+                        p.rest[n] = 0.0;
                     }
                     if let Some(name) = &slot.0 {
-                        if slot.1 == 0 || !e.is_playing(slot.1) {
+                        if (slot.1 == 0 || !e.is_playing(slot.1)) && p.rest[n] <= 0.0 {
                             slot.1 = e.play_sound_looped_impl(name, ctx);
+                            p.rest[n] = SOUND_REST;
                         }
                     }
                 }
@@ -273,8 +284,9 @@ impl VehicleSounds {
                 }
                 match e.is_playing_name(RAIN) {
                     true if !wet => e.stop_or_trigger_sound_by_name(RAIN, ctx),
-                    false if wet && away < RAIN_HEARD => {
+                    false if wet && away < RAIN_HEARD && p.rest[LOOPS] <= 0.0 => {
                         e.play_ambient_looped_impl(RAIN, ctx);
+                        p.rest[LOOPS] = RAIN_REST;
                     }
                     _ => {}
                 }

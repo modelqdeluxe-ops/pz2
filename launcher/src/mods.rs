@@ -3,6 +3,7 @@
 //! El juego manda: un mod es una carpeta con su `mod.info`, y los activos para las partidas nuevas
 //! están en `<datos>/mods/default.txt`; los de cada partida, en su `mods.txt`.
 pub mod catalogo;
+pub mod imagenes;
 pub mod taller;
 
 use std::collections::BTreeMap;

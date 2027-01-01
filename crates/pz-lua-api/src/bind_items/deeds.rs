@@ -93,6 +93,21 @@ pub(super) fn register(thread: &mut Thread) {
         .static_fn("hasScrewdriver", has_screwdriver);
     let b = expose_class(thread, "zombie.inventory.types.WeaponPart", Some(INVENTORY_ITEM_CLASS));
     read(&b, "getPartType", |i| script_text(i, |s| s.part_type.clone()));
+    b.method("getMountOn", |c| {
+        let all = mount_on(&this(c)?);
+        Ok(c.push(crate::bind_java_util::list_value(all.iter().map(|n| Value::str(n)).collect())))
+    });
+    b.method("setMountOn", |c| {
+        let part = this(c)?;
+        let all: Vec<String> = crate::bind_process_items::argument_values(&c.arg(1)).iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        let all = known_weapons(part.borrow().get_module(), &all);
+        MOUNTS.with(|m| {
+            let mut m = m.borrow_mut();
+            m.retain(|(p, _)| p.upgrade().is_some_and(|p| !std::rc::Rc::ptr_eq(&p, &part)));
+            if all != mount_on_script(&part) { m.push((std::rc::Rc::downgrade(&part), all)); }
+        });
+        Ok(0)
+    });
     // The script's `CanAttach`/`CanDetach` functions decide, when it has them.
     for (name, attach) in [("canAttach", true), ("canDetach", false)] {
         b.method(name, move |c| {
@@ -122,9 +137,38 @@ fn has_screwdriver(c: &mut NativeCall<'_>) -> LuaResult<usize> {
     Ok(c.push(yes))
 }
 
+thread_local! {
+    /// The parts that were told to go on other weapons than their script's.
+    static MOUNTS: std::cell::RefCell<Vec<(std::rc::Weak<std::cell::RefCell<InventoryItem>>, Vec<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The full names of those that exist.
+fn known_weapons(module: &str, names: &[String]) -> Vec<String> {
+    let manager = crate::bind_registry::shared_script_manager();
+    names.iter().map(|n| if n.contains('.') { n.clone() } else { format!("{module}.{n}") })
+        .filter(|n| manager.get_script(pz_scripts::ScriptType::Item, n).is_some())
+        .collect()
+}
+
+fn mount_on_script(part: &ItemRef) -> Vec<String> {
+    let part = part.borrow();
+    known_weapons(part.get_module(), &script(&part, |s| s.mount_on.clone()).flatten().unwrap_or_default())
+}
+
+/// `WeaponPart.getMountOn()`: the weapons it goes on, or none for all.
+fn mount_on(part: &ItemRef) -> Vec<String> {
+    let told = MOUNTS.with(|m| m.borrow().iter().find(|(p, _)| p.upgrade().is_some_and(|p| std::rc::Rc::ptr_eq(&p, part))).map(|(_, all)| all.clone()));
+    told.unwrap_or_else(|| mount_on_script(part))
+}
+
 /// `WeaponPart.canAttach/canDetach(character, weapon)`; `args` ends with the
 /// part itself.
 fn part_allows(t: &mut Thread, part: &ItemRef, attach: bool, args: &[Value; 3]) -> LuaResult<bool> {
+    if attach {
+        let Some(weapon) = item_arg_value(&args[1]) else { return Ok(false) };
+        let on = mount_on(part);
+        if !on.is_empty() && !on.contains(&weapon.borrow().get_full_type().to_string()) { return Ok(false); }
+    }
     let callback = script(&part.borrow(), |s| if attach { s.can_attach_callback.clone() } else { s.can_detach_callback.clone() }).flatten();
     let Some(name) = callback else { return Ok(true) };
     let function = crate::bind_item_container::function_object(t, &name);
@@ -161,7 +205,11 @@ fn base(b: &ClassBuilder) {
     read(b, "getInverseCoughProbabilitySmoker", |i| f64::from(script(i, |s| s.inverse_cough_probability_smoker).unwrap_or(0)).into());
     write(b, "setFatigueChange", |i, c| if let ItemKind::Food(x) = &mut i.kind { x.fatigue_change = num_arg(c, 1) as f32 });
     write(b, "incrementCondition", |i, c| i.condition += int_arg(c, 1));
-    read(b, "canStoreWater", |i| Value::from(script(i, |s| s.can_store_water).unwrap_or(false)));
+    // Whatever holds liquids, and not what its script says of water.
+    b.method("canStoreWater", |c| {
+        let holds = crate::bind_world_object::fluid_component(&c.arg(0))?.is_some();
+        Ok(c.push(holds))
+    });
     read(b, "getAlcoholPower", |i| f(i.template.alcohol_power));
     read(b, "getBandagePower", |i| f(script(i, |s| s.bandage_power).unwrap_or(0.0)));
     read(b, "getAnimalFeedType", |i| script_text(i, |s| s.animal_feed_type.clone()));

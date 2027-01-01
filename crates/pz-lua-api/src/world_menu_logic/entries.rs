@@ -440,7 +440,7 @@ fn interact_entries(
     if !clicked_square.is_nil() {
         cx.part("fishing", |cx| helpers::do_fishing_menu(cx, m, &a.worldobjects, clicked_square));
     }
-    cx.part("fuel pump", |cx| helpers::do_fuel_menu(cx, fetch, &a.worldobjects, player, test, context));
+    cx.part("fuel pump", |cx| helpers::do_fuel_menu(cx, fetch, player, test, context));
     let clicked_player = fetch.get_str("clickedPlayer");
     if !clicked_player.is_nil() && !clicked_player.raw_equals(player_obj) {
         cx.part("other player", |cx| m.other_player(cx));

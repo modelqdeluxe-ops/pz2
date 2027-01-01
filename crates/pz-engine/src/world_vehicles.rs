@@ -1581,7 +1581,11 @@ impl WorldVehicles {
             if !opening && !store.models.contains_key(&key) && !ready(v) {
                 continue;
             }
+            // What it was already missing shows from the first picture, not
+            // with the first blow.
+            let mut fresh = false;
             let entry = store.models.entry(key).or_insert_with(|| {
+                fresh = true;
                 let mut load_tex_mut = |path: &str, flags: i32| -> Option<Texture> { paint(&mut tm_cell.borrow_mut(), fs, path, flags) };
                 VehicleModelEntry {
                     weak: Rc::downgrade(v),
@@ -1597,10 +1601,11 @@ impl WorldVehicles {
             if entry.model_count != model_count {
                 entry.set.sync(v, &model_source, &item_part_model);
                 entry.model_count = model_count;
+                fresh = true;
             }
             entry.set.update_transform(v);
             entry.set.instance.update_lights(v);
-            let needs_damage = blood_changed || v.st().do_damage_overlay;
+            let needs_damage = fresh || blood_changed || v.st().do_damage_overlay;
             if needs_damage {
                 v.st_mut().do_damage_overlay = false;
                 entry.set.instance.do_damage_overlay(v, blood_decals);

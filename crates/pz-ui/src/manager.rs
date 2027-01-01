@@ -22,7 +22,7 @@ use crate::sprite::SpriteRenderer;
 use crate::turns::{Beside, Kept, Pace, Rounds, Waiting, CALM_FPS, DEAR, HANDY, HELD_FPS, NEARLY};
 use crate::text::TextRenderer;
 use pz_kahlua::{LuaResult, Thread, Value};
-use pz_render::Blend;
+use pz_render::{Blend, Rgba};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -156,18 +156,17 @@ pub struct FadeInfo {
     pub fade_time: i32,
     pub fade_time_max: i32,
     pub fading_out: bool,
+    /// It went dark for somebody who sleeps.
+    asleep: bool,
 }
 
 impl Default for FadeInfo {
     fn default() -> Self {
-        FadeInfo { fade_before_ui: false, fade_alpha: 0.0, fade_time: 2, fade_time_max: 2, fading_out: false }
+        FadeInfo { fade_before_ui: false, fade_alpha: 0.0, fade_time: 2, fade_time_max: 2, fading_out: false, asleep: false }
     }
 }
 
 impl FadeInfo {
-    fn set_fade_time(&mut self, t: i32) {
-        self.fade_time = t;
-    }
     pub fn fade_in(&mut self, seconds: i32, lock_fps: i32) {
         self.fade_time_max = ((seconds * 30) as f32 * (lock_fps as f32 / 30.0)) as i32;
         self.fade_time = self.fade_time_max;
@@ -176,6 +175,18 @@ impl FadeInfo {
     pub fn fade_out(&mut self, seconds: i32, lock_fps: i32) {
         self.fade_in(seconds, lock_fps);
         self.fading_out = true;
+    }
+    /// One more update, `ms` after the last one: the time is counted in
+    /// frames at the limit of the options, which are not always reached.
+    fn pass(&mut self, ms: i64, lock_fps: i32) {
+        let frames = (ms.clamp(0, 1000) * i64::from(lock_fps) + 500) / 1000;
+        self.fade_time = self.fade_time.saturating_sub((frames as i32).max(1)).max(-1);
+    }
+    /// `render()`: how dark it is now.
+    fn darkness(&mut self) -> f32 {
+        let left = (self.fade_time as f32 / self.fade_time_max.max(1) as f32).clamp(0.0, 1.0);
+        self.fade_alpha = if self.fading_out { 1.0 - left } else { left };
+        self.fade_alpha
     }
 }
 
@@ -249,6 +260,8 @@ pub struct UIManager {
     pub player_inventory_tooltip: Option<Rc<UIElement>>,
     pub player_loot_tooltip: Option<Rc<UIElement>>,
     pub player_fade_info: [FadeInfo; 4],
+    /// When those last went on, in ms.
+    faded_at: i64,
     pub player_blink_info: [BlinkInfo; 4],
     /// Textures Lua stores and reads back (`setBlack`, `setMouseArrow`...).
     pub black: Value,
@@ -342,6 +355,7 @@ impl Default for UIManager {
             player_inventory_tooltip: None,
             player_loot_tooltip: None,
             player_fade_info: Default::default(),
+            faded_at: 0,
             player_blink_info: Default::default(),
             black: Value::Nil,
             mouse_arrow: Value::Nil,
@@ -538,10 +552,10 @@ impl UIManager {
             }
             m.apply_queues();
             m.fade_in_time = (m.fade_in_time - 1).max(0);
+            let since = now - std::mem::replace(&mut m.faded_at, now);
             let (lock_fps, np) = (m.lock_fps, m.num_players.min(4));
             for i in 0..np {
-                let ft = m.player_fade_info[i].fade_time - 1;
-                m.player_fade_info[i].set_fade_time(ft);
+                m.player_fade_info[i].pass(since, lock_fps);
                 // TODO(world): GameTime.getRealworldSecondsSinceLastUpdate.
                 let secs = m.ui_update_interval_ms as f32 / 1000.0;
                 m.player_blink_info[i].update(lock_fps, secs);
@@ -1169,6 +1183,27 @@ impl UIManager {
 
     pub fn set_fade_in_time(&mut self, t: f64) {
         self.fade_in_time = (t as i32).max(0);
+    }
+
+    /// Gives the light back to who slept and does not any more, unless it is
+    /// coming already.
+    pub fn sleepers_see_again(&mut self, player: usize, asleep: bool) {
+        let fps = self.lock_fps;
+        let Some(f) = self.player_fade_info.get_mut(player) else { return };
+        if f.fading_out && f.asleep && !asleep {
+            f.fade_in(1, fps);
+        }
+        f.asleep = asleep;
+    }
+
+    /// The black over the view of a player that falls asleep, and that goes
+    /// when they wake up: under the interface or over it.
+    pub fn darken_player(&mut self, player: usize, [x, y, w, h]: [u32; 4], under_ui: bool) {
+        let Some(f) = self.player_fade_info.get_mut(player).filter(|f| f.fade_before_ui == under_ui) else { return };
+        let dark = f.darkness();
+        if dark > 0.0 {
+            self.sprite.renderi(None, x as i32, y as i32, w as i32, h as i32, Rgba(0.0, 0.0, 0.0, dark));
+        }
     }
 
     /// `FadeIn(seconds)` / `FadeOut(seconds)`.

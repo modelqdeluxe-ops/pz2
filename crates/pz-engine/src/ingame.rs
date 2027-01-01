@@ -166,6 +166,18 @@ pub(crate) fn rebuild_main_menu_with(
     }
 }
 
+/// The black over each player that sleeps.
+fn darken(layout: &SplitLayout, under_ui: bool) {
+    for (n, p) in (0..MAX_PLAYERS).filter_map(|n| Some((n, player(n)?))) {
+        let asleep = p.try_borrow().map_or(true, |p| p.is_asleep());
+        pz_ui::with_ui(|m| {
+            // Whatever woke them: nobody stays in the dark with open eyes.
+            m.sleepers_see_again(n, asleep);
+            m.darken_player(n, layout.screen_rect(n), under_ui);
+        });
+    }
+}
+
 /// The right button is held and it did not go down on a window, nor is the
 /// mouse on the inventory's.
 fn right_held_over_the_world() -> bool {
@@ -546,9 +558,10 @@ impl IngameState {
     }
 
     /// `renderframeui()`.
-    fn renderframeui(&mut self, cx: &mut StateCx<'_>, out: &mut DrawList) {
+    fn renderframeui(&mut self, cx: &mut StateCx<'_>, layout: &SplitLayout, out: &mut DrawList) {
         // The words over the heads move with the world.
         pz_lua_api::bind_text::draw_text_from_game_world();
+        darken(layout, true);
         pz_ui::with_ui(|m| m.sprite.lower_into(out));
         pz_ui::with_ui(|m| m.sprite.clear());
         let (fps, size) = {
@@ -563,6 +576,7 @@ impl IngameState {
         IsoWorld::with_zombies_at_hand(cx.world.as_mut(), || {
             pz_ui::UIManager::render_in_turns(&mut cx.lua.thread, &pace, &pz_lua_api::bind_area_highlights::Queue, out)
         });
+        darken(layout, false);
         // TODO(port): `SkyBox.draw`.
         let all_asleep = {
             let mut any = false;
@@ -697,7 +711,12 @@ impl GameState for IngameState {
         crate::net::game_begins();
         // `IngameState.enter` clears fade-before-UI and starts the fade-in
         // whether or not the player is asleep.
+        let asleep: [bool; MAX_PLAYERS] = std::array::from_fn(|n| player(n).is_some_and(|p| p.borrow().is_asleep()));
         pz_ui::with_ui(|m| {
+            // Not the dark of who slept in the game before.
+            for (f, _) in m.player_fade_info.iter_mut().zip(asleep).filter(|(_, asleep)| !asleep) {
+                *f = Default::default();
+            }
             m.fade_before_ui = false;
             m.fade(0.35, false);
         });
@@ -1039,7 +1058,7 @@ impl GameState for IngameState {
         // The clock's visibility, digits and alarm come from the players'
         // alarm clocks here, then the moodles and speed controls follow it.
         pz_ui::UIManager::resize();
-        crate::guard::part("dibujar la interfaz", || self.renderframeui(cx, out));
+        crate::guard::part("dibujar la interfaz", || self.renderframeui(cx, &layout, out));
     }
 }
 

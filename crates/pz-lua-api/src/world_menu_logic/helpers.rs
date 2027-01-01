@@ -628,7 +628,7 @@ pub(super) fn do_fishing_menu(cx: &mut Cx<'_>, m: &Menu<'_>, worldobjects: &Tabl
 }
 
 /// `doFuelMenu(fetch, worldobjects, player, test, context)`.
-pub(super) fn do_fuel_menu(cx: &mut Cx<'_>, fetch: &TableRef, worldobjects: &TableRef, player: f64, test: bool, context: &Value) -> LuaResult<bool> {
+pub(super) fn do_fuel_menu(cx: &mut Cx<'_>, fetch: &TableRef, player: f64, test: bool, context: &Value) -> LuaResult<bool> {
     let pump = fetch.get_str("fuelPump");
     let sandbox = cx.global("getSandboxOptions", &[])?;
     let exterior = cx.call(&sandbox, "getOptionByName", &[Value::str("AllowExteriorGenerator")])?;
@@ -648,7 +648,7 @@ pub(super) fn do_fuel_menu(cx: &mut Cx<'_>, fetch: &TableRef, worldobjects: &Tab
             "ISWorldObjectContextMenu",
             "doFillFuelMenu",
             Value::Nil,
-            &[have_fuel, Value::Num(player), Value::Table(worldobjects.clone())],
+            &[have_fuel, Value::Num(player), context.clone()],
         );
     } else if !pump.is_nil() {
         let key = if !powered {

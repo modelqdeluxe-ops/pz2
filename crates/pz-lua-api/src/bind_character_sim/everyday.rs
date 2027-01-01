@@ -177,6 +177,8 @@ fn what_it_is(b: &ClassBuilder, p: &ClassBuilder) {
         let v = chr_of(c)?.borrow().path.current_square.is_some();
         Ok(c.push(v))
     });
+    // A character is not made of map pictures.
+    for name in ["getSprite", "getOverlaySprite"] { b.method(name, |_| Ok(0)); }
     get!(b, "getObjectName", |o| match o.kind {
         CharacterKind::Player => "Player",
         CharacterKind::Zombie => "Zombie",

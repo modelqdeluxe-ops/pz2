@@ -119,4 +119,11 @@ pub(super) fn register(thread: &mut Thread) {
             Ok(c.push(list))
         });
     }
+    // Another piece of the same bed or sofa.
+    object.method("isConnectedSpriteGridObject", |c| {
+        let (this, other) = (c.arg(0), c.arg(1));
+        let Some(other) = object_from_value(&other) else { return Ok(c.push(false)) };
+        let same = objects(&this, false)?.iter().filter_map(object_from_value).any(|o| Rc::ptr_eq(&o.object, &other.object));
+        Ok(c.push(same))
+    });
 }

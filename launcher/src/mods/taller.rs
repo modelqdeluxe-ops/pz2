@@ -230,18 +230,6 @@ fn de_la_coleccion(pagina: &str) -> Vec<u64> {
     numeros(resto, "id=\"sharedfile_")
 }
 
-/// El artículo de un enlace del Workshop (o su número a secas).
-pub fn del_enlace(texto: &str) -> Option<u64> {
-    let texto = texto.trim();
-    let numero = if texto.chars().all(|c| c.is_ascii_digit()) {
-        texto
-    } else {
-        let resto = texto.split_once("steamcommunity.com/")?.1.split_once("id=")?.1;
-        &resto[..resto.find(|c: char| !c.is_ascii_digit()).unwrap_or(resto.len())]
-    };
-    numero.parse().ok().filter(|id| *id > 100_000)
-}
-
 /// SteamCMD, de los servidores de Valve; solo la primera vez.
 fn preparar(carpeta: &Path) -> Result<PathBuf, String> {
     let (programa, archivo) = if cfg!(windows) {
@@ -516,20 +504,29 @@ pub fn con_version_nueva() -> Vec<u64> {
     if fechas.is_empty() {
         return Vec::new();
     }
-    let mut campos = vec![("itemcount".to_string(), fechas.len().to_string())];
-    campos.extend(fechas.keys().enumerate().map(|(n, id)| (format!("publishedfileids[{n}]"), id.to_string())));
+    let ids: Vec<u64> = fechas.keys().copied().collect();
+    fichas_de_steam(&ids).map_or_else(Vec::new, |json| mas_nuevos(&json, &fechas))
+}
+
+/// Lo que Steam dice de unos artículos, como lo manda.
+pub fn fichas_de_steam(ids: &[u64]) -> Option<String> {
+    let mut campos = vec![("itemcount".to_string(), ids.len().to_string())];
+    campos.extend(ids.iter().enumerate().map(|(n, id)| (format!("publishedfileids[{n}]"), id.to_string())));
     let campos: Vec<(&str, &str)> = campos.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let mut json = String::new();
-    let leido = ureq::AgentBuilder::new()
+    ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(20))
         .user_agent("majestic-z-launcher")
         .build()
         .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
         .send_form(&campos)
-        .ok()
-        .and_then(|r| r.into_reader().take(16 << 20).read_to_string(&mut json).ok());
-    leido.map_or_else(Vec::new, |_| mas_nuevos(&json, &fechas))
+        .ok()?
+        .into_reader()
+        .take(16 << 20)
+        .read_to_string(&mut json)
+        .ok()?;
+    Some(json)
 }
 
 fn mas_nuevos(json: &str, fechas: &BTreeMap<u64, u64>) -> Vec<u64> {
@@ -603,11 +600,6 @@ mod tests {
             Mejor con <a href="…/filedetails/?id=8">este</a></div><div id="sharedfile_2" class="collectionItem">"#;
         assert!(es_coleccion(coleccion));
         assert_eq!(de_la_coleccion(coleccion), [1, 2]);
-        assert_eq!(del_enlace(" https://steamcommunity.com/sharedfiles/filedetails/?id=3814472954&searchtext=ropa\n"), Some(3814472954));
-        assert_eq!(del_enlace("3814472954"), Some(3814472954));
-        for no in ["", "hola", "https://youtube.com/?id=3814472954", "42"] {
-            assert_eq!(del_enlace(no), None, "{no}");
-        }
     }
 
     #[test]

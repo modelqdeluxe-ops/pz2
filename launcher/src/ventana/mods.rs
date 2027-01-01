@@ -2,10 +2,11 @@
 use super::{con_icono, parrafo, Juego, Launcher};
 use crate::estilo::*;
 use crate::mods::catalogo::{self, Ficha, Grupo};
+use crate::mods::imagenes::Imagenes;
 use crate::mods::taller::{self, Descarga, Paso};
 use crate::mods::{self, Activos, Mod};
 use crate::rutas;
-use gpui::{div, prelude::*, px, Context, Div, FontWeight, SharedString, Stateful};
+use gpui::{div, img, prelude::*, px, Context, Div, FontWeight, ObjectFit, SharedString, Stateful};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver};
 
@@ -26,7 +27,11 @@ pub struct Mods {
     buscado: bool,
     /// El que se ha pedido quitar y falta confirmar.
     por_quitar: Option<u64>,
+    imagenes: Imagenes,
 }
+
+/// La imagen de cada mod en la lista.
+const LADO_DE_FOTO: f32 = 88.;
 
 struct EnMarcha {
     descarga: Descarga,
@@ -57,6 +62,7 @@ impl Mods {
     pub fn abrir(&mut self) {
         self.por_quitar = None;
         self.releer_aparte();
+        self.pedir_imagenes();
         if !self.buscado {
             self.buscado = true;
             let (a, nuevos) = channel();
@@ -65,6 +71,11 @@ impl Mods {
             });
             self.buscando = Some(nuevos);
         }
+    }
+
+    /// Las de la lista y las de los que haya puesto el jugador.
+    fn pedir_imagenes(&mut self) {
+        self.imagenes.pedir(catalogo::TODOS.iter().map(|f| f.id).chain(self.hay.keys().copied()));
     }
 
     /// Cuántos mods se cargarán de los que están instalados.
@@ -109,7 +120,9 @@ impl Launcher {
             algo |= self.mods.hay != hay;
             self.mods.hay = hay;
             self.mods.mirando = None;
+            self.mods.pedir_imagenes();
         }
+        algo |= self.mods.imagenes.atender();
         let Some(m) = &mut self.mods.descarga else { return algo };
         let pasos: Vec<Paso> = m.descarga.pasos.try_iter().collect();
         algo |= !pasos.is_empty();
@@ -258,6 +271,21 @@ impl Launcher {
                     .when(m.descarga.is_none(), |d| d.on_click(cx.listener(move |yo, _, _, cx| yo.bajar_mods(yo.con_lo_que_falta(&[id]), cx)))),
             ),
         };
+        let foto = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(LADO_DE_FOTO))
+            .rounded(px(11.))
+            .overflow_hidden()
+            .bg(ca(VERDE, 0.06))
+            .border_1()
+            .border_color(raya())
+            .map(|d| match m.imagenes.de(id) {
+                Some(f) => d.child(img(f.to_path_buf()).size_full().rounded(px(10.)).object_fit(ObjectFit::Cover)),
+                None => d.child(icono("calavera", 26., TENUE)),
+            });
         let segura = m.por_quitar == Some(id);
         let pie = div()
             .flex()
@@ -308,15 +336,25 @@ impl Launcher {
             .p(px(18.))
             .when(encendido, |d| d.border_color(ca(VERDE, 0.32)))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(34.))
-                    .gap(px(12.))
-                    .child(titular(16.).font_weight(FontWeight::SEMIBOLD).flex_1().min_w_0().truncate().child(nombre))
-                    .child(mando),
+                div().flex().gap(px(16.)).child(foto).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .min_h(px(34.))
+                                .gap(px(12.))
+                                .child(titular(16.).font_weight(FontWeight::SEMIBOLD).flex_1().min_w_0().line_height(px(20.)).line_clamp(2).child(nombre))
+                                .child(mando),
+                        )
+                        .child(texto(13.5, FontWeight::NORMAL, SUAVE).line_height(px(20.)).child(que_hace)),
+                ),
             )
-            .child(texto(13.5, FontWeight::NORMAL, SUAVE).line_height(px(20.)).child(que_hace))
             .children(nota.map(|(color, n)| texto(13., FontWeight::MEDIUM, color).line_height(px(18.)).child(n)))
             .child(div().flex_1())
             .child(pie)
@@ -389,10 +427,6 @@ impl Launcher {
                     cx.notify();
                 })))
             })
-            .child(
-                con_icono(boton("solicitar", Tono::Normal, 40.), "mas", Tono::Normal, "Solicitar")
-                    .on_click(cx.listener(|yo, _, window, cx| yo.abrir_solicitud(window, cx))),
-            )
             .when(!m.hay.is_empty() && m.cuantos() == 0, |d| {
                 d.child(boton("todos", Tono::Normal, 40.).child("Encender todos").on_click(cx.listener(|yo, _, _, cx| {
                     let ids: Vec<u64> = yo.mods.hay.keys().copied().collect();

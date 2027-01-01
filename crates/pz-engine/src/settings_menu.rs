@@ -153,7 +153,7 @@ mod tests {
     /// Without the game there is nothing to change, and it is not an error.
     #[test]
     fn our_own_lua_is_well_written() {
-        for source in [MENU, include_str!("lies_down.txt")] {
+        for source in [MENU, include_str!("lies_down.txt"), include_str!("crops.txt")] {
             let text: String = source.chars().filter(char::is_ascii).collect();
             pz_kahlua::stdlib::load_string(&text, Some("ours"), TableRef::new()).expect("compiles");
         }

@@ -3023,9 +3023,7 @@ impl BaseVehicle {
         if self.engine_state() == EngineState::Running || towed || self.st().bullet_stats_later {
             self.update_bullet_stats();
         }
-        if self.st().do_damage_overlay {
-            self.st_mut().do_damage_overlay = false;
-        }
+        // `doDamageOverlay` is the drawing's to clear: it is who paints it.
         if let Some(gas) = self.gas_tank() {
             let cap = gas.container_capacity();
             if gas.container_content_amount() > cap as f32 {

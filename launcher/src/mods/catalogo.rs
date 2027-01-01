@@ -4,6 +4,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grupo {
     Vehiculos,
+    Armas,
     Ropa,
     Animales,
     Pantalla,
@@ -12,8 +13,9 @@ pub enum Grupo {
 }
 
 impl Grupo {
-    pub const TODOS: [(Self, &'static str); 6] = [
+    pub const TODOS: [(Self, &'static str); 7] = [
         (Self::Vehiculos, "Vehículos"),
+        (Self::Armas, "Armas"),
         (Self::Ropa, "Ropa y mochilas"),
         (Self::Animales, "Animales"),
         (Self::Pantalla, "Menús y paneles"),
@@ -66,7 +68,7 @@ const fn ficha(id: u64, nombre: &'static str, grupo: Grupo, mb: u32, que_hace: &
 
 use Grupo::*;
 
-pub const TODOS: [Ficha; 63] = [
+pub const TODOS: [Ficha; 65] = [
     ficha(3447272250, "’66 Pontiac LeMans / GTO", Vehiculos, 18, "El Pontiac GTO, un clásico, en cuatro variantes.").con(&[DAMN]),
     ficha(3478633453, "’04 Volkswagen Touran", Vehiculos, 11, "Una familiar de cinco plazas, con blindaje y cofres de techo.").con(&[DAMN]),
     ficha(3379334330, "’82 Porsche 911", Vehiculos, 27, "Un deportivo ligero y rápido, en cuatro variantes.").con(&[DAMN]),
@@ -83,6 +85,8 @@ pub const TODOS: [Ficha; 63] = [
     ficha(3330403100, "Trailers!", Vehiculos, 12, "Remolques para enganchar al coche y llevar más carga.").con(&[DAMN]),
     ficha(3739256322, "Banger’s Retro Car Dashboard", Vehiculos, 3, "Un tablero retro, con las agujas en movimiento."),
     ficha(3788393574, "Real Vehicle VFX", Vehiculos, 5, "Humo, vapor del radiador y polvo en los coches."),
+    ficha(3814900127, "Brita’s Weapon Pack [B42]", Armas, 930, "Un arsenal enorme de armas reales, con miras, silenciadores, cargadores y accesorios."),
+    ficha(3839006111, "Hardpoint – Cross-Mod Gun Attachments", Armas, 3, "Las miras, silenciadores y linternas de un mod de armas sirven en las de otro, y en las del juego."),
     ficha(3470426196, "KATTAJ1 Military Pack", Ropa, 118, "Uniformes, mochilas y blindaje militar.").con(&[KATTAJ1]),
     ficha(3687353319, "Hardwood’s Swat Pack", Ropa, 9, "El equipo táctico de la policía SWAT."),
     ficha(3783094058, "Vanilla Outfits Expanded", Ropa, 21, "Más colores y variantes para la ropa del juego."),
@@ -134,7 +138,7 @@ pub const TODOS: [Ficha; 63] = [
 
 /// Los mods que trae cada artículo, por el nombre con el que los apunta el juego y los piden otros.
 #[rustfmt::skip]
-const TRAEN: [(u64, &[&str]); 63] = [
+const TRAEN: [(u64, &[&str]); 65] = [
     (2447729538, &["FH"]),
     (2459400130, &["DynamicTraits"]),
     (2553809727, &["KillCount"]),
@@ -193,10 +197,12 @@ const TRAEN: [(u64, &[&str]); 63] = [
     (3808944882, &["SurvivorBriefing"]),
     (3810071828, &["ImmersiveSnow"]),
     (3814472954, &["DesertCargo", "ClothingJava1993"]),
+    (3814900127, &["BritaArsenalB42"]),
     (3820938264, &["67chevyImpala"]),
     (3822813865, &["KnoxPacks"]),
     (3824394933, &["OffTheRackBags1993"]),
     (3830018449, &["SuperOl3gContextMenuIcons"]),
+    (3839006111, &["Hardpoint"]),
     (3850288327, &["PlanksToGround"]),
 ];
 

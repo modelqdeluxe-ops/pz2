@@ -15,8 +15,8 @@ Para la IA que siga. Punto de guardado del 30 de diciembre de 2026. Antes: `CLAU
 6. **Un servidor propio** dentro del launcher: con mods, con todos los ajustes de una partida, que gaste poco y que se apague al
    cerrar el launcher o al pulsar «Apagar». Se entra con IP y puerto. Cómo está hecho: [SERVIDOR.md](SERVIDOR.md).
 7. **Fluidez estable** corriendo, en coche, con hordas y con los 63 mods, sin depender de la generación de fotogramas.
-8. En la página de mods, **«Solicitar»**: la petición llega al repositorio (`.github/workflows/sugerencias.yml`), y cada mod se
-   revisa con el dueño antes de entrar en la lista.
+8. En la página de mods no se puede añadir nada a mano: cada mod se revisa con el dueño antes de entrar en la lista. El botón
+   «Solicitar» se quitó en la 28.
 9. **Servidores de los amigos** en la página «Servidor», con «Encendido» o «Apagado» y entrar de un clic, y descargar los mods que
    falten. Hecho en la 22: [SERVIDOR.md](SERVIDOR.md).
 10. Que la actualización salga en **una ventana** y no se ponga sola (`launcher/src/ventana/novedad.rs`). Hecho en la 22.

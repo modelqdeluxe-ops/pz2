@@ -1,0 +1,38 @@
+-- What the crops do every ten minutes of the game, a little in each frame: all
+-- of those of the map at once is a pull. They do the same, and the ones left
+-- of the last time go first.
+Events.OnGameStart.Add(function()
+    local crops = SFarmingSystem
+    if not crops or not crops.EveryTenMinutes or crops.little_by_little then return end
+    crops.little_by_little = true
+    local whole, one = crops.EveryTenMinutes, crops.getLuaObjectByIndex
+    local work, since
+
+    local function goes_on()
+        since = getTimestampMs()
+        local now = work
+        local well, why = coroutine.resume(now)
+        if not well then print("ERROR: " .. tostring(why)) end
+        if coroutine.status(now) == "dead" then work = nil end
+    end
+
+    function crops:getLuaObjectByIndex(index)
+        if work and coroutine.running() == work and getTimestampMs() > since then coroutine.yield() end
+        return one(self, index)
+    end
+
+    function crops:EveryTenMinutes()
+        while work do goes_on() end
+        work = coroutine.create(function() whole(self) end)
+        goes_on()
+    end
+
+    -- They are counted one by one: none goes away while some are left.
+    local takes_away = crops.removeLuaObject
+    function crops:removeLuaObject(plant)
+        while work and coroutine.running() ~= work do goes_on() end
+        return takes_away(self, plant)
+    end
+
+    Events.OnTick.Add(function() if work then goes_on() end end)
+end)

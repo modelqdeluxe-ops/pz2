@@ -547,11 +547,11 @@ impl Menu<'_> {
                 }
                 let (_, sub) = self.folder_of(cx, &self.context, &object, "???")?;
                 cx.part("water", |cx| self.water_options(cx, &sub, &object));
-                if !cx.is(&held, "isInputLocked", &[])? && self.liquids_open(cx, &held)? {
-                    for (key, on) in [("Fluid_Show_Info", "onFluidInfo"), ("Fluid_Transfer_Fluids", "onFluidTransfer")] {
-                        let text = cx.text(key)?;
-                        self.add_named(cx, &sub, text, &self.player(), on, &[held.clone()])?;
-                    }
+                let text = cx.text("Fluid_Show_Info")?;
+                self.add_named(cx, &sub, text, &self.player(), "onFluidInfo", &[held.clone()])?;
+                if cx.is(&held, "canPlayerEmpty", &[])? {
+                    let text = cx.text("Fluid_Transfer_Fluids")?;
+                    self.add_named(cx, &sub, text, &self.player(), "onFluidTransfer", &[held.clone()])?;
                     if !cx.is(&held, "isEmpty", &[])? {
                         let text = cx.text("Fluid_Empty")?;
                         self.add_named(cx, &sub, text, &self.player(), "onFluidEmpty", &[held])?;
@@ -561,10 +561,6 @@ impl Menu<'_> {
             });
         }
         Ok(())
-    }
-
-    fn liquids_open(&self, cx: &mut Cx<'_>, held: &Value) -> LuaResult<bool> {
-        cx.is(held, "canPlayerEmpty", &[])
     }
 
     fn close_empty(&self, cx: &mut Cx<'_>, sub: &Value) -> LuaResult<()> {
@@ -596,23 +592,24 @@ impl Menu<'_> {
         if cx.num(source, "getFluidAmount", &[])? <= 0.0 || self.in_vehicle(cx)? {
             return Ok(());
         }
-        if !instance_of(source, "IsoWorldInventoryObject") && !self.gives_water(cx, source)? {
-            return Ok(());
+        let water = instance_of(source, "IsoWorldInventoryObject") || self.gives_water(cx, source)?;
+        if water {
+            let tainted = cx.is(source, "isTaintedWater", &[])?;
+            let option = self.add(cx, sub, "Drink", &self.worldobjects, "onDrink", &[source.clone(), self.player()])?;
+            if tainted {
+                let warning = shown(&cx.text("Tooltip_item_TaintedWater")?);
+                set_tool_tip(cx, &option, None, Value::str(&format!("<RGB:1,0.5,0.5> {warning}")))?;
+            }
         }
-        let tainted = cx.is(source, "isTaintedWater", &[])?;
-        let warning = if tainted { Some(cx.text("Tooltip_item_TaintedWater")?) } else { None };
-        let warn = |cx: &mut Cx<'_>, option: &Value| -> LuaResult<()> {
-            let Some(w) = &warning else { return Ok(()) };
-            set_tool_tip(cx, option, None, Value::str(&format!("<RGB:1,0.5,0.5> {}", shown(w))))
-        };
-        let option = self.add(cx, sub, "Drink", &self.worldobjects, "onDrink", &[source.clone(), self.player()])?;
-        warn(cx, &option)?;
+        // Any liquid is taken away in whatever can hold it.
         cx.part("fill", |cx| self.fill(cx, sub, source));
-        cx.part("wash", |cx| self.wash(cx, sub, source));
+        if water {
+            cx.part("wash", |cx| self.wash(cx, sub, source));
+        }
         Ok(())
     }
 
-    /// Only water is drunk or taken from these options.
+    /// Only water is drunk or washed with from these options.
     fn gives_water(&self, cx: &mut Cx<'_>, source: &Value) -> LuaResult<bool> {
         let held = cx.call(source, "getFluidContainer", &[])?;
         if held.is_nil() {
@@ -621,32 +618,59 @@ impl Menu<'_> {
         cx.is(&held, "isWaterSource", &[])
     }
 
+    /// `doFillFluidMenu`: what is carried and has room for the liquid, those
+    /// of a name together.
     fn fill(&self, cx: &mut Cx<'_>, sub: &Value, source: &Value) -> LuaResult<()> {
-        let items = self.items(cx, |cx, i| {
+        let from = source.clone();
+        let items = self.items(cx, move |cx, i| {
             let held = cx.call(i, "getFluidContainer", &[])?;
-            if held.is_nil() || cx.is(&held, "isFull", &[])? || cx.is(&held, "isInputLocked", &[])? {
+            if held.is_nil() || from.raw_equals(i) || cx.is(&held, "isFull", &[])? || cx.is(&held, "isInputLocked", &[])? {
                 return Ok(false);
             }
-            Ok(cx.is(i, "canStoreWater", &[])? && (cx.is(&held, "isEmpty", &[])? || cx.is(&held, "isWaterSource", &[])?))
+            cx.is(&from, "canTransferFluidTo", &[held])
         })?;
         if items.is_empty() {
             return Ok(());
         }
         let text = cx.text("ContextMenu_Fill")?;
-        let (_, menu) = self.folder(cx, sub, text)?;
-        let all = TableRef::new();
-        for item in &items {
-            append(&all, item.clone());
+        if cx.is(&self.player_obj, "hasFullInventory", &[])? {
+            let option = cx.option(sub, "addOption", text, Value::Nil, Value::Nil, &[])?;
+            set_not_available(&option)?;
+            let why = cx.text("ContextMenu_FullInventory")?;
+            return set_tool_tip(cx, &option, None, why);
         }
+        let (_, menu) = self.folder(cx, sub, text)?;
+        let list = |items: &[Value]| {
+            let all = TableRef::new();
+            items.iter().for_each(|i| append(&all, i.clone()));
+            Value::Table(all)
+        };
         if items.len() > 1 {
-            let args = [source.clone(), Value::Table(all), Value::Nil, self.player()];
+            let args = [source.clone(), list(&items), Value::Nil, self.player()];
             self.add(cx, &menu, "FillAll", &self.worldobjects, "onTakeWater", &args)?;
         }
+        let mut alike: Vec<(String, Vec<Value>)> = Vec::new();
         for item in items {
-            let name = cx.call(&item, "getName", &[])?;
-            let args = [source.clone(), Value::Nil, item.clone(), self.player()];
-            let option = self.add_named(cx, &menu, name, &self.worldobjects, "onTakeWater", &args)?;
-            option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", item);
+            let name = shown(&cx.call(&item, "getName", &[])?);
+            match alike.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, those)) => those.push(item),
+                None => alike.push((name, vec![item])),
+            }
+        }
+        alike.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, those) in alike {
+            let first = those[0].clone();
+            let one = [source.clone(), Value::Nil, first.clone(), self.player()];
+            let option = if those.len() == 1 {
+                self.add_named(cx, &menu, Value::str(&name), &self.worldobjects, "onTakeWater", &one)?
+            } else {
+                let (option, kind) = self.folder(cx, &menu, Value::str(&format!("{name} ({})", those.len())))?;
+                self.add(cx, &kind, "FillOne", &self.worldobjects, "onTakeWater", &one)?;
+                let args = [source.clone(), list(&those), Value::Nil, self.player()];
+                self.add(cx, &kind, "FillAll", &self.worldobjects, "onTakeWater", &args)?;
+                option
+            };
+            option.as_table().ok_or_else(null_pointer)?.set_str("itemForTexture", first);
         }
         Ok(())
     }
@@ -775,7 +799,7 @@ impl Menu<'_> {
         let into = target.clone();
         let items = self.items(cx, move |cx, i| {
             let held = cx.call(i, "getFluidContainer", &[])?;
-            if held.is_nil() || cx.is(&held, "isEmpty", &[])? || !cx.is(i, "canStoreWater", &[])? {
+            if held.is_nil() || into.raw_equals(i) || cx.is(&held, "isEmpty", &[])? || !cx.is(&held, "canPlayerEmpty", &[])? {
                 return Ok(false);
             }
             cx.is(&into, "canTransferFluidFrom", &[held])

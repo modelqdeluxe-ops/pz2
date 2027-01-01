@@ -44,8 +44,17 @@ local function bed_of(piece)
     return { to = to, heads = heads, has = has }
 end
 
--- Where to stand to get into it: by the head, by the feet, or at the end.
-local function places(bed)
+-- Nothing stands there, and no wall is between it and the piece of the bed.
+local function open(piece, x, y)
+    local from = piece:getSquare()
+    local to = getCell():getGridSquare(x, y, piece:getZ())
+    return from and to and to:isFree(false) and not from:isWallTo(to)
+end
+
+-- Where to stand to get into it: by the head, by the feet, or at the end if
+-- neither side can be reached. The game has no way of getting in from there
+-- but standing in it for good, so they sit down at the end and lie back.
+local function places(bed, at_the_end)
     local fx, fy = bed.to[1], bed.to[2]
     local all = {}
     for _, head in ipairs(bed.heads) do
@@ -53,13 +62,17 @@ local function places(bed)
         for side, how in pairs({ [1] = "Left", [-1] = "Right" }) do
             -- The left of who lies in it.
             local ax, ay = fy * side, -fx * side
-            if not bed.has(head:getX() + ax, head:getY() + ay) then
+            if not at_the_end and not bed.has(head:getX() + ax, head:getY() + ay) then
                 for along, part in pairs({ [0] = "Head", [1] = "Foot" }) do
-                    all[#all + 1] = { x = x + ax * 0.8 + fx * along, y = y + ay * 0.8 + fy * along, looks = { -ax, -ay }, by = part .. how, head = head }
+                    if open(head, head:getX() + ax + fx * along, head:getY() + ay + fy * along) then
+                        all[#all + 1] = { x = x + ax * 0.8 + fx * along, y = y + ay * 0.8 + fy * along, looks = { -ax, -ay }, by = part .. how, head = head, slides = 500 }
+                    end
                 end
             end
         end
-        all[#all + 1] = { x = x + fx * 1.8, y = y + fy * 1.8, looks = { fx, fy }, by = "Foot", head = head }
+        if at_the_end then
+            all[#all + 1] = { x = x + fx * 1.8, y = y + fy * 1.8, looks = { -fy, fx }, by = "FootLeft", head = head, slides = 900 }
+        end
     end
     return all
 end
@@ -73,6 +86,11 @@ local function nearest(all, p)
     return best
 end
 
+-- How many degrees are left for the body to look that way.
+local function off_by(p, way)
+    return (math.deg(math.atan2(way[2], way[1])) - p:getAnimAngle() + 180) % 360 - 180
+end
+
 local GetsIn = ISGetOnBedAction:derive("ISGetOnBedAction")
 
 function GetsIn:setBeforeSitDirection()
@@ -80,6 +98,14 @@ function GetsIn:setBeforeSitDirection()
     local c, looks = self.character, self.place.looks
     c:setVariable("OnBedDirection", self.place.by)
     c:faceLocationF(c:getX() + looks[1] * 2, c:getY() + looks[2] * 2)
+end
+
+-- They turn before they move: the ways in end across the bed if not.
+function GetsIn:waitToStart()
+    ISGetOnBedAction.waitToStart(self)
+    local now, looks = getTimestampMs(), self.place.looks
+    self.turns = self.turns or now
+    return now - self.turns < 4000 and math.abs(off_by(self.character, looks)) > 3
 end
 
 function GetsIn:setWhileSittingDirection()
@@ -110,7 +136,7 @@ end
 
 -- The way of lying has the height of a mattress in it, and sinks a little in
 -- those of the map.
-local OVER = 0.09
+local OVER = 0.02
 
 local function stays_in(player, bed, ms)
     local p = getSpecificPlayer(player)
@@ -120,7 +146,7 @@ local function stays_in(player, bed, ms)
         bed.on = (bed.on or 0) + ms
         if p:getVariableBoolean("forceGetUp") then
             moves(p, bed.out, ms)
-        elseif bed.on > 500 then
+        elseif bed.on > bed.out.slides then
             moves(p, bed.lies, ms)
         end
     elseif bed.on then
@@ -130,8 +156,20 @@ local function stays_in(player, bed, ms)
     end
 end
 
-local function gets_in(player, p, bed, found)
-    local all, spots = places(found), {}
+-- Longer than any way of getting into a bed.
+function GetsIn:update()
+    self.since = self.since or getTimestampMs()
+    if getTimestampMs() - self.since > 6000 then self.character:setVariable("OnBedStarted", true) end
+    ISGetOnBedAction.update(self)
+end
+
+-- Who found no way to the sides.
+local again = {}
+
+local gets_in
+function gets_in(player, p, bed, found, at_the_end)
+    local all, spots = places(found, at_the_end), {}
+    if #all == 0 and not at_the_end then return gets_in(player, p, bed, found, true) end
     for _, place in ipairs(all) do
         spots[#spots + 1] = place.x
         spots[#spots + 1] = place.y
@@ -142,10 +180,20 @@ local function gets_in(player, p, bed, found)
     into.start = function(self)
         local head, place = self.place.head, self.place
         local x, y = head:getX() + 0.5, head:getY() + 0.5
-        inside[player] = { has = found.has, out = place, lies = { x = x + found.to[1] * 0.2, y = y + found.to[2] * 0.2, high = OVER } }
+        -- A little to the middle where two sleep.
+        for side = -1, 1, 2 do
+            local ax, ay = found.to[2] * side, found.to[1] * side
+            if found.has(head:getX() + ax, head:getY() + ay) then x, y = x + ax * 0.1, y + ay * 0.1 end
+        end
+        inside[player] = { has = found.has, out = place, lies = { x = x - found.to[1] * 0.1, y = y - found.to[2] * 0.1, high = OVER } }
         GetsIn.start(self)
     end
-    walk:setOnFail(gets_down, player, bed)
+    if at_the_end then
+        walk:setOnFail(gets_down, player, bed)
+    else
+        -- Not now: what failed still empties the queue.
+        walk:setOnFail(function() again[player] = { bed = bed, found = found } end)
+    end
     ISTimedActionQueue.clear(p)
     way[player] = { bed = bed, by = "bed", from = getTimestampMs() }
     ISTimedActionQueue.add(walk)
@@ -182,6 +230,11 @@ Events.OnTick.Add(function()
     local ms = math.min(getTimestampMs() - last, 100)
     last = getTimestampMs()
     for player, bed in pairs(inside) do stays_in(player, bed, ms) end
+    for player, try in pairs(again) do
+        again[player] = nil
+        local p = getSpecificPlayer(player)
+        if p and not p:isDead() then gets_in(player, p, try.bed, try.found, true) end
+    end
     for player, how in pairs(way) do
         local p, now = getSpecificPlayer(player), getTimestampMs()
         if not p or p:isDead() then

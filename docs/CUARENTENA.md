@@ -661,6 +661,27 @@ golpear y que la rueda no movía la cámara.
   comprimidas se quedaban vacías (`pz-gpu/src/old_gl.rs`). Y preguntar a la gráfica cuánto tardó paraba al procesador hasta que terminaba, en cada fotograma; ahora
   se le pregunta cuatro fotogramas después (`pz-gpu/src/dynamic.rs`).
 
+## Lo que contaron jugando la 27 (versión 28)
+
+- **Dormir.** Tres fallos distintos. Quien llegaba por los pies de la cama se quedaba de pie dentro del colchón: la animación
+  que trae el juego para eso no existe. Ahora va a un lado, y solo si los dos están tapados se sienta en los pies y se echa
+  hacia atrás. Empezaba a acostarse sin haberse girado y acababa atravesado: ahora gira antes. Y la pantalla no se ponía en
+  negro porque el fundido de cada jugador se contaba pero no se dibujaba (`pz-ui/src/manager.rs`, `darken_player`). Despierte
+  por lo que despierte, la imagen vuelve (`sleepers_see_again`).
+- **Llenar.** Solo salían los recipientes cuyo guion dice que guardan agua: dos de los trece que se probaron. Ahora, como en
+  el original, todo lo que tiene sitio para ese líquido, con «Fill One» y «Fill All» por tipo (`world_menu_logic/objects.rs`,
+  `fill`), y también vaciar uno en otro. El menú de los surtidores de gasolina fallaba por pasarle otra cosa.
+- **Romper un cristal del coche.** Solo se rompía ese, pero los daños que el coche ya tenía no se dibujaban hasta el primer
+  golpe y aparecían todos juntos. Ahora se ven desde el principio.
+- **Piezas de las armas.** `canAttach` no miraba en qué armas va cada pieza. `getMountOn` y `setMountOn`, que usa Hardpoint.
+- **Tirón cada diez minutos del juego.** Los cultivos de todo el mapa se ponían al día en un fotograma (8 a 21 ms). Van en
+  trozos de un milisegundo (`pz-engine/src/crops.txt`).
+- **Sonidos pedidos en cada fotograma.** El juego deja sonar a la vez dos motores y cuatro techos con lluvia, los más cercanos;
+  los demás coches volvían a pedirlo en cada fotograma (hasta 3.000 veces en 30 segundos). Ahora esperan entre una vez y otra
+  (`world_vehicles/sounds.rs`).
+- **Launcher.** Cada mod sale con su imagen de Steam, que se baja al abrir la página y se guarda (`mods/imagenes.rs`). Entran
+  «Brita’s Weapon Pack [B42]» y «Hardpoint». Fuera «Solicitar», y con él el flujo que escribía las peticiones aquí.
+
 ## Lo que contaron jugando la 26 (versión 27)
 
 - **Lavar.** El menú de los fregaderos solo ofrecía ropa, bolsos y armas: las vendas y los trapos sucios no salían, ni
