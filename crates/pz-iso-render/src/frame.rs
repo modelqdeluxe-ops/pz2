@@ -85,78 +85,16 @@ pub fn world_frame(r: &ChunkRenderer<'_>, size: FrameSize, chunks: &[ChunkLevels
     world_frame_into(r, size, chunks, screen, Vec::new())
 }
 
-/// What of a frame's squares the passes after the chunk composite look for:
-/// they are thousands on screen with little of each, so all of it is found in
-/// one walk.
-#[derive(Default)]
-struct Found<'a> {
-    squares: Vec<&'a crate::world::RenderSquare>,
-    /// The chunks with an animated attachment.
-    burning: Vec<(i32, i32)>,
-    highlighted: Vec<&'a crate::world::RenderSquare>,
-    /// Those with water or a shore.
-    wet: Vec<&'a crate::world::RenderSquare>,
-    /// From `lowest` up, each level's squares with a translucent floor and
-    /// its translucent objects.
-    of_level: Vec<(Vec<&'a crate::world::RenderSquare>, TranslucentObjects<'a>)>,
-    lowest: i32,
-}
-
-impl<'a> Found<'a> {
-    fn of(r: &ChunkRenderer<'_>, chunks: &[ChunkLevels<'a>]) -> Self {
-        let squares: Vec<&crate::world::RenderSquare> = chunks.iter().flat_map(|c| c.levels.iter().flat_map(|(_, l)| l.iter().flatten().copied())).collect();
-        let (lowest, highest) = squares.iter().fold((i32::MAX, i32::MIN), |(lo, hi), s| (lo.min(s.z), hi.max(s.z)));
-        let mut found = Found { squares, lowest, ..Default::default() };
-        if found.squares.is_empty() {
-            return found;
-        }
-        found.of_level.resize_with((highest - lowest + 1) as usize, Default::default);
-        let cv = r.cutaways.as_ref();
-        for c in chunks {
-            let mut burns = false;
-            for &s in c.levels.iter().flat_map(|(_, l)| l.iter().flatten()) {
-                if s.water.is_some() {
-                    found.wet.push(s);
-                }
-                let visible = cv.is_none_or(|cv| cv.is_visible(s));
-                let (floors, others) = &mut found.of_level[(s.z - lowest) as usize];
-                let (mut floor, mut highlighted) = (false, false);
-                for (i, o) in s.objects.iter().enumerate() {
-                    burns = burns || crate::hearth::has_animated_attachments(o) || crate::lit::shows(s, o);
-                    highlighted |= o.highlight.is_some();
-                    if visible {
-                        let layer = crate::alpha::render_layer(cv, s, o);
-                        floor |= layer == Layer::TranslucentFloor;
-                        others.add(s, i, layer);
-                    }
-                }
-                if floor {
-                    floors.push(s);
-                }
-                if highlighted {
-                    found.highlighted.push(s);
-                }
-            }
-            if burns {
-                found.burning.push((c.texture.wx, c.texture.wy));
-            }
-        }
-        found
-    }
-
-    fn level(&mut self, z: i32) -> Option<&mut (Vec<&'a crate::world::RenderSquare>, TranslucentObjects<'a>)> {
-        self.of_level.get_mut(usize::try_from(z.checked_sub(self.lowest)?).ok()?)
-    }
-}
-
 /// `FBORenderCell.renderAnimatedAttachments` (after the water): each
 /// on-screen chunk holding a fireplace's or barbecue's flames or smoke, a
 /// lit sign or lamp or a clock,
-/// its squares level by level. Those chunks are `burning`.
-fn render_animated_attachments(r: &ChunkRenderer<'_>, chunks: &[ChunkLevels<'_>], burning: &[(i32, i32)], out: &mut Vec<DrawCmd>) {
+/// its squares level by level.
+pub fn render_animated_attachments(r: &ChunkRenderer<'_>, chunks: &[ChunkLevels<'_>], out: &mut Vec<DrawCmd>) {
+    let mut done: Vec<(i32, i32)> = Vec::new();
+    let burns = |c: &ChunkLevels<'_>| c.levels.iter().any(|(_, l)| l.iter().flatten().any(|s| s.objects.iter().any(|o| crate::hearth::has_animated_attachments(o) || crate::lit::shows(s, o))));
     // The chunks in their order, though only those with a fire are looked
     // at closer.
-    let mut done: Vec<(i32, i32)> = Vec::new();
+    let burning: Vec<(i32, i32)> = chunks.iter().filter(|c| burns(c)).map(|c| (c.texture.wx, c.texture.wy)).collect();
     if burning.is_empty() {
         return;
     }
@@ -339,7 +277,7 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
     if let Some((view, _)) = &r.tree_view {
         view.draw_masks(&mut out);
     }
-    let mut found = Found::of(r, chunks);
+    let squares: Vec<&crate::world::RenderSquare> = chunks.iter().flat_map(|c| c.levels.iter().flat_map(|(_, l)| l.iter().flatten().copied())).collect();
     // FBORenderCell.performRenderTiles after the chunk composite
     // (FBORenderChunkManager.endFrame), in its order:
     // FBORenderShadows.clear; renderPlayers, renderCorpseShadows,
@@ -358,7 +296,7 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
     objects.render_outlined_until_moving(&model_cam, &mut shadows, &mut outlines, &mut out);
     if let Some(s) = r.surfaces.as_ref() {
         if s.settings.puddles_quality < 2 {
-            crate::puddles::render_puddles(r, s, &found.squares, &mut out);
+            crate::puddles::render_puddles(r, s, &squares, &mut out);
         }
     }
     if let Some(e) = extras.opaque_event.as_mut() {
@@ -366,9 +304,9 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
     }
     objects.render_outlined_moving(&model_cam, &mut shadows, &mut outlines, &mut out);
     if let Some(s) = r.surfaces.as_ref() {
-        crate::water::render_water(r, s, &found.wet, &mut out);
+        crate::water::render_water(r, s, &squares, &mut out);
     }
-    render_animated_attachments(r, chunks, &found.burning, &mut out);
+    render_animated_attachments(r, chunks, &mut out);
     if let Some(f) = extras.flames.as_ref() {
         f.render(r, &mut out);
     }
@@ -376,7 +314,7 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
         crate::flies::render_flies(r, f, chunks, &mut out);
     }
     if let Some(hl) = extras.highlight.as_ref() {
-        crate::highlight::render(r, hl, &found.highlighted, &mut out);
+        crate::highlight::render(r, hl, &squares, &mut out);
     }
     // The per-level translucent passes, over every on-screen square
     // (recorded this frame or not): translucent floors, puddles on them,
@@ -384,7 +322,7 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
     // character's level), the grid-square and iso markers, then
     // translucent objects.
     let cam_level = pz_render::iso::fastfloor(r.cam.z);
-    let mut levels: Vec<i32> = found.squares.iter().map(|s| s.z).chain(shadows.shadows.iter().map(|s| pz_render::iso::fastfloor(s.oz))).collect();
+    let mut levels: Vec<i32> = squares.iter().map(|s| s.z).chain(shadows.shadows.iter().map(|s| pz_render::iso::fastfloor(s.oz))).collect();
     if r.surfaces.is_some() {
         levels.push(0);
     }
@@ -395,15 +333,31 @@ pub fn world_frame_for_player_extras(r: &ChunkRenderer<'_>, size: FrameSize, vie
         levels.extend(m.levels());
     }
     if let (Some(&lo), Some(&hi)) = (levels.iter().min(), levels.iter().max()) {
-        let wet = std::mem::take(&mut found.wet);
-        let mut none = Default::default();
+        // Each level's squares with a translucent floor and with a
+        // translucent object: few of those on screen, so the layers of each
+        // object are worked out once and not by every pass.
+        let mut of_level: Vec<(Vec<&crate::world::RenderSquare>, TranslucentObjects<'_>)> = Vec::new();
+        of_level.resize_with((hi - lo + 1) as usize, Default::default);
+        let cv = r.cutaways.as_ref();
+        for &s in squares.iter().filter(|s| cv.is_none_or(|cv| cv.is_visible(s))) {
+            let (floors, others) = &mut of_level[(s.z - lo) as usize];
+            let mut floor = false;
+            for (i, o) in s.objects.iter().enumerate() {
+                let layer = crate::alpha::render_layer(cv, s, o);
+                floor |= layer == Layer::TranslucentFloor;
+                others.add(s, i, layer);
+            }
+            if floor {
+                floors.push(s);
+            }
+        }
         for z in lo..=hi {
-            let (floors, others) = found.level(z).unwrap_or(&mut none);
+            let (floors, others) = &mut of_level[(z - lo) as usize];
             r.render_translucent_floors(floors, z, &mut out);
             if let Some(s) = r.surfaces.as_ref() {
                 crate::puddles::render_puddles_translucent_floors(r, s, floors, z, &mut out);
                 if z == 0 {
-                    crate::water::render_water_shore(r, s, &wet, &mut out);
+                    crate::water::render_water_shore(r, s, &squares, &mut out);
                 }
                 // renderRainSplashes: each on-screen chunk holding level z.
                 let mut seen = Vec::new();
