@@ -157,7 +157,8 @@ function menu.onSleepWalkToComplete(player, bed)
     if not p or p:getVehicle() or in_danger(p) or p:isOnBed() or p:isSitOnGround() or p:isSittingOnFurniture() then
         return off_to_sleep(player, bed)
     end
-    local ok, found = pcall(bed_of, bed)
+    local ok, found = true, nil
+    if bed then ok, found = pcall(bed_of, bed) end
     if ok and found then
         if pcall(gets_in, player, p, bed, found) then return end
         ISTimedActionQueue.clear(p)
