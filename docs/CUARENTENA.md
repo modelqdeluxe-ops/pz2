@@ -665,7 +665,7 @@ golpear y que la rueda no movía la cámara.
 
 - **Lavar.** El menú de los fregaderos solo ofrecía ropa, bolsos y armas: las vendas y los trapos sucios no salían, ni
   «todas las vendas». Ahora salen los cuatro grupos, cada cosa suelta, y el jabón y el agua que piden
-  (`world_menu_logic/objects.rs`, `wash`). Comprobado en el juego: dos vendas y un trapo sucios acaban limpios y gastan agua.
+  (`world_menu_logic/objects.rs`, `wash`). Comprobado en el juego: dos vendas y un trapo sucios acaban limpios.
 - **Dormir.** El original deja al personaje de pie y funde a negro, aunque trae las animaciones de acostarse. Ahora se mete
   en la cama por el lado más cercano, se tumba en medio de su lado y a la altura del colchón, y entonces duerme; en un sofá
   se sienta, y sin nada se sienta en el suelo. Al despertar se levanta por donde entró. Con zombis cerca, en un coche o si no
