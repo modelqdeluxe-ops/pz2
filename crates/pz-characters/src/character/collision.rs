@@ -438,7 +438,10 @@ impl<I: 'static> GameCharacter<I> {
         if let Some(c) = found.filter(|_| found != self.vars.last_square) {
             self.vars.in_trees_no_bush = cx.world.square_trees(c).1;
         }
-        if let Some(c) = found {
+        // `snapZToCurrentSquare()`: who can fall reaches the square below it
+        // by falling, however far down that is.
+        let snaps = !self.should_be_falling() && !self.is_falling();
+        if let Some(c) = found.filter(|_| snaps) {
             self.vars.z = self.vars.z.min(c.2 as f32 + 0.99999);
             self.vars.last_z = self.vars.z;
         }
@@ -448,8 +451,10 @@ impl<I: 'static> GameCharacter<I> {
                 self.path.current_square = Some(last);
                 self.vars.x = last.0 as f32 + 0.5;
                 self.vars.y = last.1 as f32 + 0.5;
-                self.vars.z = self.vars.z.min(last.2 as f32 + 0.99999);
-                self.vars.last_z = self.vars.z;
+                if snaps {
+                    self.vars.z = self.vars.z.min(last.2 as f32 + 0.99999);
+                    self.vars.last_z = self.vars.z;
+                }
             }
         }
     }

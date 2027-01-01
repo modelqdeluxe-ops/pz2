@@ -1628,20 +1628,25 @@ impl Studio {
     }
 
     /// The timeline has left an instrument that plays on its own: what it
-    /// plays comes to its end, and what goes round goes round no more.
+    /// plays comes to its end, and what goes round goes round no more. One
+    /// with an envelope starts its way out now, looped or not, and an event
+    /// without an end of its own is told to stop: a car that is turned off
+    /// kept its starter, and its engine for ever.
     fn untrigger(&mut self, id: InstanceId, serial: u32) {
         let i = self.instances.get_mut(&id).unwrap();
         i.repeats.retain(|r| r.serial != serial);
         i.rests.retain(|r| r.0 != serial);
-        for v in i.voices.iter_mut().filter(|v| v.serial == serial && v.loops_left != 0) {
-            // The loops of a stream are decoded ahead.
+        for v in i.voices.iter_mut().filter(|v| v.serial == serial) {
             if v.layers.iter().any(|l| l.way_out() > 0) { v.release(0); }
+            else if v.loops_left == 0 { continue; }
+            // The loops of a stream are decoded ahead.
             else if v.stream.is_some() { v.leave(LONG_FADE); }
             else { v.loops_left = 0; }
         }
-        // A snapshot has no end of its own.
         for child in self.children(id, Some(serial)) {
-            if self.is_snapshot(child) { self.stop(child, false); }
+            let i = &self.instances[&child];
+            let ends = i.layers.iter().all(|l| l.way_out() == 0) && self.event_info(&i.event).is_some_and(|e| e.is_oneshot);
+            if self.is_snapshot(child) || !ends { self.stop(child, false); }
         }
     }
 
@@ -2416,7 +2421,9 @@ impl Studio {
                 let (start, end) = (u64::from(p.start), u64::from(p.start) + u64::from(p.length));
                 if self.instances[&id].triggered[k] {
                     if let Some(serial) = self.instances[&id].placed[k] {
-                        if pos >= end {
+                        // One that waits right at its end has not left it.
+                        let stays = k < free && pos == end && self.instances[&id].sustaining;
+                        if pos >= end && !stays {
                             self.instances.get_mut(&id).unwrap().placed[k] = None;
                             if k < free { self.untrigger(id, serial); }
                         } else if !conditions.is_empty() && !self.hold(id, event, conditions, relative) {
@@ -3387,6 +3394,28 @@ mod music_tests {
         // It dies away inside its owner instead of being cut, and then both go.
         assert!(loudest > 0.01);
         for _ in 0..2000 { s.mix(&mut block); }
+        assert!(s.instances.is_empty());
+    }
+
+    /// An event that goes round for ever inside another lives for as long as
+    /// its place: while the timeline waits at its end, and no longer.
+    #[test]
+    fn a_nested_loop_ends_with_its_place() {
+        let mut model = BankModel::default();
+        model.events.extend([event(10, 0, &[], LINE), event(11, 0, &[], 5)]);
+        model.instruments.extend([instrument(20, 0, InstrumentKind::Event { event: g(11), raw: vec![] }, &[]), wave(21, 3, -1, &[])]);
+        let sustain = vec![SustainPoint { position: 19000, conditions: Conditions::default(), conditions_known: true }];
+        for (line, n, length, sustain) in [(LINE, 20, 19000, sustain), (5, 21, 1 << 20, vec![])] {
+            model.timelines.insert(g(line), Timeline { id: g(line), instruments: vec![Placement { instrument: g(n), start: 0, length }], instruments_2: vec![], sustain, markers: vec![], tempos: vec![] });
+        }
+        let mut s = studio("place", 3000, model);
+        let id = s.create_instance(g(10)).unwrap();
+        s.start(id);
+        assert!(level(&mut s, id, 60) > 100.0);
+        assert_eq!((s.instances[&id].position, s.instances.len()), (19000, 2));
+        s.key_off(id);
+        s.release(id);
+        level(&mut s, id, 10);
         assert!(s.instances.is_empty());
     }
 

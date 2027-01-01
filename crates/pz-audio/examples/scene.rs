@@ -8,7 +8,7 @@
 //!
 //! One command a line, its arguments after `|`: `event|n|path`,
 //! `pos|n|x|y|z`, `param|n|name|value`, `gparam|name|value`, `vol|n|volume`,
-//! `start|n`, `stop|n|0 or 1`, `release|n`, `vca|path|volume`, `listener|x|y|z`,
+//! `start|n`, `stop|n|0 or 1`, `keyoff|n`, `release|n`, `vca|path|volume`, `listener|x|y|z`,
 //! `axes|forward x|y|z|up x|y|z`, `say` (what plays, to the error output), `what|path` (how it is made) and
 //! `wait|milliseconds`.
 
@@ -52,6 +52,7 @@ fn main() {
             "vol" => s.set_volume(id(1), f(2)),
             "start" => s.start(id(1)),
             "stop" => s.stop(id(1), w[2] == "1"),
+            "keyoff" => s.key_off(id(1)),
             "release" => s.release(id(1)),
             "vca" => {
                 if let Some(vca) = s.mixer_object(w[1]) { s.set_vca_volume(vca, f(2)); }

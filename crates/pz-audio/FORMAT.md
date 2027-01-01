@@ -197,7 +197,9 @@ channel they are loud broken noise at a quarter of the speed.
 Field names and order as FModBankParser 1.2.0 (Apache-2.0) has them; no code of it is used.
 
 * `TLNB`: the first list of placements are the asynchronous instruments (triggered as the timeline enters
-  them, they play whole), the second those locked to the timeline (heard only within their place in it). Then
+  them, they play whole), the second those locked to the timeline (heard only within their place in it).
+  Once the timeline is past an asynchronous one, and not while it waits right at its end, its envelope starts its
+  release, a loop goes round no more, and an event in it that has no end of its own is stopped, its fade included. Then
   the sustain points {u32 position, conditions}, the markers {GUID, u32 position, name, u32 length} and the
   tempo changes {GUID, u32 beats, u32 beat unit, u32 position, f32 beats per minute}.
 * `TRNB` (transition region): GUID, GUID of the marker it goes to, u32 start, u32 end, conditions,

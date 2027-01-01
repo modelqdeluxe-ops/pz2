@@ -11,6 +11,7 @@
 
 use super::items::blood_part;
 use super::state::StateCx;
+use super::states::ids;
 use super::{GameCharacter, SimEvent};
 use crate::Characters;
 
@@ -174,19 +175,31 @@ impl<I: 'static> GameCharacter<I> {
     pub fn height_above_floor(&self, cx: &StateCx<'_, I>) -> f32 {
         let Some((x, y, z)) = self.path.current_square else { return 1.0 };
         let (dx, dy) = (self.vars.x - self.vars.x.floor(), self.vars.y - self.vars.y.floor());
-        for level in (0..=z).rev() {
-            let Some(square) = cx.world.square(x, y, level) else { continue };
-            if square.has_stairs || square.sloped_surface {
-                let over = self.vars.z - square.apparent_z(dx, dy, |dx, dy| cx.world.sloped_surface_height((x, y, level), dx, dy));
-                if level < z || over >= 0.0 {
-                    return over;
+        // Asked for only when nothing holds the character at its own level.
+        let mut lowest = None;
+        let mut level = z;
+        loop {
+            if let Some(square) = cx.world.square(x, y, level) {
+                if square.has_stairs || square.sloped_surface {
+                    let over =
+                        self.vars.z - square.apparent_z(dx, dy, |dx, dy| cx.world.sloped_surface_height((x, y, level), dx, dy));
+                    if level < z || over >= 0.0 {
+                        return over;
+                    }
+                }
+                if square.solid_floor {
+                    return self.vars.z - level as f32;
                 }
             }
-            if square.solid_floor || z == 0 {
-                return self.vars.z - level as f32;
+            let lowest = *lowest.get_or_insert_with(|| cx.world.lowest_level(x, y));
+            if z <= lowest {
+                return self.vars.z - z as f32;
+            }
+            level -= 1;
+            if level < lowest {
+                return 1.0;
             }
         }
-        1.0
     }
 
     /// `clearFallDamage()`.
@@ -195,97 +208,59 @@ impl<I: 'static> GameCharacter<I> {
         self.sync_fall_vars();
     }
 
-    /// `IsoGameCharacter.updateFalling()`: apply gravity when unsupported,
-    /// track `fall_time` and `last_fall_speed`, and invoke [`Self::do_land`]
-    /// on reaching a solid floor (or ground level `z = 0` when no basement
-    /// square exists below).
-    pub fn update_falling(&mut self, cx: &mut StateCx<'_, I>) {
-        if cx.has_host_error() {
-            return;
-        }
-        if self.vars.climbing
+    /// `shouldBeFalling()`, plus the characters that nothing pulls down:
+    /// those without clipping and those already out of the world.
+    pub fn should_be_falling(&self) -> bool {
+        !(self.vars.climbing
             || self.vars.ragdoll_fall
             || self.path.vehicle.is_some()
             || self.vars.no_clip
             || self.vars.destroyed
-        {
-            self.vars.falling = false;
-            self.vars.fall_time = 0.0;
-            self.vars.last_fall_speed = 0.0;
+            || self.is_current_state_id(ids::CLIMB_OVER_FENCE)
+            || self.is_current_state_id(ids::CLIMB_THROUGH_WINDOW))
+    }
+
+    /// `IsoGameCharacter.updateFalling()`: gravity. What holds a character
+    /// is the height of the step or the slope under its feet, not the
+    /// level's floor ([`Self::height_above_floor`]): someone on a staircase
+    /// stands on it, and only a drop below it gathers speed.
+    pub fn update_falling(&mut self, cx: &mut StateCx<'_, I>) {
+        if cx.has_host_error() {
             return;
         }
-        let supported = |s: &super::state::SquareInfo| {
-            s.solid_floor || s.has_stairs || s.sloped_surface
-        };
-        let xi = self.vars.x.floor() as i32;
-        let yi = self.vars.y.floor() as i32;
-        let zi = self.vars.z.floor() as i32;
-        let cur_sq = cx.world.square(xi, yi, zi);
-        if let Some(ref sq) = cur_sq {
-            if supported(sq) && self.vars.z <= zi as f32 + 0.05 {
-                let impact = self.vars.last_fall_speed;
-                let was_falling = self.vars.falling || impact >= is_falling_threshold();
-                if !sq.has_stairs && !sq.sloped_surface {
-                    self.vars.z = zi as f32;
-                    self.vars.last_z = self.vars.z;
-                }
-                self.vars.falling = false;
-                self.vars.fall_time = 0.0;
-                self.vars.last_fall_speed = 0.0;
-                if was_falling {
-                    self.do_land(impact, cx);
-                }
-                return;
-            }
-        }
-        // Do not start falling into unloaded void at or below ground level 0
-        // when no square exists at this level or directly below.
-        if cur_sq.is_none() && cx.world.square(xi, yi, zi - 1).is_none() && self.vars.z <= 0.0 {
-            self.vars.falling = false;
-            self.vars.fall_time = 0.0;
-            self.vars.last_fall_speed = 0.0;
+        // Without a square there is no world under the character yet.
+        if !self.should_be_falling() || self.path.current_square.is_none() {
+            self.stop_falling();
             return;
         }
         let dt = cx.ctx.time_delta();
         if dt <= 0.0 {
             return;
         }
-        self.vars.fall_time += dt;
-        self.vars.last_fall_speed += ISO_FALL_ACCELERATION * dt;
-        let prev_z = self.vars.z;
-        let new_z = prev_z - self.vars.last_fall_speed * dt;
-        let top_lvl = prev_z.floor() as i32;
-        let bot_lvl = new_z.floor() as i32;
-        let mut landed: Option<f32> = None;
-        for lvl in (bot_lvl..=top_lvl).rev() {
-            if (lvl as f32) <= prev_z
-                && new_z <= (lvl as f32)
-                && cx.world.square(xi, yi, lvl).as_ref().is_some_and(supported)
-            {
-                landed = Some(lvl as f32);
-                break;
-            }
-        }
-        if landed.is_none() && new_z <= 0.0 && cx.world.square(xi, yi, -1).is_none() {
-            landed = Some(0.0);
-        }
-        if let Some(land_z) = landed {
-            let impact = self.vars.last_fall_speed;
-            self.vars.z = land_z;
-            self.vars.last_z = land_z;
-            self.vars.falling = false;
-            self.vars.fall_time = 0.0;
-            self.vars.last_fall_speed = 0.0;
-            if let Some(sq) = cx.world.square(xi, yi, land_z as i32) {
-                self.path.current_square = Some((sq.x, sq.y, sq.z));
-            }
+        let gained = ISO_FALL_ACCELERATION * dt;
+        let drop = self.vars.last_fall_speed * dt + 0.5 * ISO_FALL_ACCELERATION * dt * dt;
+        let height = self.height_above_floor(cx);
+        let new_z = self.vars.z - drop;
+        let floor_z = self.vars.z - height;
+        if new_z < floor_z {
+            self.set_z(floor_z);
+            let impact = self.vars.last_fall_speed + gained * (height / drop);
+            self.vars.fall_time = impact / ISO_FALL_ACCELERATION;
             self.do_land(impact, cx);
+            self.stop_falling();
         } else {
-            self.vars.z = new_z;
-            self.vars.last_z = new_z;
-            self.vars.falling =
-                self.vars.last_fall_speed >= is_falling_threshold() || self.vars.fall_time > 0.0;
+            let speed = self.vars.last_fall_speed + gained;
+            self.set_z(new_z);
+            self.vars.fall_time = speed / ISO_FALL_ACCELERATION;
+            self.vars.last_fall_speed = speed;
+            self.vars.falling = speed >= is_falling_threshold();
         }
+    }
+
+    fn stop_falling(&mut self) {
+        self.vars.falling = false;
+        self.vars.fall_time = 0.0;
+        self.vars.last_fall_speed = 0.0;
     }
 
     /// `DoLand(impactIsoSpeed)`: nothing while climbing or in a ragdoll
@@ -655,7 +630,7 @@ mod tests {
 
     use super::*;
     use crate::character::floor_drop::tests::TestFloor;
-    use crate::character::state::StateWorld;
+    use crate::character::state::{SquareInfo, StairsPieces, StateWorld};
     use crate::character::tests::{give_item, player, Recorder};
     use crate::character::thermoregulator::body_tests::body_fixture;
     use crate::character::{SimContext, ZomboidGlobals};
@@ -696,6 +671,94 @@ mod tests {
         fn floor(&mut self) -> Option<&mut dyn pz_inventory::floor_drop::FloorWorld> {
             Some(&mut self.floor)
         }
+    }
+
+    /// A staircase to the north at `x == 2` from `(2, 5)` up to `(2, 3)`,
+    /// with the upper floor north of it, and below it the ground at `low`.
+    struct Staircase {
+        low: i32,
+    }
+
+    impl StateWorld<()> for Staircase {
+        fn square(&self, x: i32, y: i32, z: i32) -> Option<SquareInfo> {
+            let steps = x == 2 && (3..=5).contains(&y) && z == self.low;
+            let solid_floor = z == self.low || (z == self.low + 1 && y < 3);
+            (z == self.low || z == self.low + 1).then(|| SquareInfo {
+                x,
+                y,
+                z,
+                solid_floor,
+                has_stairs: steps,
+                has_stairs_north: steps,
+                stairs: StairsPieces { bn: steps && y == 5, mn: steps && y == 4, tn: steps && y == 3, ..Default::default() },
+                ..Default::default()
+            })
+        }
+        fn lowest_level(&self, _x: i32, _y: i32) -> i32 {
+            self.low
+        }
+    }
+
+    /// Down the stairs at a walk, as the player's frames do it: never
+    /// falling, never hurt, at the bottom at the end.
+    #[test]
+    fn walking_down_the_stairs_is_not_a_fall() {
+        let (sm, mut chars) = body_fixture();
+        for low in [0, -1] {
+            let ctx = Ctx::default();
+            let mut w = Staircase { low };
+            let mut c = player(&sm, &mut chars);
+            c.path.collidable = true;
+            c.set_z((low + 1) as f32);
+            (c.vars.x, c.vars.y, c.vars.last_x, c.vars.last_y) = (2.5, 2.5, 2.5, 2.5);
+            c.path.current_square = Some((2, 2, low + 1));
+            let mut cx = StateCx::new(&sm, &chars, &ctx, &mut w);
+            for frame in 0..400 {
+                (c.vars.last_x, c.vars.last_y) = (c.vars.x, c.vars.y);
+                c.moving_preupdate();
+                // It stands still half way down for a while.
+                c.vars.next_y += if (100..200).contains(&frame) { 0.0 } else { 0.02 };
+                c.moving_postupdate(&mut cx);
+                c.update_falling(&mut cx);
+                assert!(!c.is_falling() && c.vars.last_fall_speed < 0.5, "{low} {frame}: {} {}", c.vars.z, c.vars.last_fall_speed);
+            }
+            assert!(c.vars.y > 6.0, "y {}", c.vars.y);
+            assert_eq!(c.vars.z, low as f32);
+            assert_eq!(c.fall_damage, FallDamage::default());
+            assert!(events(&ctx).is_empty(), "{:?}", events(&ctx));
+        }
+    }
+
+    /// Off an edge two levels up, with no square in the air: the whole
+    /// height is fallen, at gravity's pace, and the landing is a hard one.
+    #[test]
+    fn a_drop_falls_to_the_floor_below() {
+        struct Ground;
+        impl StateWorld<()> for Ground {
+            fn square(&self, x: i32, y: i32, z: i32) -> Option<SquareInfo> {
+                (z == 0).then(|| SquareInfo { x, y, z, solid_floor: true, ..Default::default() })
+            }
+        }
+        let (sm, mut chars) = body_fixture();
+        let ctx = Ctx::default();
+        let mut w = Ground;
+        let mut c = player(&sm, &mut chars);
+        c.path.collidable = true;
+        (c.vars.x, c.vars.y, c.vars.last_x, c.vars.last_y) = (2.5, 2.5, 2.5, 2.5);
+        c.set_z(2.0);
+        c.path.current_square = Some((2, 2, 2));
+        let mut cx = StateCx::new(&sm, &chars, &ctx, &mut w);
+        let mut frames = 0;
+        while c.vars.z > 0.0 && frames < 1000 {
+            c.moving_preupdate();
+            c.moving_postupdate(&mut cx);
+            c.update_falling(&mut cx);
+            frames += 1;
+        }
+        let took = frames as f32 * ctx.time_delta();
+        assert!((took - (4.0 / ISO_FALL_ACCELERATION).sqrt()).abs() < 0.05, "{took}");
+        assert!(c.fall_damage.is_hard_fall(), "{:?}", c.fall_damage);
+        assert!(!c.vars.falling && c.vars.last_fall_speed == 0.0);
     }
 
     fn events(ctx: &Ctx) -> Vec<String> {

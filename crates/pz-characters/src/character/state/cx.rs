@@ -170,6 +170,12 @@ pub trait StateWorld<I> {
         None
     }
 
+    /// `chunk.getMinLevel()` of the chunk at `(x, y)`: below 0 where there
+    /// is a basement.
+    fn lowest_level(&self, _x: i32, _y: i32) -> i32 {
+        0
+    }
+
     /// `getPathFindBehavior2().pathToLocation(x, y, z)` for `chr` (the
     /// world owns each character's `pz_pathfind::behavior::PathFindBehavior2`
     /// and the `PathfindService`, keyed by `chr.mover_id()`, which carries

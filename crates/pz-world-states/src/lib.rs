@@ -1488,6 +1488,10 @@ impl<I: 'static> StateWorld<I> for StatesWorldAdapter<'_> {
         Some(self.square_info(&sq))
     }
 
+    fn lowest_level(&self, x: i32, y: i32) -> i32 {
+        self.chunk_levels_at((x, y, 0)).0
+    }
+
     fn context_sheet_rope_side(&self, q: &ContextQuery, dir: IsoDirections) -> bool {
         self.context_sheet_rope_side_at(q, dir)
     }
